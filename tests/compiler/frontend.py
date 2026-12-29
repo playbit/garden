@@ -12,6 +12,13 @@ import linker
 import suite
 import test
 
+# What lang/program.c and the C stack report say and G does not yet. Remove a
+# name with the change that makes G agree: a case here that agrees fails too.
+GAPS = {"check.build_await_place", "tree.tree_print_plain.check", "tree.tree_print_plain.assets.a.main"}
+GAPS |= {"lang.build_" + name for name in (
+    "await_place", "behind_handle", "carried", "dropped_binding", "dropped_layout", "escape",
+    "fixed_bytes", "link_place", "place_opt", "select_many", "try_place", "view_layout")}
+
 
 def files(directory):
     # Match dir.c's breadth-first, byte-ordered directory reads.
@@ -88,6 +95,25 @@ def regressions():
         ("arity", "fn foo = {}\nfn main = { foo 1 }", None, False),
         ("single", "fn foo x int = {}\nfn main = { foo () }", None, False),
         ("empty", "fn main = { use some\n }", "", False),
+        # The source route has no store of a handle into an element of a buffer.
+        ("handle_element", "type Ends = rec out opt wchan int, count int\nglobal ports buffer Ends\nfn put tx wchan int = {\n"
+                           "  let p = ref ports[0]\n  ports[1].out = Some (clone tx)\n  ports[1] = Ends { out = Some tx }\n  p.count = 3\n}\n"
+                           "fn main = { let tx, rx = channel int 1; let _ = rx; put tx }", "app.main", False),
+        ("initializer", "global g int = first ()\nfn first -> int = 1\nfn twice n int, body (fn) = { print n; body (); body () }\n"
+                        "fn main = twice g { print 2 }", "app.main", False),
+        ("other_program", "fn twice body (fn) = { body (); body () }\nfn other = twice { print 1 }\n"
+                          "fn main = { let _ = prog other; twice { print 2 } }", "app.main", False),
+        ("other_order", "fn a n int -> int = n + 1\nfn b n int -> int = n + 2\nfn other = { let _ = b 1 }\n"
+                        "fn c n int -> int = a n + b n\nfn main = { let _ = prog other; let _ = c 1 }", "app.main", False),
+        ("other_global", "fn twice n int, f (fn int -> int) -> int = f (f n)\nglobal v int = twice 1 { it + 1 }\n"
+                         "fn other = print v\nfn main = { let _ = prog other }", "app.main", False),
+        ("other_coro", "fn a n int -> int = n\nfn other = { let t = spawn coro a 1; let _ = await t }\n"
+                       "fn main = { let _ = prog other; let _ = a 1 }", "app.main", False),
+        # An array of any length written through one of two places, and through what a record gives.
+        ("array_places", "global a arr byte\nfn pick p ref arr byte, q ref arr byte, c bool -> ref arr byte = if c then p else q\n"
+                         "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
+        ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
+                           "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
@@ -160,7 +186,12 @@ def check(peer, inputs):
     for name, kind, data, expected in inputs:
         reply = test.exchange(peer, data, 1 << 20)
         got = reply[0], reply[1:].decode()
-        if got != expected:
+        if name in GAPS and got != expected:
+            counts["gap"] += 1
+        elif name in GAPS:
+            counts["different"] += 1
+            print(name, "agrees: remove it from GAPS", flush=True)
+        elif got != expected:
             counts["different"] += 1
             print(name, "got", got, "expected", expected, flush=True)
         else:

@@ -13,6 +13,10 @@ of them refused, took 37.6 s with one job and 10.9 s with eight.
 Preparing the source in G has since [more than halved a batch of one](source-preparation.md).
 One Home now builds in 768 MiB.
 
+Building the compiler itself with the retained seed took 2.18 s after an edit,
+and 10.98 s through C. A cold `gmake native-seed` took 19.34 s.
+[Dec 29, retained seed](../retained-seed.md)
+
 ## Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full

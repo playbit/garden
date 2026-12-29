@@ -28,7 +28,9 @@
 #                        without the marker it is ignored
 #     -- build: <line>   with "-- expect: ok": `lang build` prints exactly
 #                        these lines, the refusals of lang.md 5 (E026 and
-#                        up), instead of emitting C
+#                        up), instead of emitting C. They are the checks':
+#                        a refusal of the emitter's alone ends in a line
+#                        that says so (lang/run.c emit_program)
 #     -- run: <line>     what the program prints on the Garden image; not
 #                        checked here, since running is a boot
 #   lang/test/<name>/    a source tree (docs/lang.md 2, "Namespaces and
@@ -575,6 +577,36 @@ if "$lang" build "$OUT/blobs61" p.main > /dev/null 2> "$OUT/blobs61.err" \
   || ! grep -q '^E004 .* Limit more than 60 blobs in a program$' "$OUT/blobs61.err"; then
   cat "$OUT/blobs61.err" >&2
   fail blobs61 "expected E004 for a program of 61 blobs"
+else
+  passed=$((passed + 1))
+fi
+
+# A chain of 14 functions that each may call the one before it twice and
+# suspend gives the emitted C 2^14 resume sites, past what the emitter holds.
+# A check makes no C, so the tree, its assets and the program's requirements
+# are answered, and only a build is refused.
+mkdir -p "$OUT/branches"
+cp src/prelude.g "$OUT/branches/prelude.g"
+awk 'BEGIN {
+  print "fn leaf x int -> int = { yield (); x + 1 }"
+  f = "leaf"
+  for (i = 0; i < 14; i++) {
+    printf "fn step%d x int -> int = if x < %d then %s (x + 1) else %s (x - 1)\n", i, i + 1, f, f
+    f = "step" i
+  }
+  printf "fn main = print (%s 5) \"\\n\"\n", f
+}' > "$OUT/branches/app.g"
+branches_status=0
+"$lang" build "$OUT/branches" app.main > /dev/null 2> "$OUT/branches.build" || branches_status=$?
+if ! "$lang" check "$OUT/branches" > /dev/null 2> "$OUT/branches.err" \
+  || ! "$lang" assets "$OUT/branches" app.main > /dev/null 2>> "$OUT/branches.err" \
+  || ! "$lang" check "$OUT/branches" app.main "$OUT/branches.deps" > "$OUT/branches.out" 2>> "$OUT/branches.err" \
+  || [ -s "$OUT/branches.err" ] || [ -s "$OUT/branches.out" ] \
+  || ! grep -q '^[0-9a-f]\{64\} [0-9a-f]\{64\}$' "$OUT/branches.deps"; then
+  cat "$OUT/branches.err" >&2
+  fail branches "expected checks that make no C"
+elif [ "$branches_status" = 0 ]; then
+  fail branches "the emitter held it: give the chain more functions"
 else
   passed=$((passed + 1))
 fi

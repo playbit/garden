@@ -5,6 +5,6 @@
 Preparing source in G, a batch of one built Hello in 0.72 s and Home in 3.56 s
 at the median, VM start included. The C importer took 4.62 s and 8.27 s in the
 same pairs. All 367 programs took half the time or less with six jobs.
-That is the reader as Clang builds it. Built by the native compiler, Hello
-took 1.4 times and Home 1.7 times as long.
+Both compilers were built by Clang there. Built by the native compiler, as they
+are now, Hello took 0.88 s and Home 3.50 s, against 0.64 s and 2.08 s.
 [Dec 29, source preparation in G](../g-source-preparation.md)

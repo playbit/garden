@@ -136,6 +136,7 @@ def qualify(model_dir, scanners):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
     page_source = "type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nfn page n int -> ref Row = ref rows[n]\n"
+    grown = "type E = rec m buffer int\nglobal g E\nfn put e ref int, n int = { e = n }\nfn main = { push g.m 1; "
     forward = ('fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
                'try send tx (Some out); drop tx; for v in rx { let tx2, rx2 = channel opt wchan int')
     closed = '; drop rx2 }; select { recv input _ => {}; default => panic "open" } }'
@@ -1388,6 +1389,7 @@ def qualify(model_dir, scanners):
         ("build_trim", Path("lang/test/build_trim.g").read_text()),
         ("build_trim_return", Path("lang/test/build_trim_return.g").read_text()),
         ("build_lend_some", Path("lang/test/build_lend_some.g").read_text()),
+        ("build_replace_handle", Path("lang/test/build_replace_handle.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
                           "fn show x ref arr byte = { check x 2; print x x.len }\n"
@@ -2024,7 +2026,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "stack_sizes", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "stack_sizes", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_replace_handle", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2272,6 +2274,11 @@ def qualify(model_dir, scanners):
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
          "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        # The rest of the form holds a reference into the buffer that a later argument or the loop's body replaces.
+        (grown + "put (ref g.m[0]) (0 + { g.m = buffer int; 1 }) }", 22, 2),
+        (grown + "let r = ref g; put (ref r.m[0]) (0 + { r.m = buffer int; 1 }) }", 22, 3),
+        (grown + "let r = ref g; put (ref g.m[0]) (0 + { r.m = buffer int; 1 }) }", 22, 3),
+        (grown + "let r = ref g; for z in r.m[0..1] { r.m = buffer int; print z } }", 22, 3),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2520,7 +2527,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results", "keep_slices"):
+    for name in ("held_stacks", "await_results", "await_numbers", "keep_slices"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2781,6 +2788,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                          "await_numbers": "".join(
+                              line + "\n" for line in suite.markers(Path("src/tests/await_numbers.g"), "run")).encode(),
                           "keep_slices": b"keep_slices: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
@@ -2794,6 +2803,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_trim_return": b"trim ok\n", "build_lend_some": b"wrap ok\n",
+                          "build_replace_handle": b"replaced: 1 5 9\n",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
                           "opt_ref": b"7 23\n",

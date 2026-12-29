@@ -30,7 +30,7 @@ first of each pair alternating. Medians and ranges in seconds.
 
 ## Which compiler built the reader
 
-The runs above use the seed's `/batch`, which Clang builds from emitted C.
+The runs above use a `/batch` that Clang built from emitted C, on both sides.
 `/batch` built by itself is slower. Six alternating pairs on the change's
 next commit, at a load average of 107, in seconds:
 
@@ -39,7 +39,8 @@ next commit, at a load average of 107, in seconds:
 | `tests.hello.main` | 0.64 (0.59–0.74) | 0.88 (0.81–1.02) |
 | `sys.home.main` | 2.08 (1.81–2.63) | 3.50 (3.10–4.87) |
 
-A seed that is kept as a native image pays the second column.
+Builds since the [retained seed](retained-seed.md) pay the second column. Its
+compiler is a native build of itself.
 
 ## Preparing alone
 

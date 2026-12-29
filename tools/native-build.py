@@ -34,6 +34,7 @@ LINE = "console=hvc0 driver_async_probe=virtio-pci peer=0 first=1 -- /batch /fir
 PROGRAM_MAX = 4 << 20  # sys.compiler.linker.PROGRAM_MAX
 SOURCE_MAX = 16 << 20  # SOURCE_IMPORT_MAX, lang/mirror_format.h
 DIAGNOSTIC_MAX = 65536
+HEADER = 104  # struct native_request, apps/source_native.h
 FAULTED = b"the compiler cell faulted"  # batch.g
 SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
 STALLED = 3  # vzrun ended a guest that stalled before Bedrock was up
@@ -102,9 +103,8 @@ class Batch:
         objects = (inputs / "guest/sdk").read_bytes()
         if len(target) != 34:
             raise Failure(f"{inputs}/target.bin: expected 34 bytes")
-        # struct native_request, apps/source_native.h, for an application with
-        # its writer interface left for the caller to check. The guest adds
-        # each source between the header and the rest.
+        # The request of an application with its writer interface left for the
+        # caller to check. Each source goes between the header and the rest.
         self.support = struct.pack("<34sBBIII56x", target, 1, 2, 0, len(page), len(objects)) + page + objects
         self.base = os.fsencode(args.tree) + b"/"
         self.source = frames(args.tree)
@@ -128,12 +128,38 @@ class Batch:
             self.refused.append(path)
             print(f"{self.roots[index]}: {data.decode(errors='replace').rstrip()}", file=sys.stderr)
 
-    def send(self, peer):
-        """Send the source and the names while the answers arrive."""
+    def names(self):
+        """The source, then the names."""
+        args = self.args
+        yield struct.pack("<IIIII", len(self.support), len(self.base), len(self.source), args.jobs, args.deadline)
+        yield self.support + self.base + self.source
+        for index, root in enumerate(self.roots):
+            yield struct.pack("<II", index, len(root)) + root.encode()
+
+    def frozen(self):
+        """The records of each root, prepared in C. The pinned seed cannot
+        prepare source and builds only this checkout's compiler from these."""
+        run = subprocess.run([SEED / "freeze", self.args.tree, *self.roots], capture_output=True)
+        if run.returncode not in (0, 1):
+            raise Failure(f"the source freezer ended with status {run.returncode}")
+        support, data = self.support[HEADER:], run.stdout
+        jobs = [struct.pack("<III", len(support), self.args.jobs, self.args.deadline) + support]
+        for index in range(len(self.roots)):
+            # Nothing at all is a tree that was refused.
+            status, size = struct.unpack("<II", data[:8]) if run.stdout else (1, len(run.stderr))
+            source, data = data[8:8 + size] if run.stdout else run.stderr, data[8 + size:]
+            if status:
+                self.finish(index, ".err", source)
+                continue
+            request = self.support[:36] + struct.pack("<I", size) + self.support[40:HEADER] + source
+            jobs.append(struct.pack("<II", index, HEADER + size) + request)
+        return jobs
+
+    def send(self, peer, parts):
+        """Send a batch while the answers arrive."""
         try:
-            peer.sendall(self.support + self.base + self.source)
-            for index, root in enumerate(self.roots):
-                peer.sendall(struct.pack("<II", index, len(root)) + root.encode())
+            for part in parts:
+                peer.sendall(part)
             peer.sendall(bytes(8))
         except OSError as error:
             self.error = self.error or error
@@ -160,8 +186,10 @@ class Batch:
             try:
                 peer = connect(path, self.vm)
                 peer.settimeout(60)
-                if receive(peer, 1) != b"S":
-                    raise Failure("unexpected greeting from the VM")
+                greeting = receive(peer, 1)
+                if greeting not in (b"S", b"R"):
+                    raise Failure("the compiler image speaks another protocol than this driver")
+                self.records = greeting == b"R"
                 return peer
             except (Failure, OSError):
                 if peer:
@@ -180,8 +208,8 @@ class Batch:
         # The guest ends a job at its deadline. Only this limits the cell that
         # prepares the source.
         peer.settimeout(self.args.deadline + 60)
-        peer.sendall(struct.pack("<IIIII", len(self.support), len(self.base), len(self.source), self.args.jobs, self.args.deadline))
-        sender = threading.Thread(target=self.send, args=(peer,), daemon=True)
+        parts = self.frozen() if self.records else self.names()
+        sender = threading.Thread(target=self.send, args=(peer, parts), daemon=True)
         sender.start()
         try:
             while True:
@@ -246,7 +274,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=4, help="compiler cells at once, 1 to 16")
     parser.add_argument("--memory", type=int, help="the VM's MiB, 2048 for each job if not given")
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
-    parser.add_argument("--image", type=Path, default=SEED / "image.cpio", help="another compiler image, for its tests")
+    parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
     args = parser.parse_args()
@@ -265,8 +293,9 @@ def main():
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
-        if not (SEED / "seed.ok").exists():
+        if not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
+        args.image = args.image or SEED / "image.cpio"
         # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.
         args.memory = args.memory or 2048 * args.jobs
         batch = Batch(args)
