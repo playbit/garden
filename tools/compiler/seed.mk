@@ -1,7 +1,8 @@
 # The compiler image for builds started on the Mac (docs/native_compiler_plan.md,
-# "Boot the compiler from a clean checkout"). Every input is source or a pinned
-# archive. No G application, resource catalog, build manifest or packaged image
-# is among them, since this image is what builds those. native-build.py boots it.
+# "Boot the compiler from a clean checkout"). Every input is source or pinned:
+# Linux, and the earlier compiler image below. No other G program, resource
+# catalog, build manifest or packaged image is among them, since this image is
+# what builds those. native-build.py boots it.
 # sdk.o leaves the target inputs that a build sends with its sources.
 SEED := _build/native/seed
 .PHONY: native-seed
@@ -21,7 +22,7 @@ ifeq ($(TARGET),web)
 .PHONY: $(SEED)/seed.ok
 $(SEED)/seed.ok:
 	@$(MAKE) --no-print-directory TARGET=macos native-seed
-$(SEED)/batch.bin: $(SEED)/seed.ok
+$(SEED)/batch.bin: $(SEED)/seed.ok ;
 else ifneq ($(MACOS),)
 $(RETAINED):
 	@python3 tools/fetch-blob.py "$(SEED_URL)" "$(SEED_SUM)" "$@" || \

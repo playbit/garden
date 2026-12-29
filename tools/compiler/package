@@ -6,3 +6,4 @@ sha256=b25ca6c7436737d8dc4f5a2c73a1b54d945db9d3acb4e6f0addd8b90deef5e6f
 revision=740955def52d2c713e7876b62e5906dbe28d0986
 batch=d0fd46eb889b95a689f1da45a0ced9cf6550b7172496b9660dacf5361578b21e
 clang=Homebrew clang version 23.1.5
+lld=Homebrew LLD 23.1.5

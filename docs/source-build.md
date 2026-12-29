@@ -232,8 +232,8 @@ binary against the checked program, as Source does.
 
 The image has seven entries: `/init`, `/cell`, `/first`, `/batch`, `/dev`,
 `/dev/console` and `/proc`. The disk is an empty sparse file for each run. There is no network,
-shared directory, store, key, build grant or resource catalog. No G
-application is an input, and neither are the generated `sys.platform`
+shared directory, store, key, build grant or resource catalog. The retained
+compiler is the only G program among the inputs. Not among them are the generated `sys.platform`
 and `src/c` files that a full image adds to the source tree.
 
 | Part | Built from | Still uses C for |
@@ -316,7 +316,7 @@ be built with something newer, not for each edit.
    [native compiler suites](running.md#native-g-compiler).
 3. Publish the image at the address in the pin, and commit the pin. The
    review of that commit is the approval. A second person or
-   Mac can repeat step 1 at `revision` with the same Clang and compare the digest.
+   Mac can repeat step 1 at `revision` with the same Clang and LLD and compare the digest.
 
 Published seeds stay. To go back, restore the earlier pin. The pin's
 own history in git is the list of seeds, and `package` at a seed's

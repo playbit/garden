@@ -59,6 +59,8 @@ def main():
     path.write_bytes(image)
     makefile = Path("Makefile").read_text()
     clang = re.search(r"^LLVM_BIN := (.+)$", makefile, re.M)[1] + "/clang"
+    # Bedrock and the launcher hold the name of the linker that made them.
+    lld = " and ".join(sorted({name.decode() for name in re.findall(rb"\0Linker: ([^\0]+)", image)}))
     PIN.write_text(f"""\
 # The compiler image that builds this checkout's compiler (docs/source-build.md,
 # "The retained seed"). tools/compiler/release.py writes this file. The build
@@ -68,6 +70,7 @@ sha256={digest.hexdigest()}
 revision={output("git", "rev-parse", "HEAD").strip()}
 batch={sha256(batch).hexdigest()}
 clang={output(clang, "--version").splitlines()[0]}
+lld={lld}
 """)
     print(f"{path}\n{PIN} names it. Build and test with it, then publish it.")
 

@@ -61,11 +61,11 @@ admission. Never install a binary just because a compiler returned it.
 ### 2. Boot the compiler from a clean checkout
 
 `gmake native-seed` builds the [minimal compiler VM](source-build.md#building-outside-garden)
-without a previous image, application, cache or personal store. One VM
-compiles a batch from one tree and survives a failed job. The table
-there records [what still uses C](source-build.md#what-the-seed-is-made-of).
-A [retained native seed](source-build.md#the-retained-seed) compiles the
-compiler, so none of it is generated C.
+from source, the pinned kernel and a [retained native seed](source-build.md#the-retained-seed),
+which compiles the compiler. It needs no built application, cache or
+personal store, and no generated C. One VM compiles a batch from one tree
+and survives a failed job. The table there records
+[what still uses C](source-build.md#what-the-seed-is-made-of).
 
 ### 3. Switch ordinary image programs
 
