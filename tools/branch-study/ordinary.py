@@ -24,7 +24,7 @@ def exercise(work):
         command = [
             "_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
             "console=hvc0 share=garden driver_async_probe=virtio-pci fs=0 fsclient=1 "
-            f"fsids={ids} first=2 -- /apps/fs.g.bin /garden/{work}/app.bin /apps/init.bin",
+            f"fsids={ids} first=2 -- /garden/_build/apps/fs.g.bin /garden/{work}/app.bin /garden/_build/apps/init.bin",
             "2048", "4", f"share={Path.cwd()}", f"disk={disk}",
         ]
         marker = f"ordinary {step} passed"

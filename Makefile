@@ -13,9 +13,9 @@
 #                            (_build/ because bedrock/ is the source directory)
 #   _build/apps/<name>.bin   flat cell binaries: the cells the system runs
 #   _build/tests/<name>.bin  and the tests, benchmarks and demos
-#   _build/initramfs.cpio    Bedrock as /init plus the binaries: the Garden image's
-#                            root file system (macOS only, see below)
-#   _build/loader.cpio       Bedrock and the source preparation programs for a
+#   _build/initramfs.cpio    Bedrock as /init, the launcher and the compiler: the
+#                            Garden image's root file system (macOS only, see below)
+#   _build/loader.cpio       that and the source preparation programs for a
 #                            Garden.app that runs by itself
 #   _build/Garden.app        the Mac's programs in one app bundle (macOS
 #                            only): vzrun, the Virtualization.framework
@@ -1119,30 +1119,27 @@ _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(L
 	  tar -xOJf "$(LINUX_ARCHIVE)" "$*" > "$$tmp"; \
 	  test -s "$$tmp"; chmod 755 "$$tmp"; mv "$$tmp" "$@"
 
-# /init is Bedrock; the binaries are under /apps and /tests, as under _build;
-# /garden is where Bedrock mounts the virtio-fs share. /dev/console is static
-# because init's console is opened
+# /init is Bedrock and /garden is where it mounts the virtio-fs share, which
+# holds every program an ordinary boot names. The image carries none of them, so
+# it needs no test built. run.sh sealed=1 adds the programs of one boot under the
+# same names. /dev/console is static because init's console is opened
 # before anything is mounted, by the kernel or, when it had none yet, by Bedrock
 # (bedrock/main.c, console_open); every other node comes from the devtmpfs
 # Bedrock mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-$(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(B)/src.ok $(APP_BINS) _build/linux/gen_init_cpio Makefile
+$(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
 	  echo "nod /dev/console 0600 0 0 c 5 1"; \
 	  echo "dir /garden 0755 0 0"; \
 	  echo "dir /proc 0755 0 0"; \
-	  printf '%s\n' $(sort $(APPS)) | awk -F/ '{ p=""; for (i=1; i<NF; i++) { p=p "/" $$i; if (!seen[p]++) print "dir " p " 0755 0 0" } }'; \
 	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
-	  for bin in $(sort $(APP_BINS)); do \
-	    echo "file /$${bin#$(B)/} $$bin 0644 0 0"; \
-	  done; \
 	} > $(B)/initramfs.list
 	@_build/linux/gen_init_cpio $(B)/initramfs.list > $@
 
@@ -1150,19 +1147,11 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 # after all three slots have been replaced. Use the normal init path so
 # preparation and the selected root open the same executable cache.
 LOADER_APPS := $(addprefix $(B)/apps/,init.bin bootstrap.g.bin gateway.g.bin source.bin quicprovider.g.bin gardenap.g.bin vault.g.bin fs.g.bin)
-$(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher $(LOADER_APPS) _build/linux/gen_init_cpio Makefile
+$(B)/loader.cpio: $(B)/initramfs.cpio $(LOADER_APPS)
 	@echo "build $@"
 	@{ \
-	  echo "dir /dev 0755 0 0"; \
-	  echo "nod /dev/console 0600 0 0 c 5 1"; \
-	  echo "dir /proc 0755 0 0"; \
-	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
-	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
-	  cat $(B)/cc-files; \
-	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
-	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
-	  echo "file /init $(B)/bedrock 0755 0 0"; \
-	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
+	  cat $(B)/initramfs.list; \
+	  for d in /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
 	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \
 	} > $(B)/loader.list
 	@_build/linux/gen_init_cpio $(B)/loader.list > $@

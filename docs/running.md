@@ -194,12 +194,14 @@ Only the full build builds `apps/source.c`. A run reads binaries from the
 repository over virtio-fs, so an app edit needs no new initramfs. The
 source tree and `lang` commands are in the [G primer](lang-primer.md).
 
-The runner can also boot hello from the initramfs, with the share detached.
+`sealed=1` boots the same line with the share detached. `run.sh` adds
+the named binaries, and each program their selection starts, to a copy
+of the image that it removes after the run. They keep their names under
+`/garden`. The build port refuses the copy, whose digest is not the
+[runner's](source-build.md#the-private-compiler-endpoint).
 
 ```sh
-_build/vzrun _build/linux/Image _build/initramfs.cpio \
-  "console=hvc0 driver_async_probe=virtio-pci -- /tests/hello.bin" \
-  2048 4 disk=_build/store.img
+./run.sh sealed=1 _build/tests/hello.bin
 ```
 
 Read the console for the cell's exit and expected output. For hello, look
@@ -2846,10 +2848,10 @@ segment. [Save measurements](measurements/sketch-sessions.md)
 
 ```sh
 truncate -s 256M _build/home_clock.img
-words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/home_clock.g.bin /apps/init.bin"
-boot="console=hvc0 driver_async_probe=virtio-pci"
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/home_clock.img
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
+words="fs=0 fsclient=1 first=2 -- /garden/_build/apps/fs.g.bin /garden/_build/tests/home_clock.g.bin /garden/_build/apps/init.bin"
+boot="console=hvc0 share=garden driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 share=. disk=_build/home_clock.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 share=. disk=_build/home_clock.img
 ```
 
 Two named desktops keep separate [Clock
@@ -3678,10 +3680,10 @@ ends. Each later boot prints the time of every step.
 
 ```sh
 truncate -s 1G _build/fs_map.img
-words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/fs_map.g.bin /apps/init.bin"
-boot="console=hvc0 driver_async_probe=virtio-pci"
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/fs_map.img
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/fs_map.img
+words="fs=0 fsclient=1 first=2 -- /garden/_build/apps/fs.g.bin /garden/_build/tests/fs_map.g.bin /garden/_build/apps/init.bin"
+boot="console=hvc0 share=garden driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 share=. disk=_build/fs_map.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 share=. disk=_build/fs_map.img
 ```
 
 [Mapping a whole body](file_system.md#mapping-a-whole-body) · [Measured](measurements/blob-map.md)
@@ -4127,8 +4129,8 @@ The rest of `tests/fs-peer.py` seeds a 256 MiB disk, forks it, and boots the
 two writable branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
-filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
-transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
+filesystem owner (`fs=0 _build/apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
+transport (`peer=1 _build/apps/fstransport.g.bin`, `sys.fs.transport.main`).
 It connects their private Unix sockets and
 forwards bytes. The [link](kvts.md#paired-filesystem-link) stays open and
 carries each new edit until a guest stops.
@@ -4171,7 +4173,7 @@ the missing-role diagnostic and local client admission on a damaged archive.
 
 ### Projects with branches
 
-Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
+Pass `fsids=project:PROJECT:branches:first-last` with `_build/apps/fs.g.bin` to
 mount a project's catalogue. Without `:branches` the same project shows
 just the files of its branch Main, and no session there reaches another
 branch. Any boot can use either selector, for a new project and for one
@@ -4195,11 +4197,11 @@ sweeps a project that an older local branch shares files with.
 [fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
 what refused saves and copies leave behind.
 `tests/fs-peer.py` mounts an existing project through Init. For one
-fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
+fixture alone, build and boot its `_build/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-To open a branch that an older Garden forked, use `/apps/fsbranch.g.bin`
+To open a branch that an older Garden forked, use `_build/apps/fsbranch.g.bin`
 as the filesystem owner and pass
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
 interval for a boot without births. Use one disjoint File ID ledger for

@@ -52,10 +52,15 @@ def build(directory, name):
 def run(directory, args):
     for name in ("init", "completion", "watched", "worker", "owned", "tree", "recovered", "orphan", "admission"):
         build(directory, name)
+    for name in ("apps/init.bin", "tests/wait.bin", "tests/text.g.bin", "tests/spawn_count.g.bin",
+                 "tests/spawnbinding.bin", "tests/snap_roots.g.bin", "tests/counter.g.bin", "tests/counter.bin",
+                 "tests/owner.bin"):
+        (directory / name).parent.mkdir(exist_ok=True)
+        shutil.copyfile(BUILD / name, directory / name)
     disk = directory / "test.img"
     fresh(disk)
 
-    boot(directory, disk, "first=1 -- /tests/wait.bin /garden/watched.bin", "completion: stalled reader passed")
+    boot(directory, disk, "first=1 -- /garden/tests/wait.bin /garden/watched.bin", "completion: stalled reader passed")
 
     def self_edge(name):
         return "select0=p1:" + hashlib.sha256((directory / name).read_bytes()).hexdigest()
@@ -67,7 +72,7 @@ def run(directory, args):
     starter("/garden/completion.bin", "successor collected first, failed wiring collected")
     starter("/garden/worker.bin", "four grants moved on retry", "full argument alongside sync",
             "a root ended at the drop of its Cell handle")
-    starter("/tests/text.g.bin", "asset table excluded from argument")
+    starter("/garden/tests/text.g.bin", "asset table excluded from argument")
     for marker in ("birth and both retries passed", "both children reopened"):
         starter("/garden/owned.bin", marker, "wrong owners refused", options=self_edge("owned.bin"))
     # This fixture gives the same test key to a different owner.
@@ -77,13 +82,13 @@ def run(directory, args):
             "both named spawns retried after writer exit, inherited heap alias refused",
             "queued writer excluded replacement until discard",
             "queued NEW store admitted until last close", options=self_edge("admission.bin"), drive=admission)
-    boot(directory, admission, "first=1 -- /tests/spawn_count.g.bin /garden/init.bin",
+    boot(directory, admission, "first=1 -- /garden/tests/spawn_count.g.bin /garden/init.bin",
          "bedrock: cell 11: exit 0:", '"fred": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)',
          fault_slot=0)
-    starter("/tests/spawnbinding.bin", "parent WRITE retained")
-    starter("/tests/snap_roots.g.bin", "first child sees 1, second child sees 2")
+    starter("/garden/tests/spawnbinding.bin", "parent WRITE retained")
+    starter("/garden/tests/snap_roots.g.bin", "first child sees 1, second child sees 2")
 
-    boot(directory, disk, "first=2 -- /tests/counter.g.bin /tests/counter.bin /garden/init.bin",
+    boot(directory, disk, "first=2 -- /garden/tests/counter.g.bin /garden/tests/counter.bin /garden/init.bin",
          "cell 11 holds its store with WRITE", "capability with WRITE is held",
          "queued WRITE, unflagged start, READ clone and renamed retry passed")
 
@@ -125,7 +130,7 @@ def run(directory, args):
     backlog = directory / "backlog.img"
     subprocess.run([BUILD / "ostoretest", "--start-backlog", backlog], check=True)
     for name, words in [("bare", "-- /garden/recovered.bin"),
-                        ("init", "first=1 -- /garden/recovered.bin /apps/init.bin")]:
+                        ("init", "first=1 -- /garden/recovered.bin /garden/apps/init.bin")]:
         clone = directory / ("backlog-" + name + ".img")
         disk_copy(backlog, clone)
         log = boot(directory, clone, words, "fresh zero block at the label id, old child gone")
@@ -139,7 +144,7 @@ def run(directory, args):
     if args.table_disk:
         shutil.copyfile(directory / "tree.bin", directory / "app.bin")
         for name, words in [("bare", "-- /garden/app.bin"),
-                            ("init", "first=1 -- /garden/app.bin /apps/init.bin"),
+                            ("init", "first=1 -- /garden/app.bin /garden/apps/init.bin"),
                             ("alias", "first=1 -- /garden/tree.bin /garden/init.bin")]:
             clone = directory / (name + ".img")
             disk_copy(args.table_disk, clone)
@@ -162,7 +167,7 @@ def run(directory, args):
             assert label == kind and record == expected
             markers.append("old owner: " + record + digest)
         assert len(markers) == 2
-        starter("/tests/owner.bin", *markers, "its byte as written", drive=clone)
+        starter("/garden/tests/owner.bin", *markers, "its byte as written", drive=clone)
         target = directory / "_build/tests/owner.bin"
         target.parent.mkdir(parents=True)
         shutil.copyfile(BUILD / "tests/owner.bin", target)

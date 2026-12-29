@@ -124,8 +124,8 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
                     f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running, again[i], again[1 - i])} -- "
-                    f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
-                    f"{(parts[i] or '') + ' '}/apps/init.bin")
+                    f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/garden/_build/apps/fspeer.g.bin'} {transport or '/garden/_build/apps/fstransport.g.bin'} "
+                    f"{(parts[i] or '') + ' '}/garden/_build/apps/init.bin")
             boots[i] += 1
             return fs_peer.start_peer(stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
@@ -190,7 +190,7 @@ def forward(peers, people):
 def snapshot(person, programs, part=10):
     """What the reopened project shows, and the digest of every record it holds."""
     log = fs_peer.fs_local.boot(person.disk, f"fsids={PROJECT}", program=programs[part],
-                   service="/tests/fs_peer_inspect.g.bin")
+                   service="/garden/_build/tests/fs_peer_inspect.g.bin")
     count = re.search(r"fspeer: verified archive (\d+) groups (\d+)\r?\n", log)
     assert count, log[-4000:]
     subprocess.run([BUILD / "storeverify", person.disk], check=True, stdout=subprocess.DEVNULL)

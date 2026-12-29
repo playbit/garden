@@ -95,8 +95,7 @@ def image(build, sdk, version, *, measured=False):
                 sign(build)
                 return toolchain(source, compiler, identity)
         (build / "identity").write_bytes(identity)
-    names = {"/build-grants": "grants", "/apps/init.bin": "apps/init.bin",
-             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin"}
+    names = {"/build-grants": "grants", "/compiler": "compiler.bin"}
     if version != "llvm":
         names["/cc-sdk"] = "identity"
     lines = []

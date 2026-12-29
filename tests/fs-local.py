@@ -21,25 +21,21 @@ def reserve(ledger, *args):
                                    text=True).strip()
 
 
-def boot(disk, grant, restart=False, program="fs_client", service="/apps/fs.g.bin", cut=None, timeout=90):
+def boot(disk, grant, restart=False, program="fs_client", service="/garden/_build/apps/fs.g.bin", cut=None, timeout=90):
     with tempfile.NamedTemporaryFile(dir=BUILD, prefix="fst", suffix=".console") as console:
         name = Path(console.name).stem
         sock = BUILD / (name + ".sock")
         words = f"fs=0 fsclient=1 {grant} first={3 if restart else 2}"
-        programs = f"{service} {program if program.startswith('/') else f'/tests/{program}.g.bin'}"
-        if "/garden/" in programs:
-            words += " share=garden"
+        programs = f"{service} {program if program.startswith('/') else f'/garden/_build/tests/{program}.g.bin'}"
         if restart:
             words += " gateway=2 cells=12"
-            programs += " /apps/gateway.g.bin"
+            programs += " /garden/_build/apps/gateway.g.bin"
         # Both copies of the filesystem binary share the parent's RAM budget.
-        nested_mount = program == "fs_cross" or service == "/tests/fs_copy_mounts.g.bin"
+        nested_mount = program == "fs_cross" or service == "/garden/_build/tests/fs_copy_mounts.g.bin"
         memory_mib = 2560 if nested_mount else 2048
         command = [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                   f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
-                   str(memory_mib), "4", f"disk={disk}"]
-        if "/garden/" in programs:
-            command.append(f"share={ROOT}")
+                   f"console=hvc0 share=garden driver_async_probe=virtio-pci {words} -- {programs} /garden/_build/apps/init.bin",
+                   str(memory_mib), "4", f"share={ROOT}", f"disk={disk}"]
         # A run with an agent socket takes its deadline from this harness.
         if restart or timeout > 120:
             command.append(f"agent={sock}")
@@ -106,7 +102,7 @@ def staged_roots(disk):
         root = None
         for phase in range(3):
             offset = console.tell()
-            options = ("system=" + root + " fsids=4010-4020 fspayload=" + "0" * 64 if root else "gateway=0 first=1 -- /apps/gateway.g.bin /garden/_build/apps/init.bin")
+            options = ("system=" + root + " fsids=4010-4020 fspayload=" + "0" * 64 if root else "gateway=0 first=1 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/init.bin")
             vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                                    "console=hvc0 share=garden " + options,
                                    "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={sock}"],
@@ -252,7 +248,7 @@ def main():
             ("fs_cross", "cross-filesystem refusal preserved both bindings", ""),
             ("fs_scope", "scoped writers verified", "fsids=5100-5150"),
             ("fs_scope", "leaf replacement and scoped close receipts reopened", ""),
-            ("fs_training", "trainer saved model from read-only input", "fsids=5200-5250 prog0=/tests/fs_trainer.g.bin"),
+            ("fs_training", "trainer saved model from read-only input", "fsids=5200-5250 prog0=/garden/_build/tests/fs_trainer.g.bin"),
             ("fs_training", "reopened training grants and model", ""),
         ]:
             log = boot(moves, grant, program=program)
@@ -284,7 +280,7 @@ def main():
         legacy = tmp / "legacy.img"
         with legacy.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(legacy, "", program="fs_upgrade", service="/tests/fs_legacy.g.bin")
+        log = boot(legacy, "", program="fs_upgrade", service="/garden/_build/tests/fs_legacy.g.bin")
         assert "v7 replaced v1 after mixed v1-v6 replay" in log, log[-5000:]
         log = boot(legacy, "", program="fs_upgrade")
         assert "v1-v6 receipts and v7 replacement reopened" in log, log[-5000:]
@@ -300,7 +296,7 @@ def main():
             shutil.copyfile(prefix, image)
             selector = 7100 + variant
             log = boot(image, f"fsids={selector}-{selector}", program="fs_edit_mount",
-                       service="/tests/fs_edit_archive.g.bin")
+                       service="/garden/_build/tests/fs_edit_archive.g.bin")
             marker = "valid v4 edit admitted" if variant == 0 else "invalid edit refused at admission"
             assert f"fs: {marker}" in log, log[-5000:]
         print("Garden fs: v4 replay admitted the control and refused five invalid edits")
@@ -309,7 +305,7 @@ def main():
             shutil.copyfile(prefix, image)
             selector = 7200 + variant
             log = boot(image, f"fsids={selector}-{selector}", program="fs_edit_mount",
-                       service="/tests/fs_meta_archive.g.bin")
+                       service="/garden/_build/tests/fs_meta_archive.g.bin")
             marker = "valid v5 type edit admitted" if variant == 0 else "invalid edit refused at admission"
             assert marker in log, log[-5000:]
             if variant:
@@ -330,7 +326,7 @@ def main():
         across = tmp / "cross-copy.img"
         with across.open("wb") as file:
             file.truncate(256 << 20)
-        log = boot(across, "fsids=9400-9499", program="fs_copy_cross", service="/tests/fs_copy_mounts.g.bin")
+        log = boot(across, "fsids=9400-9499", program="fs_copy_cross", service="/garden/_build/tests/fs_copy_mounts.g.bin")
         assert "independent mounts preserved immediate references, shared bytes and destination authority" in log, log[-5000:]
         subprocess.run([BUILD / "storeverify", across], check=True)
         for first in (9460, 9461):
@@ -338,7 +334,7 @@ def main():
             with image.open("wb") as file:
                 file.truncate(256 << 20)
             log = boot(image, f"fsids={first}-9499", program="fs_copy_capacity",
-                       service="/tests/fs_copy_mounts.g.bin")
+                       service="/garden/_build/tests/fs_copy_mounts.g.bin")
             assert "full publication table refused before retaining" in log, log[-5000:]
         canceled = tmp / "copy-cancel.img"
         with canceled.open("wb") as file:
@@ -361,7 +357,7 @@ def main():
                 file.truncate(256 << 20)
             program = "fs_copy_export" if variant >= 3 else "fs_copy_dormant"
             log = boot(image, f"fsids={9800 + variant}-9899", program=program,
-                       service="/tests/fs_copy_archive.g.bin")
+                       service="/garden/_build/tests/fs_copy_archive.g.bin")
             if variant == 0:
                 assert "shallow copy activated its alias" in log, log[-5000:]
                 again = boot(image, "", program="fs_copy_dormant")
@@ -381,10 +377,10 @@ def main():
             shutil.copyfile(branches, malformed)
             first = 10200 + variant
             log = boot(malformed, f"fsids={first}-{first}", program="fs_edit_mount",
-                       service="/tests/fs_branch_invalid.g.bin")
+                       service="/garden/_build/tests/fs_branch_invalid.g.bin")
             assert "invalid edit refused at admission" in log, log[-5000:]
         log = boot(branches, "fsids=10100-10199", program="fs_branch_right",
-                   service="/tests/fs_branch_mount.g.bin")
+                   service="/garden/_build/tests/fs_branch_mount.g.bin")
         assert "second offline branch published" in log, log[-5000:]
         reverse = tmp / "branches-reversed.img"
         shutil.copyfile(branches, reverse)
@@ -419,9 +415,9 @@ def main():
         with fork.open("wb") as out:
             out.truncate(256 << 20)
         for stage in range(5):
-            line = "console=hvc0 driver_async_probe=virtio-pci cellshare=2 -- /tests/fs_local_branch.g.bin"
+            line = "console=hvc0 share=garden driver_async_probe=virtio-pci cellshare=2 -- /garden/_build/tests/fs_local_branch.g.bin"
             log = subprocess.check_output([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                           line, "2048", "4", f"disk={fork}"], cwd=ROOT,
+                                           line, "2048", "4", f"share={ROOT}", f"disk={fork}"], cwd=ROOT,
                                           stderr=subprocess.STDOUT, text=True, timeout=90)
             assert f"fs: local branch stage {stage} " in log and "bedrock: cell 0: exit 0:" in log, log[-4000:]
         subprocess.run([BUILD / "storeverify", fork], check=True)
@@ -433,9 +429,9 @@ def main():
                 out.truncate(256 << 20)
             # A repeat of the last stage finds everything as that stage left it.
             for stage in range(last + 2):
-                line = f"console=hvc0 driver_async_probe=virtio-pci cellshare=2 -- /tests/{program}.g.bin"
+                line = f"console=hvc0 share=garden driver_async_probe=virtio-pci cellshare=2 -- /garden/_build/tests/{program}.g.bin"
                 log = subprocess.check_output([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                               line, "2048", "4", f"disk={volume}"], cwd=ROOT,
+                                               line, "2048", "4", f"share={ROOT}", f"disk={volume}"], cwd=ROOT,
                                               stderr=subprocess.STDOUT, text=True, timeout=90)
                 assert f"fs: branches stage {min(stage, last)} " in log and "bedrock: cell 0: exit 0:" in log, log[-4000:]
             subprocess.run([BUILD / "storeverify", volume], check=True)

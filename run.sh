@@ -8,8 +8,9 @@ if [ "${1-}" = --help ]; then
   echo "       $0 dev [background=1]    # Home with a persistent development profile (docs/running.md)"
   echo "       $0 dev home2 [background=1|offscreen=1]    # Drawings workspace with its own profile"
   echo "       $0 dev installed [checkout] [background=1|offscreen=1]    # separate installed profile, or its checkout recovery boot"
-  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [select<cell>=<selection>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [name=value]... <binary>..."
+  echo "       $0 [display=<W>x<H>|display=1] [fullscreen=1|background=1] [agent=1] [peer=<cell>] [replicator=<cell> [storeowner=<cell>]] [gpu=<cell> [wgpu=null]] [quic=<cell> (quic_client=<cell>|gardenap=<cell>) [vault=<cell>] [mac=<address>]] [home=<cell>] [llm=<cell>] [select<cell>=<selection>]... [incognito=1] [pause=<seconds>] [timeout=<seconds>] [mem=<MiB>] [sealed=1] [name=value]... <binary>..."
   echo "       timeout= limits the run in positive whole seconds. Only headless runs without agent=1 default to 120 seconds."
+  echo "       sealed=1 boots an image that holds the named binaries and what they start, with no share."
   exit 0
 elif [ $# -eq 0 ] || [ "$1" = dev ]; then
   [ -x _build/garden ] || _err "_build/garden: no executable"
@@ -78,6 +79,7 @@ raw=""
 display=""
 timeout=""
 vzrun_opts=""
+share=1
 peer_ports=""
 network_mac=""
 mem=2048
@@ -113,6 +115,7 @@ for arg; do
     vzrun_opts="$vzrun_opts gpu=1"
     options="$options $arg" ;;
   wgpu=null) vzrun_opts="$vzrun_opts wgpu=null" ;;
+  sealed=1) share= ;;
   incognito=1) vzrun_opts="$vzrun_opts incognito=1" ;;
   mem=*)
     mem="${arg#mem=}"
@@ -176,13 +179,25 @@ esac
 # (docs/measurements/virtio-probe.md); init
 # then has no console from the kernel, and Bedrock opens its own (bedrock/main.c,
 # console_open).
-cmdline="console=hvc0 share=garden driver_async_probe=virtio-pci$options --$binaries"
+cmdline="console=hvc0${share:+ share=garden} driver_async_probe=virtio-pci$options --$binaries"
 
-args="_build/vzrun _build/linux/Image _build/initramfs.cpio"
-for f in $args _build/store.img; do
+for f in _build/vzrun _build/linux/Image _build/initramfs.cpio _build/store.img; do
     [ -f "$f" ] || _err "$f: no such file"
 done
 
 # 2 GiB: Bedrock's block pool is 1 GiB (docs/m2.md 5). The repository is the share
 # and _build/store.img the store.
-exec $args "$cmdline" "$mem" 4 "share=$PWD" disk=_build/store.img $display $vzrun_opts ${network_mac:+"$network_mac"} ${timeout:+"$timeout"}
+set -- "$mem" 4 ${share:+"share=$PWD"} disk=_build/store.img $display $vzrun_opts ${network_mac:+"$network_mac"} ${timeout:+"$timeout"}
+[ -z "$share" ] || exec _build/vzrun _build/linux/Image _build/initramfs.cpio "$cmdline" "$@"
+
+# Every file the line names, a selection's children among them, in a second
+# archive after the image's own. Linux unpacks both.
+sealed=$(mktemp -d _build/sealed.XXXXXX)
+trap 'rm -rf "$sealed"' EXIT
+printf '%s\n' "$cmdline" | grep -oE '/garden/[^ ,:]+' | sort -u | awk '{
+  n = split($0, part, "/"); dir = "/garden"
+  for (i = 3; i < n; i++) { dir = dir "/" part[i]; if (!seen[dir]++) print "dir " dir " 0755 0 0" }
+  print "file " $0 " " substr($0, 9) " 0644 0 0" }' > "$sealed/list"
+_build/linux/gen_init_cpio "$sealed/list" > "$sealed/programs.cpio"
+cat _build/initramfs.cpio "$sealed/programs.cpio" > "$sealed/image.cpio"
+_build/vzrun _build/linux/Image "$sealed/image.cpio" "$cmdline" "$@"
