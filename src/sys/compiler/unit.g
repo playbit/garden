@@ -845,6 +845,7 @@ fn layout_diagnostic out ref buffer byte, t ref types.Table, tree ref types.Sour
   var suffix = ""
   if lex.same message "variable-size field before the last field" then suffix = " has a variable-size field before its last"
   if lex.same message "multiple growable parts" then suffix = " has two growable parts"
+  if lex.same message "variable-size tuple field" then suffix = " has a tuple with a variable-size field"
   if lex.same message "element has no inline size" then suffix = " has no inline size"
   if lex.same message "reference to a slice" then suffix = " is a reference to a slice, which is passed as itself"
   if lex.same message "variable-size elements" || lex.same message "variable-size slice elements" || lex.same message "variable-size array elements" then suffix = if t.expected == u32 placement.GROW then " has growable elements" else " has sized elements"

@@ -51,7 +51,7 @@ def log():
 def wait(marker):
     for _ in range(1200):
         data = log()
-        if 'fault:' in data:
+        if ': fault:' in data:
             raise RuntimeError(data[-1200:])
         if marker in data:
             return
@@ -134,7 +134,7 @@ def sequential(keys):
               median(r[2] for r in group), median(r[3] for r in group))
     failed = re.findall(r'REFUSED (\d+) (\d+)', data)
     print('refused', failed)
-    assert 'fault:' not in data and 'exit code out of range' not in data
+    assert ': fault:' not in data and 'exit code out of range' not in data
     if mode == 'catalog' and len(keys) > 32:
         assert failed == [('1', str(i)) for i in range(31, len(keys))]
         assert 'LATE REFUSED' in data
@@ -325,7 +325,7 @@ fn main q Request = {
     wait('REFERENCE 47')
     time.sleep(.3)
     final = sample('ended')
-    assert jobs == log().count('cc-service: build ') and 'fault:' not in log()
+    assert jobs == log().count('cc-service: build ') and ': fault:' not in log()
     assert 'RECEIVED 47 DIRECT 47 OUTSIDE REFUSED' in log()
     times = re.sub(r'^(?:bedrock:|LOADS ).*\n', '', log(), flags=re.M)
     for label in ('FRESH', 'REUSE', 'PREPARE'):

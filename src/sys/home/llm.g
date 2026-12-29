@@ -5,11 +5,11 @@
 -- the thread's conversation to the model, puts the G of the answer into
 -- the thread's session, checks it, gives the compiler's lines back to the
 -- model up to TRIES times in all, commits once it checks, and answers in
--- the thread as AGENT. The serve loop hands each coroutine what comes for
--- it, the llm cell's answer (take) and the gateway's (finished), in its
--- slot, and wakes it; a coroutine that changed what is shown pokes the
--- loop. The outside agent sees no thread waiting meanwhile
--- (sys.home.answers).
+-- the thread as AGENT. Each coroutine holds its conversation with the
+-- model (std.llm) and hears its answer whatever else it waits for (hear).
+-- The serve loop puts the gateway's answers in its slot (finished) and
+-- wakes it; a coroutine that changed what is shown pokes the loop. The
+-- outside agent sees no thread waiting meanwhile (sys.home.answers).
 
 const AGENT str = "G model"
 
@@ -27,15 +27,15 @@ const SYSTEM str = "You write G, the language of the Garden operating system. St
 const WINDOW_API str = "Garden window apps use fn main startup std.start.Grants and use std.ui. Open with var grants = startup. Then var w = ui.window (ref grants). In a loop, if ui.due () then ui.frame (ref w) { ... } else ui.handle (try recv w.inbox). Layout takes a Box record followed by a drawing block. For a row: ui.box { row = true, gap = 8 } { ... }. For a button: let p = ui.press 1 { w = 80, h = 28 } { _ => ui.text \"Change\" 0x3c003c003c003c00 }. Each button needs a unique integer key. After the press, if p.clicked then update state and call ui.again (). Colors are u64: 0x3c003c003c003c00 is white, 0x3c00000000000000 black. ui.cutat s color ui.Center (std.text.variation.coord weight) draws text at a weight from 100 to 900."
 
 -- A conversation's slot: its thread, how many of its person's messages
--- earlier turns answered (since) and how many this one takes (heard); the
--- ask out to the llm cell (asking), its answer as it comes and whether it
--- is whole (answered); the source operation out to the gateway and
--- whether its answer came (opdone); whether the turn is over and only its
--- session is left to drop (over), which a discard does not stop; the
--- coroutine's wake-up channel and its task. The channel is a doorbell:
--- what sets answered or opdone rings it, and the coroutine, woken, looks
--- at the flag it waits for, so that a wake that came for something else,
--- or one dropped because one waits already, is never taken for an answer.
+-- earlier turns answered (since) and how many this one takes (heard);
+-- the model's answer as it comes and whether it is whole (answered);
+-- the source operation out to the gateway and whether its answer came
+-- (opdone); whether the turn is over and only its session is left to
+-- drop (over), which a discard does not stop; the coroutine's wake-up
+-- channel and its task. The channel is a doorbell: what sets opdone
+-- rings it, and the coroutine, woken, looks at the flag it waits for,
+-- so that a wake that came for something else, or one dropped because
+-- one waits already, is never taken for an answer.
 type Slot = rec
   used bool,
   over bool,
@@ -43,10 +43,8 @@ type Slot = rec
   thread int,
   since int,
   heard int,
-  id u32,
   answer buffer ANSWER_MAX byte,
   clipped bool,
-  asking bool,
   answered bool,
   opdone bool,
   status u32,
@@ -79,22 +77,25 @@ type Mark = rec
   fixat int,
   fixlen int
 
--- A coroutine's ends: its Channel to the llm cell, its wake-up channel
--- and the serve loop's poke.
-type Me = rec link std.llm.Client, woken rchan int, poke wchan int
+-- A coroutine's ends: the Channel it opens conversations on, the open
+-- one, its wake-up channel and the serve loop's poke.
+type Me = rec
+  models wchan std.llm.Open,
+  turns opt wchan std.llm.Turn,
+  events opt rchan std.llm.Event,
+  woken rchan int,
+  poke wchan int
 
 -- Whether Home has the llm cell, which answers its threads.
 global on bool
 
-global loaded bool
 global slots arr SLOTS Slot
 
 -- The ends the coroutines are given clones of: the Channel to the llm
 -- cell, and the serve loop's poke (sys.home, serve).
-type Ends = rec out opt wchan std.scene.Msg, poke opt wchan int
+type Ends = rec models opt wchan std.llm.Open, poke opt wchan int
 
 global ends Ends
-global nextid u32
 
 -- How many of a thread's person's messages the model was last given: it
 -- is not taken again until the person writes more, whatever its turn
@@ -106,7 +107,7 @@ global heard arr 64 int
 -- coroutine started, while a slot is free, for each open thread with a
 -- person's message the model was not given.
 fn pump = {
-  if !on || !loaded then return
+  if !on then return
   let e = ref ends
   for s in 0..SLOTS { if slots[s].used && slots[s].ended then slots[s] = Slot { } }
   for t in 2..data.threads.len {
@@ -120,12 +121,12 @@ fn pump = {
       slots[s] = Slot { used = true, thread = t, since = since, heard = n }
       slots[s].wake = Some wake
       heard[t] = n
-      if let o = e.out then if let p = e.poke then {
-        let out = clone o
+      if let o = e.models then if let p = e.poke then {
+        let models = clone o
         let poke = clone p
-        e.out = Some o
+        e.models = Some o
         e.poke = Some p
-        slots[s].task = Some (spawn coro converse s out woken poke)
+        slots[s].task = Some (spawn coro converse s models woken poke)
       }
     }
   }
@@ -161,59 +162,6 @@ fn closed t int = {
 }
 
 -- ---- What the serve loop hands a slot ----
-
--- A record of the llm cell's: a piece of an answer, kept, or its end,
--- which wakes the slot's coroutine.
-fn take m str = {
-  use std.llm
-  let h = if let x = llm.header m then x else return
-  if h.kind == u32 llm.Ready && h.id == 0 && h.size == 0 then {
-    loaded = true
-    std.ui.again ()
-    return
-  }
-  for s in 0..SLOTS {
-    if slots[s].used && slots[s].asking && !slots[s].answered && slots[s].id == h.id then {
-      if h.kind == u32 llm.Piece then {
-        if slots[s].answer.len == 0 then activity slots[s].thread (if slots[s].ntries > 0 then "Writing repaired code" else "Writing code")
-        var newline = false
-        for c in llm.payload m {
-          if slots[s].answer.len < ANSWER_MAX then push slots[s].answer c else slots[s].clipped = true
-          if c == 10 then newline = true
-        }
-        if newline then wake s
-      } else if h.kind == u32 llm.Done then {
-        slots[s].status = 2
-        if let d = llm.done m then slots[s].status = u32 d.status
-        slots[s].why = buffer 128 byte
-        data.add128 (ref slots[s].why) (llm.why m)
-        slots[s].answered = true
-        wake s
-      }
-      return
-    }
-  }
-}
-
--- The model reply channel closed. An ask out that has no Done fails, and Home no longer
--- answers its threads, so that the outside agent may. A Done that came
--- before the end is the ask's answer.
--- Slots with a Done may still nudge Home for their Source operations.
-fn gone = {
-  ends = Ends { }
-  on = false
-  data.agent = buffer 64 byte
-  for s in 0..SLOTS {
-    if slots[s].used && slots[s].asking && !slots[s].answered then {
-      slots[s].status = u32 std.llm.Failed
-      slots[s].why = buffer 128 byte
-      data.add128 (ref slots[s].why) "the model reply channel closed"
-      slots[s].answered = true
-      wake s
-    }
-  }
-  std.ui.again ()
-}
 
 -- The gateway's answer to slot s's source operation (sys.home.real,
 -- finish): its result, output and diagnostics, and the coroutine woken.
@@ -256,9 +204,79 @@ fn wake s int = {
 
 -- ---- The coroutine ----
 
+-- The next thing that comes for slot s: a wake of the serve loop's, or an
+-- event of the conversation, kept in the slot. Whether it is one to look
+-- at, which a piece without a line's end is not. Every wait of the
+-- coroutine's is here, so that a source operation does not hold up the
+-- engine, and with it the other programs' answers.
+fn hear s int, me ref Me -> bool = select {
+  recv me.woken _ => true
+  recv me.events event => {
+    let look = took s event
+    if slots[s].answered then hangup me
+    nudge me
+    look
+  }
+}
+
+-- An event of slot s's conversation. Home takes its events as they come, so
+-- a conversation that closes before its Done tells that the llm cell has
+-- gone.
+fn took s int, event opt std.llm.Event -> bool = {
+  use std.llm
+  let q = ref slots[s]
+  if let e = event then {
+    match e {
+      llm.Loading => {
+        activity q.thread "Loading model"
+        return false
+      }
+      llm.Waiting ahead => {
+        activity q.thread (if ahead > 0 then "Waiting for the model" else if q.ntries > 0 then "Reading compiler diagnostics" else "Reading prompt")
+        return false
+      }
+      llm.Piece text => {
+        if q.answer.len == 0 then activity q.thread (if q.ntries > 0 then "Writing repaired code" else "Writing code")
+        var newline = false
+        for c in text {
+          if q.answer.len < ANSWER_MAX then push q.answer c else q.clipped = true
+          if c == 10 then newline = true
+        }
+        return newline
+      }
+      llm.Done status why _ _ => {
+        q.status = u32 status
+        q.why = why
+      }
+    }
+  } else {
+    q.status = u32 llm.Failed
+    q.why = buffer 128 byte
+    data.add128 (ref q.why) "the llm cell ended"
+    gone ()
+  }
+  q.answered = true
+  true
+}
+
+-- The conversation dropped, which stops an answer not done.
+fn hangup me ref Me = {
+  me.turns = None
+  me.events = None
+}
+
+-- The llm cell has gone: Home no longer answers its threads, so that the
+-- outside agent may.
+fn gone = {
+  ends.models = None
+  on = false
+  data.agent = buffer 64 byte
+  std.ui.again ()
+}
+
 -- One turn, then its clean session dropped and its slot given back.
-fn converse s int, out wchan std.scene.Msg, woken rchan int, poke wchan int -> int = {
-  var me = Me { link = std.llm.Client { out = out }, woken = woken, poke = poke }
+fn converse s int, models wchan std.llm.Open, woken rchan int, poke wchan int -> int = {
+  var me = Me { models = models, woken = woken, poke = poke }
   turn s me
   slots[s].over = true
   release s me
@@ -312,10 +330,7 @@ fn turn s int, me ref Me = {
   for attempt in 0..TRIES {
     if attempt == 0 then activity t "Reading prompt" else activity t "Reading compiler diagnostics"
     nudge me
-    if !ask s t namespace context me then {
-      if on then say t data.Agent AGENT "The llm cell could not take the request." ""
-      return
-    }
+    if !ask s t namespace context me then return
     let result = receive s t session namespace me
     if data.concluded t then return
     if result.refused && slots[s].result == gateway.SOURCE_CHANGED then {
@@ -323,11 +338,12 @@ fn turn s int, me ref Me = {
       return
     }
     staged = staged || result.staged
+    if !on && !staged && slots[s].answer.len == 0 then return
     if !result.refused && slots[s].status > 1 then {
       say t data.Agent AGENT "The G model did not finish: " slots[s].why
       return
     }
-    let short = slots[s].status == u32 std.llm.Length || slots[s].clipped
+    let short = slots[s].status == u32 std.llm.Limit || slots[s].clipped
     if !result.code then {
       if attempt > 0 then break
       if short || slots[s].answer.len == 0 then say t data.Agent AGENT "Generation stopped before a complete answer." "" else say t data.Agent AGENT (answerof s) ""
@@ -423,7 +439,7 @@ fn receive s int, t int, session str, namespace str, me ref Me -> Received = {
     let answer = answerof s
     let offset, first = nextdefinition (ref stream) answer done whole
     if first == 0 && !done then {
-      let _ = recv me.woken
+      while !hear s me { }
     } else {
       if first > 0 then {
         if blockstart < 0 then blockstart = offset
@@ -464,8 +480,7 @@ fn receive s int, t int, session str, namespace str, me ref Me -> Received = {
       if first == 0 then break
     }
   }
-  slots[s].asking = false
-  if !slots[s].answered then { let _ = std.llm.cancel me.link slots[s].id }
+  hangup me
   result.code = stream.code
   result
 }
@@ -645,45 +660,54 @@ fn wait s int, me ref Me -> int = {
   slots[s].opdone = false
   if !real.queue real.AskOp s "" "" "" then return -1
   nudge me
-  while !slots[s].opdone { let _ = recv me.woken }
+  while !slots[s].opdone { let _ = hear s me }
   slots[s].result
 }
 
 -- The answer as it is so far, or whole once its Done came.
 fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 
--- Starts the ask. The coroutine consumes pieces while the engine runs. Send the
--- thread's messages earlier turns answered, a person's as the user's,
+-- A conversation opened and its answer asked for. It has the thread's
+-- messages earlier turns answered, a person's as the user's,
 -- and every agent's, as the assistant's; the person's messages this turn
 -- takes, with the source the last is about after it, so that one written
 -- during the last turn follows that turn's answer; then each answer this
--- turn tried and the compiler's lines on it. A message's text
--- is copied before it is sent, since a send suspends and the store of
--- texts may grow meanwhile. The ask is out from before its first send,
--- so that gone, should the cell end during the sends, answers it. False
--- when the llm cell is gone, or its Channel took not every record.
+-- turn tried and the compiler's lines on it. False when the llm cell is
+-- gone. A conversation refused meanwhile has its Done in the slot.
 fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
   use std.llm
   if !on || data.concluded t then return false
-  nextid = nextid + 1
-  slots[s].id = nextid
-  slots[s].asking = true
   slots[s].answered = false
   slots[s].status = u32 llm.Stop
   slots[s].answer = buffer ANSWER_MAX byte
   slots[s].clipped = false
-  let id = nextid
-  if !llm.ask me.link id llm.TOKENS_MAX then return unasked s me
-  if !llm.text me.link id llm.System SYSTEM then return unasked s me
+  if let chat = llm.open (clone me.models) then {
+    var c = chat
+    let whole = tellall s t namespace context (ref c) && llm.answer (ref c) llm.TOKENS_MAX
+    me.turns = Some (clone c.turns)
+    me.events = Some (clone c.events)
+    if !whole then { while !slots[s].answered { let _ = hear s me } }
+    return true
+  }
+  gone ()
+  false
+}
+
+-- The conversation said, a message at a time: false when it was refused. A
+-- message's text is copied first, since a send suspends and the store of
+-- texts may grow meanwhile.
+fn tellall s int, t int, namespace str, context str, chat ref std.llm.Chat -> bool = {
+  use std.llm
+  if !llm.say chat llm.System SYSTEM then return false
   let final = lastperson t slots[s].heard
   var nth = 0
   for m in 0..data.messages.len {
     if data.messages[m].thread == t then {
       if data.messages[m].who == data.Person then {
         nth = nth + 1
-        if nth <= slots[s].since then if !llm.text me.link id llm.User (copy data.text m) then return unasked s me
+        if nth <= slots[s].since then if !llm.say chat llm.User (copy data.text m) then return false
       } else if data.messages[m].who == data.Agent then {
-        if !llm.text me.link id llm.Assistant (copy data.text m) then return unasked s me
+        if !llm.say chat llm.Assistant (copy data.text m) then return false
       }
     }
   }
@@ -701,32 +725,21 @@ fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
           push whole 10
           push whole 10
           for c in data.text m { push whole c }
-          if !llm.text me.link id llm.User whole[0..whole.len] then return unasked s me
-        } else if !llm.text me.link id llm.User (copy data.text m) then return unasked s me
+          if !llm.say chat llm.User whole[0..whole.len] then return false
+        } else if !llm.say chat llm.User (copy data.text m) then return false
       }
     }
   }
   for k in 0..slots[s].ntries {
     let a = copy triedanswer s k
-    if !llm.text me.link id llm.Assistant a then return unasked s me
+    if !llm.say chat llm.Assistant a then return false
     var repair = buffer 1200 byte
     for c in "The compiler says:\n" { push repair c }
     for c in triedfix s k { push repair c }
     for c in "\nSend the corrected definitions in short blocks." { push repair c }
-    if !llm.text me.link id llm.User repair[0..repair.len] then return unasked s me
+    if !llm.say chat llm.User repair[0..repair.len] then return false
   }
-  if !llm.complete me.link id then return unasked s me
   true
-}
-
--- An ask whose records the llm cell's Channel did not take: no longer
--- out, and its id no slot's, so that a Done that comes for it later is
--- passed over. False.
-fn unasked s int, me ref Me -> bool = {
-  let _ = std.llm.cancel me.link slots[s].id
-  slots[s].asking = false
-  slots[s].id = 0
-  false
 }
 
 -- Where the heard-th of thread t's person's messages is, the last a turn

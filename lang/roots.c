@@ -2358,6 +2358,7 @@ static int arg_borrows(struct stacks* st, uint32_t n, uint32_t first, uint32_t s
         uint8_t            tok = st->ck->u->toks[e->tok].kind;
         switch (e->kind) {
             case N_CALL:
+            case N_AWAIT:
             case N_CONS:  return !part;
             case N_FIELD: part = 1; break;
             case N_PREFIX:
@@ -2395,7 +2396,7 @@ static int arg_new(const struct stacks* st, uint32_t n) {
     for (;; n = at(st, n)->a) {
         const struct node* e = at(st, n);
         if (e->kind != N_PREFIX) {
-            return e->kind == N_CALL || e->kind == N_CONS;
+            return e->kind == N_CALL || e->kind == N_CONS || e->kind == N_AWAIT;
         }
         if (st->ck->u->toks[e->tok].kind != T_TRY) {
             return st->ck->u->toks[e->tok].kind == T_COPY;

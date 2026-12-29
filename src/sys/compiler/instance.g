@@ -2901,7 +2901,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
   }
-  if (whole == types.Buffer || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+  if (stack_sequence whole || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
     let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
     if resized && !read_out && through != 0 then {
       let site = loan t { source = destination.loan, checked_place = destination.token, statement = t.statement }
@@ -5957,6 +5957,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         }
         parse.Assign => {
           if tree.nodes[int n.a].kind != parse.Name then moves.target tracking t frame locals[0..count]
+          frame.prior_hold = frame.held
           let next, expected = assignment_target t tree frame n locals[0..count] facts[0..narrowed] inferred calls fnc.arity
           if t.error.len != 0 then continue
           depth = save stack depth frame
@@ -6459,7 +6460,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
           if frame.mark != 0 && types.recovering t then moves.overwrite t tree stack[0..depth] locals[frame.mark - 1]
-          assign t tree locals[0..count] frame.mark frame.param value access frame.access (if tree.nodes[int n.a].kind == parse.Name || !types.recovering t then frame.held else frame.prior_hold) n.b
+          assign t tree locals[0..count] frame.mark frame.param value access frame.access frame.prior_hold n.b
           dropped = rebind tree n.a locals[0..count] frame.mark peer dropped
           access = Access { }
           value = types.intern t types.Unit 0 0

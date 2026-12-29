@@ -227,8 +227,8 @@ parentheses: `channel (Pair int str) 4`, `decode (Box int) bytes`.
 
 Elements of arrays and buffers must be fixed-size. A tuple with a
 variable-size field needs separate backing for that field. Using it as an
-array, buffer or slice element is `E026`, including under an option.
-A record or variant
+array, buffer or slice element is `E026`, including under an option, and so
+is using it as a field of a record or variant. A record or variant
 can have at most one variable-size field, last. By-value cycles have no
 layout (`E025`). Recursive structures can use relative links. Layout follows
 the aarch64 C ABI with natural alignment and padding. The checker represents
@@ -1175,8 +1175,8 @@ end of its statement or later in the same function. Leaving by `return`, `break`
 `continue` does the same. A borrow keeps its source's stack. The rule is the
 same in `main`, in a function it calls and in a coroutine. Calling, waiting
 and `spawn coro` take no stack of their own. `spawn coro` takes one for each
-variable-size argument. A task keeps the storage of its result until the
-awaiter has copied it or the task is dropped. Canceling a coroutine ends no
+variable-size argument. A task keeps the storage of its result until an
+`await` takes it or the task is dropped. Canceling a coroutine ends no
 lifetime by itself.
 
 | Resource | Limit and failure |
@@ -1584,11 +1584,12 @@ function’s signature does not declare suspension. Each coroutine runs on one
 vCPU until it waits or returns. Its frame contains the resume point,
 fixed-size values and the record of the data stacks its values hold.
 Variable-size arguments are copied when it starts. Every value can live
-across suspension. `await` copies a variable-size result, including each
-variable-size field of a result tuple, before releasing the producer’s
-stacks. A receiver can save the returned option or forward the tuple
-through another coroutine. Its buffers keep their contents when the
-producer’s stacks are reused.
+across suspension. `await` [takes over a variable-size result](stacks.md#5-which-stack-a-value-takes)
+and each variable-size field of a result tuple. Native G copies one only
+to save the option or to assign it to an existing variable. The C backend
+copies it before releasing the producer’s stacks. A receiver can forward
+the tuple through another coroutine. Its buffers keep their contents when
+the producer’s other stacks are reused.
 
 A free stack keeps its pages for the next value that takes it. While the
 cell waits, Bedrock can reclaim them for another allocation in the same RAM
@@ -1979,6 +1980,11 @@ discards the queued values and releases their attachments too.
   cost each cell one exit. A refused send returns at once. For a pending
   send the coroutine waits for completion or withdrawal and requests its
   reply when it reaches `recv`.
+  The native compiler finds the same receive in its SSA
+  (`src/sys/compiler/ssa/follow.g`): every step from the accepted send to
+  it is a computation or an access to the function's own frame. Its
+  runtime (`lang/native/coro.c`, `transmit`) sends a message that carries
+  capabilities by itself.
 - **Completion queue.** The scheduler dispatches ordinary events in order.
   A probing `select` can receive the first message directly after older
   readers, even when there is no room to stash it. Without a receiver,
@@ -2078,8 +2084,10 @@ fn twice inbox rchan cap prog0 -> opt cell, opt cell = {
 The caller evaluates the argument once and gives it up on the spawn.
 The child receives that value even if another coroutine changes the source.
 For a development start by code identity, init prepares the declared
-children before starting the caller. Native spawn returns `None` for an
-absent identity. Use a prepared program capability for a dynamic choice.
+children before starting the caller. A caller started from pushed bytes
+has no such set: init prepares each child when it spawns it. The spawn
+returns `None` if no program has the identity. Use a prepared program
+capability for a dynamic choice.
 The same reader-taking worker can run with `spawn coro worker input`,
 `spawn cell worker input` or `spawn prog worker input`.
 A record needs no dedicated Channel. Its attachments move in field order
