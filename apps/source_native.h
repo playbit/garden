@@ -138,6 +138,7 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
     while (build_now() < deadline) {
         uint32_t                head = cell_event_head();
         const struct sys_event* reply = NULL;
+        uint32_t                at = 0;
         if (!ended) {
             int64_t r = hcall(SYS_OP_CELL_TAKE, (uint64_t)child, 0, 0, 0, 0, 0);
             if (r != SYS_E_AGAIN) {
@@ -150,8 +151,10 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
-            if (e->endpoint == (uint64_t)rx)
+            if (e->endpoint == (uint64_t)rx) {
                 reply = e;
+                at = i;
+            }
         }
         if (ended && reply) {
             const struct sys_event* e = reply;
@@ -175,16 +178,12 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
                 return "invalid native reply";
             uint32_t size;
             memcpy(&size, e->payload, 4);
-            struct sys_mem_info info;
-            void*               bytes = cell_mem_map((int64_t)e->caps[0], &info);
-            if (!size || size > SYS_PROGRAM_SIZE_MAX || size > BUILD_BINARY_MAX || !bytes
-                || size > info.size || info.rights & SYS_RIGHT_WRITE)
-                return "invalid native result";
-            memcpy(build_buffer + 32, bytes, size);
-            sha256(build_buffer + 32, size, build_buffer);
+            int64_t memory = (int64_t)e->caps[0];
+            cell_event_remove(at);
             build_reply.kind = BUILD_BINARY;
-            build_reply.size = size + 32;
-            return NULL;
+            return job_keep(memory, size <= SYS_PROGRAM_SIZE_MAX ? size : 0)
+                     ? NULL
+                     : "invalid native result";
         }
         if (cell_wait_after(head, deadline) == SYS_E_FULL)
             return "native build completion queue full";
