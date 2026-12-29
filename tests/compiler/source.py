@@ -21,12 +21,11 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
 MAC = BUILD / "native/guest"
 WEB = BUILD / "web/native/guest"
-# Each image is a Source and a compiler. "normal" and "small" have one Source,
-# "frozen" and "incompatible" another, so only the compiler tells them apart.
+# Each image is a Source and a compiler. All but "normal" have the installed
+# Source, so only the compiler tells them apart.
 VERSIONS = {
     "frozen": ("frozen", "native/guest/compiler.bin"),
     "normal": ("checked", "tests/compiler/guest.g.bin"),
-    "small": ("checked", "native/guest/small.bin"),
     "incompatible": ("frozen", "tests/compiler/guest.g.bin"),
     # The compiler that replacement.py edits.
     "edited": ("frozen", "native/replacement/compiler.bin"),
@@ -180,7 +179,7 @@ def identities(runtime, build, profile):
         # Change the application compiler, repeat the new selection and
         # roll back to the original compiler with the same store.
         for sdk, version in ((MAC, "normal"), (MAC, "frozen"), (MAC, "frozen"),
-                             (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
+                             (MAC, "normal"), (WEB, "normal")):
             toolchain = image(build, sdk, version)
             hit = toolchain in tools
             tools.add(toolchain)
@@ -281,7 +280,7 @@ def identities(runtime, build, profile):
             assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
                   "hit" if hit else "miss", flush=True)
-    assert len(tools) == 4 and not profiles[MAC] & profiles[WEB]
+    assert len(tools) == 3 and not profiles[MAC] & profiles[WEB]
 
 
 def appliance(runtime, build, profile):

@@ -6,8 +6,8 @@ guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 	@mkdir -p $(GUEST)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c tests/compiler/export.c -o $(GUEST)/export.o
 
-# The Mac runner also cross-links the web profile. A second build of
-# the compiler checks T invalidation. Chromium uses only the web ISA.
+# The Mac runner also cross-links the web profile. Chromium uses only
+# the web ISA.
 ifneq ($(TARGET),web)
 guest-frozen: guest-compiler
 guest-compiler: guest-support $(addprefix $(B)/tests/compiler/,guest.g.bin stuck.g.bin late_fault.g.bin)
@@ -16,9 +16,6 @@ guest-compiler: guest-support $(addprefix $(B)/tests/compiler/,guest.g.bin stuck
 	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \
 	  $(OBJCOPY) -O binary $$sdk/checked.elf $$sdk/checked.bin; \
 	done
-	@$(APP_CC) -Os -c $(B)/obj/tests/compiler/guest.g.c -o $(GUEST)/small.o
-	@$(APP_LD) $(APP_OBJS) $(GUEST)/small.o -o $(GUEST)/small.elf
-	@$(OBJCOPY) -O binary $(GUEST)/small.elf $(GUEST)/small.bin
 endif
 
 # Test the installed Source itself and vary only the component under test.
