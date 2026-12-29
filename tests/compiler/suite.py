@@ -24,9 +24,10 @@ EXPORT = hello.BUILD / "export"
 # Programs that native G builds from source and not from a checked stream.
 # The stream starts a record's stack over when the whole record is assigned,
 # so keep_slices loses what it borrowed. The exporter refuses a coroutine that
-# returns a buffer, as in await_bench and await_results. entry.py runs
-# keep_slices and await_results.
-SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_results.main"}
+# returns a buffer, as in await_bench and await_results, or any number but an
+# int, as in await_numbers. entry.py runs all but await_bench.
+SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_numbers.main",
+               "src.tests.await_results.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."

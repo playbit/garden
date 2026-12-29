@@ -8,6 +8,95 @@ builds the [image's G programs](running.md#g-programs) with the same compiler
 in a [minimal Garden VM](#building-outside-garden). A running installation
 already supplies its own execution environment.
 
+## Compiling without a Linux service
+
+**Design target.** Compilation is an ordinary computation by a Garden
+program. Its caller decides whether to trust and use the result. I can
+try an edited compiler on Sketch offline, inspect its output, then return
+to the working compiler with my edits intact. A map appliance can keep
+running its approved selection after I omit the compiler altogether.
+
+Today the [private endpoint](#the-private-compiler-endpoint) carries
+startup information even for native builds. Only the LLVM comparison
+image sends compilation requests across it. [Retire that service](native_compiler_plan.md#retiring-the-linux-compiler-service)
+by separating three decisions.
+
+1. **What can I run?** Start the exact [prepared program](system.md#prepared-programs)
+   with the caller's grants. A staged boot already has its required bytes.
+   An experimental compiler needs inputs, compute and a reply writer.
+   Neither operation requires a trusted cache writer.
+2. **What may I reuse?** The installation owner (currently init) checks
+   the [authenticated binding](#from-clicker-to-an-executable) for program
+   P and toolchain T, then checks the actual executable B on fill.
+   Authentication, collection and approval of installed services must
+   work without a running compiler or job Channel. Keep each role's
+   existing checks, including the exact executable in the selected slot.
+   Without the required proofs, withhold the grant and refuse any sweep
+   that needs unverified edges.
+3. **What may I publish?** Only a checked result from the selected build
+   path can populate that installation's trusted cache. Keep trials
+   separate. A miss without a builder reports the missing input and
+   leaves the working selection intact.
+
+```mermaid
+sequenceDiagram
+  participant B as Bedrock
+  participant I as Installation owner
+  participant S as Approved Source
+  participant C as Selected compiler cell
+  B->>I: Private initial grant to verified bootstrap
+  I->>I: Verify selected inputs and establish T
+  I->>I: Check Sketch binding for P and T
+  alt Verified hit
+    I->>I: Admit retained executable B
+  else Miss with local compiler
+    I->>S: Prepare exact Sketch revision
+    S->>I: Job with frozen input and reply writer
+    I->>C: Start approved Program with that job
+    I-->>S: Cell handle
+    C-->>S: Read-only Memory or diagnostic
+    S->>S: Check completion, bytes and requirements
+    Note over S,I: Stop on failure or diagnostic
+    S-->>I: Checked result and direct edges
+    I->>I: Independently verify, authenticate and publish
+  else Miss without compiler
+    I->>I: Report unavailable build
+  end
+```
+
+**Boot.** Deliver the installation's private cache key once through
+the existing initial grants. Use a bounded, typed payload. Keep the key
+out of public manifests, Source, compiler inputs and persistent cache
+records. Verify the boot chain and selected bootstrap before delivery,
+including on restart and fallback. Recheck the exact Source and compiler
+before authorizing publication. The Mac keeps verified image copies,
+option checks and profile key provisioning. On installed Pi, consume
+the checked private SD key directly. Disposable Pi and browser stores
+use ephemeral keys. Preserve boots with no grant and no compiler.
+
+**Identity.** Derive T from the exact approved Source executable and
+the [selected compiler](#selecting-the-compiler), including its direct
+requirements. Cover target, ordered objects, runtime, options and
+output-affecting preparation inputs once. Embedded inputs are already
+covered by the enclosing digest. Bind any that move out. Preserve the
+[selected runtime](#selecting-a-runtime) rule. Init and Source must
+agree on the actual selection. Exclude transport, empty object lists,
+profile secrets and incidental packaging. Keep T available with the
+approved installation even when it deliberately omits the compiler.
+If the boot selection requires a compiler, reject missing or mismatched
+bytes. A change of recipe can cause a cold miss. Never relabel old rows
+or invalidate an independently retained boot selection.
+
+**Result.** Keep the fresh child's deadline, successful exit and reply
+checks. Validate the returned read-only Memory directly, including size,
+trailer, runtime and asset bindings. Handle diagnostics directly too.
+Remove the synthetic Linux reply and its redundant digest pass. Keep
+the result alive through consumption and release it on every exit.
+Init still verifies the bytes it admits. Separately compare the current
+chunked transfer with passing Memory to init. Require stable bytes,
+correct charging, bounded peak memory and cleanup on refusal or cancellation
+before removing the transfer buffer.
+
 ## The private compiler endpoint
 
 The normal and packaged images embed the G compiler, ordered support
@@ -232,8 +321,8 @@ binary against the checked program, as Source does.
 
 The image has seven entries: `/init`, `/cell`, `/first`, `/batch`, `/dev`,
 `/dev/console` and `/proc`. The disk is an empty sparse file for each run. There is no network,
-shared directory, store, key, build grant or resource catalog. No G
-application is an input, and neither are the generated `sys.platform`
+shared directory, store, key, build grant or resource catalog. The retained
+compiler is the only G program among the inputs. Not among them are the generated `sys.platform`
 and `src/c` files that a full image adds to the source tree.
 
 | Part | Built from | Still uses C for |
@@ -243,19 +332,103 @@ and `src/c` files that a full image adds to the source tree.
 | `/init`, Bedrock | [`bedrock/`](../bedrock/main.c), [`dhcp.c`](../linux/dhcp.c), `lib/sha256.c`, `lib/ostore.c` | All of it, with assembly |
 | `/cell`, the launcher | [`linux/cell/`](../linux/cell/) | All of it, with assembly |
 | `/first`, init | [`apps/init.c`](../apps/init.c) | All of it. It passes the peer port to the batch cell. |
-| `/batch`, compiler and parent | [`batch.g`](../tools/compiler/batch.g), [`sys.compiler`](../src/sys/compiler/) | Emitted C, Clang and LLD. This is the only G program built that way. |
-| Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them. `/batch` itself has the runtime alone. |
+| `/batch`, compiler and parent | [`batch.g`](../tools/compiler/batch.g), [`sys.compiler`](../src/sys/compiler/) | Nothing of its own. The [retained seed](#the-retained-seed) compiles it. |
+| Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them, `/batch` too. |
 | Bootstrap runtime page | [`cell/runtime/mem.c`](../cell/runtime/mem.c) | All of it. It goes into every program. |
 | Target descriptor | [`target.c`](../lang/native/target.c) | 34 bytes of constants |
-| Host `lang` | [`lang/`](../lang/) | All of it. Emits `/batch`. |
 | `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Imports the tree and writes source closures. |
 | Host tests | Tests of `bedrock/` and `lib/` that these parts wait for | All of them. None is in the image. |
 
-The seed's own cell needs C only once. `/batch` built by the seed
-compiles itself again to the same bytes, and gives the same programs as
-the seed built through C. Run
-[`tests/compiler/batch.py`](../tests/compiler/batch.py) to check that
-along with faults, hangs, refusals and a killed VM.
+Run [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check the
+image along with faults, hangs, refusals and a killed VM.
+
+### The retained seed
+
+The compiler is written in G, so a clean checkout needs a compiler
+to begin with. [`tools/compiler/package`](../tools/compiler/package) pins one
+by SHA-256. It is the `image.cpio` of an earlier checkout, 2.8 MB, with a
+`/batch` that compiled itself to the same bytes. The build boots that
+image to compile this checkout's `batch.main`, puts the result in this
+checkout's image, and uses that for every other program.
+
+```mermaid
+flowchart LR
+    P["package: url, sha256"] --> V{"digest matches?"}
+    A["blob cache or blob.garden"] --> V
+    V -->|no| X["stop"]
+    V -->|yes| R["retained image: its Bedrock, its compiler"]
+    S["this checkout's compiler source, runtime and objects"] --> R
+    R -->|batch.main| I["this checkout's image: its Bedrock, its compiler"]
+    I --> G["Hello, Home, every program"]
+```
+
+The pin covers the whole image because a compiler binary runs only on
+the foundation it was built for. Bedrock refuses a binary linked
+against another runtime page, and that page changes with its source and
+with the version of Clang. With its own Bedrock the seed runs whatever
+this checkout does to the ABI. What it shares with the checkout is the kernel, the
+runner's boot line, the framing between `batch.g` and `native-build.py`,
+the frozen records and target inputs, and the language.
+
+An edit of the compiler costs one build by the seed. An edit of any
+other program costs none. `batch.bin` keeps its time when its bytes stay
+the same, so the programs it built stay too. A person's edit is
+compiled once. It is not rebuilt with itself until it becomes a seed.
+
+**When the seed cannot be used** the build stops and keeps the compiler it had.
+It never falls back to C. [`tests/compiler/seed.py`](../tests/compiler/seed.py)
+causes each of these:
+
+| Cause | What the build says |
+|---|---|
+| Not in the cache and no network | `cannot get the compiler seed` and its digest |
+| Other bytes than the pin names | The two digests, or `is not the seed` for a damaged local file |
+| A `/batch` that its Bedrock refuses | Bedrock's reason |
+| Another framing | `the compiler image speaks another protocol` |
+| A language or binary format it does not know | The compiler's diagnostic for `batch.main` |
+
+**Offline.** `GARDEN_BLOB_CACHE` names a directory that holds each pinned
+download under its SHA-256. Build once with it on a connected Mac and take the
+directory along with the checkout. `gmake native-seed` then needs the
+seed, [Linux](../linux/package) and [Dawn](../deps/dawn/package) from it, and
+Homebrew's LLVM and lld on the Mac. Keep the directory of a release for as
+long as someone may want to rebuild it.
+
+**Advancing the pin** is a change of its own. Do it when the compiler should
+be built with something newer, not for each edit.
+
+1. On a commit of main, run `python3 tools/compiler/release.py`. It
+   rebuilds the compiler with itself until the bytes repeat, keeps the
+   image in `_build/deps` and writes the pin.
+2. Run `gmake native-seed`, `python3 tests/compiler/seed.py --rebuild`,
+   `python3 tests/compiler/batch.py` and the
+   [native compiler suites](running.md#native-g-compiler).
+3. Publish the image at the address in the pin, and commit the pin. The
+   review of that commit is the approval. A second person or
+   Mac can repeat step 1 at `revision` with the same Clang and LLD and compare the digest.
+
+Published seeds stay. To go back, restore the earlier pin. The pin's
+own history in git is the list of seeds, and `package` at a seed's
+`revision` names the seed before it. The first one was
+[built through C](measurements/retained-seed.md).
+
+**A change the seed cannot follow** goes in steps, so that some seed can
+always compile the checkout.
+
+- *New syntax.* Teach the compiler to read it in a change that does not use
+  it yet. Advance the pin to that. Then use it in the compiler's own sources.
+- *Binary format, a renamed word, frozen records or target inputs.* Keep the
+  foundation and all other sources as they were, change only the compiler
+  and run `gmake native-seed`. That compiler still runs there and already
+  reads and writes the new form, so it can no longer rebuild itself there. Pin its
+  `image.cpio` as it is, from a commit that stays reachable. The complete
+  change builds with that seed. Advance the pin once it has landed.
+- *Framing, boot line or kernel.* Make the new driver or kernel work with
+  the old seed, advance the pin, then remove what only the old seed used.
+
+An edit of the ABI or the runtime that leaves these alone needs nothing.
+[Trials](measurements/retained-seed.md#incompatible-changes) went through such
+an edit, a new header layout and a renamed word.
 
 ## Selecting the compiler
 

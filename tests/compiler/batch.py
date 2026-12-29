@@ -57,7 +57,7 @@ def image(path, first, line=()):
     assert f" {SEED}/batch.bin " in listing
     path.with_suffix(".list").write_text(listing.replace(f" {SEED}/batch.bin ", f" {first} "))
     with path.open("wb") as out:
-        subprocess.run(["_build/linux/gen_init_cpio", path.with_suffix(".list")], check=True, stdout=out)
+        subprocess.run(["_build/linux/gen_init_cpio", "-t", "0", path.with_suffix(".list")], check=True, stdout=out)
     return path
 
 

@@ -10,7 +10,7 @@ store for the Home desktop.
 
 | What you're building | Tools on the Mac |
 |---|---|
-| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages. |
+| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages and the [compiler seed](../tools/compiler/package). |
 | A new Linux kernel package | GNU make and GNU sed (`brew install gnu-sed`), flex, bison, curl, shasum and hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
 | Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
@@ -2298,7 +2298,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2358,6 +2358,10 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 the VM's own cell with itself and compares every byte. Then it plants a
 fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
 that no batch leaves a stale result.
+`python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
+damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
+Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
+with itself and undoes the edit.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
@@ -2391,7 +2395,7 @@ python3 -Bu tests/source-runtime.py
    for each diagnostic, checked input, link, run and resource refusal.
    Any unsupported operation fails the suite. It skips the programs that
    `SOURCE_ONLY` names, which only build from source, and marks them
-   `source only`. `entry.py` runs `keep_slices` and `await_results`.
+   `source only`. `entry.py` runs all but `await_bench`.
    Only the test parent gets the peer port. The compiler receives
    read-only Memory and a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
@@ -2432,7 +2436,7 @@ root, program, executable, readiness and the child's two visits.
 #### Offline compiler recovery
 
 After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
-[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery-and-retire-the-worker)
+[N8.8](native_compiler_plan.md#n88-prove-foundation-recovery)
 test boots five kernels against one disposable disk on the Mac. It repeats
 the sequence on a second disk by replacing PID 1 within one kernel.
 There is no shared directory, network, build port or compiler service.

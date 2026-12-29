@@ -1523,7 +1523,8 @@ sequenceDiagram
   1,024 saves and 9,216 file changes that a project's journal can hold are
   a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get
-  distinct ones. Receipts belong to the branch the request was made on.
+  distinct ones. Receipts belong to the branch the request was made on, and
+  to the [device that made it](store.md#marks-of-other-devices-grdnfar1).
 - **Closing a branch leaves open sessions reading.** Their saves and
   waits return `Missing`.
 - **A closed branch stays closed.** Its File ID never opens again, and a

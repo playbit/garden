@@ -311,8 +311,9 @@ Each demonstration should leave the current system usable.
    Garden directly. Retire the G-to-C backend with its last fixture and
    comparison users. Moving [source preparation](source-build.md#preparing-source-in-g)
    to G can proceed independently.
-   Retire the separate Linux compiler process when G can build and
-   rebuild the system with equivalent checks and measured costs.
+   [Retire the Linux service](native_compiler_plan.md#retiring-the-linux-compiler-service)
+   as soon as direct grants and native compiler recovery are qualified,
+   independently of D6.
 3. **System written in G.** Replace the remaining native implementations,
    including the [Bedrock core and shell](bedrock_plan.md#track-c-the-core-in-g).
    Establish the execution environment and failure behavior for each
@@ -331,8 +332,8 @@ flowchart LR
   D -->|confirmed| E["New working Garden"]
 ```
 
-The [current compiler grant](source-build.md#the-private-compiler-endpoint)
-depends on verified binaries. Editing their source grants no authority.
+Running a compiler grants no authority to [publish trusted builds](source-build.md#compiling-without-a-linux-service).
+Keep the approved selection and cache authority with the installation.
 Prove [foundation recovery](machines_plan.md#upgrading-a-foundation)
 even if the candidate cannot start a cell.
 

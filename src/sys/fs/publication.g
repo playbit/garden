@@ -269,7 +269,7 @@ fn copycmd stamp std.fs.Token, parent int, occupied int, mode int -> Command = {
 -- Its receipt may legitimately differ from the merged visible row.
 fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
   use std.fs
-  if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 || receipt saved.grant saved.request != 0 then return fs.Damaged
+  if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 then return fs.Damaged
   for past in history { if fs.same past.stamp c.stamp then return fs.Damaged }
   saved.stamp = c.stamp
   var changes = buffer resolver.Fact
@@ -323,6 +323,7 @@ fn apply base view resolver.Row, e ref resolver.Edit, c ref Command, saved ref S
 fn local c ref Command, saved ref Saved, writing bool, sync bool -> std.fs.Status = {
   if epoch_archive.active () then return std.fs.Denied
   if collection.active then return if writing then collection.local c saved sync else std.fs.Damaged
+  if receipt saved.grant saved.request != 0 then return std.fs.Damaged
   let ctx = context ()
   var base = rows
   var e = event c.stamp ctx
