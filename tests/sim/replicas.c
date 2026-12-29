@@ -1467,7 +1467,7 @@ static uint32_t several(
 static void take_apart(const struct record* f) {
     uint32_t end = f->size - 24, at;
     part_count = 0;
-    one(f, 7, 1, BYTE);  /* the version */
+    one(f, 7, 1, BYTE);   /* the version */
     one(f, 8, 8, NUMBER); /* the request, by client and number */
     one(f, 16, 8, NUMBER);
     one(f, 24, 1, BYTE); /* the filesystem */
@@ -1731,14 +1731,16 @@ static bool try_lie(struct replica* r, struct replica* from, int i, bool change_
     bool    small = uint_at(&f, f.size - 4, 4) == 8;
     int64_t branch = word_at(f.bytes + f.size - 24);
     if (!branch) {
-        /* A new file beside the branches need not be one, and their folder can
-         * have contents. No scenario has either. */
+        /* What goes into a folder here is a branch, by its birth or a move, and
+         * into the folder of all branches. That one has no contents. The
+         * filesystem allows other files, and branches in one another. No
+         * scenario has any. */
+        int64_t  parent = word_at(f.bytes + (small ? 80 : 88));
         uint32_t body = 108 + 24 * uint_at(&f, 104, 2) + f.bytes[106];
-        if (word_at(f.bytes + (small ? 80 : 88))
-            && !(small && body + 8 <= f.size && !memcmp(f.bytes + body, "GRDNREV2", 8)))
-            return true;
+        bool     entry = small ? body + 8 <= f.size && !memcmp(f.bytes + body, "GRDNREV2", 8)
+                               : word_at(f.bytes + 72) == 12;
         branch = word_at(f.bytes + (small ? 72 : 80));
-        if (branch == 1)
+        if (branch == 1 || (parent && (parent != 1 || !entry)))
             return true;
     }
     bool whole = choose(2);

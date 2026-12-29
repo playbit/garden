@@ -428,8 +428,8 @@ Two runs of one build give the same.
   for two records, or a File ID for two files, and devices that heard different
   ones first then stay apart. It can also say that it gave up contents of an
   open branch, which then can't be read here.
-- **Aliases, and ordinary files beside the branches.** Neither a client nor a
-  made-up record makes one.
+- **Aliases, branches in one another and ordinary files beside them.** Neither a
+  client nor a made-up record makes one.
 - **Limits.** No scenario fills a project's files or a client's open handles.
 - **Large files.** Every body fits one block of the store.
 - **The store below a commit.** A commit is whole or gone, which is what the
