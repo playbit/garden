@@ -392,7 +392,7 @@ The guest NIC uses NAT and today's QUIC cell only connects out.
   be, and bulk data goes through the blob store by hash.
 - **Sealed frames.** The two instances seal a link's frames so that the
   relay cannot read them. [Account derivation and handshake](../ap/guest.md#channels-between-instances)
-- **A direct path** needs its own reviewed offline pairing. Discovery
+- **A direct path** needs its own reviewed [offline pairing](pairing_plan.md). Discovery
   suggests a route. Both people approve the scope of the conversation.
   The AP adapter's shared account key is unavailable here. Retain the
   [same link state](concurrency.md#across-two-instances) across path
@@ -507,7 +507,10 @@ local approval of the exact pair, independent reset on the target and
 durable writes are demonstrated. Keep direct Mac loading. On Pi 5,
 [tryboot tests both Garden and Pi OS recovery](running.md#standalone-pi-5-and-recovery)
 before changing the default. Keep the [toolkit](lang_plan.md#where-to-compile)
-optional, with no compiler partition.
+optional, with no compiler partition. For a development installation,
+retain the [working compiler and reader](native_compiler_plan.md#a-native-compiler-seed)
+with a foundation that runs them. Test a failed compiler upgrade offline.
+An appliance can omit the toolkit entirely.
 
 ### Upgrading a foundation
 

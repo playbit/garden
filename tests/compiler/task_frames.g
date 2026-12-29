@@ -1,6 +1,6 @@
 -- run: task frames: 42
--- Live stack data in both frames crosses 64 KiB. Reuse the same
--- task slot with a smaller function between calls.
+-- Live stack data in both frames crosses 64 KiB. A smaller function
+-- runs in the same task slot between calls.
 fn leaf n int -> int = {
   var xs = arr 4096 int
   xs[0] = n

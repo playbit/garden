@@ -774,6 +774,10 @@ a backup. Keep `garden/pi-os.txt` and the original images intact.
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
 one-shot boot, leaving the current ordinary boot in place.
+Selector boots [skip camera discovery](measurements/pi5-selector-firmware.md).
+The retained foundation and Pi OS keep their existing settings. Use
+the installing checkout for recovery and `cold` commands on an older
+installation. The tools verify the generated firmware settings exactly.
 
 ```sh
 gmake pi5-selector
@@ -2262,7 +2266,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2352,10 +2356,11 @@ python3 -Bu tests/source-runtime.py
 3. Compare G Hello and its observed ring counts, then the language
    fixtures and source programs. Check `_build/native/suite/results.json`
    for each diagnostic, checked input, link, run and resource refusal.
-   Any unsupported operation fails the suite, except in the two programs
-   that `SOURCE_ONLY` names, which must be refused. Only the test parent
-   gets the peer port. The compiler receives read-only Memory and
-   a reply Channel.
+   Any unsupported operation fails the suite. It skips the programs that
+   `SOURCE_ONLY` names, which only build from source, and marks them
+   `source only`. `entry.py` runs `keep_slices` and `await_results`.
+   Only the test parent gets the peer port. The compiler receives
+   read-only Memory and a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
    host LLD, check its header and run the Mac scenarios on disposable
    stores. This includes all four C/native caller and worker pairings
@@ -2577,6 +2582,14 @@ cycle. A named child contributes its own requirements to the parent only
 if reached by an ordinary call too. Check that comment edits preserve
 the prog digest. Deduplicate equal hashes of the same kind, retaining the
 first declaration. Keep both a program and a binary pin with those bytes.
+
+Run `python3 -Bu tests/compiler/values.py` after a change to where native G
+keeps a value. It compiles random programs with native G and with C for a
+minute and compares what they print. They choose, match, return, loop over,
+copy and push buffers, records, options and enums, and pass them beside code
+that changes them. `--count` sets how many cases to run and `--seed` the
+first, so another seed gives other programs. Run at least 5,000 with new seeds
+before merging such a change.
 
 Run `python3 -Bu tests/compiler/entry.py` to compile application entries
 from frozen Source packs on both builds of the G scanner. Include entries
@@ -3341,11 +3354,14 @@ listed cycles, pending sends, loan return requests and rejected steps.
 It also runs reachability through discard with earlier work on the
 stack, repeated walks and malformed candidates. Look for `buffered`
 and `cascade` (8,192 messages each), then `orphan` and `kept` (one
-512-endpoint cycle without and with a dormant receiver). Finally
+512-endpoint cycle without and with a dormant receiver).
 `retire` and `retain` run discard, unbinding and pair teardown over
 120 queues and two blob tables. The first frees every pair, the
-second keeps each pair through an outside SEND. Look for
-`discard comparison passed`.
+second keeps each pair through an outside SEND. Finally `sweep` and
+`mixed` start with reachability and check the candidates after all
+three passes. The first frees a 120-queue cycle. The second keeps
+60 reachable queues and one discarded pair with an outside sender.
+Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
 and unchanged input against `reach_unreached`. Cases include a dormant
@@ -3497,7 +3513,10 @@ gmake quic-echo QUIC_CASE=echo
 gmake quic-echo
 ```
 
-The full run checks C and G callers, a P-256 chain with a cross-signed root,
+The full run checks C and G callers, a connection and a name lookup made
+while the guest's network is held back past their five seconds
+([fixture](../tests/network/hold-link.c)),
+a P-256 chain with a cross-signed root,
 a P-384 chain, Ed25519 certificates,
 rejection of an untrusted issuer, a wrong DNS name, a CN-only leaf, a partial
 wildcard and an expired leaf,
@@ -3861,9 +3880,12 @@ to the supervisor. Existing installations keep their selected builds.
 
 The [installation test](../tests/installed-garden.py) checks refusal and
 then declares [a small probe](../src/tests/llm_probe.g) in another
-selection. It exercises a real GPU stream and Home replacement during
-an answer. The probe uses seven bytes of weights. A large optional model
-needs its own [prepared selection](source_plan.md#retiring-the-executable-catalog).
+selection. The shipped desktop fills all 16 entries of a
+[boot slot](store.md#the-boot-space), so that selection leaves out the
+program that runs a project's versions. The test exercises a real GPU
+stream and Home replacement during an answer. The probe uses seven bytes of
+weights. A large optional model needs its own
+[prepared selection](source_plan.md#retiring-the-executable-catalog).
 For local model work today see the [checkout instructions](llm_plan.md#trying-it).
 
 ### A model's GGUF in a store

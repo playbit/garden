@@ -18,6 +18,11 @@ import suite
 import test
 
 
+# Assigning a whole record with slices appends to its stack. The checked
+# stream still starts that stack over, so these differ from their control.
+APPENDS = {"held_copy", "set_copy", "set_literal", "set_record"}
+
+
 def inputs(directory):
     target = (directory / "target.bin").read_bytes()
     page = (directory / "linker/runtime.bin").read_bytes()
@@ -731,6 +736,8 @@ def qualify(model_dir, scanners):
                        "yield (); assert xs[0] == n && xs[2047] == n + 2047 }\n"
                        "fn main = { for i in 0..100 { let task = spawn coro work i; try await task } }"),
         ("task_frames", Path("tests/compiler/task_frames.g").read_text()),
+        ("nested_drop", Path("tests/compiler/nested_drop.g").read_text()),
+        ("stack_sizes", Path("tests/compiler/stack_sizes.g").read_text()),
         ("task_wide", "type Wide = rec data arr 17 int\n"
                       "fn run a arr 2 int -> Wide = { var r = Wide { }; r.data[16] = a[1]; r }\n"
                       "fn main = { var a = arr 2 int; a[1] = 42; let t = spawn coro run a; "
@@ -2017,7 +2024,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "stack_sizes", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2461,12 +2468,18 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm.
+    # exporter ends an unnamed value with its statement, not its arm, and
+    # copies a record that a block ends in before one of its fields is read.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
                        'fn main = { let tx, rx = channel int; match Some tx { Some out => { '
                        'let c = try spawn cell child out; assert try recv rx == 42; try await c }; None => {} } }'),
+        ("block_field", "type Row = rec n int, xs buffer int\n"
+                        "fn last xs view int, n int -> int = { xs[xs.len - 1] = n; n }\n"
+                        "fn main = { var xs = buffer int; push xs 1; push xs 2; var r = Row { 0, xs }\n"
+                        '  for x in { print "block "; r }.xs { print x " " (last r.xs (x + 20)) " " }\n'
+                        '  print r.xs[1] "\\n" }'),
         ("packed_byte", 'type Flag = enum#byte First#2 | Last#255\n'
                         'type Reply = rec data str, mode Flag, out wchan int\n'
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
@@ -2477,6 +2490,11 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("handle_buffer", Path("tests/compiler/handle_buffer.g").read_text()),
+        ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
+        ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
+        ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
+        ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
+        ("match_records", Path("tests/compiler/match_records.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
         ("child_records", Path("tests/compiler/child_records.g").read_text()),
@@ -2503,7 +2521,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results"):
+    for name in ("held_stacks", "await_results", "keep_slices"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2521,11 +2539,15 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
+        assert APPENDS <= set(cases), APPENDS - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                assert matches(expected[name, target], actual), (name, target)
+                if name in APPENDS:
+                    assert expected[name, target] != actual, (name, target, "matches again")
+                else:
+                    assert matches(expected[name, target], actual), (name, target)
                 assert images.setdefault((name, target), actual) == actual, (name, target)
         # The final literal starts beyond the first 2 MiB of the program.
         # Compare scanners directly and execute the load on each profile.
@@ -2723,8 +2745,33 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
+                          "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
+                          "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
+                          "block_field": b"block 1 21 21 41 41\n",
+                          "never_arm": b"11 1\n12 1\n12 1\n12 1\n13 1\n14 1\n15 1\n16 1\n16 1\n17 1\n18 1\n",
+                          "inline_returns": b"inline: 4 12 6\n"
+                                            b"1 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"1 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"1 a record 710204 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"1 texts 706, by view 1006 all changed one to this\n"
+                                            b"1 in a chain 5033, before a push 102210133\n"
+                                            b"1 chosen 410221210221, returned 100 left 210221\n"
+                                            b"2 written 5002 5033 5002, by view 6002 6033 6002 left 102\n"
+                                            b"2 beside a ref 81028002, a view 1029002, itself 11021302\n"
+                                            b"2 a record 710225 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"2 texts 706, by view 1006 all changed one to this\n"
+                                            b"2 in a chain 5033, before a push 102220233\n"
+                                            b"2 chosen 41020233, returned 4102220233 left 220222\n"
+                                            b"4 written 5004 5044 5002, by view 6004 6044 6002 left 102\n"
+                                            b"4 beside a ref 81048002, a view 4049002, itself 11041304\n"
+                                            b"4 a record 710524 710225, beside a ref 1602150225, itself 1402150250\n"
+                                            b"4 texts 701, by view 1001 all changed one to this\n"
+                                            b"4 in a chain 5044, before a push 404240444\n"
+                                            b"4 chosen 4104240224, returned 4133240224 left 240224\n",
+                          "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
-                          "task_frames": b"task frames: 42\n",
+                          "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
+                          "stack_sizes": b"stack sizes: ok\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
@@ -2736,6 +2783,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
                                            b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                          "keep_slices": b"keep_slices: ok\n",
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",
