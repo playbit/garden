@@ -2393,7 +2393,7 @@ one label through all of them.
 | Image | Differs from A in | Expect |
 |---|---|---|
 | A | | Build a program, save work, edit it, build again. |
-| B | `/compiler` alone | One job for each program, none on repeat or after a restart. |
+| B | `/compiler` alone | One job for each program and form, exported or linked with a runtime. None on repeat or after a restart. |
 | Reordered | The support objects in Source alone | The same, with other bytes. |
 | Substituted | `/compiler` works, but the manifest names A's | No boot. The next image finds the disk as it was. |
 | C | `/compiler` cannot read Source's request | Each build fails. No binary, pin or edit changes. |
@@ -2527,9 +2527,10 @@ disposable store after the exercise.
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
-and all nine [explicit preparation](system.md#preparing-and-starting-software)
-pairings of C, checked-stream and frozen-source builds. Source builds
-each editor and its worker together. Each pairing gets a fresh store and checks cold builds,
+and [explicit preparation](system.md#preparing-and-starting-software) by
+C, checked-stream and frozen-source launchers of editors from the
+checked-stream and frozen-source compilers. Source builds each editor
+and its worker together. Each pairing gets a fresh store and checks cold builds,
 warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake` for N8.0.
@@ -2786,8 +2787,7 @@ The private checked input used to bootstrap the test compiler fits
 393,216 records of 16 bytes (6 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
-verified hits. The installed runner needs a profile outside the shared
-checkout. The [qualification results](measurements/native-installed.md)
+verified hits. The [qualification results](measurements/native-installed.md)
 compare the installed G compiler with Clang, which the image carried
 until then.
 

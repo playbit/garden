@@ -944,8 +944,9 @@ test before extending the path to applications.
 **Pass when** both checkers agree on refusals, diagnostic sites,
 stack limits and suspension points. Compare observable transfers,
 cleanup, persistence and restart behavior against N6. Run all four
-C/native pairings for [typed starts](../tests/start/typed.g) and
-[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
+C/native pairings for [typed starts](../tests/start/typed.g), and
+[explicit preparation](../tests/compiler/preparation.py) by C and
+native launchers. Cover a suspended argument,
 refusal, cancellation, an abandoned reply and a delayed worker start
 after collection. The target stays borrowed and each argument moves once.
 
