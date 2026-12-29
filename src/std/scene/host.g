@@ -468,19 +468,10 @@ fn deliver k int, gen int, t wchan Msg -> int = {
   0
 }
 
--- A message to client k, never a wait but for the window of this cell
--- (own): a Channel whose buffer is full, or a closed one, loses it with a
--- line. The select says only that it did not go, so the line says that.
+-- A message to client k, never a wait (post): one that is lost has a line
+-- that says so.
 fn tell c ref PeerCaps, k int, bytes arr byte, what str = {
-  if let t = c.txs[k] then {
-    var went = false
-    if k == own then went = send t bytes else went = select {
-      send t bytes ok => ok
-      default => false
-    }
-    c.txs[k] = Some t
-    if !went then print "compositor: cell " clients[k].cell ": " what " did not go: its Channel's buffer is full or it closed\n"
-  }
+  if !post c k bytes then print "compositor: cell " clients[k].cell ": " what " did not go: too much waits for it or it closed its Channel\n"
 }
 
 fn refuse c ref PeerCaps, k int, what RefusalKind, seq u64, reason RefusalReason = {
@@ -1059,7 +1050,7 @@ fn tellends c ref PeerCaps = {
     let k = store.ends[e].slot
     let id = store.ends[e].id
     if !clients[k].used || clients[k].gone || clients[k].dropped || !store.isended k id then continue
-    let _ = post c k (encode Ended { kind = MsgEnded, node = id })
+    tell c k (encode Ended { kind = MsgEnded, node = id }) "a surface's end"
   }
   store.nends = 0
 }
