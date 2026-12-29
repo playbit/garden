@@ -270,6 +270,7 @@ dir /gpu 0755 0 0
 file /logo.xrgb $OUT/logo.xrgb 0444 0 0
 file /system-assets $REPO/_build/system-assets 0444 0 0
 file /build-grants $REPO/_build/build-grants 0400 0 0
+file /compiler $REPO/_build/native/guest/compiler.bin 0444 0 0
 file /gpu/service $REPO/_build/kms/service 0755 0 0
 file /gpu/panel $REPO/_build/kms/panel 0755 0 0
 file /gpu/sdr.wgsl $REPO/src/std/paint/sdr.wgsl 0444 0 0

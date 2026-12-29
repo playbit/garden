@@ -423,11 +423,6 @@ def qualify(model_dir, scanners):
         ("sized_offer", 'type E = rec id u16, body arr byte\n'
                         'fn main = { let tx, rx = channel E 1; let e = E { 42, copy "hi" }; '
                         'select { send tx e ok => assert ok }; let v = try recv rx; assert v.body.len == 2 }'),
-        ("sized_order", 'type E = rec id u16, body arr byte\n'
-                        'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
-                        'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
-                        'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
-                        'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("event_enum", 'type Device = rec id u32\n'
                        'type E = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte\nfn main = { let tx, rx = channel E 1; try send tx Error { Device { 7 }, 1, copy "error" }; let e = try recv rx; match e { Error d k m => assert d.id == 7 && k == 1 && m[4] == 114; _ => panic "wrong" } }'),
         ("event_lost", 'type Device = rec id u32\n'
@@ -2475,8 +2470,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm, and
-    # copies a record that a block ends in before one of its fields is read.
+    # exporter ends an unnamed value with its statement, not its arm,
+    # copies a record that a block ends in before one of its fields is read,
+    # and empties a record before it reads the field that replaces the old
+    # one's.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
@@ -2496,10 +2493,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
+        ("handle_buffer", Path("tests/compiler/handle_buffer.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
         ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
         ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
         ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
+        ("build_early_results", Path("lang/test/build_early_results.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
@@ -2514,6 +2513,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
+        ("sized_order", 'type E = rec id u16, body arr byte\n'
+                        'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
+                        'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
+                        'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
+                        'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
+        ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2750,6 +2755,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
+                          "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
                           "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
                           "block_field": b"block 1 21 21 41 41\n",
@@ -2777,6 +2783,11 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
+                          "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
+                                              b"grown to 104 ending 99, emptied to 0\n"
+                                              b"2 a text past fifteen bytes, part text, its part ex\n"
+                                              b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
+                                              b"handles 4096 8192 4, a global's 8192 12288 2\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
@@ -2787,10 +2798,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "await_results": b"".join(
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
-                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                                           b"owners", b"discarded", b"canceled", b"races", b"crowded", b"ok")),
                           "await_numbers": "".join(
                               line + "\n" for line in suite.markers(Path("src/tests/await_numbers.g"), "run")).encode(),
                           "keep_slices": b"keep_slices: ok\n",
+                          "build_early_results": "".join(
+                              line + "\n" for line in suite.markers(Path("lang/test/build_early_results.g"), "run")).encode(),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",

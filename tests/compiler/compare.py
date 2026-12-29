@@ -111,7 +111,7 @@ if __name__ == "__main__":
             path = builds[version]
             size = (path / "apps/source.bin").stat().st_size
             files = (path / "image.list").read_text().splitlines()
-            payload = size + sum(Path(row.split()[2]).stat().st_size for row in files if row.startswith("file /cc"))
+            payload = size + sum(Path(row.split()[2]).stat().st_size for row in files if row.startswith(("file /cc", "file /compiler ")))
             print(version, "toolchain", identity.hex(), "image", (path / "initramfs.cpio").stat().st_size,
                   "Source", size, "payload", payload)
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:

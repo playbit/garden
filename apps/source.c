@@ -249,7 +249,7 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 /* Only verified emitter output enters the backend. The graph reader remains
  * open across the job. The gateway owns the request slot until DONE. */
 static int64_t             compiler, build_jobs;
-static uint8_t             sdk_digest[32], frontend[32];
+static uint8_t             sdk_digest[32], frontend[32], backend[32]; /* Source and compiler */
 static uint8_t*            job_bytes;
 static const uint8_t*      job_binary; /* a private build's binary, in the build buffer */
 static struct build_result job;
@@ -852,7 +852,7 @@ static int compile_program(
             || !graph_unhex(digest, job.meta.bedrock))
             return 2;
     }
-    build_toolchain(frontend, sdk_digest, actual);
+    build_toolchain(frontend, backend, sdk_digest, actual);
     if (link)
         link_toolchain(actual, x->runtime, actual);
     if (memcmp(actual, job.identity.toolchain, 32)
@@ -1058,7 +1058,7 @@ static int source_build(
             return graph_end(g, 2);
         }
     }
-    build_toolchain(frontend, sdk_digest, job.identity.toolchain);
+    build_toolchain(frontend, backend, sdk_digest, job.identity.toolchain);
     if (link && !q->other[0]) {
         x.kind = EXPORT_HASH;
     } else if (link) {
@@ -2589,14 +2589,6 @@ void cell_main(const struct sys_boot_info* boot) {
         review_main();
         return;
     }
-#ifndef LLVM_CONTROL
-    if (boot->entry == 1) {
-        struct sys_boot_info child = *boot;
-        child.entry = child.heap = child.store = 0;
-        native_main(&child);
-        return;
-    }
-#endif
     gateway = (int64_t)boot->boot_cap;
     if (gateway == 0) {
         fail("no boot endpoint: run with source=<this cell> and gateway=");
@@ -2674,6 +2666,7 @@ void cell_main(const struct sys_boot_info* boot) {
             if (!job_bytes || info.size < INIT_TRANSFER_SIZE)
                 fail("build result memory");
             memcpy(frontend, m.path, 32);
+            memcpy(backend, m.path + 32, 32);
             cell_event_done();
             continue;
         }
