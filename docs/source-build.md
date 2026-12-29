@@ -54,10 +54,10 @@ sequenceDiagram
     S->>I: Job with frozen input and reply writer
     I->>C: Start approved Program with that job
     I-->>S: Cell handle
-    C-->>S: Read-only Memory or diagnostic
-    S->>S: Check completion, bytes and requirements
+    C-->>S: Length and Memory or diagnostic
+    S->>S: Check completion, frozen bytes and requirements
     Note over S,I: Stop on failure or diagnostic
-    S-->>I: Checked result and direct edges
+    S-->>I: Read access to same Memory, length and direct edges
     I->>I: Independently verify, authenticate and publish
   else Miss without compiler
     I->>I: Report unavailable build
@@ -90,6 +90,15 @@ or invalidate an independently retained boot selection.
 **Result.** Source and init read the compiler's one Memory
 [in place](#the-private-compiler-endpoint). Init verifies the bytes it
 admits and commits its own copy.
+
+**Experiment after transfer.** A capability transfer leaves the charge
+with its owner. [Program admission](../bedrock/program.c) checks ownership
+and absence of writers. Try letting init allocate the output, keep read
+access and supply the compiler the sole writer. After successful checks,
+can init use the frozen output for the first launch without reading it
+back from storage? Compare with a right-sized copy for small binaries.
+Avoid retaining a maximum-sized buffer per live program. Preserve cold
+launch after eviction and restart. Defer a new ownership operation.
 
 ## The private compiler endpoint
 
@@ -160,7 +169,7 @@ drops its handle. A new runtime goes to init the same way.
 [The exchange](../cell/build_cache.h)
 
 The Memory stays charged to the share the compiler ran in until both
-have dropped it, and Bedrock gives no new cell that slot before then.
+have dropped it, and Bedrock starts no new root in that slot before then.
 Source serves one request at a time, so a slow client keeps one such
 Memory, or one object of init's pool for a cache hit. Init's pool evicts
 other objects meanwhile. Each build also uses about 6 MiB of init's and of
@@ -754,6 +763,8 @@ direct edges to indexes. For each exact B, `PROGRAM_IMAGE` returns a live
 Image or asks init to supply frozen bytes and assets. On a miss Bedrock
 checks the digest, executable and resource layout and takes its own hold
 on the pool object. Init releases the pool slot when it has no other user.
+An export of the same binary counts as one while its client reads. The slot
+then stays taken until the Image goes.
 `PROGRAM_SELECT` checks the root key including the boot type and returns
 a [prepared entry](system.md#executable-lifetime). Init drops the temporary
 Images and moves the Program into the reply. G passes it as the child's

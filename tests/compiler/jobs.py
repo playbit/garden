@@ -103,6 +103,7 @@ ANSWERS = {
     "past": "invalid native result",  # Larger than a program can be.
     "long": "invalid native result",  # Larger than its Memory.
     "writer": "invalid native result",  # Something can still write it.
+    "shared": "invalid native result",  # Source cannot pass it on to init.
     "junk": "compiler returned the wrong program trailer",
 }
 

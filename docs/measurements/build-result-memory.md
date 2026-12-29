@@ -46,8 +46,9 @@ The last column is the median paired difference and its range.
 | The compiler, 2,159,284 | 6.09 | 4.67 | −1.46 (−5.98 to 1.08) |
 | Home, 2,428,188 | 6.66 | 5.11 | −1.76 (−2.38 to −1.32) |
 
-For Home 1.4 ms of the 1.8 come from the first change. The second removes
-init's 1 MiB, the piece loop and the copy for an exported hit.
+For Home 1.4 ms of the 1.8 are gone before Source has checked the result,
+which is the first change. The second removes init's 1 MiB, the piece loop
+and the copy for an exported hit.
 
 ## Whole builds
 
@@ -81,7 +82,7 @@ before and 166.7 after, medians of three. The compiler's was 118.3 and 118.2.
 The compiler's output is 4 MiB whatever it holds, charged to the share the
 compiler ran in. It used to go once Source had copied it. Now it stays until
 init has committed, about 4 ms later for Home. For an explicit build it stays
-until the gateway has taken the last bytes. No cell starts in that slot
+until the gateway has taken the last bytes. No new root starts in that slot
 before then.
 
 Mappings are never reused in a cell. Init had none for a build. It now uses
