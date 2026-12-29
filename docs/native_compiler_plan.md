@@ -207,7 +207,7 @@ The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 219 check reports,
 144 accepted build inputs and 261 rejections, including diagnostic
-order and source locations. The test names the 15 that differ: G lacks
+order and source locations. The test names the 18 that differ: G lacks
 some of the [last checks](../lang/program.c), names one missing print
 function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
