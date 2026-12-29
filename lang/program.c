@@ -804,9 +804,22 @@ static void into(struct program* p, uint32_t n, uint32_t want) {
     }
 }
 
+/* Whether the argument n is a type in parentheses, "(Pair int str)", which
+ * the parser makes a call (lang/call.c paren_type). Some v is the one value
+ * with an upper-case head. */
+static bool paren_type(const struct program* p, uint32_t n) {
+    if (at(p, n)->kind != N_CALL) {
+        return false;
+    }
+    uint32_t tok = at(p, at(p, n)->a)->tok;
+    return p->ck->u->toks[tok].kind == T_UPPER && !tok_is(p->ck, tok, "Some");
+}
+
 static void values(struct program* p, uint32_t list) {
     for (uint32_t a = list; a != 0; a = at(p, a)->next) {
-        value(p, a, 0);
+        if (!paren_type(p, a)) {
+            value(p, a, 0);
+        }
     }
 }
 
