@@ -317,25 +317,58 @@ flowchart LR
     I["target.bin, runtime.bin, sdk"] --> D
     subgraph VM["Garden VM, one for the batch"]
         P["batch cell"] -->|"the files once, then names"| S["prepare: the whole tree"]
-        S -->|"Hello's request"| C1["compile: Hello"]
-        S -->|"Home's request"| C2["compile: Home"]
+        S -->|"Hello's records"| C1["compile: Hello"]
+        S -->|"Home's records"| C2["compile: Home"]
     end
+    P -->|"target, page and objects, one Memory"| C1 & C2
     D <-->|"peer port: files, names, answers"| P
     D -->|"written aside, then renamed"| O["ROOT.bin or ROOT.err"]
 ```
 
 One cell [prepares the source](#preparing-source-in-g) of every root
 from the files. The [batch cell](../tools/compiler/batch.g) gives every job a fresh
-[compiler](../src/sys/compiler/guest.g) in a cell with read-only input
-and one reply Channel. A refusal, a fault or a passed deadline costs only that
-job. Each request is the [`native_request`](../apps/source_native.h) that
-Source sends, but leaves the writer interface for the caller to check. The
-framing around it belongs to the two files and is no interface. A cell
+[compiler](../src/sys/compiler/guest.g) in a cell with the program's records,
+the target inputs that all jobs share, both read-only, and one reply Channel.
+A refusal, a fault or a passed deadline costs only that job. The caller checks
+the program's writer interface. The framing around it belongs to the two files and is no interface. A cell
 that runs out of memory fails the batch, since that says nothing about
 the program. So does a fault of the cell that prepares the source, or its
 silence for a minute longer than a job's deadline. The driver checks only
 sizes. Its caller admits each binary against the checked program, as Source
 does.
+
+### What determines a result
+
+A cache or another machine may reuse a `ROOT.bin` if all of these are the same:
+
+| Input | Compare | Why |
+|---|---|---|
+| The program | The first line that `lang check src ROOT FILE` writes: code hash and boot type | Covers the definitions it reaches, its asset IDs and every `sourceof` hash |
+| Programs it starts | The other lines, one for each | The code hash covers them too. The caller has to have them. |
+| The compiler | `batch.bin` | It knows the prelude's printers by their source hash |
+| The target | `target.bin`, `linker/runtime.bin` | The page's digest is in the binary |
+| The objects | `guest/sdk`, all bytes in their order | Two objects swapped give another binary |
+
+These change nothing: where the tree is, the other roots and their order,
+`--jobs`, definitions the program does not reach, and comments or names of
+locals and fields. A comment does count where `sourceof` names something that reaches it.
+The bytes behind an asset ID are no input. The build never reads them.
+
+**A diagnostic has no identity.** `lang check` gives none for a refused
+program. Compile it again. Three more things to know about `ROOT.err`:
+
+- A tree that does not parse, a duplicate name or a bad blob ID refuses every
+  root, whichever file it is in. A result reused by its key does not show that.
+- `the compiler cell passed its deadline`, `faulted`, `could not start` and
+  `ended without a result` describe the run. Never keep them.
+- A compiler refuses to print with a prelude whose printers have other source
+  than the ones it was built with, even if only a comment differs. Build it
+  from the same checkout as the programs.
+
+[`tests/compiler/edit.py`](../tests/compiler/edit.py) builds ten small
+programs before and after one edit and checks all this in a second or so.
+With `--out DIR` it keeps both trees, the results and the digest of every
+input and output for another builder to reproduce.
 
 ### What the seed is made of
 
