@@ -10,7 +10,7 @@ store for the Home desktop.
 
 | What you're building | Tools on the Mac |
 |---|---|
-| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages. |
+| Garden on Apple silicon, macOS 27 or later | `brew install llvm lld make` and the Xcode Command Line Tools. Keep LLVM and lld at matching versions. Use `gmake` or put Homebrew's GNU make 4 first on `PATH`. The build downloads the pinned [Linux](../linux/package) and [Dawn](../deps/dawn/package) packages and the [compiler seed](../tools/compiler/package). |
 | A new Linux kernel package | GNU make and GNU sed (`brew install gnu-sed`), flex, bison, curl, shasum and hdiutil. The [kernel build script](../linux/build.sh) checks them, makes a case-sensitive volume and applies Garden's configuration and mapping interface. |
 | Garden in a browser tab | `gmake TARGET=web`, after one `gmake`. Node, and a Chromium with WebGPU and JSPI. unkernel itself is built once in a Lima VM (`brew install lima`) by [host/web/vm.sh](../host/web/vm.sh): its build is Linux only and outside the Makefile. [Web host](web.md) |
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
@@ -2321,6 +2321,10 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 [minimal compiler VM](source-build.md#building-outside-garden), rebuilds
 the VM's own cell with itself and compares every byte. Then it plants a
 fault and a hang, kills a VM and checks that no batch leaves a stale result.
+`python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
+damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
+Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
+with itself and undoes the edit.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.

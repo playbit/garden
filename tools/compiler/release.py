@@ -1,8 +1,8 @@
 """Make this checkout's compiler the seed that later checkouts build from.
 
-gmake native-seed && python3 tools/compiler/release.py
+python3 tools/compiler/release.py
 
-Rebuild the compiler with itself until its bytes repeat. Write the image to
+Build the compiler image and rebuild its compiler with itself until its bytes repeat. Write the image to
 _build/deps, where the build looks for it, and its pin to tools/compiler/package.
 Nothing is published. docs/source-build.md, "The retained seed", has the rest.
 """
@@ -51,8 +51,7 @@ def rebuild(tmp):
 def main():
     if output("git", "status", "--porcelain"):
         sys.exit("release: commit first. A seed names the revision it came from")
-    if subprocess.run(["gmake", "-q", "native-seed"], stdout=subprocess.DEVNULL).returncode:
-        sys.exit("release: the compiler image is not up to date: run gmake native-seed")
+    subprocess.run(["gmake", "native-seed"], check=True)
     with tempfile.TemporaryDirectory(prefix="release-", dir="_build/native") as tmp:
         image, batch = rebuild(Path(tmp))
     digest = sha256(image)

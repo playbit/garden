@@ -64,8 +64,8 @@ admission. Never install a binary just because a compiler returned it.
 without a previous image, application, cache or personal store. One VM
 compiles a batch from one tree and survives a failed job. The table
 there records [what still uses C](source-build.md#what-the-seed-is-made-of).
-Next, [retain a native seed](#a-native-compiler-seed) so a fresh build
-does not have to generate C for the compiler.
+A [retained native seed](source-build.md#the-retained-seed) compiles the
+compiler, so none of it is generated C.
 
 ### 3. Switch ordinary image programs
 
@@ -116,9 +116,8 @@ deep coroutine and many small ones.
 
 ### Retiring the remaining C backend
 
-Remove the two compiler bootstrap paths independently. Replace the
-[C-built batch program](#a-native-compiler-seed) and
-[the compiler linked into Source](source-build.md#selecting-the-compiler).
+The build VM's compiler comes from a [retained seed](source-build.md#the-retained-seed).
+Replace [the compiler linked into Source](source-build.md#selecting-the-compiler).
 Move or retire host fixtures with their coverage intact.
 When the last control and bootstrap users are
 gone, delete the G-to-C emitter, inline suspension expansion, generated
@@ -759,49 +758,19 @@ my working compiler offline, with the edit intact.
 
 #### A native compiler seed
 
-Keep a working [prepared program](system.md#prepared-programs) while
-building its replacement. The first external seed is the native
-[`batch.main`](../tools/compiler/batch.g) that the
-[minimal VM test](../tests/compiler/batch.py) already builds and boots.
+A build outside Garden starts from the [retained seed](source-build.md#the-retained-seed),
+a pinned image with the native [`batch.main`](../tools/compiler/batch.g).
 It owns the peer port and starts isolated jobs. Installed Garden starts
 [`sys.compiler.guest.compile_job`](../src/sys/compiler/guest.g) directly
 after [extracting it from Source](source-build.md#selecting-the-compiler).
 These entries share the compiler and frozen input. Their boot arguments
 differ. The installed worker alone cannot serve the batch port.
 
-1. **Retain a seed.** Produce the first native batch executable with the
-   working build. Pin the approved executable digest, source revision,
-   build inputs and compatible execution environment in the checkout.
-   Keep the bytes locally, include them in offline distributions or fetch
-   the exact artifact from an approved release. Verify before use. Missing,
-   incompatible or mismatched inputs fail explicitly. Keep the build
-   history so another builder can reproduce the release. Matching
-   rebuilds demonstrate consistency. Approval of the initial seed is
-   a separate decision.
-2. **Build the checkout's compiler.** Boot the pinned executable as
-   `/batch`. Give it just the compiler and batch sources from
-   [the seed recipe](../tools/compiler/seed.mk) and the inputs for a
-   compiler that runs in this VM. Assemble the resulting executable into
-   the working VM. Keep the batch driver's interface and its recovery
-   behavior. Delete generation of `batch.c`, its object and its Clang
-   and LLD steps. Prove a cold build with G-to-C emission unavailable,
-   then repeat offline with only the pinned inputs. Test a missing
-   seed, a wrong digest and an incompatible execution environment.
-3. **Use the result.** Build the installed worker from its own closure
-   before generating `sys.platform`. Build image programs for their
-   chosen target. A Mac VM can build the web profile. Keep the seed's
-   execution requirements separate from those target inputs. Reuse
-   verified results for unchanged inputs. Editing Home alone should
-   rebuild neither compiler. Use the existing executable selection,
-   cache and recovery mechanisms. Keep stage numbers in tests.
-
-One build suffices to try a changed compiler. Reserve the repeated
-rebuilds below for qualification. Advance the pin deliberately. For
-a new syntax, teach the compiler to read it while writing the change
-in the old syntax. Qualify that compiler before using the syntax in
-the compiler itself. Do the same for incompatible reader, job or
-target changes, retaining an intermediate build when needed. If the
-new foundation cannot run the seed, use a retained compatible
+Next, build the installed worker from its own closure
+before generating `sys.platform`. Keep the seed's
+execution requirements separate from those target inputs.
+Use the existing executable selection, cache and recovery mechanisms.
+If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
