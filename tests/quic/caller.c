@@ -553,6 +553,19 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("quic caller: PASS classical\n");
         cell_exit(0);
     }
+    /* No server the harness controls has the name, so LOST is all this can
+     * ask for. It shows that the lookup still waited when the network was
+     * released, not that the route then served it. */
+    if (CASE("latename")) {
+        EXPECT(
+            connect_peer(
+                service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
+                == QUIC_LOST,
+            "no server has the fixture's name");
+        drop(service);
+        SAY("quic caller: PASS latename\n");
+        cell_exit(0);
+    }
     if (CASE("connections")) {
         connections(service);
         drop(service);
@@ -613,6 +626,9 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (CASE("streams")) {
         streams(conn, s);
     } else if (CASE("disconnect") || CASE("restart") || CASE("restartlong") || CASE("cleanup")) {
+        /* The peer resets or closes on this byte. A clock from the caller's
+         * start would count the wait for the host's network too. */
+        uint64_t announced = cell_ticks();
         EXPECT(write_bytes(s, 0, 1) == QUIC_OK, "announce stream");
         uint32_t r;
         do {
@@ -625,7 +641,7 @@ void cell_main(const struct sys_boot_info* boot) {
         }
         if (CASE("restart") || CASE("restartlong"))
             EXPECT(
-                deadline - cell_ticks() > 35 * cell_ticks_per_second(), "prompt stateless reset");
+                cell_ticks() - announced < 5 * cell_ticks_per_second(), "prompt stateless reset");
         EXPECT(r == QUIC_LOST, "connection loss");
         release(s);
     } else {
