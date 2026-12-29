@@ -2746,7 +2746,6 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     let head = tree.nodes[int init.a]
     if head.kind != parse.Name || tree.refs[int head.token] != 0 || !lex.same (types.spelling tree head) "buffer" then return "expected buffer constructor"
     if current != 0 then {
-      if handle_buffer t item && !release_value f s imports tree t item current then return "buffer release capacity"
       put s current
       put s (aggregate.literal f s 1)
       if !invoke f s (if split_buffer t item then imports.reset else imports.trim) 2 input.UNIT then return "call capacity"
@@ -2840,9 +2839,15 @@ fn fill_stack f ref Func, s ref Builder, imports ref Imports, home int, stride i
   ""
 }
 
+-- The handles the variable has now go after the new value gave up its own.
+-- It has none once they moved out.
 fn assign_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, n parse.Node, place parse.Node, locals int, homes slice byte -> str = {
   let slot = tree.refs[int place.token]
   if slot > 0x80000000 + u32 locals then return "expected buffer"
+  let item = instance.outer t inferred[int n.b]
+  let owned = handle_buffer t item
+  let init = tree.nodes[int n.b]
+  if owned && init.kind == parse.Name && !take_owner f s tree init then return "expected local buffer"
   if slot <= 0x80000000 then {
     let member = compiler.fold.declaration tree place
     if member < 0 || imports.offsets[member].stack == 0 && !imports.offsets[member].mapped then return "expected global buffer"
@@ -2850,11 +2855,12 @@ fn assign_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports
     let rhs = types.operand tree n.b
     let empty = rhs.kind == parse.Call && tree.refs[int tree.nodes[int rhs.a].token] == 0 && !encoding tree rhs
     var current = 0
-    if empty || g.mapped then {
+    if empty || g.mapped || owned then {
       let base, _ = global_place f s g false
       current = aggregate.read f s base PTR
     }
-    let why = place_sequence f s pool imports tree t inferred n (instance.outer t inferred[int n.b]) (int g.stack) locals current
+    if owned && !release_value f s imports tree t item current then return "buffer release capacity"
+    let why = place_sequence f s pool imports tree t inferred n item (int g.stack) locals current
     if why.len != 0 then return why
     let header = take s
     if !empty && !g.mapped then {
@@ -2867,9 +2873,16 @@ fn assign_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports
   let indirect = (instance.outer t inferred[int n.a]).kind == types.Ref
   if !indirect && homes[local] == 0 then return "expected local buffer"
   let home = if indirect then 0 else imports.base + int homes[local]
-  let why = place_sequence f s pool imports tree t inferred n (instance.outer t inferred[int n.b]) home locals s.path.slots[local]
+  let current = s.path.slots[local]
+  if owned then {
+    if indirect then {
+      if !release_value f s imports tree t item current then return "buffer release capacity"
+    } else if !release_fields f s imports tree t local current s.path.slots[local + input.LOCALS] then return "buffer release capacity"
+  }
+  let why = place_sequence f s pool imports tree t inferred n item home locals current
   if why.len != 0 then return why
   s.path.slots[local] = take s
+  if owned && !indirect then retain f s imports local item.plain
   ""
 }
 
@@ -3784,6 +3797,18 @@ fn moves_array tree ref types.Source, stack slice Step, id u32 -> bool = {
   true
 }
 
+-- Whether a field or an element is all that is read of the value that the
+-- blocks and choices on the stack give.
+fn only_read tree ref types.Source, stack slice Step -> bool = {
+  for i in 0..stack.len {
+    let step = stack[stack.len - 1 - i]
+    let kind = tree.nodes[int step.node].kind
+    let gives = kind == parse.If || kind == parse.IfLet || kind == parse.Match || kind == parse.Block || step.phase == tree.nodes.len
+    if step.node != 0 && !gives then return kind == parse.Field || kind == parse.Index
+  }
+  false
+}
+
 -- A guard narrows an immutable option without changing its storage.
 -- A handle lies behind its tag. Moving it ends the option's life.
 -- An option of an option that owns something is refused.
@@ -3794,6 +3819,7 @@ fn moves_array tree ref types.Source, stack slice Step, id u32 -> bool = {
 -- A local whose address was borrowed keeps a pointer to its
 -- owner slot. Transfer the handle, never the slot, into Some.
 -- Standalone runtime bodies have no ownership or placement tables.
+-- A result and an arm of a choice take a buffer's handles along.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -3820,8 +3846,12 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   }
   if handle_buffer t (instance.outer t value) then {
     if stack.len == 0 then return "unsupported handle buffer result"
-    let parent = tree.nodes[int stack[stack.len - 1].node]
+    let next = stack[stack.len - 1]
+    let parent = tree.nodes[int next.node]
     if parent.kind != parse.Index && parent.kind != parse.Field && !split_buffer t (instance.outer t value) then return "unsupported handle buffer use"
+    let result = next.node == 0 && next.phase >= 0 || parent.kind == parse.Return
+    let chosen = (parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match) && parent.a != id
+    if writes[int id] != BORROW_HANDLE && (result || chosen) && !only_read tree stack then consume_owner f s tree n
   }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
@@ -6040,6 +6070,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       }
     }
     if locals == limit then return "local capacity"
+    if handle_buffer t item && init.kind == parse.Name && !take_owner f s tree init then return "expected local buffer"
     let why = place_sequence f s pool imports tree t inferred n item (imports.base + int targets[int step.node]) locals 0
     if why.len != 0 then return why
     locals = locals + 1
