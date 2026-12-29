@@ -725,7 +725,9 @@ int main(int argc, char** argv) {
                     status = asset_manifest(ck, &answer);
             }
         } else if (cmd == C_SOURCES) {
-            status = errors || source_roots(ck, (char*)(ck + 1), argv + 3, argc - 3, &answer);
+            status = errors != 0;
+            if (!status)
+                source_roots(ck, (char*)(ck + 1), argv + 3, argc - 3, &answer);
         } else if (cmd == C_MAINS) {
             status = errors != 0;
             for (uint32_t d = 1; status == 0 && d < ck->def_count; d++) {

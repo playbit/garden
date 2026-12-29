@@ -292,19 +292,16 @@ static struct graph* directory_graph(struct checker* ck, char* passes) {
     return g;
 }
 
-int source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out) {
+void source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out) {
     struct graph* g = directory_graph(ck, passes);
+    int           whole = 1; /* a closure that failed leaves nodes without a hash */
     for (int i = 0; i < count; i++) {
         uint32_t d = names_full(ck, names[i]);
-        if (!d)
-            out_put3(ck->u->err, "lang: no definition named ", names[i], "\n");
-        if (!d || !directory_source(g, d))
-            return 1;
-        char hash[65];
-        graph_hex(graph_source_id(g, d), hash);
+        char     hash[65] = "-";
+        if (d && whole && (whole = directory_source(g, d)))
+            graph_hex(graph_source_id(g, d), hash);
         out_put3(out, hash, "\n", "");
     }
-    return 0;
 }
 
 int source_fold(struct checker* ck, char* passes) {

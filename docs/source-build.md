@@ -358,7 +358,7 @@ flowchart TD
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
     H -->|no| T["Wait for the one build turn, look again"]
     T --> V["One VM for all that is missing"]
-    V -->|"admitted, source unchanged"| E["Added to the cache"]
+    V -->|"admitted, source as in the key"| E["Added to the cache"]
     V --> P
 ```
 
@@ -366,14 +366,18 @@ flowchart TD
   covers names, comments and `sourceof`. A code hash is not enough. Renaming
   the type of a persistent root keeps the code hash and changes the binary.
   So a comment rebuilds the programs that reach it, once for all worktrees.
+  The compiler checks each source record against the hash it was sent, and
+  only a program whose hash is the key's is added.
 - **An entry** is one file, a digest and the image, that appears whole. A
   reader checks the digest, and `programs.py` that the image is the program
   `lang check` found. Anything else is a miss, and is built and replaced.
 - **The cache** takes at most 1 GiB. A writer first removes the entries that
   were unused for longest. It can be deleted at any time.
-- **One large build** runs on the Mac at a time. The turn is a file lock, which
-  the kernel ends with its last holder. The one that waited looks in the cache
-  again, so two worktrees that start together compile once.
+- **One batch** of these programs compiles on the Mac at a time. The turn is a
+  file lock, which the kernel ends with its last holder. The one that waited
+  looks in the cache again, so two worktrees that start together compile once.
+  A build of one program does not wait, nor does a build without the cache or
+  `tools/native-build.py` run by itself.
 - **Trust** stays within one person's account. The directory is closed to others
   and is refused if it is not. A receipt is a development build's. It gives an
   installed Garden no reason to run a program, which init still
@@ -381,7 +385,7 @@ flowchart TD
 
 Set `GARDEN_PROGRAM_CACHE` to a directory to use that one, or to nothing for a
 build from this tree alone. Programs that came from the cache are then built
-again. CI does this. Do it for a package too. [Measurements](measurements/program-cache.md)
+again. CI does this. [Measurements](measurements/program-cache.md)
 
 ### The retained seed
 

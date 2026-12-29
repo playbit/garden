@@ -48,7 +48,8 @@ def build(out, roots, *options, status=0, **kwargs):
 
 
 def results(out):
-    return {path.name: path.read_bytes() for path in out.iterdir()}
+    """The programs and the reasons, without the .source beside each."""
+    return {path.name: path.read_bytes() for path in out.iterdir() if path.suffix != ".source"}
 
 
 def image(path, first, line=()):

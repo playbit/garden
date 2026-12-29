@@ -5,9 +5,11 @@ python3 tools/native-build.py --tree src --inputs _build/native --out DIR ROOT..
 Freeze every root from one import of the tree, boot the image that
 `gmake native-seed` builds and compile each root in a cell of its own. A root
 leaves ROOT.bin or, if it is refused, its compiler cell dies or the job passes
-its deadline, ROOT.err with the reason. Exit 0 if all were built, 1 if any has
-an .err and 2 if the VM or this driver failed. A root that had not finished
-by then has neither file. Nothing here falls back to C.
+its deadline, ROOT.err with the reason. Beside either, ROOT.source is the hash
+of the source that the compiler was given, which it checks each record against.
+Exit 0 if all were built, 1 if any has an .err and 2 if the VM or this driver
+failed. A root that had not finished by then has neither .bin nor .err.
+Nothing here falls back to C.
 
 --inputs names the target: target.bin, guest/sdk and linker/runtime.bin. A
 .bin is what the compiler returned. The caller admits it.
@@ -110,6 +112,7 @@ class Batch:
                 if status:
                     self.finish(index, ".err", source)
                     continue
+                (self.args.out / (self.roots[index] + ".source")).write_text(source[:32].hex())
                 # struct native_request, apps/source_native.h. An application,
                 # with its writer interface left for the caller to check.
                 request = struct.pack("<34sBBIII56x", self.target, 1, 2, size, len(self.page), len(self.objects)) + source
@@ -255,7 +258,7 @@ def main():
         # Whatever ends this run early, no earlier result can pass for its own.
         args.out.mkdir(parents=True, exist_ok=True)
         for name in args.root:
-            for suffix in (".bin", ".err"):
+            for suffix in (".bin", ".err", ".source"):
                 (args.out / (name + suffix)).unlink(missing_ok=True)
         if len(set(args.root)) != len(args.root):
             raise Failure("a root is named twice")

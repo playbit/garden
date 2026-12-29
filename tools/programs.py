@@ -78,9 +78,10 @@ def stamp(tree):
 def sources(tree, roots):
     """The hash of all the source each root reaches, names and comments
     included. The code hash of lang check leaves out names that a binary
-    holds. None for each if lang cannot say, which its check then explains."""
+    holds. None if lang cannot say, which its check then explains."""
     run = subprocess.run([LANG, "sources", tree, *roots], capture_output=True, text=True)
-    return run.stdout.split() if run.returncode == 0 else [None] * len(roots)
+    rows = run.stdout.split() if run.returncode == 0 else ["-"] * len(roots)
+    return [None if row == "-" else row for row in rows]
 
 
 class Program:
@@ -129,7 +130,7 @@ class Program:
         lock = os.open(self.binary.parent, os.O_RDONLY)
         try:
             flock(lock, LOCK_EX)
-            receipt = self.receipt(checker, origin, image, self.want) if checker else ""
+            receipt = self.receipt(checker, origin, image, self.want) if checker and self.key else ""
             for path, data in ((self.deps, self.want), (self.binary, image), (self.record, receipt.encode())):
                 if path.is_file() and path.read_bytes() == data:
                     continue
@@ -169,7 +170,7 @@ def build(programs, args, directory, cache, checker, turn, steady):
                             "--jobs", str(min(jobs(), len(programs))), *(p.root for p in programs)], turn)
     if not steady():
         checker = None
-    built = {}
+    images, failed = {}, len(programs)
     for program in programs:
         result = directory / (program.root + ".bin")
         if not result.exists():
@@ -179,13 +180,19 @@ def build(programs, args, directory, cache, checker, turn, steady):
         if why:
             print(f"{program.root}: {why}", file=sys.stderr)
             continue
-        program.publish(image, checker, BUILT)
-        built[program] = image
-    if checker:
-        cache.put({program.key: image for program, image in built.items() if program.key})
+        # The compiler hashes what it is given. Were the source prepared from
+        # another reading of the tree than lang's, the key would be wrong.
+        known = checker and program.source == (directory / (program.root + ".source")).read_text()
+        if checker and program.key and not known:
+            print(f"{program.root}: lang and the source freezer disagree about its source: run gmake", file=sys.stderr)
+        program.publish(image, known and checker, BUILT)
+        if known:
+            images[program.key] = image
+        failed -= 1
+    cache.put(images)
     if status not in (0, 1):
         raise Failure("the build ended early")
-    return len(programs) - len(built)
+    return failed
 
 
 def run():
@@ -207,6 +214,7 @@ def run():
         return stamp(args.tree) == before and toolchain(args.inputs) == tools
 
     for program, source in zip(programs, sources(args.tree, [p.root for p in programs])):
+        program.source = source
         program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
     cache = Cache.open()
     origins = (BUILT, SHARED) if cache.path else (BUILT,)
@@ -223,7 +231,7 @@ def run():
         failed = len(stale) - len(checked)
         missing = share(checked, cache, checker if steady() else None) if checked else []
         if missing:
-            with cache.turn() as turn:
+            with cache.turn(len(missing)) as turn:
                 # The build before this one may have been of the same source.
                 missing = share(missing, cache, checker if steady() else None)
                 failed += build(missing, args, directory, cache, checker, turn, steady) if missing else 0

@@ -636,8 +636,8 @@ void     resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, vo
 uint64_t source_fold_bytes(void);
 int      source_fold(struct checker* ck, char* passes);
 /* The bound source hash of each named definition of a directory, as sourceof
- * gives it, a line each. Checks no body. Nonzero if any has none. */
-int source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out);
+ * gives it, a line each, or "-" for one that has none. Checks no body. */
+void source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out);
 /* Resolves d, a builtin's declaration or the type MonoTime, for the
  * builtins' signatures (lang/sys.c sys_init), and adds nothing to the
  * program: no program reaches these by it, and a later walk of d is a

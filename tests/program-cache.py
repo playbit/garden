@@ -100,16 +100,18 @@ def entries(tmp):
     assert Cache.open().path.stat().st_mode & 0o777 == 0o700
 
 
-def publisher(path, budget, seed):
-    """Put batches in for ever, sometimes stopping for long inside a write."""
-    draw, cache, keys = random.Random(seed), Cache(Path(path), int(budget)), names(60)
-    write = Path.write_bytes
+def publisher(path, budget, seed, pause):
+    """Put batches in for ever. Stop for a moment inside each write, and say
+    so the first time."""
+    draw, cache, keys, said = random.Random(seed), Cache(Path(path), int(budget)), names(60), []
 
     def slowly(self, data):
         half = len(data) // 2
         with open(self, "wb", buffering=0) as file:
             file.write(data[:half])
-            time.sleep(draw.random() / 200)
+            said or print("writing", flush=True)
+            said.append(True)
+            time.sleep(draw.random() * float(pause))
             return file.write(data[half:])
     Path.write_bytes = slowly
     while True:
@@ -121,41 +123,54 @@ def races(tmp):
     path, budget, draw = tmp / "races", 400 * 4096, random.Random(7)
     path.mkdir(mode=0o700)
     cache, keys = Cache(path, budget), names(60)
-    start = lambda seed: subprocess.Popen([sys.executable, "-B", __file__, "--publisher", path, str(budget), str(seed)])
+
+    def start(seed, pause=.005):
+        return subprocess.Popen([sys.executable, "-B", __file__, "--publisher", path, str(budget), str(seed), str(pause)],
+                                stdout=subprocess.PIPE, text=True)
+
+    def stop(writer):
+        writer.kill()
+        writer.wait()
+        writer.stdout.close()
+
+    # One that is killed in the middle of its write.
+    writer = start(0, pause=600)
+    assert writer.stdout.readline() == "writing\n"
+    stop(writer)
+    assert os.listdir(path) == [".part"] and not any(map(cache.get, keys))
+    cache.put({keys[0]: image(keys[0])})
+    assert os.listdir(path) == [keys[0]] and cache.get(keys[0]) == image(keys[0])
+
     writers = [start(seed) for seed in range(4)]
-    hits = misses = parts = 0
+    hits = misses = killed = 0
+    end = time.monotonic() + 120
     try:
-        end, seed = time.monotonic() + 8, 4
-        while time.monotonic() < end:
+        while killed < 40 or hits < 1000 or not misses:
+            assert time.monotonic() < end, (killed, hits, misses)
+            victim = draw.randrange(4)
+            assert writers[victim].stdout.readline() == "writing\n", "a publisher failed"
             for key in keys:
                 got = cache.get(key)
                 assert got is None or got == image(key), key
                 hits, misses = hits + bool(got), misses + (not got)
-            victim = draw.randrange(4)
-            assert writers[victim].poll() is None, "a publisher failed"
-            writers[victim].kill()
-            writers[victim].wait()
-            parts += (path / ".part").exists()
-            writers[victim] = start(seed)
-            seed += 1
+            stop(writers[victim])
+            killed += 1
+            writers[victim] = start(4 + killed)
     finally:
         for writer in writers:
-            writer.kill()
-            writer.wait()
+            stop(writer)
     for entry in os.scandir(path):
         assert entry.name == ".part" or cache.get(entry.name) == image(entry.name), entry.name
-    (path / ".part").write_bytes(b"cut short")
     cache.put({keys[0]: image(keys[0])})
     assert not (path / ".part").exists() and 0 < used(path) <= budget
-    assert hits > 100 and misses and parts > 10, (hits, misses, parts)
-    print(f"{seed} publishers killed, {parts} inside a write, {hits} whole entries read, {misses} misses, {used(path) >> 10} of {budget >> 10} KiB")
+    print(f"{killed} publishers killed, {hits} whole entries read, {misses} misses, {used(path) >> 10} of {budget >> 10} KiB")
 
 
 HOLDER = '''import subprocess, sys, time
 sys.path.insert(0, "tools")
 from pathlib import Path
 from program_cache import Cache
-with Cache(Path(sys.argv[1])).turn() as turn:
+with Cache(Path(sys.argv[1])).turn(2) as turn:
     child = subprocess.Popen(["sleep", "60"], pass_fds=turn, stdout=subprocess.DEVNULL)
     print(child.pid, flush=True)
     time.sleep(60)
@@ -181,7 +196,21 @@ def turns(tmp):
     last = int(second.stdout.readline())
     second.kill()
     second.wait()
+    # A build of one program waits for nobody.
+    with Cache(path).turn(1) as turn:
+        assert turn == ()
     os.kill(last, signal.SIGKILL)
+
+    # Without a lock a build goes on, and its own error is its own.
+    said = io.StringIO()
+    with redirect_stderr(said), Cache(tmp / "deleted").turn(2) as turn:
+        assert turn == ()
+    assert "without the shared programs" in said.getvalue()
+    try:
+        with Cache(path).turn(2):
+            raise OSError("mine")
+    except OSError as error:
+        assert str(error) == "mine"
 
 
 class Tree:
@@ -198,7 +227,7 @@ class Tree:
     def write(self, name, text):
         (self.src / (name + ".g")).write_text(text)
 
-    def build(self, *names, inputs="_build/native", cache=True, status=0, during=None):
+    def build(self, *names, inputs="_build/native", cache=True, status=0, during=None, after=None):
         """Build here. Return how many programs a VM compiled."""
         count, compile_batch, here = [0], programs.compile_batch, os.environ["GARDEN_PROGRAM_CACHE"]
 
@@ -206,7 +235,10 @@ class Tree:
             count[0] += len(arguments) - arguments.index("--jobs") - 2
             if during:
                 during()
-            return compile_batch(arguments, turn)
+            result = compile_batch(arguments, turn)
+            if after:
+                after(Path(arguments[arguments.index("--out") + 1]))
+            return result
         arguments = ["programs.py", "--build", self.out, "--inputs", inputs, "--tree", self.src,
                      *(f"{name}.main={name}.bin" for name in names or ("plain", "note", "state"))]
         argv, sys.argv, programs.compile_batch = sys.argv, [str(a) for a in arguments], counted
@@ -283,6 +315,8 @@ def shared(tmp):
         one.forget()
         assert one.build("plain", inputs=web) == 1 and one.read("plain") != first["plain"]
         assert one.build("plain") == 0 and one.read("plain") == first["plain"]
+    else:
+        print("no web build here: its programs were not tried")
     print("a changed target, object, page or compiler: no hit")
 
     # Damage, and a whole entry that holds another program.
@@ -312,6 +346,34 @@ def shared(tmp):
     one.write("plain", 'fn main = print 1 + "a"\n')
     assert one.build("plain", status=1) == 0 and len(os.listdir(cache.path)) == count + 1
     print("an edit during a build and a refused program: not shared")
+
+    # Nor is what was built of other source than lang read, as by a source
+    # freezer of another checkout.
+    one.write("plain", text % "freezer")
+
+    def other(out):
+        path = out / "plain.main.source"
+        assert path.read_text() == programs.sources(one.src, ["plain.main"])[0]
+        path.write_text("0" * 64)
+    assert one.build("plain", after=other) == 1 and len(os.listdir(cache.path)) == count + 1
+    assert one.build("plain") == 1 and len(os.listdir(cache.path)) == count + 2
+
+    # A root that does not exist costs the others nothing.
+    one.write("plain", text % "beside")
+    assert one.build("plain", "gone", status=1) == 1 and b"beside" in one.read("plain")
+    assert one.build("plain", "gone", status=1) == 0 and one.build("plain") == 0
+
+    # A cache that cannot be written, or that goes away, fails no build.
+    one.forget()
+    os.chmod(cache.path, 0o500)
+    one.write("plain", text % "closed")
+    one.write("note", NOTE % "Closed.")
+    assert one.build() == 2 and one.build() == 0
+    os.chmod(cache.path, 0o700)
+    one.write("plain", text % "deleted")
+    one.write("note", NOTE % "Deleted.")
+    assert one.build(during=lambda: shutil.rmtree(cache.path)) == 2 and one.build() == 0
+    print("a wrong freezer, a missing root and a lost cache: the rest is built")
 
     # Two trees at once with nothing in the cache: one VM.
     shutil.rmtree(cache.path)
