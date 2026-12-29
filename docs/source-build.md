@@ -87,15 +87,11 @@ If the boot selection requires a compiler, reject missing or mismatched
 bytes. A change of recipe can cause a cold miss. Never relabel old rows
 or invalidate an independently retained boot selection.
 
-**Result.** Keep the fresh child's deadline, successful exit and reply
-checks. Validate the returned read-only Memory directly, including size,
-trailer, runtime and asset bindings. Handle diagnostics directly too.
-Remove the synthetic Linux reply and its redundant digest pass. Keep
-the result alive through consumption and release it on every exit.
-Init still verifies the bytes it admits. Separately compare the current
-chunked transfer with passing Memory to init. Require stable bytes,
+**Result.** Source reads the compiler's Memory
+[in place](#the-private-compiler-endpoint). Compare the current
+chunked transfer with passing that Memory to init. Require stable bytes,
 correct charging, bounded peak memory and cleanup on refusal or cancellation
-before removing the transfer buffer.
+before removing the transfer buffer. Init still verifies the bytes it admits.
 
 ## The private compiler endpoint
 
@@ -146,9 +142,13 @@ A standalone runtime uses three roots and the union of their records.
 The compiler receives no handle for the source graph, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
-reply carries the length and a read-only Memory object. Source checks
-the size, copies and hashes the bytes, then verifies the program and
-blob metadata. Diagnostic replies carry no capability. Errors, a full
+reply carries the length and a read-only Memory object. Source maps it
+frozen, which Bedrock refuses while anything can still write it. The
+compiler's own handles are gone before its exit status is readable.
+Source checks the size, hashes the bytes once and verifies the program
+and blob metadata, all in place. It keeps the Memory until the request
+is answered, then drops it, whether the build succeeded or not.
+Diagnostic replies carry no capability. Errors, a full
 completion queue or deadline expiry release the job without publishing.
 The job budget is 120 seconds.
 
