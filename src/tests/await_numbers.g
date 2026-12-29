@@ -25,7 +25,8 @@ fn main = {
   for waits in 0..3 {
     chosen waits
     several waits
-    again waits
+    selected waits
+    reused waits
   }
   print "await_numbers: ok\n"
 }
@@ -217,11 +218,134 @@ fn several waits int = {
   assert try i == High8 && try j == High32 && try k == High16 && try l == High64
 }
 
--- A result is there once.
-fn again waits int = {
-  let t = spawn coro as_u32 waits 4000000000
-  let u = spawn coro as_i16 waits (-300)
-  assert try await t == 4000000000 && try await u == -300
-  if let _ = await t then panic "u32 twice"
-  if let _ = await u then panic "i16 twice"
+fn put_byte waits int, tx wchan byte, n int = {
+  let t = spawn coro as_byte waits n
+  try send tx (try await t)
+}
+
+fn put_i16 waits int, tx wchan i16, n int = {
+  let t = spawn coro as_i16 waits n
+  try send tx (try await t)
+}
+
+fn put_u16 waits int, tx wchan u16, n int = {
+  let t = spawn coro as_u16 waits n
+  try send tx (try await t)
+}
+
+fn put_i32 waits int, tx wchan i32, n int = {
+  let t = spawn coro as_i32 waits n
+  try send tx (try await t)
+}
+
+fn put_u32 waits int, tx wchan u32, n int = {
+  let t = spawn coro as_u32 waits n
+  try send tx (try await t)
+}
+
+fn put_f32 waits int, tx wchan f32, n int = {
+  let t = spawn coro as_f32 waits n
+  try send tx (try await t)
+}
+
+fn put_int waits int, tx wchan int, n int = {
+  let t = spawn coro as_int waits n
+  try send tx (try await t)
+}
+
+fn pick_byte rx rchan byte, stop rchan int -> byte = select {
+  recv rx x => try x
+  recv stop _ => 1
+}
+
+fn pick_i16 rx rchan i16, stop rchan int -> i16 = select {
+  recv rx x => try x
+  recv stop _ => 1
+}
+
+fn pick_u16 rx rchan u16, stop rchan int -> u16 = select {
+  recv rx x => try x
+  recv stop _ => 1
+}
+
+fn pick_i32 rx rchan i32, stop rchan int -> i32 = select {
+  recv rx x => try x
+  recv stop _ => 1
+}
+
+fn pick_u32 rx rchan u32, stop rchan int -> u32 = select {
+  recv rx x => try x
+  recv stop _ => 1
+}
+
+fn pick_f32 rx rchan f32, stop rchan int -> f32 = select {
+  recv rx x => try x
+  recv stop _ => 1.0
+}
+
+-- A coroutine waits in a select for a number that another one awaited and
+-- sent, and returns it. Then an arm of a select awaits a result of its own.
+fn selected waits int = {
+  let hold, stop = channel int
+  let a_tx, a_rx = channel byte
+  let b_tx, b_rx = channel i16
+  let c_tx, c_rx = channel u16
+  let d_tx, d_rx = channel i32
+  let e_tx, e_rx = channel u32
+  let f_tx, f_rx = channel f32
+  let a = spawn coro pick_byte a_rx (clone stop)
+  let b = spawn coro pick_i16 b_rx (clone stop)
+  let c = spawn coro pick_u16 c_rx (clone stop)
+  let d = spawn coro pick_i32 d_rx (clone stop)
+  let e = spawn coro pick_u32 e_rx (clone stop)
+  let f = spawn coro pick_f32 f_rx stop
+  yield ()
+  let p1 = spawn coro put_byte waits a_tx 200
+  let p2 = spawn coro put_i16 waits b_tx (-300)
+  let p3 = spawn coro put_u16 waits c_tx 60000
+  let p4 = spawn coro put_i32 waits d_tx (-70000)
+  let p5 = spawn coro put_u32 waits e_tx 4000000000
+  let p6 = spawn coro put_f32 waits f_tx 6
+  let _, _, _, _, _, _ = await p1, p2, p3, p4, p5, p6
+  let r, s, t, u, v, w = await a, b, c, d, e, f
+  assert try r == 200 && try s == -300 && try t == 60000
+  assert try u == -70000 && try v == 4000000000 && try w == 1.5
+  drop hold
+  let tx, rx = channel int
+  let sent = spawn coro put_int waits tx (-300)
+  let small = spawn coro as_i16 waits (-300)
+  let third = spawn coro as_f32 waits 6
+  select { recv rx x => { assert try x == int (try await small) && try await third == 1.5 } }
+  let _ = await sent
+}
+
+-- An awaited task gives its slot to the next one. Take turns with every size,
+-- more often than there are slots. An old handle finds no result, neither
+-- before nor after a new one is in its slot, and a dropped task leaves none.
+fn reused waits int = {
+  for i in 0..70 {
+    let old = spawn coro as_u64 waits 9000000000000000000
+    assert try await old == 9000000000000000000
+    if let _ = await old then panic "u64 twice"
+    let a = spawn coro as_i16 waits (-i)
+    yield ()
+    if let _ = await old then panic "a new result by an old handle"
+    assert try await a == i16 (-i)
+    let b = spawn coro as_u32 waits (4000000000 + i)
+    assert try await b == u32 (4000000000 + i)
+    let c = spawn coro as_i8 waits (-i)
+    assert try await c == i8 (-i)
+    let d = spawn coro as_f32 waits i
+    assert try await d == f32 i / 4.0
+    let e = spawn coro as_u16 waits (60000 + i)
+    assert try await e == u16 (60000 + i)
+    let dropped = spawn coro as_int waits (-1)
+    drop dropped
+    let f = spawn coro as_i32 waits (-70000 - i)
+    assert try await f == i32 (-70000 - i)
+    let g = spawn coro as_tag16 waits
+    assert try await g == High16
+    if let _ = await f then panic "i32 twice"
+    if let _ = await a then panic "i16 twice"
+  }
 }

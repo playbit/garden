@@ -607,7 +607,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     return wait_record f s symbol result.size field.offset p.clear p.move
   }
   let width = if op.id == input.FIXED_CHANNEL then p.table.types[op.imm % input.TYPE_RADIX].size else 0
-  word_result f s symbol op.id op.imm width p.table.fields[result.first + 1].ty
+  word_result f s symbol op.id op.imm width p.table.fields[result.first + 1].offset
 }
 
 fn wait_record f ref Func, s ref Builder, symbol int, size int, offset int, clear int, move int -> bool = {
@@ -622,11 +622,11 @@ fn wait_record f ref Func, s ref Builder, symbol int, size int, offset int, clea
   true
 }
 
--- The runtime writes a whole word 8 bytes into the option. A payload of
--- type ty narrower than that belongs at its own size, so move it there.
-fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int, ty int -> bool = {
+-- The runtime writes a whole word at the payload's offset. The bytes of a
+-- narrower payload come first, and the rest fall in the slot past the option.
+fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int, offset int -> bool = {
   let dst = aggregate.slot f s 16
-  let payload = aggregate.address f s dst 8
+  let payload = aggregate.address f s dst offset
   if id == input.SPLIT_MAILBOX || id == input.CHANNEL_PAIR || id == input.WIRE_CHANNEL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL then {
     if id == input.FIXED_CHANNEL then put s (aggregate.literal f s width)
     if !invoke f s symbol (if id == input.FIXED_CHANNEL then 2 else 1) input.STR then return false
@@ -640,8 +640,6 @@ fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int
     if id == input.WAIT_TASK then put s zero
     if !invoke f s symbol (if id == input.WAIT_TASK then 3 else imm + 1) BOOL then return false
     aggregate.store_value f s dst (take s)
-    let offset = input.width ty / 8
-    if offset < 8 then aggregate.store_value f s (aggregate.address f s dst offset) (aggregate.read f s payload ty)
   }
   put s dst
   true
