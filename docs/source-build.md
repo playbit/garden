@@ -160,7 +160,7 @@ drops its handle. A new runtime goes to init the same way.
 [The exchange](../cell/build_cache.h)
 
 The Memory stays charged to the share the compiler ran in until both
-have dropped it, and Bedrock gives no new cell that slot before then.
+have dropped it, and Bedrock starts no new root in that slot before then.
 Source serves one request at a time, so a slow client keeps one such
 Memory, or one object of init's pool for a cache hit. Init's pool evicts
 other objects meanwhile. Each build also uses about 6 MiB of init's and of
@@ -754,6 +754,8 @@ direct edges to indexes. For each exact B, `PROGRAM_IMAGE` returns a live
 Image or asks init to supply frozen bytes and assets. On a miss Bedrock
 checks the digest, executable and resource layout and takes its own hold
 on the pool object. Init releases the pool slot when it has no other user.
+An export of the same binary counts as one while its client reads. The slot
+then stays taken until the Image goes.
 `PROGRAM_SELECT` checks the root key including the boot type and returns
 a [prepared entry](system.md#executable-lifetime). Init drops the temporary
 Images and moves the Program into the reply. G passes it as the child's
