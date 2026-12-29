@@ -125,7 +125,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select", "closed_readers"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
@@ -453,7 +453,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets":
             tuple(range(2, 10)) if control else tuple(range(25, 33)),
         "closed readers: flag ask end text bytes numbers packet":
-            tuple(tag for tag in (range(2, 18, 3) if control else range(16, 37, 4)) for _ in range(3)),
+            tuple(tag for tag in range(2, 18, 3) for _ in range(3)),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),

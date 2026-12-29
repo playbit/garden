@@ -2515,7 +2515,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             (tree / "prelude.g").write_text(prelude)
-            if name == "packet_channel":
+            if name in ("packet_channel", "closed_readers"):
                 (tree / "std").mkdir()
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
@@ -2573,9 +2573,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
     # Run the C build of each. The native image built from source has to
-    # print the same lines below. The exporter has no form for the first two.
+    # print the same lines below. The exporter has no form for the first three.
     controls = {}
-    for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
+    for name in ("packet_channel", "child_records", "closed_readers", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
                  "replaced_arrays"):
@@ -2771,7 +2771,6 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "turns": b"turns: ok\n",
-                          "closed_readers": b"closed readers: flag ask end text bytes numbers packet\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",

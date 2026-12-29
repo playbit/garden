@@ -79,12 +79,12 @@ fn flag_far how int = {
 fn flag_near how int = {
   let out, input = channel bool 1
   flag_in = Some input
-  let other = spawn coro flag_send out true how
+  let other = spawn coro flag_send out how
   flag_take ()
   try await other
 }
-fn flag_send out wchan bool, message bool, how int = {
-  try send out message
+fn flag_send out wchan bool, how int = {
+  try send out true
   let give, _ = channel rchan bool
   flag_close how give
 }
@@ -129,12 +129,12 @@ fn ask_near how int = {
   let back, answer = channel int 1
   let out, input = channel Ask 1
   ask_in = Some input
-  let other = spawn coro ask_send out (Ask { 7, back }) how
+  let other = spawn coro ask_send out back how
   ask_take answer
   try await other
 }
-fn ask_send out wchan Ask, message Ask, how int = {
-  try send out message
+fn ask_send out wchan Ask, back wchan int, how int = {
+  try send out (Ask { 7, back })
   let give, _ = channel rchan Ask
   ask_close how give
 }
@@ -182,8 +182,8 @@ fn end_near how int = {
   end_take answer
   try await other
 }
-fn end_send out wchan wchan int, message wchan int, how int = {
-  try send out message
+fn end_send out wchan wchan int, back wchan int, how int = {
+  try send out back
   let give, _ = channel rchan wchan int
   end_close how give
 }
@@ -224,12 +224,12 @@ fn text_far how int = {
 fn text_near how int = {
   let out, input = channel Text 1
   text_in = Some input
-  let other = spawn coro text_send out (Text { "a text", 7 }) how
+  let other = spawn coro text_send out how
   text_take ()
   try await other
 }
-fn text_send out wchan Text, message Text, how int = {
-  try send out message
+fn text_send out wchan Text, how int = {
+  try send out (Text { "a text", 7 })
   let give, _ = channel rchan Text
   text_close how give
 }
@@ -270,12 +270,12 @@ fn bytes_far how int = {
 fn bytes_near how int = {
   let out, input = channel arr byte 1
   bytes_in = Some input
-  let other = spawn coro bytes_send out (copy "bytes") how
+  let other = spawn coro bytes_send out how
   bytes_take ()
   try await other
 }
-fn bytes_send out wchan arr byte, message arr byte, how int = {
-  try send out message
+fn bytes_send out wchan arr byte, how int = {
+  try send out (copy "bytes")
   let give, _ = channel rchan arr byte
   bytes_close how give
 }
@@ -316,12 +316,12 @@ fn numbers_far how int = {
 fn numbers_near how int = {
   let out, input = channel arr int 1
   numbers_in = Some input
-  let other = spawn coro numbers_send out (copy (three ())[0..3]) how
+  let other = spawn coro numbers_send out how
   numbers_take ()
   try await other
 }
-fn numbers_send out wchan arr int, message arr int, how int = {
-  try send out message
+fn numbers_send out wchan arr int, how int = {
+  try send out (copy (three ())[0..3])
   let give, _ = channel rchan arr int
   numbers_close how give
 }
@@ -346,12 +346,12 @@ fn packet_take = select {
 fn packet_near how int = {
   let out, input = channel std.mailbox.Packet 1
   packet_in = Some input
-  let other = spawn coro packet_send out (std.mailbox.Packet { size = 11, gift = Some (try memcreate 4096) }) how
+  let other = spawn coro packet_send out how
   packet_take ()
   try await other
 }
-fn packet_send out wchan std.mailbox.Packet, message std.mailbox.Packet, how int = {
-  try send out message
+fn packet_send out wchan std.mailbox.Packet, how int = {
+  try send out (std.mailbox.Packet { size = 11, gift = Some (try memcreate 4096) })
   packet_close how
 }
 
