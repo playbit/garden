@@ -94,11 +94,18 @@ def settle():
     return wait(finished, "the drawing to finish")
 
 
+def gesture(*events):
+    # The compositor drops what a view has no room for in its queue of 16
+    # messages. Wait until the programs have taken this gesture, and keep
+    # each one short enough to fit.
+    garden("input", *events)
+    park()
+    wait(idle, "the programs to take a gesture")
+
+
 def stroke(*points):
-    # Keep each gesture short and leave time to drain between bursts.
     moves = [f"move {x} {y}" for x, y in points]
-    garden("input", moves[0], "down left", *moves[1:], "up left")
-    time.sleep(0.04)
+    gesture(moves[0], "down left", *moves[1:], "up left")
 
 
 def snapshot(label, out):
@@ -130,12 +137,12 @@ def landscape(label, out):
     stroke((551, 702))
     stroke((858, 702))
     for radius in (36, 21, 7):
-        stroke(*[(round(770 + radius * math.cos(i * math.pi / 5)), round(240 + radius * math.sin(i * math.pi / 5)))
-                 for i in range(11)])
+        stroke(*[(round(770 + radius * math.cos(i * math.pi / 4)), round(240 + radius * math.sin(i * math.pi / 4)))
+                 for i in range(9)])
     stroke((815, 702))
     # Change ink and start the next line in one burst, before a new frame.
-    garden("input", "move 465 702", "down left", "up left", "move 426 435",
-           "down left", "move 855 435", "up left")
+    gesture("move 465 702", "down left", "up left", "move 426 435",
+            "down left", "move 855 435", "up left")
     for x, y, width in [(450, 461, 46), (772, 468, 60), (476, 499, 65), (730, 518, 53),
                         (554, 550, 23), (632, 566, 48), (510, 574, 33)]:
         stroke((x, y), (x + width, y))
