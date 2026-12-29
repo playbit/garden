@@ -406,6 +406,8 @@ static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
 }
 
 #ifdef LLVM_CONTROL
+static char* emit_passes; /* the graph's have no room for the emitter */
+
 /* A ROOM is a hint. Retain this slice until the port accepts it. */
 static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
     const uint8_t* p = data;
@@ -831,14 +833,14 @@ static int compile_program(
         uint32_t isa;
         memcpy(&isa, (const void*)(uintptr_t)(SYS_CELL_ENTRY_IPA + SYS_BINARY_ISA), 4);
         out_printf(&sink, "#define CELL_ISA 0x%x\n", isa);
-        status = run_runtime(g->ck, g->passes, &sink);
+        status = run_runtime(g->ck, emit_passes, &sink);
         if (status)
             return status;
         goto submit;
     }
     if (link)
         emit_link(&sink, x->runtime, link);
-    status = run_program(g->ck, g->passes, name, 1, &sink);
+    status = run_program(g->ck, emit_passes, name, 1, &sink);
 #endif
     if (status)
         return status;
@@ -1407,6 +1409,14 @@ static struct live_pin* find_pin(const uint8_t root[32]) {
     return NULL;
 }
 
+static void forget_pin(const uint8_t root[32]) {
+    struct live_pin* pin = find_pin(root);
+    if (pin) {
+        *pin = pins[--pin_count];
+        memset(&pins[pin_count], 0, sizeof *pin);
+    }
+}
+
 /* The named type of a program's argument, by its name alone, or zero.
  * Only the resolved parameter token identifies the declaration. The code
  * hash can be the same for two different named types. */
@@ -1605,6 +1615,12 @@ static void store_open(void) {
     struct kv* s = cell_store();
     s->prepare = store_prepare;
     store = cell_store_handle();
+#ifdef LLVM_CONTROL
+    emit_passes = cell_pool_run(
+        (uint32_t)((run_pass_bytes(RUN_BUILD) + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE));
+    if (!emit_passes)
+        fail("no room for the emitter");
+#endif
     uint32_t pages = (uint32_t)((graph_work_start() + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
     char*    work = cell_pool_run(pages);
     if (!work || (uintptr_t)work + graph_work_bytes() > SYS_BOOT_BLOCK_IPA)
@@ -1737,6 +1753,7 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_REVIEW                           ? SOURCE_CHUNK
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_ON_DEMAND                        ? SOURCE_ONE_VERSION
         : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
         : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
         : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
@@ -2042,11 +2059,7 @@ static int shared_source(const struct source_request* q) {
             peer.fetching = fetching;
             return 2;
         }
-        struct live_pin* pin = find_pin(root);
-        if (pin) {
-            *pin = pins[--pin_count];
-            memset(&pins[pin_count], 0, sizeof *pin);
-        }
+        forget_pin(root);
         refresh_holds = 1;
         if (!memcmp(root, publish_root, 32))
             publication = PUB_NONE;
@@ -2059,7 +2072,17 @@ static int shared_source(const struct source_request* q) {
         return 0;
     }
     if (q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND) {
-        int               on_demand = q->kind == SOURCE_ON_DEMAND;
+        int on_demand = q->kind == SOURCE_ON_DEMAND;
+        if (q->flags & SOURCE_ONE_VERSION) {
+            struct share_roots dropped;
+            if (!share_drop_versions(g, root, &dropped) || store_settle(&before) != 0)
+                return 2;
+            kv_stat(g->s, &before);
+            for (uint32_t i = 0; i < dropped.count; i++)
+                if (dropped.flags[i] == SHARE_ON_DEMAND)
+                    forget_pin(dropped.id[i]);
+            refresh_holds |= dropped.count != 0;
+        }
         enum share_result result = share_pin(
             g, root, on_demand ? SHARE_ON_DEMAND : SHARE_INSTALLED, &closure);
         if (result == SHARE_OK) {

@@ -5,6 +5,10 @@
 -- whole conversation otherwise. Its last part waits out the 30 s that the
 -- engine gives a program to take a Piece.
 --   ./run.sh _build/tests/llm_talk.g.bin
+-- run: llm_talk: a conversation grew
+-- run: llm_talk: refusals say why
+-- run: llm_talk: dropped conversations gave their places back
+-- run: llm_talk: a stalled conversation was ended after <n> s
 -- run: llm_talk: ok
 
 fn main = {

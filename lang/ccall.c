@@ -52,7 +52,6 @@ static uint32_t args_emit(
         }
         args[count][0] = 0;
         if (at(em, a)->kind != N_BLOCK) {
-            type_refused(em, pt);
             xas(em, a, pt, v);
             temp_init(em, pt, v, args[count]);
             if (tinfo_get(em->st, pt, 0)->tuple_parts) {
@@ -195,8 +194,6 @@ static void xcall_fn(struct emitter* em, uint32_t n, uint32_t d, char* out) {
     char            args[FN_PARAMS_MAX][CX_MAX];
     char            call[FN_PARAMS_MAX * CX_MAX + CX_MAX];
     out[0] = 0;
-    if (!build_function(em, d))
-        return;
     if (g == 0) {
         return; /* reported by the checker */
     }
@@ -513,22 +510,11 @@ uint32_t run_emit(struct emitter* em, uint32_t s, bool keep_last) {
 
 /* ---- print --------------------------------------------------------------- */
 
-/* A function of the prelude, the root namespace, by its name. */
-uint32_t def_named(struct emitter* em, const char* name) {
-    struct checker* ck = em->ck;
-    uint32_t        d = names_find(ck, NS_ROOT, name, (uint32_t)strlen(name));
-    return d != 0 && ck->defs[d].kind == D_FN ? d : 0;
-}
-
 /* A call of the prelude's function fn with the argument arg, "" for none. */
 static void prelude_call(struct emitter* em, const char* fn, const char* arg) {
     char     name[CX_MAX];
-    uint32_t d = def_named(em, fn);
-    if (d == 0) {
-        check_unresolved(em->ck, false, "%s, which print expands to", fn);
-        return;
-    }
-    eline(em, "%s(%s);", inst_need(em, inst_of_def(em, d), name), arg);
+    uint32_t g = inst_of_def(em->ck, print_def(em->ck, fn));
+    eline(em, "%s(%s);", inst_need(em, g, name), arg);
 }
 
 /* print a b c (lang.md 2 and 4): the arguments evaluated in order, each
@@ -693,58 +679,8 @@ static void xdigest(struct emitter* em, uint32_t n, const uint8_t* digest, char*
     eline(em, "memcpy(&%s, (const uint8_t[32]){%s}, 32);", out, bytes);
 }
 
-static bool record_layout(
-    struct emitter* em, const char* name, const uint32_t* types, unsigned count) {
-    uint32_t d = names_full(em->ck, name);
-    if (!d || ty(em, type_of_def(em->ck, d))->kind != TY_REC)
-        return false;
-    uint32_t f = at(em, at(em, em->ck->defs[d].node)->a)->a;
-    for (unsigned i = 0; i < count; i++) {
-        if (!f || field_type(em->ck, f) != types[i])
-            return false;
-        f = at(em, f)->next;
-    }
-    return !f;
-}
-
-/* The legacy KVR peer sends untagged attachments. Keep its layout checks
- * and event decoder, with the reader supplied like any other parameter. */
-uint32_t replica_control(struct emitter* em) {
-    uint32_t def = names_full(em->ck, "std.replica.Control");
-    uint32_t control = def ? type_of_def(em->ck, def) : TY_ERR;
-    uint32_t mailbox = type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_MAILBOX, 0), 0);
-    uint32_t reader = type_new(em->ck, TY_OPT, type_new(em->ck, TY_RCHAN, control, 0), 0);
-    uint32_t header[] = {
-        TY_U32,
-        TY_U32,
-        type_new(em->ck, TY_FIX, TY_BYTE, 248),
-        type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_INSTANCE, 0), 0),
-        type_new(em->ck, TY_FIX, TY_BYTE, 48),
-        type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
-        mailbox,
-        reader,
-        reader
-    };
-    uint32_t message[] = {
-        TY_U32,
-        TY_U32,
-        type_new(em->ck, TY_FIX, TY_BYTE, 48),
-        type_new(em->ck, TY_OPT, type_new(em->ck, TY_CAP, CAP_SPACE, 0), 0),
-        mailbox
-    };
-    if (!record_layout(em, "std.replica.Boot", header, sizeof header / sizeof header[0])
-        || !record_layout(em, "std.replica.Control", message, sizeof message / sizeof message[0]))
-        return TY_ERR;
-    return control;
-}
-
 static void replica_messages(struct emitter* em) {
-    uint32_t control = replica_control(em);
-    if (control == TY_ERR) {
-        refuse(em, E_SCHEMA, "Schema", "expected the std.replica.Boot and Control layouts");
-        return;
-    }
-    em->control_tag = msg_tag(em, control);
+    em->control_tag = msg_tag(em, replica_control(em->ck));
 }
 
 static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
@@ -765,8 +701,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         case SB_SPLIT:      {
             uint32_t t = ntype(em, n);
             uint32_t elem = ty(em, ty(em, ty(em, t)->a)->a)->a;
-            if (!msg_bedrock_ok(em, elem, v, 1))
-                return;
             uint32_t port = args;
             while (at(em, port)->next)
                 port = at(em, port)->next;
@@ -879,10 +813,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         uint32_t program = start_arg(em->ck, args);
         uint32_t bindings[FN_VARS_MAX] = { em->ck->types[program].a };
         uint8_t  digest[32];
-        if (hash_boot_type(em->hs, em->ck, type_plain(em->ck, bindings[0]), digest) != HASH_OK) {
-            refuse(em, E_SCHEMA, "Schema", "the argument exceeds the hash graph limits");
-            return;
-        }
+        if (hash_boot_type(em->pg->hs, em->ck, type_plain(em->ck, bindings[0]), digest) != HASH_OK)
+            return; /* a bug: its last checks took this digest */
         hash_literal(digest, type);
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, bindings, a);
         temp_new(em, TY_INT, out);
@@ -1159,31 +1091,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         if (strcmp(bi->name, "std.mailbox.packets") == 0) {
             uint32_t def = names_full(em->ck, "std.mailbox.Packet");
             uint32_t t = def ? type_of_def(em->ck, def) : TY_ERR;
-            uint32_t fields =
-                ty(em, t)->kind == TY_REC ? at(em, at(em, em->ck->defs[def].node)->a)->a : 0;
-            uint32_t memory = type_new(em->ck, TY_CAP, CAP_MEMORY, 0);
-            uint32_t expected[] = {
-                TY_INT, type_new(em->ck, TY_OPT, memory, 0), type_new(em->ck, TY_FIX, TY_BYTE, 4000)
-            };
-            const char* names[] = { "size", "gift", "bytes" };
-            for (uint32_t i = 0; i < 3; i++) {
-                if (!fields || !tok_is(em->ck, at(em, fields)->tok, names[i])
-                    || field_type(em->ck, fields) != expected[i])
-                {
-                    refuse(
-                        em,
-                        E_SCHEMA,
-                        "Schema",
-                        "std.mailbox.Packet needs size int, gift opt cap Memory, bytes arr "
-                        "4000 byte");
-                    return;
-                }
-                fields = at(em, fields)->next;
-            }
-            if (fields) {
-                refuse(em, E_SCHEMA, "Schema", "unexpected fields in std.mailbox.Packet");
-                return;
-            }
             em->packet_send_tag = msg_tag(em, type_new(em->ck, TY_ARR, TY_BYTE, 0));
             em->packet_tag = msg_tag(em, t);
             eline(em, "%s.r0 = %s.r1 = g_split(%s, %u);", out, out, values[0], em->packet_tag);
@@ -1231,7 +1138,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "g_chan_at(*%s)->strict = 1;", values[0]);
             eline(em, "%s = !g_chan_at(*%s)->malformed;", out, values[0]);
             eline(em, "g_chan_at(*%s)->malformed = 0;", values[0]);
-        } else if (strcmp(bi->name, "std.mailbox.offer") == 0) {
+        } else { /* std.mailbox.offer */
             eline(
                 em,
                 "%s.r0 = g_mail_offer(*%s, g_slice_data(&%s), g_slice_len(&%s));",
@@ -1242,8 +1149,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "%s.r1.tag = %s.r0 > 0;", out, out);
             eline(em, "%s.r1.v = %s.r1.tag ? %s.r0 : 0;", out, out, out);
             eline(em, "if (%s.r1.tag) %s.r0 = 0;", out, out);
-        } else {
-            refuse(em, E_SCHEMA, "Schema", "unknown std.mailbox operation");
         }
         return;
     }
@@ -1303,9 +1208,6 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
         uint32_t budget = prepared ? 3 : 5;
         if (prepared || !strcmp(bi->name, "std.instance.start")) {
             bindings[0] = start_arg(em->ck, args);
-            char elem[CX_MAX];
-            if (!msg_bedrock_ok(em, bindings[0], elem, 1))
-                return;
         }
         args_emit(em, args, ty(em, em->ck->sys_sig[s - 1])->a, bindings, a);
         temp_new(em, ntype(em, n), out);
@@ -1335,10 +1237,8 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             eline(em, "memset(&%s, 0, sizeof %s);", out, out);
             uint32_t arg = empty ? TY_UNIT : bindings[0];
             uint8_t  digest[32];
-            if (hash_boot_type(em->hs, em->ck, type_plain(em->ck, arg), digest) != HASH_OK) {
-                refuse(em, E_SCHEMA, "Schema", "the argument exceeds the hash graph limits");
-                return;
-            }
+            if (hash_boot_type(em->pg->hs, em->ck, type_plain(em->ck, arg), digest) != HASH_OK)
+                return; /* a bug: its last checks took this digest */
             char type[161], present[CX_MAX + 16] = "", ptr[CX_MAX + 8] = "0";
             char pack[CX_MAX * 2 + 48] = "0", tn[CX_MAX];
             hash_literal(digest, type);
@@ -1374,7 +1274,7 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
                 a[budget + 1],
                 a[budget + 2],
                 ptr,
-                empty ? 0 : argument_tag(em, arg),
+                empty ? 0 : message_tag(em->st, arg),
                 pack,
                 out,
                 out);

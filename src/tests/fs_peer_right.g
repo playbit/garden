@@ -1,13 +1,14 @@
+-- The other writer uses the same request IDs.
 fn main tx wchan std.fs.Attach = {
   var root = std.fs.Root { tx }
   var t = fs_namespace.delegated (ref root) 100
-  let report = fs_client.save (ref t) "Drafts/report" "right report" 21
+  let report = fs_client.save (ref t) "Drafts/report" "right report" 11
   fs_peer_left.author report
-  fs_client.save (ref t) "Other" "right folder" 22
-  fs_client.save (ref t) "body" "right body" 23
-  fs_client.save (ref t) "twins.txt" "right twin" 24
-  fs_peer_left.move (ref t) "B" "A/B" 25
-  fs_peer_left.move (ref t) "mix" "renamed" 26
-  fs_client.save (ref t) "branchlink/child" "kept" 27
+  fs_client.save (ref t) "Other" "right folder" 12
+  fs_client.save (ref t) "body" "right body" 13
+  fs_client.save (ref t) "twins.txt" "right twin" 14
+  fs_peer_left.move (ref t) "B" "A/B" 15
+  fs_peer_left.move (ref t) "mix" "renamed" 16
+  fs_client.save (ref t) "branchlink/child" "kept" 17
   print "fspeer: right committed\n"
 }

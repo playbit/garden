@@ -23,6 +23,7 @@
 -- expect: E022 yn:3 Shrunk x under v
 -- expect: E022 yi:3 Shrunk x.b under v
 -- expect: E022 yj:3 Shrunk x under v
+-- expect: E022 gm:2 Shrunk r.m reaches more than one root
 -- expect: E022 nested_local:6 Shrunk p is read out of p
 -- expect: E022 nested_call:3 Shrunk m under v
 -- expect: E022 nested_part:4 Shrunk box.items[] is read out of box
@@ -49,7 +50,8 @@
 -- (y1, and y2 through a view mapped from it), and a view mapped through
 -- a returned reference is rooted where it points (y3). A record built of
 -- references to two parameters is bounded by both (y4). Nothing is
--- shrunk through what a block's call returns, the caller's storage,
+-- shrunk through a reference to either of two places in one global (gm),
+-- or through what a block's call returns, the caller's storage,
 -- which the caller is not told of (bk, bkc's view of x). A view mapped
 -- through a match's reference is rooted where the reference points (ym),
 -- an arm's of an unstored scrutinee too (yn), and an if's of two fields
@@ -107,6 +109,8 @@ type BB = rec a Both, b Both
 fn yi c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.b).m; reset x.b; store v 0 (u32 1); }
 fn yj c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map x.a.m; (if c then ref x.b else ref x.a).m = try memcreate 4096; store v 0 (u32 1); }
 fn yk c bool = { var x = BB { Both { try memcreate 4096, 1 }, Both { try memcreate 4096, 1 } }; let v = try map (if c then ref x.a else ref x.a).m; reset x.b; store v 0 (u32 1); }
+global boths buffer Both
+fn gm c bool = { let r = pick boths[0] boths[1] c; r.m = try memcreate 4096; }
 fn change p opt opt ref cap Memory = { assert p; assert p; p = try memcreate 4096 }
 fn nested_local = {
     var m = try memcreate 4096

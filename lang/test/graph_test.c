@@ -130,6 +130,7 @@ static uint8_t*        buf_a;
 static uint8_t*        buf_b;
 static char*           work_a; /* ga's work memory, and gb's: each its own (graph_attach) */
 static char*           work_b;
+static char*           build_passes; /* for a build: the graph's have no room for the emitter */
 static struct model    m;
 static struct model    base; /* the model at the session's base */
 static struct snapshot commits[COMMITS_N];
@@ -2411,7 +2412,7 @@ static void pong_build(const uint8_t hash[32], const char* path, uint8_t result[
         "read private offline closure");
     struct into buf = { serial_b, 0 };
     struct out  sink = { into_write, &buf };
-    expect(run_program(gb.ck, gb.passes, name, 1, &sink), 0, "build offline Pong");
+    expect(run_program(gb.ck, build_passes, name, 1, &sink), 0, "build offline Pong");
     need(buf.len > 0, "compiler emitted Pong");
     sha256(serial_b, buf.len, result);
     FILE* file = fopen(path, "w");
@@ -3004,7 +3005,7 @@ static void sourceof_case(void) {
         "verify retained creator");
     struct into buf = { serial_b, 0 };
     struct out  sink = { into_write, &buf };
-    expect(run_program(gb.ck, gb.passes, name, 1, &sink), 0, "build retained creator");
+    expect(run_program(gb.ck, build_passes, name, 1, &sink), 0, "build retained creator");
     for (int i = 0; i < 3; i++) {
         const uint8_t* bytes;
         char           literal[161];
@@ -3019,6 +3020,57 @@ static void sourceof_case(void) {
     need(
         share_drop(&recipient, root) && share_collect(&gb, &closure, &removed) && removed,
         "release creator closure");
+}
+
+/* Home keeps the check of constants on main to run on demand. Each edit of
+ * it makes another version, and only the last is of use. */
+static void versions_case(void) {
+    uint8_t key[32] = { 46 }, check[SHARE_PINS_MAX + 1][32], other[32];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "versions"), 0, "open versions");
+    const char drawing[] = "fn main = exit 9";
+    expect(graph_put(&ga, "versions", "draw", drawing, sizeof drawing - 1, NULL), 0, "put drawing");
+    source_hash("versions", "draw.main", other);
+    recipient = (struct share_peer){ .g = &ga };
+    need(share_pin(&ga, other, SHARE_ON_DEMAND, &closure) == SHARE_OK, "keep a drawing");
+    for (uint32_t i = 0; i <= SHARE_PINS_MAX; i++) {
+        char text[64];
+        int  n = snprintf(text, sizeof text, "fn main = exit %u", i);
+        expect(graph_put(&ga, "versions", "check", text, (uint32_t)n, NULL), 0, "edit the check");
+        source_hash("versions", "check.main", check[i]);
+        enum share_result kept = share_pin(&ga, check[i], SHARE_ON_DEMAND, &closure);
+        need(
+            kept == (i < SHARE_PINS_MAX - 1 ? SHARE_OK : SHARE_ERROR), "each version takes a slot");
+    }
+    need(
+        share_pin(&ga, check[0], SHARE_INSTALLED, &closure) == SHARE_OK
+            && share_pin(&ga, check[1], SHARE_PUBLISHED, &closure) == SHARE_OK,
+        "install one version and publish another");
+    /* A program as large as the real check has the other kind of run pin. */
+    uint8_t small[33] = { 'q' }, large[33] = { 'r' }, version = 2;
+    memcpy(small + 1, check[2], 32);
+    memcpy(large + 1, check[2], 32);
+    need(
+        kv_begin_write(ga.s, 1) >= 0 && kv_del(ga.s, KV_WRITER, small, sizeof small) == 0
+            && kv_put(ga.s, KV_WRITER, large, sizeof large, &version, 1) == 0
+            && kv_commit(ga.s, KV_WRITER) >= 0,
+        "keep one version as a large program");
+    struct share_roots dropped, left;
+    need(share_drop_versions(&ga, check[SHARE_PINS_MAX], &dropped), "drop the other versions");
+    expect((int)dropped.count, SHARE_PINS_MAX - 2, "every version kept on demand");
+    need(
+        share_pin(&ga, check[SHARE_PINS_MAX], SHARE_ON_DEMAND, &closure) == SHARE_OK
+            && share_drop_versions(&ga, check[SHARE_PINS_MAX], &dropped) && !dropped.count,
+        "the last version takes a slot and keeps it");
+    need(
+        graph_begin(&ga) && share_roots(&ga, &left) && left.count == 4
+            && share_pinned(&ga, check[SHARE_PINS_MAX], SHARE_ON_DEMAND)
+            && share_pinned(&ga, other, SHARE_ON_DEMAND)
+            && share_pinned(&ga, check[0], SHARE_INSTALLED)
+            && share_pinned(&ga, check[1], SHARE_PUBLISHED)
+            && !share_pinned(&ga, check[1], SHARE_ON_DEMAND),
+        "a drawing, and what a person installed or published, stay");
+    graph_end(&ga, 0);
 }
 
 /* A recursive pair uses one group. Its member identities are stable across
@@ -3175,6 +3227,52 @@ static void clock_source_case(void) {
     expect(graph_put(&ga, "clock", "", one, sizeof one - 1, NULL), 0, "one declaration, a draft");
     expect(graph_check(&ga, "clock"), 1, "a prelude that declares one builtin of them");
     expect(graph_commit(&ga, "clock", "Clock", ""), 0, "save a partial prelude");
+}
+
+/* The text of a chain of 14 functions over leaf that each may call the one before it
+ * twice and suspend: 2^14 suspension points if each call were emitted in its
+ * caller, more C than the emitter holds. leaf gives by more than it takes. */
+static const char* branches_text(int by, int step) {
+    static char text[4096];
+    int         n = snprintf(
+        text,
+        sizeof text,
+        "fn leaf x int -> int = { yield ()\n x + %d }\nfn s0 x int -> int = leaf x\n",
+        by);
+    for (int i = 1; i <= 14; i++)
+        n += snprintf(
+            text + n,
+            sizeof text - (size_t)n,
+            "fn s%d x int -> int = if x < %d then s%d (x + 1) else s%d (x - %d)\n",
+            i,
+            i,
+            i - 1,
+            i - 1,
+            i == 14 ? step : 1);
+    snprintf(text + n, sizeof text - (size_t)n, "fn main = exit (s14 5)\n");
+    return text;
+}
+
+/* Saving, merging, checking and sharing such a program make no C, and
+ * refuse what only a program's last checks find (lang/program.c). */
+static void branches_case(void) {
+    uint8_t root[32];
+    branch(branches_text(1, 1));
+    put_x("sx", branches_text(2, 1));
+    put_x("sy", branches_text(1, 2));
+    commit_both();
+    expect(graph_merge(&ga, "x", "y", NULL), 0, "merge two edits of the branches");
+    expect(graph_check(&ga, "x"), 0, "the merged branches check");
+    source_hash("x", "x.main", root);
+    need(
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.count == 34,
+        "the closure of the branches, a text each");
+    put_x("sx", "type Work = rec work task int\nfn main w Work = drop w\n");
+    expect(graph_check(&ga, "sx"), 1, "an entry argument that stays in its cell");
+    source_hash("sx", "x.main", root);
+    need(
+        share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_ERROR,
+        "a program refused by its last checks is not shared");
 }
 
 /* A program's checks in memory that another pass wrote, as when the source
@@ -3374,7 +3472,10 @@ int main(void) {
     buf_b = aligned_alloc(KV_PAGE_SIZE, (size_t)CAPACITY * KV_BLOCK_SIZE);
     work_a = malloc(graph_work_bytes());
     work_b = malloc(graph_work_bytes());
-    need(buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL, "memory");
+    build_passes = malloc(run_pass_bytes(RUN_BUILD));
+    need(
+        buf_a != NULL && buf_b != NULL && work_a != NULL && work_b != NULL && build_passes != NULL,
+        "memory");
     store_new(&kv_a, buf_a, &ga, 1);
     edit_test(&ga, &log_err);
     for (uint64_t seed = 1; seed <= SEEDS; seed++) {
@@ -3391,9 +3492,11 @@ int main(void) {
     installed_case();
     recursive_source_case();
     sourceof_case();
+    versions_case();
     declaration_case();
     nearer_name_case();
     clock_source_case();
+    branches_case();
     reused_memory_case();
     import_base_case();
     blob_case();

@@ -264,6 +264,10 @@ struct marks {
     uint8_t bits[KV_PAGES_MAX][KV_PAGE_SIZE / 8];
 };
 
+size_t share_marks_bytes(void) {
+    return sizeof(struct marks);
+}
+
 static int marked(struct graph* g, const uint8_t* value, int set) {
     struct marks* m = (void*)g->passes;
     size_t        offset = (size_t)(value - g->s->base);
@@ -415,7 +419,7 @@ static enum share_result checked(
     memset(g->ck->program_hash, 0, g->ck->def_count * sizeof g->ck->program_hash[0]);
     uint32_t entry = *name ? names_full(g->ck, name) : 0;
     if (entry && g->ck->defs[entry].kind == D_FN) {
-        if (run_program(g->ck, g->passes, name, 1, NULL))
+        if (prepare_program(g->ck, g->passes, name))
             return SHARE_ERROR;
     } else {
         if (mode != SNAPSHOT || (*name && (!entry || g->ck->defs[entry].kind != D_CONST)))
@@ -817,6 +821,41 @@ int share_drop(struct share_peer* p, const uint8_t root[32]) {
     return 1;
 }
 
+int share_drop_versions(struct graph* g, const uint8_t root[32], struct share_roots* dropped) {
+    struct share_roots roots;
+    char               name[DEF_STR_MAX] = { 0 };
+    dropped->count = 0;
+    if (!graph_begin(g) || !share_roots(g, &roots))
+        return graph_end(g, 0);
+    const char* found = installed_name(g, root);
+    if (found)
+        memcpy(name, found, strlen(found) + 1);
+    for (uint32_t i = 0; name[0] && i < roots.count; i++) {
+        if (!(roots.flags[i] & SHARE_ON_DEMAND) || !memcmp(roots.id[i], root, 32))
+            continue;
+        found = installed_name(g, roots.id[i]);
+        if (!found || strcmp(found, name))
+            continue;
+        memcpy(dropped->id[dropped->count], roots.id[i], 32);
+        dropped->flags[dropped->count++] = roots.flags[i];
+    }
+    graph_end(g, 0);
+    if (!dropped->count)
+        return 1;
+    if (kv_begin_write(g->s, 1) < 0)
+        return 0;
+    int ok = 1;
+    for (uint32_t i = 0; ok && i < dropped->count; i++) {
+        uint8_t key[33];
+        for (uint8_t kind = RUN_PIN; ok && kind <= LARGE_RUN_PIN; kind++) {
+            local_key(key, kind, dropped->id[i]);
+            int64_t r = kv_del(g->s, KV_WRITER, key, sizeof key);
+            ok = r == 0 || r == KV_E_NOTFOUND;
+        }
+    }
+    return finish(g, ok);
+}
+
 int share_pending(struct graph* g, const struct share_inventory* inv) {
     uint8_t key = PENDING;
     if (!inv->count || inv->count > SHARE_OBJECTS)
@@ -890,8 +929,6 @@ int share_cache(struct graph* g, const uint8_t hash[32], const uint8_t* bytes, u
 
 static int collect(struct graph* g, struct share_inventory* inv, uint32_t* removed) {
     struct marks* m = (void*)g->passes;
-    if (sizeof *m > run_pass_bytes(RUN_BUILD))
-        return 0;
     memset(m->initialized, 0, sizeof m->initialized);
     struct share_roots roots;
     if (!share_roots(g, &roots))
