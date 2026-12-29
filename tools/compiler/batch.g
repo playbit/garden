@@ -17,6 +17,9 @@ const HEADER int = 104
 -- A program's full name is the first size bytes.
 type Name = rec id u32, size int, bytes arr 584 byte
 
+-- The most bytes of a refusal, as in the driver.
+const REPORT int = 65536
+
 -- A binary or a diagnostic is the first size bytes of output.
 const BINARY u32 = 0
 const DIAGNOSTIC u32 = 1
@@ -63,8 +66,8 @@ fn compile jobs rchan Request, reply wchan Answer = {
 }
 
 fn refuse id u32, why str -> Answer = {
-  let n = if why.len > 3900 then 3900 else why.len
-  var output = try memcreate 4096
+  let n = if why.len > REPORT then REPORT else why.len
+  var output = try memcreate (pages n)
   let bytes = try map output
   std.blit bytes[0..n] why[0..n]
   Answer { id, DIAGNOSTIC, n, clone output }

@@ -308,12 +308,14 @@ fn read t ref Tree, i int, out ref buffer byte -> bool = {
   var targets = buffer u32
   var names = unit.Names { imports = ref imports, aliases = ref aliases, issues = ref issues, messages = ref messages }
   t.work.top = 0
+  t.stack.top = 0
   t.scope.imports = 0
   t.scope.operand = resolve.Visit
   let why = resolve.definition t.work t.types t.scope t.bindings args sites t.snapshot t.parser t.input i { n op field =>
     unit.reference names t.scope t.bindings t.snapshot t.parser t.input n op field
     let token = int n.token
-    if n.kind == parse.Name && n.a == 0 && t.scope.refs[token] == 0 && (token == 0 || t.input.tokens[token - 1].kind != lex.Full) then {
+    let binds = op == resolve.BindValue || op == resolve.Local
+    if !binds && n.kind == parse.Name && n.a == 0 && t.scope.refs[token] == 0 && (token == 0 || t.input.tokens[token - 1].kind != lex.Full) then {
       let word = parse.spelling t.input token
       if lex.same word "print" then {
         for k in 0..resolve.PRINTERS { implied t targets (resolve.printer_name k) }

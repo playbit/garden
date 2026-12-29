@@ -285,7 +285,7 @@ fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input 
   push names.issues Issue { member, start, names.messages.len, token, false, false, false }
 }
 
-fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str = {
+fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str, required bool = {
   let member = int r.current - 1
   let d = s.definitions[member]
   let start = names.messages.len
@@ -293,7 +293,15 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   parse.put names.messages "Duplicate "
   parse.put names.messages label
   parse.put names.messages " is already bound\n"
-  push names.issues Issue { member, start, names.messages.len, token, false, false, true }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, required }
+}
+
+-- Whether a use can collide with a local. A nameless block that takes no
+-- one value only reserves a slot.
+fn named r ref resolve.Scope, p ref parse.Parser, local u32 -> bool = {
+  if local == 0 then return false
+  let slot = int (local & 0x7fffffff) - 1
+  p.nodes[int r.locals[slot]].kind != parse.Block || r.values[slot] == r.locals[slot]
 }
 
 -- Search outward only for the first component. Once a namespace
@@ -304,13 +312,12 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   if op == resolve.BindValue || op == resolve.Local then {
     let label = if op == resolve.Local then "it" else parse.spelling input (int n.token)
     if op == resolve.BindValue && !lex.same label "_" && resolve.local r p input label != 0 then {
-      duplicate names r s input (int n.token) label
+      duplicate names r s input (int n.token) label false
       return
     }
     for i in 0..r.imports {
-      let at_token = int names.imports[i].token
-      if at_token < int n.token && lex.same label (parse.spelling input at_token) then {
-        duplicate names r s input (int n.token) label
+      if lex.same label (parse.spelling input (int names.imports[i].token)) then {
+        duplicate names r s input (int n.token) label true
         break
       }
     }
@@ -323,9 +330,11 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   let absolute = first > 0 && input.tokens[first - 1].kind == lex.Full
   let importing = n.kind == parse.Path
   let word = parse.spelling input first
+  let bare = qualifier == 0 && !field && !importing
   let measure = first > 0 && input.tokens[first - 1].offset + input.tokens[first - 1].length == input.tokens[first].offset && (input.tokens[first - 1].kind == lex.Integer || input.tokens[first - 1].kind == lex.Decimal)
-  let local = if absolute || measure || lex.upper word[0] && n.kind != parse.NamedType then u32 0 else resolve.local r p input word
-  if local != 0 && qualifier == 0 && !importing && (p.nodes[int r.locals[int (local & 0x7fffffff) - 1]].kind != parse.Block || r.values[int (local & 0x7fffffff) - 1] == r.locals[int (local & 0x7fffffff) - 1]) then {
+  var local = if absolute || measure || lex.upper word[0] && n.kind != parse.NamedType then u32 0 else resolve.local r p input word
+  if importing && !named r p local then local = 0
+  if qualifier == 0 && !importing && named r p local then {
     r.refs[first] = local
     r.refs[input.tokens.len + first] = r.values[int (local & 0x7fffffff) - 1]
     return
@@ -337,7 +346,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     while i > 0 {
       i = i - 1
       let item = names.imports[i]
-      if int item.token < first && lex.same word (parse.spelling input (int item.token)) then {
+      if lex.same word (parse.spelling input (int item.token)) then {
         space = item.space
         alias = true
         break
@@ -357,18 +366,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   } else if !absolute then parse.put path prefix
   var token = first
   var blocked = importing && local != 0
-  if importing && !blocked then {
-    let decl = p.nodes[int d.node]
-    let body = p.nodes[int decl.c]
-    if body.kind == parse.Block then {
-      var id = body.b
-      while id != 0 && int p.nodes[int id].token < first {
-        let item = p.nodes[int id]
-        if item.kind == parse.Let && lex.same word (parse.spelling input (int p.nodes[int item.a].token)) then blocked = true
-        id = item.next
-      }
-    }
-  }
+  var taken = false
   loop {
     let part = parse.spelling input token
     var sym = bind.Symbol { }
@@ -379,8 +377,13 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         parse.put path part
         sym = bind.lookup b s input path[0..path.len]
         space = namespace s input.source path[0..path.len]
-        if (!s.standalone || d.text != 0 || parse.primitive word || parse.constructor word || resolve.builtin word) && sym.owner != 0 && first == token && !absolute && !measure && !importing && qualifier == 0 && lex.lower word[0] && p.nodes[int s.definitions[int sym.owner - 1].node].kind == parse.Constant then {
-          if passed.owner == 0 then passed = sym
+        if bare && space != 0 then {
+          space = 0
+          taken = true
+        }
+        if (!bare || !s.standalone || d.text != 0 || parse.primitive word || parse.constructor word || resolve.builtin word) && sym.owner != 0 && first == token && !absolute && !(measure && bare) && lex.lower word[0] && p.nodes[int s.definitions[int sym.owner - 1].node].kind == parse.Constant then {
+          if passed.owner == 0 && qualifier == 0 && !importing then passed = sym
+          if base == prefix.len then taken = true
           sym = bind.Symbol { }
         }
         if sym.owner != 0 || space != 0 || base == 0 || first != token then break
@@ -412,12 +415,12 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     if last || space == 0 || blocked then {
       if last && importing && space != 0 && !blocked then {
         let label = parse.spelling input (int n.token)
-        var used = resolve.local r p input label != 0
+        var used = named r p (resolve.local r p input label)
         for j in 0..r.imports {
           if lex.same label (parse.spelling input (int names.imports[j].token)) then used = true
         }
         if used then {
-          duplicate names r s input (int n.token) label
+          duplicate names r s input (int n.token) label true
           return
         }
         let item = Import { n.token, space }
@@ -448,10 +451,10 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         parse.put label input.source[ns.start..ns.end - 1]
       }
       parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
-      let bare = first == token && !absolute && last && !importing
-      let pending = !blocked && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (bare || s.standalone && absolute && first == token && last || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
+      let plain = first == token && !absolute && last && !importing
+      let pending = !blocked && !taken && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (plain || s.standalone && absolute && first == token && last || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
       missing names r s input token label[0..label.len] pending unknown
-      names.issues[names.issues.len - 1].bare = bare && !unknown
+      names.issues[names.issues.len - 1].bare = plain && !unknown
       names.issues[names.issues.len - 1].required = importing
       if alias && !importing then push names.aliases Import { u32 first, alias_space }
       return
@@ -1481,6 +1484,7 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
 -- A value parameter rejects a block before resolving its body.
 -- Don't infer a construction or recheck a call from a signature
 -- which could not be resolved. Its declaration owns the error.
+-- A type can name another. A cycle of names ends at the count.
 fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, scope ref resolve.Scope, first int, end int = {
   for i in first..end {
     let call = p.nodes[i]
@@ -1510,8 +1514,15 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
       let nominal = resolve.declaration b s p input ty
       if nominal == 0 then continue
       let decl = p.nodes[int s.definitions[int nominal - 1].node]
-      let body = p.nodes[int decl.a]
-      if decl.kind != parse.Type || body.kind != parse.Record && body.kind != parse.Enumeration then continue
+      if decl.kind != parse.Type then continue
+      var body = p.nodes[int decl.a]
+      for _ in 0..s.definitions.len {
+        if body.kind != parse.NamedType then break
+        let next = resolve.declaration b s p input body
+        if next == 0 || p.nodes[int s.definitions[int next - 1].node].kind != parse.Type then break
+        body = p.nodes[int p.nodes[int s.definitions[int next - 1].node].a]
+      }
+      if body.kind == parse.FunctionType then continue
       if n.kind == parse.Block then {
         if n.b != 0 then {
           let stmt = p.nodes[int n.b]

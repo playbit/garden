@@ -26,12 +26,26 @@ first of each pair alternating. Medians and ranges in seconds.
 | `sys.home.main` | 8.27 (6.75–12.14) | 3.56 (2.98–5.62) |
 | Hello, Home and the compiler | 8.75 (7.64–14.65) | 3.65 (2.91–5.49) |
 | All 367, six jobs, two pairs | 59.5, 42.2 | 24.2, 24.8 |
+| The same on the next commit | 17.3, 17.0 | 8.6, 8.9 |
+
+## Which compiler built the reader
+
+The runs above use the seed's `/batch`, which Clang builds from emitted C.
+`/batch` built by itself is slower. Six alternating pairs on the change's
+next commit, at a load average of 107, in seconds:
+
+| Program | Clang's `/batch` | The native compiler's |
+|---|---:|---:|
+| `tests.hello.main` | 0.64 (0.59–0.74) | 0.88 (0.81–1.02) |
+| `sys.home.main` | 2.08 (1.81–2.63) | 3.50 (3.10–4.87) |
+
+A seed that is kept as a native image pays the second column.
 
 ## Preparing alone
 
 Time in the guest, from the test cell that
-[`prepare.py`](../../tests/compiler/prepare.py) uses. Its reader was built by
-the native compiler and had timers added between the stages. Six requests of
+[`prepare.py`](../../tests/compiler/prepare.py) uses. The native
+compiler built its reader, so these are the slower kind. It had timers added between the stages. Six requests of
 each kind in turn in one VM, each reading the tree again. Medians and
 ranges in milliseconds. The load average was about 120.
 
@@ -51,7 +65,7 @@ the types that they name.
 - **An edit pays for a whole read.** Nothing is kept between commands, so a
   change of one file costs the same as the first build.
 - **Roots share a read, and the definitions that they have in common.** The batch of
-  367 read the tree once, in 306 ms, and made 115 MB of records.
+  367 read the tree once, in 306 ms with Clang's `/batch`, and made 115 MB of records.
 
 ## Bytes to the VM
 

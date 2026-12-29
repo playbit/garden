@@ -226,9 +226,10 @@ job. Each request is the [`native_request`](../apps/source_native.h) that
 Source sends, but leaves the writer interface for the caller to check. The
 framing around it belongs to the two files and is no interface. A cell
 that runs out of memory fails the batch, since that says nothing about
-the program. So does a fault of the cell that prepares the source. The
-driver checks only sizes. Its caller admits each
-binary against the checked program, as Source does.
+the program. So does a fault of the cell that prepares the source, or its
+silence for a minute longer than a job's deadline. The driver checks only
+sizes. Its caller admits each binary against the checked program, as Source
+does.
 
 ### What the seed is made of
 

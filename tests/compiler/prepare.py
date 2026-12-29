@@ -235,7 +235,48 @@ fn main = { -- beside
 }
 -- tail
 """,
+    "order": """fn two -> int, int = 1, 2
+fn each f (fn int -> int) -> int = f 1
+fn main = {
+  let print = 1
+  assert print == 1
+  inner ()
+  absolute ()
+  inside ()
+  after ()
 }
+fn pair = { let print, b = two (); assert print < b }
+fn inner = {
+  { use other.deep; print (deep.value ()) }
+  if true then { use other.deep; print (deep.value ()) }
+  let a = { use other.deep; deep.value () }
+  let b = each { deep => { use other; deep + other.value () } }
+  use other.deep
+  print a b (deep.value ())
+}
+fn absolute = { let other = 1; use @other.deep; print other (deep.value ()) }
+fn inside = { let other = { use other; other.value () }; print other }
+fn after = { let a = 1; use other; let b = other.value (); use other.deep; print a b (deep.value ()) }
+fn fine = { let a = 1; let a = 2; print a }
+""",
+    "nearer": """type V = rec a int
+type W = V
+fn take w W -> int = w.a
+fn main = { print (app.foo.bar ()) (foo 1) 2baz; let a = take { a = 2 } }
+""",
+    "unit_first": """const other u64 = 3
+fn field x other.Item -> int = x.size
+fn main = {
+  use other
+  print (other.value ()) (field (other.Item { size = 1 })) 3other.unit 4other
+}
+fn fine = { let c = other.Red; print other }
+""",
+    "used_after": "fn main = { let deep = 1; use other.deep; print deep }\nfn fine = {}\n",
+    "used_inside": "fn main = { { let other = 1; use other; print other } }\nfn fine = {}\n",
+}
+BINDINGS["too_long"] = "fn main = {\n  use NAME\n" + "  z.value ()\n" * 36000 + "}\nfn fine = {}\n"
+LONG = "/".join(letter * 60 for letter in "abcdefg") + "/z"
 # Both refuse all of such a tree with the same report.
 BROKEN = {
     "syntax": "fn main = {}\nfn fine = (\n",
@@ -248,9 +289,10 @@ BROKEN = {
     "outside": "print 1\nfn main = {}\n",
 }
 # The graph refuses all of such a tree, the preparer what reaches app.main.
-REFUSED = ("used_twice", "use_missing")
+REFUSED = ("too_long", "used_twice", "use_missing", "used_after", "used_inside")
 OTHER = """fn value -> int = 1
 const unit int = 5
+type Item = rec size int
 type Colour = enum Red | Green
 """
 
@@ -296,7 +338,7 @@ def texts(peer, tmp, files):
         if kind == "different":
             bad.append(path)
             if not run.returncode:
-                compare(peer, tree, [name for (digest, name), (status, data) in zip(want, got) if status or data.hex() != digest])
+                compare(peer, tree, [name for (digest, name), (status, data) in zip(want, got) if status or data.hex() != digest][:4])
     print(dict(counts), flush=True)
     return counts["same"] > 0 and not bad
 
@@ -311,6 +353,15 @@ def fixtures(out):
             (tree / "other.g").write_text(OTHER)
         (tree / "other/deep.g").write_text("fn value -> int = 2\n")
         (tree / "other/deep/more.g").write_text("fn value -> int = 3\n")
+        if name == "nearer":
+            (tree / "prelude.g").write_bytes((tree / "prelude.g").read_bytes() + b"\nfn foo x int -> int = x\nconst baz int = 7\n")
+            (tree / "app").mkdir()
+            for word in ("foo", "baz"):
+                (tree / f"app/{word}.g").write_text("fn bar -> int = 1\n")
+        if name == "too_long":
+            (tree / LONG).parent.mkdir(parents=True)
+            (tree / f"{LONG}.g").write_text("fn value = {}\n")
+            (tree / "app.g").write_text(text.replace("NAME", LONG.replace("/", ".")))
         yield tree, ["app.main", "app.fine", "app.nothing", "other.value"]
 
 
@@ -318,7 +369,7 @@ def small(peer, tmp):
     ok = []
     for tree, roots in fixtures(tmp):
         ok.append(compare(peer, tree, roots))
-        if tree.name not in REFUSED and tree.name not in BROKEN:
+        if tree.name not in (*REFUSED, *BROKEN):
             ok.append(identities(peer, tree))
     return all(ok)
 

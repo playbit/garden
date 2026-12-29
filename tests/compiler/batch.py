@@ -208,13 +208,15 @@ exec {SEED.resolve()}/vzrun "$@"
 
 
 def broken(tmp):
-    """A tree that does not parse refuses every root and builds none."""
+    """A tree that does not parse refuses every root with the whole report."""
     tree = tmp / "broken"
     shutil.copytree(SEED / "src", tree)
     (tree / "cases.g").write_text(CASES + "fn unfinished = (\n")
+    for i in range(200):
+        (tree / f"broken{i}.g").write_text("fn unfinished = (\n")
     roots = ["cases.good", "cases.last"]
     out = build(stale(tmp / "refused", roots), roots, status=1, tree=tree)
-    assert sorted(out) == [root + ".err" for root in roots] and all(text.startswith(b"E0") for text in out.values()), out
+    assert sorted(out) == [root + ".err" for root in roots] and all(text.count(b"\nE0") == 200 for text in out.values()), out
 
 
 def main():

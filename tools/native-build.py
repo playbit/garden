@@ -33,7 +33,7 @@ KERNEL = ROOT / "_build/linux/Image"
 LINE = "console=hvc0 driver_async_probe=virtio-pci peer=0 first=1 -- /batch /first"
 PROGRAM_MAX = 4 << 20  # sys.compiler.linker.PROGRAM_MAX
 SOURCE_MAX = 16 << 20  # SOURCE_IMPORT_MAX, lang/mirror_format.h
-DIAGNOSTIC_MAX = 4000
+DIAGNOSTIC_MAX = 65536
 FAULTED = b"the compiler cell faulted"  # batch.g
 SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
 STALLED = 3  # vzrun ended a guest that stalled before Bedrock was up
@@ -177,7 +177,8 @@ class Batch:
             return False
 
     def exchange(self, peer):
-        # The guest ends a job at its deadline, so a longer silence is the VM's.
+        # The guest ends a job at its deadline. Only this limits the cell that
+        # prepares the source.
         peer.settimeout(self.args.deadline + 60)
         peer.sendall(struct.pack("<IIIII", len(self.support), len(self.base), len(self.source), self.args.jobs, self.args.deadline))
         sender = threading.Thread(target=self.send, args=(peer,), daemon=True)
