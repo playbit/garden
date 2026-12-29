@@ -274,6 +274,27 @@ fn fine = { let c = other.Red; print other }
 """,
     "used_after": "fn main = { let deep = 1; use other.deep; print deep }\nfn fine = {}\n",
     "used_inside": "fn main = { { let other = 1; use other; print other } }\nfn fine = {}\n",
+    "used_for": "fn main = { use other.deep; for deep in 0..2 { print deep } }\nfn fine = {}\n",
+    "used_if": "fn o -> opt int = Some 1\nfn main = { use other.deep; if let deep = o () then print deep }\nfn fine = {}\n",
+    "used_arm": "fn o -> opt int = Some 1\nfn main = { use other.deep; match o () { Some deep => print deep; None => {} } }\nfn fine = {}\n",
+    "used_parameter": "fn g f (fn int) = f 1\nfn main = { use other.deep; g { deep => print deep } }\nfn fine = {}\n",
+    "used_it": """fn e f (fn int) = f 1
+fn g f (fn) = f ()
+fn main = { e { g { use it; print (it.f ()) }; print it } }
+fn fine = {}
+""",
+    "used_as_it": """fn e f (fn int) = f 1
+fn g f (fn) = f ()
+fn main = { e { g { use other.it; print 1 }; print it } }
+fn fine = {}
+""",
+    "unit_named_app": "const app u64 = 5\nfn main = { use app.nothing }\nfn fine = {}\n",
+    "spaces": """fn main = {
+  print (print.f ()) (monotime.f ())
+  let a = print.f ()
+}
+fn fine = { let a = print.f () + monotime.f () }
+""",
 }
 BINDINGS["too_long"] = "fn main = {\n  use NAME\n" + "  z.value ()\n" * 36000 + "}\nfn fine = {}\n"
 LONG = "/".join(letter * 60 for letter in "abcdefg") + "/z"
@@ -289,7 +310,8 @@ BROKEN = {
     "outside": "print 1\nfn main = {}\n",
 }
 # The graph refuses all of such a tree, the preparer what reaches app.main.
-REFUSED = ("too_long", "used_twice", "use_missing", "used_after", "used_inside")
+REFUSED = ("too_long", "used_twice", "use_missing", "used_after", "used_inside", "used_for", "used_if", "used_arm",
+           "used_parameter", "used_it", "used_as_it", "unit_named_app")
 OTHER = """fn value -> int = 1
 const unit int = 5
 type Item = rec size int
@@ -358,6 +380,10 @@ def fixtures(out):
             (tree / "app").mkdir()
             for word in ("foo", "baz"):
                 (tree / f"app/{word}.g").write_text("fn bar -> int = 1\n")
+        if name in ("spaces", "used_it", "used_as_it"):
+            (tree / "app").mkdir()
+            for path in ("app/print", "app/monotime", "it", "other/it"):
+                (tree / f"{path}.g").write_text("fn f -> int = 1\n")
         if name == "too_long":
             (tree / LONG).parent.mkdir(parents=True)
             (tree / f"{LONG}.g").write_text("fn value = {}\n")

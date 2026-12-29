@@ -2026,6 +2026,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
       }
       Local => {
         if r.count == r.locals.len then return "too many visible bindings"
+        if r.collect && n.kind != parse.Block && !visit n Local false then return "invalid binding"
         r.locals[r.count] = id
         var source = u32 0
         if n.kind == parse.For || n.kind == parse.Parameter then source = id

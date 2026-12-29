@@ -315,7 +315,7 @@ fn read t ref Tree, i int, out ref buffer byte -> bool = {
     unit.reference names t.scope t.bindings t.snapshot t.parser t.input n op field
     let token = int n.token
     let binds = op == resolve.BindValue || op == resolve.Local
-    if !binds && n.kind == parse.Name && n.a == 0 && t.scope.refs[token] == 0 && (token == 0 || t.input.tokens[token - 1].kind != lex.Full) then {
+    if !binds && !names.walked && n.kind == parse.Name && n.a == 0 && t.scope.refs[token] == 0 && (token == 0 || t.input.tokens[token - 1].kind != lex.Full) then {
       let word = parse.spelling t.input token
       if lex.same word "print" then {
         for k in 0..resolve.PRINTERS { implied t targets (resolve.printer_name k) }

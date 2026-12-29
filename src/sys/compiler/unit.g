@@ -133,6 +133,7 @@ type Issue = rec
 
 type Names = rec
   preparing bool,
+  walked bool,
   imports ref buffer Import,
   aliases ref buffer Import,
   issues ref buffer Issue,
@@ -296,12 +297,17 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   push names.issues Issue { member, start, names.messages.len, token, false, false, required }
 }
 
--- Whether a use can collide with a local. A nameless block that takes no
--- one value only reserves a slot.
-fn named r ref resolve.Scope, p ref parse.Parser, local u32 -> bool = {
-  if local == 0 then return false
-  let slot = int (local & 0x7fffffff) - 1
-  p.nodes[int r.locals[slot]].kind != parse.Block || r.values[slot] == r.locals[slot]
+-- The local a use can collide with, or 0. A nameless block that takes no
+-- one value only reserves a slot, and an outer it is still in sight.
+fn named r ref resolve.Scope, p ref parse.Parser, input ref parse.Input, word str -> u32 = {
+  var i = r.count
+  while i > 0 {
+    i = i - 1
+    let e = p.nodes[int r.locals[i]]
+    let same = if e.kind == parse.Block then r.values[i] == r.locals[i] && lex.same word "it" else lex.same word (parse.spelling input (int e.token))
+    if same then return u32 (i + 1) | 0x80000000
+  }
+  0
 }
 
 -- Search outward only for the first component. Once a namespace
@@ -310,7 +316,7 @@ fn named r ref resolve.Scope, p ref parse.Parser, local u32 -> bool = {
 fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op resolve.Op, field bool = {
   let d = s.definitions[int r.current - 1]
   if op == resolve.BindValue || op == resolve.Local then {
-    let label = if op == resolve.Local then "it" else parse.spelling input (int n.token)
+    let label = if op == resolve.Local && n.kind == parse.Block then "it" else parse.spelling input (int n.token)
     if op == resolve.BindValue && !lex.same label "_" && resolve.local r p input label != 0 then {
       duplicate names r s input (int n.token) label false
       return
@@ -333,8 +339,10 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   let bare = qualifier == 0 && !field && !importing
   let measure = first > 0 && input.tokens[first - 1].offset + input.tokens[first - 1].length == input.tokens[first].offset && (input.tokens[first - 1].kind == lex.Integer || input.tokens[first - 1].kind == lex.Decimal)
   var local = if absolute || measure || lex.upper word[0] && n.kind != parse.NamedType then u32 0 else resolve.local r p input word
-  if importing && !named r p local then local = 0
-  if qualifier == 0 && !importing && named r p local then {
+  names.walked = measure
+  let bound = if local == 0 then local else named r p input word
+  if importing then local = bound
+  if qualifier == 0 && !importing && local != 0 && bound == local then {
     r.refs[first] = local
     r.refs[input.tokens.len + first] = r.values[int (local & 0x7fffffff) - 1]
     return
@@ -386,6 +394,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
           if base == prefix.len then taken = true
           sym = bind.Symbol { }
         }
+        if space != 0 then taken = false
         if sym.owner != 0 || space != 0 || base == 0 || first != token then break
         var len = base - 1
         while len > 0 && path[len - 1] != 46 { len = len - 1 }
@@ -415,7 +424,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     if last || space == 0 || blocked then {
       if last && importing && space != 0 && !blocked then {
         let label = parse.spelling input (int n.token)
-        var used = named r p (resolve.local r p input label)
+        var used = named r p input label != 0
         for j in 0..r.imports {
           if lex.same label (parse.spelling input (int names.imports[j].token)) then used = true
         }
@@ -459,6 +468,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       if alias && !importing then push names.aliases Import { u32 first, alias_space }
       return
     }
+    names.walked = true
     push path 46
     token = parse.after input (parse.after input token)
   }
