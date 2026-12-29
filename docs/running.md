@@ -2358,7 +2358,7 @@ python3 -Bu tests/source-runtime.py
    for each diagnostic, checked input, link, run and resource refusal.
    Any unsupported operation fails the suite. It skips the programs that
    `SOURCE_ONLY` names, which only build from source, and marks them
-   `source only`. `entry.py` runs all but the benchmark.
+   `source only`. `entry.py` runs all but `await_bench`.
    Only the test parent gets the peer port. The compiler receives
    read-only Memory and a reply Channel.
 4. Link the same inputs for Mac and web in G. Compare each image with
