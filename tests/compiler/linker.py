@@ -281,18 +281,16 @@ def invalid(peer, target, files, page, source, link=link):
     assert flags % 4 == 2 and flags - BASE - 2 == shared - len(spaces)
     assert image[shared - len(spaces):shared] == spaces and image.endswith(assets + program)
     # Include alignment, trailer and zero-fill accounting at the
-    # program catalog limit. Code grows the image 16 bytes at a time, so
-    # its end may miss the limit. A capacity of just its length is enough.
-    # Neither 16 bytes more nor one byte less may yield a truncated image.
+    # program catalog limit. Neither one more instruction nor one
+    # byte less capacity may yield a truncated image.
     room = PROGRAM_MAX - len(image)
     exact = grow_text(files, room)
     metadata = dict(spaces=spaces, assets=assets, program=program)
     large = link(peer, target, source, exact, page, **metadata)
-    assert PROGRAM_MAX - 16 < len(large) <= PROGRAM_MAX and large.endswith(assets + program)
+    assert len(large) == PROGRAM_MAX and large.endswith(assets + program)
     assert struct.unpack_from("<Q", large, 8)[0] >= 3
-    assert link(peer, target, source, exact, page, capacity=len(large), **metadata) == large
     reject("invalid image size", exact, capacity=len(large) - 1, **metadata)
-    reject("invalid image size", grow_text(files, room + 16), **metadata)
+    reject("invalid image size", grow_text(files, room + 4), **metadata)
     print(rejected, "malformed inputs rejected and namespace rows, ordered assets and interface preserved")
 
 
