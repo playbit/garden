@@ -113,6 +113,7 @@ type Loan = rec
   source u32,
   retarget u32,
   link_store bool,
+  link_join bool,
   first_closed u16,
   shrink u16,
   field byte,
@@ -2665,6 +2666,7 @@ fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> boo
 -- A view borrows its backing part without copying the elements.
 fn copy_use t ref types.Table, value u32, destination u32, access Access, node u32, context u32 = {
   if !t.recording_body then return
+  link_use t value access node context
   let origin = if destination != 0 && reference t destination then access.origin else copied access
   if origin == Whole then return
   let kind = if origin == Component then PartCopy else BoundCopy
@@ -2672,13 +2674,30 @@ fn copy_use t ref types.Table, value u32, destination u32, access Access, node u
   push t.uses Use { t.statement, u16 target, kind, false, node, context, 0 }
 }
 
+-- A new value that holds a link lies in no root yet. Say where it
+-- would go, a place in the source or one of the contexts of a copy.
+fn link_use t ref types.Table, value u32, access Access, node u32, context u32 = {
+  if access.linked == 0 then return
+  let site = loan t { source = access.linked, stored = true, link_store = true, token = node, caller_name = context, statement = t.statement }
+  push t.uses (use_site site value LoanCheck)
+}
+
+-- The links of one value reach one root. Keep the last, as each
+-- branch or field after the first is compared with those before it.
+fn join_link t ref types.Table, value u32, prior u32, source u32 -> u32 = {
+  if source == 0 then return prior
+  let site = loan t { source = source, retarget = prior, link_join = true, stored = true, statement = t.statement }
+  if t.recording_body then push t.uses (use_site site value LoanCheck)
+  site
+}
+
 -- A stored borrow cannot track later changes to a shrinkable
 -- global. Callback results have the same restriction because
 -- their caller only tracks roots supplied by the callback inputs.
 -- A slice copied into storage owns its elements.
-fn stored_use t ref types.Table, tree ref types.Source, value u32, target u32, access Access, token u32, owner u32, node u32 = {
-  copy_use t value target access node 0
-  if !t.recording_body || access.loan == 0 then return
+fn stored_use t ref types.Table, tree ref types.Source, value u32, target u32, access Access, token u32, owner u32, node u32, context u32 = {
+  copy_use t value target access node context
+  if !t.recording_body || access.loan == 0 || context == 5 && access.linked != 0 then return
   if !borrows t target && (outer t target).kind != types.Tuple && !contains t tree target Roots then return
   let site = loan t { source = access.loan, statement = t.statement, stored = true, token = token, caller_name = owner }
   push t.uses (use_site site value LoanCheck)
@@ -2920,6 +2939,8 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     let site = loan t { source = access.linked, stored = true, link_store = true, token = destination.token, retarget = destination.loan, holds_root = contains t tree value Handles, statement = t.statement }
     push t.uses (use_site site value LoanCheck)
   }
+  var stored = access
+  stored.linked = 0
   if read_out then {
     let far = t.loans[int destination.loan - 1].far
     let site = loan t { source = destination.loan, statement = t.statement, checked_place = destination.token, root_name = (if far then 0 else locals[slot - 1].token) }
@@ -2958,7 +2979,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false, access.token, 0, 0 }
   } else if destination.link_field then {
-    copy_use t value place access rhs_node 0
+    copy_use t value place stored rhs_node 0
     if !t.recording_body || access.root == ABSENT || !reference t value then return
     let rhs = stored_loan t tree value access
     if destination.loan != 0 && rhs != 0 then {
@@ -2983,7 +3004,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
       let site = loan t { source = access.loan, token = locals[slot - 1].token, first_closed = u16 (slot + 1), scope_end = true, before_scope = u32 t.loans.len, statement = t.statement }
       push t.uses (use_site site value LoanCheck)
     }
-    stored_use t tree value place access 0 destination.token rhs_node
+    stored_use t tree value place stored 0 destination.token rhs_node 0
   }
 }
 
@@ -3297,6 +3318,7 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   frame.access.pins = frame.access.pins | access.pins
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
+  if t.items[int value].kind != types.Never && access.linked != 0 then frame.access.linked = join_link t value frame.access.linked access.linked
   if t.items[int value].kind != types.Never then {
     let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
     let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t tree value access else access.loan
@@ -3974,8 +3996,8 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     }
     return
   }
-  if types.recovering t && payload_kind t target == types.Link && access.root != ABSENT then frame.access.linked = stored_loan t tree value access
-  stored_use t tree value target access frame.subject frame.call.signature frame.arg
+  if types.recovering t && payload_kind t target == types.Link && access.root != ABSENT then frame.access.linked = join_link t value frame.access.linked (stored_loan t tree value access)
+  stored_use t tree value target access frame.subject frame.call.signature frame.arg 0
   if borrows t target then frame.access.loan = join_loan t frame.access.loan (stored_loan t tree value access) else if contains t tree target Roots then frame.access.loan = join_loan t frame.access.loan access.loan
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
@@ -4101,7 +4123,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     returned.place = false
     if t.items[int output].kind != types.Unit then {
       if !argument t frame.call output value returned then types.mismatch t "wrong block result" (subst t frame.call output) value
-      stored_use t tree value (subst t frame.call output) access 0 0 0
+      stored_use t tree value (subst t frame.call output) access 0 0 0 5
     }
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
@@ -4186,6 +4208,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let part = access.part && !reference t item.a && contains t tree value AnyLinks
       if pinned t tree value access.origin || part && !contains t tree item.a DirectLinks then {
         copy_use t value item.a access frame.arg 0
+      } else if access.linked != 0 then {
+        if !borrows t (subst t frame.call item.a) then link_use t value access frame.arg 0
       } else if part && site.kind == parse.Prefix && site.flags == 2 && frame.payload_part == 0 then {
         frame.payload_part = value
       }
@@ -4635,7 +4659,7 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 -- owned parts borrows the temporary, even under option tags.
 fn function_result t ref types.Table, tree ref types.Source, value u32, target u32, access Access = {
   copy_use t value target access 0 1
-  if !t.recording_body then return
+  if !t.recording_body || access.linked != 0 then return
   if (access.loan != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple || contains t tree target Roots) then {
     let site = loan t { source = access.loan, static_data = access.root == STATIC, statement = t.statement }
     push t.uses (use_site site value LoanCheck)
@@ -4674,7 +4698,7 @@ fn check_return t ref types.Table, tree ref types.Source, stack view Frame, fram
     if !argument t target.call pattern value returned then types.mismatch t "wrong return type" pattern value
     target.subject = subst t target.call pattern
     if types.recovering t && borrows t target.subject && access.expires && int (borrow_root t value access & PARTIAL - 1) > target.mark then types.detail t 21 "block return escapes" access.token 0 0
-    stored_use t tree value target.subject access 0 0 0
+    stored_use t tree value target.subject access 0 0 0 5
   } else {
     lend t frame.param value access
     if !fits t frame.param value true then types.mismatch t "wrong return type" frame.param value
@@ -4766,7 +4790,7 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     let _ = join_use t expected t.uses.len
     if t.items[int expected].kind != types.Unit then function_result t tree value expected access
   } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
-    stored_use t tree value expected access decl.token 0 0
+    stored_use t tree value expected access decl.token 0 tree.definitions[int t.member].node 0
     if reference t expected then {
       let _ = close_loan t expected (stored_loan t tree value access) 0 false 0
     }
@@ -5494,7 +5518,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     }
     if (outer t frame.param).kind != types.Slice then {
       keep_loan t tree locals (int (frame.access.storage & PARTIAL - 1)) frame.param access.loan
-      stored_use t tree value frame.param access 0 0 tree.nodes[int tree.nodes[int frame.node].b].next
+      stored_use t tree value frame.param access 0 0 tree.nodes[int tree.nodes[int frame.node].b].next 0
     }
     return result
   }

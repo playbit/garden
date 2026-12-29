@@ -524,13 +524,25 @@ fn place out ref buffer byte, tree ref types.Source, id u32 = {
     if node.kind != parse.Prefix then depth = depth + 1
     node = tree.nodes[int node.a]
   }
-  if node.kind == parse.Name then parse.put out (types.spelling tree node) else parse.put out "the value"
+  if node.kind == parse.Name || node.kind == parse.Global then parse.put out (types.spelling tree node) else parse.put out "the value"
   while depth > 0 {
     depth = depth - 1
     if path[depth] == 0 then parse.put out "[]" else {
       push out 46
       parse.put out (parse.spelling tree.input (int path[depth]))
     }
+  }
+}
+
+-- Where a value is copied to (instance.copy_use).
+fn copied_place out ref buffer byte, tree ref types.Source, node u32, context u32 = {
+  match context {
+    1 => parse.put out "the result"
+    2 => parse.put out "the message"
+    3 => parse.put out "the program argument"
+    4 => parse.put out "the child initializer"
+    5 => parse.put out "the block's result"
+    _ => place out tree node
   }
 }
 
@@ -600,11 +612,19 @@ fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table
     parse.put out ", not "
     parse.put out (instance.local_name tree t.actual)
   } else if lex.same message "constructed link" then {
+    if t.actual == 1 || t.actual == 5 then {
+      copied_place out tree 0 t.actual
+      parse.put out " holds a link into "
+      parse.put out (instance.local_name tree t.expected)
+      return true
+    }
     parse.put out "a link into "
     parse.put out (instance.local_name tree t.expected)
-    parse.put out (if t.actual != 0 then " in the value built aside for " else " is stored in ")
-    if tree.nodes[int t.subject].kind == parse.Name || tree.nodes[int t.subject].kind == parse.Index || tree.nodes[int t.subject].kind == parse.Field then place out tree t.subject else parse.put out (types.spelling tree tree.nodes[int t.subject])
-    if t.actual != 0 then parse.put out ", which its copy would break"
+    parse.put out (if t.actual == 6 then " in the value built aside for " else " is stored in ")
+    copied_place out tree t.subject t.actual
+    if t.actual == 6 then parse.put out ", which its copy would break"
+  } else if lex.same message "links into two roots" then {
+    parse.put out "links into two roots in one value"
   } else return false
   true
 }
@@ -963,7 +983,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
     parse.put out " -> the coroutine"
   } else if lex.same message "copy holds links" then {
-    if t.expected == 1 then parse.put out "the result" else if t.expected == 2 then parse.put out "the message" else if t.expected == 3 then parse.put out "the program argument" else if t.expected == 4 then parse.put out "the child initializer" else place out tree t.subject
+    copied_place out tree t.subject t.expected
     parse.put out " is a copy of "
     type_name out t tree t.actual
     parse.put out ", which holds links"

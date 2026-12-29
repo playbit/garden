@@ -966,7 +966,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.handle_event then holds.check t tree loan else if loan.checked_place != 0 then {
+        if loan.link_join then {
+          if loan.wide || loan.retarget != 0 && !same_root t.loans[int loan.retarget - 1] loan then types.detail t 23 "links into two roots" 0 0 0
+        } else if loan.handle_event then holds.check t tree loan else if loan.checked_place != 0 then {
           if loan.invalidated then {
             let source = t.loans[int loan.source - 1]
             if source.block_result != 0 then types.detail t 22 "block may shrink" loan.checked_place source.block_result 0 else if source.far || loan.root_name != 0 then types.detail t 22 "shrink read out" loan.checked_place (if loan.root_name != 0 then loan.root_name else if source.temporary_base then 0 else source.root_name) 0 else if source.wide then types.detail t 22 "shrink ambiguous" loan.checked_place 0 0
@@ -979,7 +981,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.link_store && loan.stored then {
           if loan.root_name != 0 then {
             let same = loan.retarget != 0 && t.loans[int loan.retarget - 1].root_name == loan.root_name
-            if !same || loan.holds_root && loan.definition != 0 then types.detail t 23 "constructed link" loan.token loan.root_name (if same then 1 else 0)
+            if !same || loan.holds_root && loan.definition != 0 then types.detail t 23 "constructed link" loan.token loan.root_name (if same then 6 else loan.caller_name)
           }
         } else if loan.stored then {
           if loan.shrinking then types.detail t 21 (if loan.joining && types.recovering t then "stored call result" else "stored borrow of a shrinkable global") loan.definition loan.token loan.caller_name
@@ -1069,6 +1071,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     if site.last then return
   }
 }
+
+fn same_root a instance.Loan, b instance.Loan -> bool = a.local == b.local && a.sources == b.sources && a.definition == b.definition && a.static_data == b.static_data
 
 -- Whether a place starts from a name. Any other is reported by the
 -- name of its root (lang/roots.c shrunk_text).
