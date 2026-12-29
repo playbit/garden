@@ -169,6 +169,7 @@ func hostCommand(_ given: [String]) throws {
         for root in spec.options where (try? parseHash(String(root.dropFirst(7)))) == nil {
             throw Failure("\(root): system=<root>, all 64 digits of its hash")
         }
+        if standalone && spec.size == "1" { spec.size = nil } // Garden.app's window is what it always has
         // Whoever asks is not at this display: a window is by request.
         if !standalone && spec.size == nil && !spec.background { spec.offscreen = true }
         try bootAndSay(instance, spec)

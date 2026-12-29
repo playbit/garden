@@ -427,16 +427,17 @@ func recvDone(_ c: Connection, for request: UInt32? = nil, timeoutMs: Int, until
 // an answer that another cell than the gateway writes.
 func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? = nil) throws -> (records: [(type: UInt32, payload: [UInt8])], result: Int64) {
     try sendRecord(c, type, payload)
+    let changes = ![AGENT_CAPS, AGENT_SPACES, AGENT_TREE, AGENT_ROOTS, AGENT_BINARIES].contains(type)
     let deadline = wholeMs.map { portNow() + UInt64($0 + othersMs) * 1_000_000 }
     var records: [(type: UInt32, payload: [UInt8])] = []
     while true {
         var wait = 10000 + othersMs
         if let d = deadline {
             let now = portNow()
-            if now >= d { throw unanswered(c, "the request", wholeMs! / 1000) }
+            if now >= d { throw unanswered(c, "the request", wholeMs! / 1000, changes: changes) }
             wait = min(wait, Int((d - now) / 1_000_000) + 1)
         }
-        guard let r = try recvRecord(c, timeoutMs: wait) else { throw unanswered(c, "the request", wait / 1000) }
+        guard let r = try recvRecord(c, timeoutMs: wait) else { throw unanswered(c, "the request", wait / 1000, changes: changes) }
         switch r.type {
         case AGENT_COMPLETED where type == AGENT_TREE && c.completion == nil: c.completion = r.payload
         case AGENT_DONE:
@@ -450,10 +451,10 @@ func request(_ c: Connection, _ type: UInt32, _ payload: [UInt8], wholeMs: Int? 
 
 // A request with no answer: over another machine's connection the end of the
 // stream is as likely as silence, and either way it may have been taken.
-func unanswered(_ c: Connection, _ what: String, _ seconds: Int) -> Failure {
+func unanswered(_ c: Connection, _ what: String, _ seconds: Int, changes: Bool = true) -> Failure {
     let how = streamEnded(c.fd) ? "the connection to \(c.instance.name) ended before the DONE for \(what)"
         : "no DONE from \(c.instance.name) for \(what) within \(seconds) s"
-    return Failure(how + "; its outcome is unknown", lost: true)
+    return Failure(changes ? how + "; its outcome is unknown" : how, lost: true)
 }
 
 func streamEnded(_ fd: Int32) -> Bool {
@@ -1704,7 +1705,7 @@ private func activateSource(_ c: Connection, hash: [UInt8], digest: String) thro
         }
         return .sent(digest)
     }
-    guard let result else { throw Failure("no acknowledgement of activation for \(digest)", lost: true) }
+    guard let result else { throw unanswered(c, "the activation of \(digest)", 30) }
     if result != 0 { throw Failure("source root activation refused (\(result))") }
     do { try sendRecord(c, AGENT_ACTIVATE, []) }
     catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }
@@ -2355,7 +2356,7 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
     var bad: String? = nil
     while true {
         guard let r = try recvRecord(c, timeoutMs: seconds * 1000) else {
-            throw Failure("no answer from the source cell of \(c.instance.name): the connection ended, or nothing came within \(seconds) s", lost: true)
+            throw unanswered(c, "the source request", seconds)
         }
         let p = r.payload
         switch r.type {

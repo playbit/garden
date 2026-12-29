@@ -391,11 +391,12 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     let condition = try expected.map(parseHash) ?? []
     if expected == nil { _ = try push(c, binary: bootstrap + "/bedrock") }
     var trial: RootInfo?
-    func stage() throws -> Int64? {
+    func stage() throws -> Int64 {
         try sendRecord(c, AGENT_STAGE_SOURCE, hash + condition)
-        return try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
+        guard let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000, onRecord: { type, p in
             if type == AGENT_ROOT { trial = try parseRoot(p) }
-        }
+        }) else { throw unanswered(c, "the stage", 2550) }
+        return result
     }
     // The checked root selects exactly one first cell before building.
     var result = try stage()
@@ -427,7 +428,7 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
         throw Failure("source stage failed: cannot prepare the public boot catalog (missing or oversized resource, too many assets or invalid manifest)")
     }
     guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
-        throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its Bedrock digest, verified builds and both bootstrap binaries")
+        throw Failure("source stage failed (\(result)): needs a local G root declaring its Bedrock digest, verified builds and both bootstrap binaries")
     }
     for line in t.lines { say(line) }
     return true
@@ -586,7 +587,7 @@ do {
         guard !label.isEmpty, label.count < BOOT_PATH_MAX, !label.contains(0) else { throw Failure("invalid data label") }
         try withConnection(instance) { c in
             try sendRecord(c, AGENT_RETIRE, label)
-            guard let r = try recvDone(c, for: AGENT_RETIRE, timeoutMs: 20000) else { throw Failure("no retirement reply", lost: true) }
+            guard let r = try recvDone(c, for: AGENT_RETIRE, timeoutMs: 20000) else { throw unanswered(c, "the retirement", 20) }
             if r == -38 { throw Failure("retirement pending (-38), unlock the vault and retry") }
             guard r == 0 else { throw Failure("data retirement refused (\(r))") }
         }
