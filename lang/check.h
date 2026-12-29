@@ -485,6 +485,11 @@ void view_lent(struct checker* ck, uint32_t n, uint32_t want, uint32_t t, const 
 
 /* ---- lang/call.c ------------------------------------------------------ */
 
+/* The field that a construction's argument a gives, of the list fields: a
+ * named one's by its name, or 0 for no such name; else the next, *next,
+ * which it advances. */
+uint32_t given_field(const struct checker* ck, uint32_t fields, uint32_t a, uint32_t* next);
+
 uint32_t check_call(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
 uint32_t check_start(struct checker* ck, uint32_t n, int kind); /* kind: NF_SPAWN_* */
 uint32_t check_cons(struct checker* ck, uint32_t n, uint32_t expected, uint32_t flags);
@@ -503,6 +508,7 @@ uint32_t builtin_of(const struct checker* ck, uint32_t n);
 uint32_t    str_literal_tok(struct checker* ck, uint32_t n);
 int         print_is_literal(struct checker* ck, uint32_t args);
 const char* print_fn(uint32_t scalar);
+uint32_t    print_def(struct checker* ck, const char* name);
 uint32_t    count_list(const struct checker* ck, uint32_t n);
 uint32_t    count_types(const struct checker* ck, uint32_t l);
 

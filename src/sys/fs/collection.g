@@ -170,7 +170,7 @@ fn everydep ctx slice resolver.Stamp, c ref publication.Command -> buffer std.fs
 fn accept base view resolver.Row, seen view resolver.Head, entry view resolver.Row, ctx slice resolver.Stamp, entryctx slice resolver.Stamp, c ref publication.Command, saved ref Saved -> std.fs.Status = {
   use std.fs
   let branch = c.link.branch
-  if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 || receiptin branch saved.grant saved.request != 0 then return fs.Damaged
+  if c.stamp.serial == 0 || c.stamp.serial > u64 GENERATIONS || saved.request.client == 0 || saved.request.number == 0 then return fs.Damaged
   for past in history { if fs.same past.stamp c.stamp then return fs.Damaged }
   if history.len == GENERATIONS then return fs.Full
   saved.stamp = c.stamp
@@ -400,14 +400,16 @@ fn plain f ref resolver.Fields -> bool = resolver.same f.kind.stamp { } && resol
 -- branch follows. Its causes then show the entry without it, as a peer
 -- will see it.
 fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status = {
+  use std.fs
   let count = publication.groups.len
+  let branch = if c.view == 0 then 0 else views.slots[c.view].branch
+  if c.view != 0 && branch == 0 then return fs.Denied
+  if receiptin branch saved.grant saved.request != 0 then return fs.Damaged
   if c.view == 0 then {
     let ctx = contextof (views.mounted count)
     return accept publication.rows projection.currentheads publication.rows ctx ctx c saved
   }
-  let branch = views.slots[c.view].branch
-  if branch == 0 then return std.fs.Denied
-  if !views.standing branch then return std.fs.Missing
+  if !views.standing branch then return fs.Missing
   views.show c.view
   let entryctx = assignments projection.currentheads branch
   c.link = Link { branch = branch, time = walltime (), parents = compact.parents entryctx }
@@ -418,7 +420,7 @@ fn acceptlocal c ref publication.Command, saved ref Saved -> std.fs.Status = {
   }
   var entry = buffer resolver.Row
   var heads = buffer resolver.Head
-  if !views.project count (admitted entryctx) entry heads then return std.fs.Damaged
+  if !views.project count (admitted entryctx) entry heads then return fs.Damaged
   return accept views.rows views.heads entry ctx entryctx c saved
 }
 

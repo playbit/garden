@@ -92,7 +92,6 @@ static void root_params(struct emitter* em, uint32_t g) {
     char                cname[CX_MAX];
     for (uint32_t p = fn->a; p != 0 && l != 0; p = at(em, p)->next, l = ty(em, l)->b, k++) {
         uint32_t t = type_subst(ck, ty(em, l)->a, gn->bindings);
-        type_refused(em, t);
         snprintf(name, sizeof name, "p%u", k);
         snprintf(cname, sizeof cname, "fr->%s", name);
         frame_field(em, ctype_val(em, t, cb), name);
@@ -104,18 +103,11 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     struct checker*     ck = em->ck;
     const struct gnode* gn = &ck->gnodes[g];
     uint32_t            d = gn->def;
-    const struct node*  fn = at(em, ck->defs[d].node);
-    int                 len = tok_len(ck, ck->defs[d].tok);
-    const char*         name = tok_text(ck, ck->defs[d].tok);
     char                rn[CX_MAX];
     char                cb[CX_MAX];
     root_name(em, g, rn);
     ck->def = d;
     ck->stmt = 0;
-    if (fn->flags & NF_RAW) {
-        refuse(em, E_RAW, "Raw", "raw fn %.*s (A9)", len, name);
-        return;
-    }
     if (ck->defs[d].nvars != 0 || ck->gnodes[g].nblocks) {
         check_instance(ck, g);
         ck->def = d;
@@ -137,7 +129,6 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     fr->label = label_new(em);
     uint32_t s = ck->defs[d].type;
     fr->result = type_subst(ck, type_results(ck, ty(em, s)->b), gn->bindings);
-    type_refused(em, fr->result);
     if (!is_unit(fr->result)) {
         snprintf(fr->dest, sizeof fr->dest, "fr->result");
         frame_field(em, ctype_val(em, fr->result, cb), "result");
@@ -197,7 +188,8 @@ void emit_coroutine(struct emitter* em, uint32_t g) {
     level_pop(em);
     eline(em, "return;");
     eline(em, "default:;");
-    eline(em, "G_FAIL(\"%.*s: no such coroutine state\\n\");", len, name);
+    uint32_t tok = ck->defs[d].tok;
+    eline(em, "G_FAIL(\"%.*s: no such coroutine state\\n\");", tok_len(ck, tok), tok_text(ck, tok));
     eline(em, "}");
     em->indent--;
     eline(em, "}");
@@ -407,22 +399,13 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
     char            type[161], value[CX_MAX], program[CX_MAX], argument[CX_MAX], r[CX_MAX];
     char            init[CX_MAX * 5 + 512], names[48], wc[SPAWN_WORD_MAX + 40];
     uint8_t         bytes[32];
-    if (end && !msg_bedrock_ok(em, arg, value, 1))
-        return;
-    if (hash_boot_type(em->hs, ck, arg, bytes) != HASH_OK) {
-        refuse(em, E_SCHEMA, "Schema", "the program argument type exceeds the hash graph limits");
-        return;
-    }
+    if (hash_boot_type(em->pg->hs, ck, arg, bytes) != HASH_OK)
+        return; /* a bug: its last checks took this digest */
     em->spawns = 1;
     hash_literal(bytes, type);
     uint32_t count = 0;
-    for (uint32_t p = at(em, n)->b; p; p = at(em, p)->next) {
-        uint32_t tok = at(em, p)->tok;
-        if (++count >= 32 || ck->u->toks[tok].len > NAME_MAX_BYTES) {
-            refuse(em, 4, "Limit", "a spawn takes at most 31 bindings of at most 64 bytes");
-            return;
-        }
-    }
+    for (uint32_t p = at(em, n)->b; p; p = at(em, p)->next)
+        count++;
     if (count) {
         /* Local to this generated instance, including an inlined call. */
         snprintf(names, sizeof names, "g_bindings_%u", ++em->temps);
@@ -498,7 +481,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
         count,
         end && !varsize(em, arg) ? "&" : "",
         argument,
-        end ? argument_tag(em, arg) : 0,
+        end ? message_tag(em->st, arg) : 0,
         pack);
     eline(em, "%s = %s;", r, init);
     if (!exact) {
@@ -520,7 +503,7 @@ static void spawn_program(struct emitter* em, uint32_t n, char* out) {
  * (g_msg_out by each parameter's message type), then CELL_FORK of the entry,
  * which is the root's tag in the frames enum: the child is this binary, so
  * its g_enter reads the same number (lang/crtbedrock.c), with the cell's word
- * when the spawn names it (lang/croot.c, roots_spawn_word). The handles
+ * when the spawn names it (lang/program.c, roots_spawn_word). The handles
  * moved into the cell; the result is the Cell capability, whose drop ends
  * it. Then a suspension point, where the coroutine waits for the cell's
  * start, and the resume, which ends this cell when the start failed. When
@@ -540,7 +523,6 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     char               rec[CX_MAX];
     char               x[CX_MAX];
     char               ct[CX_MAX];
-    char               elem[CX_MAX];
     char               init[CX_MAX * 3 + 64];
     strcpy(out, "0");
     if (g == 0) {
@@ -551,11 +533,11 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     em->spawns = 1;
     char word[SPAWN_WORD_MAX + 1];
     char wc[SPAWN_WORD_MAX + 3];
-    int  named = roots_spawn_word(em, n, g, word);
+    int  named = roots_spawn_word(em->pg, n, g, word);
     if (named < 0) {
         return;
     }
-    uint32_t bindings = roots_bindings(em, n, g, word);
+    uint32_t bindings = roots_bindings(em->pg, n, g, word);
     snprintf(wc, sizeof wc, named ? "\"%s\"" : "(const char*)0", word);
     if (spawn_name_node(ck, n) != 0) {
         args = at(em, spawn_name_node(ck, n))->next;
@@ -571,9 +553,6 @@ void xspawn(struct emitter* em, uint32_t n, char* out) {
     {
         pts[k] = type_subst(ck, ty(em, l)->a, ck->gnodes[g].bindings);
         xemit(em, a, v);
-        if (varsize(em, pts[k]) || !msg_bedrock_ok(em, pts[k], elem, 1)) {
-            return; /* a variable-size one was reported by lang/roots.c */
-        }
         coerce(em, v, ntype(em, a), pts[k], v);
         temp_init(em, pts[k], v, vals[k]);
     }
@@ -1029,11 +1008,8 @@ void xsend(struct emitter* em, uint32_t n, char* out, int post) {
     bool outer = em->lending;
     em->lending = false;
     xemit(em, v, val);
-    bool loans = em->lending;
+    bool loans = em->lending; /* a loan uses Bedrock even within a cell */
     em->lending = outer;
-    /* A loan uses Bedrock even within a cell. Its entire message must cross. */
-    if (loans && !msg_bedrock_ok(em, elem, sz, 1))
-        return;
     const char* why = "send: a link in the value lands on no value of its type";
     if (varsize(em, elem)) {
         send_slot(em, n, elem, ntype(em, v), val, slot, sz, why);
@@ -1239,7 +1215,7 @@ void try_fail(struct emitter* em, uint32_t v) {
         snprintf(
             what,
             sizeof what,
-            g != 0 && em->named[g]
+            g != 0 && em->pg->named[g]
                 ? "spawn cell %s failed: its name, heap or store is busy"
                 : "spawn cell %s failed: the replicator writes the binary's heap or store",
             g != 0 ? def_str(em->ck, em->ck->gnodes[g].def, f) : "");
@@ -1426,10 +1402,6 @@ void emit_select(struct emitter* em, uint32_t n, const char* dest, uint32_t want
             else
                 snprintf(until, sizeof until, "g_sel_until(%s)", deadline);
             continue;
-        }
-        if (count == FN_PARAMS_MAX) {
-            check_error(em->ck, 4, "Limit", "more than %u cases", FN_PARAMS_MAX);
-            return;
         }
         uint32_t ct = ntype(em, cs->a);
         int      recv = cs->b == 0;

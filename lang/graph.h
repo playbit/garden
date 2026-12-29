@@ -111,7 +111,7 @@ struct graph {
     struct unit          u;
     char*                unit_mem;
     struct checker*      ck;
-    char*                passes;
+    char*                passes;       /* for RUN_CHECK and RUN_HASH (lang/run.h), not RUN_BUILD */
     struct source_cache* source_cache; /* recursive members decoded during the read transaction */
     struct source_work*  source;       /* direct definition references and the component walk */
     struct graph_model*  m;            /* the tree */
