@@ -100,14 +100,15 @@ initialization and scrubbed calls. Use the [native stack and context
 switch](../lang/native/coro.c) for waiting. Avoid a new C state machine
 or a second stackful implementation.
 
-Measure [the compiler's stack bound](../src/sys/compiler/program.g),
-the bytes used at peak, pool pages retained after tasks end and
-switch cost. Separate machine stacks from [data stacks](stacks.md).
-Compare the current program-wide size with per-root requirements for
-Home, the filesystem, networking, the compiler and a mix of one deep
-task and many small ones. Include fixed arguments, results, runtime
-headroom and reuse across task generations. Change allocation only
-if the measurements justify it and the bound still holds.
+[The compiler](../src/sys/compiler/program.g) sizes the stack of each
+spawned function: the frames of its deepest call chain, its fixed
+arguments and result, and a reserve for the runtime. The build
+[computes the runtime's deepest chain](../tools/native-stack.py) from its
+objects and stops if the reserve is smaller. A stack is kept for the next
+coroutine of its size until the cell ends. Machine stacks are separate
+from [data stacks](stacks.md). [Measured use](measurements/coroutine-machine-stacks.md)
+covers Home, the filesystem, networking, the compiler and a mix of one
+deep coroutine and many small ones.
 
 ### Retiring the remaining C backend
 
