@@ -10,10 +10,12 @@ share of a checkout.
 
 ```mermaid
 flowchart LR
-    C["CLI or batch driver"] <-->|"one client at a time"| R
+    C["garden on a Mac"] <-->|"ssh • garden host"| H
+    D["Batch driver"] <-->|"forwarded peer.sock"| R
     subgraph P["Parent: Linux on Graviton"]
+        H["garden host"] <-->|"agent.sock, up to 32 clients"| R
         R["run.py"] -->|"config, exclusive lock"| F["Firecracker"]
-        R -->|"console.log, state.json"| D["RUN, one directory a boot"]
+        R -->|"console.log, state.json"| L["RUN, one directory a boot"]
         S[("STORE, raw")]
     end
     subgraph G["Garden VM"]
@@ -63,10 +65,12 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
 - **A staged system** boots from its store with `root.cpio` and the line
   `system=ROOT`. [`stage.py`](../tests/firecracker/stage.py) stages one on a
   Mac, where the trusted build is.
-- **RUN/agent.sock** carries the guest's [agent records](../cell/agent.h) and
-  **RUN/peer.sock** the peer's bytes, both raw. `vzrun` serves many agent
-  clients over one such stream. Here that is the client's work.
-  A boot has its own directory, so an earlier boot's client cannot reach it.
+- **RUN/agent.sock** carries the guest's [agent records](../cell/agent.h).
+  [`agentport.py`](../host/firecracker/agentport.py) shares the one guest
+  stream among up to 32 clients, a request at a time, as `vzrun` does.
+  **RUN/peer.sock** carries the peer's raw bytes for one client at a time and
+  refuses a second at once. A boot has its own directory, so an earlier boot's
+  client cannot reach it.
 - **A worker** is `service.cpio`: init and a gateway, with no Source, desktop
   or compiler. It boots with `gateway=0 first=1 -- /gateway /start`. The
   ordinary CLI can `garden push` a program to it over the agent stream and
@@ -74,10 +78,9 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
   executable. It is no claim that a given source was built into it, which
   takes a [trusted build](source-build.md#the-private-compiler-endpoint). The
   host has no key for one.
-- **Shutdown.** On SIGTERM the runner sends the gateway `AGENT_HALT` and
-  kills the VM if it still runs ten seconds later. With no gateway, or while
-  a client holds the agent stream, it kills the VM at once. Such a client
-  should send `AGENT_HALT` itself.
+- **Shutdown.** On SIGTERM the runner ends its clients and sends the gateway
+  `AGENT_HALT`. It kills the VM ten seconds later if it still runs, and at
+  once if there is no agent stream or on SIGUSR1.
 
 `state.json` gets a stage as the guest reaches it: `started`, `kernel`,
 `bedrock`, `peer`, `agent`, `ended`. `agent` means that the guest opened the
@@ -94,6 +97,25 @@ running service without one has `bedrock` and no `agent`. A failed boot has an `
 The guest's exit status leaves the VM only on its console, so the outcome is
 read from there. Cells print to the same console, so a hostile cell can forge
 it. Ask the gateway for cell results where that matters.
+
+## Manage it from a Mac
+
+[`garden host`](../host/firecracker/garden) answers the five requests of [an
+instance on another machine](m6.md#an-instance-on-another-machine). Put the
+bundle on the parent, its `garden` on the `PATH` ssh gives a command, and make
+an instance there:
+
+```sh
+mkdir -p ~/garden-instances/dev && cd ~/garden-instances/dev
+truncate -s 256M store
+echo '{"memory": 256, "cpus": 1, "initramfs": "service.cpio", "line": "gateway=0 first=1 -- /gateway /start"}' > instance.json
+```
+
+Then `garden boot -n parent/dev` and the CLI's other operations work from the
+Mac. `garden boot -n parent/dev system=ROOT` boots a root the store has
+staged. A boot keeps running when the login ends. The store is all that one
+boot leaves the next. `python3 tests/firecracker/host.py` checks this on the
+Mac, with two clients at once.
 
 ## Direct mode
 

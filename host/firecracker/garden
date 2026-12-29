@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""The parent's side of an instance on another machine (docs/m6.md 7).
+
+garden host instances | boot|halt|console|connect NAME [words]
+garden host only NAME...    the forced command of a key in authorized_keys
+
+The Mac's garden runs these over ssh for `garden boot -n parent/dev`. An
+instance is a directory HOME/NAME, HOME being $GARDEN_INSTANCES or
+~/garden-instances, that somebody with a login made:
+
+  store           its one disk
+  instance.json   {"memory": 256, "cpus": 1, "initramfs": "service.cpio",
+                   "line": "gateway=0 first=1 -- /gateway /start"}
+  r1, r2, ...     a directory a boot, run.py's
+
+`boot NAME system=ROOT` boots the root its store has staged with root.cpio.
+The kernel, the images and run.py are beside this file, Firecracker on PATH.
+$GARDEN_RUN has more words for run.py, such as --kvm.
+"""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+HERE = Path(__file__).resolve().parent
+HOME = Path(os.environ.get("GARDEN_INSTANCES") or Path.home() / "garden-instances")
+WORD = re.compile(r"[A-Za-z0-9._/=:,+@-]+")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+OPENED = struct.pack("<III", 200, 4, 0)  # a WAITING of 0 ms
+PING, PONG = (struct.pack("<II8s", kind, 8, b"garden\0\0") for kind in (1, 101))
+BOOT_SECONDS, HALT_SECONDS = 60, 30
+
+
+class Failure(Exception):
+    def __init__(self, text, status=1):
+        super().__init__(text)
+        self.status = status
+
+
+def last_run(home):
+    runs = [int(p.name[1:]) for p in home.glob("r*") if p.name[1:].isdigit()]
+    return max(runs, default=0)
+
+
+def running(run):
+    """run.py holds its lock for as long as it lives."""
+    try:
+        with open(run / "lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+
+
+def state(run):
+    try:
+        return json.loads((run / "state.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def tail(run, lines):
+    try:
+        with open(run / "console.log", "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - (1 << 20)))
+            for line in f.read().decode(errors="replace").splitlines()[-lines:]:
+                print(line)
+    except FileNotFoundError:
+        pass
+
+
+def answers(run):
+    """Whether a gateway answers. An open port alone does not show one."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(5)
+            s.connect(str(run / "agent.sock"))
+            s.sendall(PING)
+            with s.makefile("rb") as records:
+                while True:  # a WAITING may come first, behind another client
+                    header = records.read(8)
+                    if len(header) < 8:
+                        return False
+                    if header + records.read(struct.unpack("<II", header)[1]) == PONG:
+                        return True
+    except OSError:
+        return False
+
+
+def boot(home, words):
+    roots = [w[7:] for w in words if re.fullmatch("system=[0-9a-f]{64}", w)]
+    if len(roots) != len(words) or len(roots) > 1:
+        raise Failure("a boot from another machine takes system=<root>, all 64 digits of its hash", 2)
+    # One boot of a name at a time decides which run is next.
+    with open(home / "boot.lock", "w") as deciding:
+        fcntl.flock(deciding, fcntl.LOCK_EX)
+        number = last_run(home)
+        if number and running(home / f"r{number}"):
+            raise Failure(f"{home.name} is running already", 2)
+        try:
+            how = json.loads((home / "instance.json").read_text())
+            image = "root.cpio" if roots else how["initramfs"]
+            line = f"system={roots[0]}" if roots else how["line"]
+            command = [sys.executable, HERE / "run.py", "--dir", home / f"r{number + 1}", "--store", home / "store",
+                       "--memory", str(how["memory"]), "--cpus", str(how["cpus"]), "--timeout", "0",
+                       *os.environ.get("GARDEN_RUN", "").split(), HERE / "Image", HERE / image, line]
+        except (OSError, ValueError, KeyError) as error:
+            raise Failure(f"{home.name}: instance.json: {error!r}", 2) from None
+        run = home / f"r{number + 1}"
+        said = home / "said"
+        with open(said, "w") as out:
+            # A session of its own: the end of this login leaves it running.
+            vm = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        while vm.poll() is None and "started" not in state(run).get("stages", {}):
+            time.sleep(.02)
+    end = time.monotonic() + BOOT_SECONDS
+    while vm.poll() is None and time.monotonic() < end:
+        if "agent" in state(run).get("stages", {}) and answers(run):
+            tail(run, 5)
+            return
+        time.sleep(.05)
+    tail(run, 20)
+    if vm.poll() is not None:
+        started = "started" in state(run).get("stages", {})
+        raise Failure(f"{home.name}: {said.read_text().strip()}", 1 if started else 2)
+    raise Failure(f"{home.name} runs, but no gateway answered in {BOOT_SECONDS} s")
+
+
+def halt(home, run, words):
+    if words not in ([], ["cut=1"]):
+        raise Failure("garden host halt <name> [cut=1]")
+    os.kill(state(run)["pid"], signal.SIGUSR1 if words else signal.SIGTERM)
+    end = time.monotonic() + HALT_SECONDS
+    while running(run):
+        if time.monotonic() > end:
+            raise Failure(f"{home.name} has not ended in {HALT_SECONDS} s")
+        time.sleep(.02)
+    tail(run, 5)
+    outcome = state(run).get("outcome")
+    if not words and outcome not in ("halted", "completed"):
+        raise Failure(f"{home.name} did not halt in order: {outcome}")
+
+
+def connect(run):
+    s = socket.socket(socket.AF_UNIX)
+    try:
+        s.connect(str(run / "agent.sock"))
+    except OSError as error:
+        raise Failure(f"the agent socket: {error}") from None
+    os.write(1, OPENED)
+
+    def from_client():
+        while True:
+            data = os.read(0, 65536)
+            if not data:
+                os._exit(0)  # the client is gone
+            s.sendall(data)
+
+    threading.Thread(target=from_client, daemon=True).start()
+    while True:
+        data = s.recv(65536)
+        if not data:
+            return
+        while data:
+            data = data[os.write(1, data):]
+
+
+def main(words):
+    only = None
+    if words[:1] == ["only"]:
+        only = words[1:]
+        asked = os.environ.get("SSH_ORIGINAL_COMMAND", "").split()
+        if asked[:2] != ["garden", "host"]:
+            raise Failure("this key runs garden host and nothing else")
+        words = asked[2:]
+    unstarted = 2 if words[:1] == ["boot"] else 1
+    if not all(WORD.fullmatch(w) for w in words):
+        raise Failure("a word has only letters, digits and ._-/=:,+@", unstarted)
+    if words == ["instances"]:
+        for path in sorted(HOME.glob("*/instance.json")):
+            home = path.parent
+            if only is None or home.name in only:
+                run = home / f"r{last_run(home)}"
+                print(f"{home.name}: {'running' if running(run) else 'stopped'}, {run.name}, "
+                      f"{state(run).get('outcome', '')}".rstrip(", "))
+        return
+    if len(words) < 2 or words[0] not in ("boot", "halt", "console", "connect"):
+        raise Failure("garden host instances | boot|halt|console|connect <name> [words]", unstarted)
+    verb, name, more = words[0], words[1], words[2:]
+    if only is not None and name not in only:
+        raise Failure(f"this key may not manage {name}", unstarted)
+    home = HOME / name
+    if not NAME.fullmatch(name) or not (home / "instance.json").is_file():
+        raise Failure(f"there is no instance {name} here", unstarted)
+    run = home / f"r{last_run(home)}"
+    if verb == "boot":
+        boot(home, more)
+    elif verb == "console":
+        if len(more) != 1 or not more[0].isdigit() or not int(more[0]):
+            raise Failure("garden host console <name> <lines>")
+        tail(run, int(more[0]))
+    elif not running(run):
+        raise Failure(f"{name} is not running")
+    elif verb == "halt":
+        halt(home, run, more)
+    elif more:
+        raise Failure("garden host connect <name>")
+    else:
+        connect(run)
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:2] != ["host"]:
+            raise Failure("this machine has garden host alone")
+        main(sys.argv[2:])
+    except Failure as failure:
+        print(f"garden: {failure}", file=sys.stderr)
+        sys.exit(failure.status)
