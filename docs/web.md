@@ -62,7 +62,7 @@ Run `node tests/web-boot.mjs` to check init selection and blob read-base validat
 
 Build the optional compiler image with `gmake TARGET=web web-compiler`.
 The build uses the AArch64 musl sysroot from `MUSL_CROSS_ROOT` for
-the startup service. The image includes the native G compiler in Source,
+the startup service. The image includes the native G compiler as `/compiler`, Source with
 the web target's object bundle and the musl notice under `/cc/licenses`.
 With `compiler=1` the page selects this image and its resource manifest,
 then enables the compiler.

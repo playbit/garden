@@ -20,12 +20,13 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from fcntl import LOCK_EX, flock
 from hashlib import sha256
+from importlib import machinery, util
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 
 from program_cache import Cache
 
@@ -33,6 +34,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LANG = ROOT / "_build/lang"
 SEED = ROOT / "_build/native/seed"
 COMPILER = SEED / "batch.bin"
+COMPILED = SEED / "batch.ok"  # touched when batch.bin was found the same too
 TRAILER = 140  # struct sys_program, cell/sys.h
 ONE_WRITER = 1  # SYS_BINARY_ONE_WRITER
 BUILT, SHARED = "built", "shared"  # what a receipt says of its binary
@@ -141,12 +143,13 @@ class Program:
             os.close(lock)
 
 
-def compile_batch(arguments, turn):
-    """The status of tools/native-build.py, which ends its VM when told to end.
-    It holds the turn too, so a VM that outlives this process keeps it."""
-    with subprocess.Popen([sys.executable, "-B", ROOT / "tools/native-build.py", *arguments], pass_fds=turn) as child:
-        signal.signal(signal.SIGTERM, lambda *_: child.terminate())
-        return child.wait()
+def compile_batch(arguments):
+    """The status of tools/native-build.py, run in this process: its VM ends
+    with the process that started it, also when a caller kills that one."""
+    loader = machinery.SourceFileLoader("native_build", str(ROOT / "tools/native-build.py"))
+    driver = util.module_from_spec(util.spec_from_loader(loader.name, loader))
+    loader.exec_module(driver)
+    return driver.main([str(a) for a in arguments])
 
 
 def share(programs, cache, checker):
@@ -163,11 +166,11 @@ def share(programs, cache, checker):
     return missing
 
 
-def build(programs, args, directory, cache, checker, turn, steady):
+def build(programs, args, directory, cache, checker, steady):
     """Compile the programs in one VM. Return how many were not built."""
     print(f"native {programs[0].root}" if len(programs) == 1 else f"native {len(programs)} programs of {args.tree}", flush=True)
     status = compile_batch(["--tree", args.tree, "--inputs", args.inputs, "--out", directory,
-                            "--jobs", str(min(jobs(), len(programs))), *(p.root for p in programs)], turn)
+                            "--jobs", str(min(jobs(), len(programs))), *(p.root for p in programs)])
     if not steady():
         checker = None
     images, failed = {}, len(programs)
@@ -231,12 +234,12 @@ def run():
         failed = len(stale) - len(checked)
         missing = share(checked, cache, checker if steady() else None) if checked else []
         if missing:
-            with cache.turn(len(missing)) as turn:
+            with cache.turn(len(missing)):
                 # The build before this one may have been of the same source.
                 missing = share(missing, cache, checker if steady() else None)
-                failed += build(missing, args, directory, cache, checker, turn, steady) if missing else 0
+                failed += build(missing, args, directory, cache, checker, steady) if missing else 0
     if failed:
-        newer = [p for p in (ROOT / "src/sys/compiler").rglob("*.g") if p.stat().st_mtime > COMPILER.stat().st_mtime]
+        newer = [p for p in (ROOT / "src/sys/compiler").rglob("*.g") if p.stat().st_mtime > COMPILED.stat().st_mtime]
         if newer:
             print("The native compiler is older than src/sys/compiler: run gmake native-seed", file=sys.stderr)
         print(f"{failed} of {len(programs)} programs were not built", file=sys.stderr)
@@ -248,6 +251,9 @@ def main():
         return run()
     except (Failure, OSError) as error:
         print(f"programs: {error}", file=sys.stderr)
+        return 2
+    except Exception:  # a defect here must not read as status 1, a refused program
+        traceback.print_exc()
         return 2
 
 

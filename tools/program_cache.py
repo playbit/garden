@@ -108,9 +108,9 @@ class Cache:
 
     @contextmanager
     def turn(self, programs):
-        """Hold this Mac's one large build. Gives what a child must inherit to
-        hold it as well. The kernel ends the turn with its last holder. A
-        build of one program takes one CPU and waits for nobody."""
+        """Hold this Mac's one large build. The kernel ends the turn with this
+        process, as it does its VM. A build of one program takes one CPU and
+        waits for nobody."""
         lock = None
         if self.path and programs > 1:
             try:
@@ -123,7 +123,7 @@ class Cache:
             except OSError as error:
                 warn(error)
         try:
-            yield () if lock is None else (lock,)
+            yield
         finally:
             if lock is not None:
                 os.close(lock)

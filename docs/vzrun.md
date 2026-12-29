@@ -671,7 +671,7 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the compiler startup service and the management binaries including Source |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the compiler startup service, the G compiler as `/compiler` and the management binaries including Source |
 | `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
@@ -695,8 +695,8 @@ none, whatever the Finder shows for it.
   about 650 KB packed and unpack in a few hundredths of a second; `xz`
   over the whole device was five times the size and took seconds to
   unpack, and macOS has no `xz` of its own, where its `tar` reads one.
-- **The guest compiler** builds G offline. Source carries the native G
-  compiler and its link inputs. `garden run HASH client` can fetch the pinned source
+- **The guest compiler** builds G offline. The loader carries the native G
+  compiler, and Source its link inputs. `garden run HASH client` can fetch the pinned source
   on demand before building it. The Mac provisions a cache key to verified boots.
   Before signing, packaging builds the gateway, replicator, Home and
   counter on two fresh guest disks. It checks the target, runtime identity,

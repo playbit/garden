@@ -468,7 +468,7 @@ SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 $(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -649,8 +649,8 @@ $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 	$(call compile,$(CELL_FLAGS) $(SOURCE_INCLUDE))
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 include lang/native/native.mk
-$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
-$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
+$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/sdk.o
+$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/sdk.o
 
 # The stamp contains the checked requirements. Publish only after a
 # successful link. Repair a missing sibling without relinking unchanged C.
@@ -929,15 +929,16 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
-# Exact bootstrap bytes, then G program identities. Init authenticates each
-# program's checked build for the active toolchain before granting authority.
-$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(B)/src.ok
+# Exact bootstrap bytes, then G program identities, the G first cell's bytes
+# and the compiler's. Init authenticates each program's checked build for the
+# active toolchain before granting authority.
+$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(GUEST)/compiler.bin $(B)/src.ok
 	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.clipboard.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
-	@shasum -a 256 $(word 4,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 224
+	@shasum -a 256 $(wordlist 4,5,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 256
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
@@ -1139,6 +1140,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
+	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
 	    echo "file /$${bin#$(B)/} $$bin 0644 0 0"; \
@@ -1160,6 +1162,7 @@ $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedroc
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
+	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
 	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
 	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \

@@ -3,7 +3,7 @@
 # _build/release/Garden.app: a copy of the bundle make built, with what a
 # repository otherwise gives vzrun in its Contents/Resources: the kernel,
 # the loader, and the first disk with its version (host/macos/standalone.swift
-# says what each is). Source carries the G compiler and link inputs.
+# says what each is). The loader carries the G compiler, Source its link inputs.
 # Signed ad hoc, so it runs on this Mac as it is;
 # host/macos/notarize.sh signs it for other Macs. Run by hand, after a make.
 # The last run's app is removed first, and this one is made in
