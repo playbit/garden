@@ -5378,28 +5378,33 @@ fn main y arr 1 Bits = helper y"""),
 type Bit = packed Mode
 fn main x packed packed Bit = { }"""),
                 ("unused_block_parameter", """fn ignore x T, cb (fn slice T) = { }
-fn main = ignore "x" { }"""),
+fn main = ignore 1 { }"""),
                 ("discarded_block_parameter", """fn ignore x T, cb (fn slice T) = { }
-fn main = ignore "x" { { it } }"""),
+fn main = ignore 1 { { it } }"""),
                 ("projected_block_parameter", """fn ignore x T, cb (fn slice T) = { }
-fn main = ignore "x" { let _ = it.len }"""),
+fn main = ignore 1 { let _ = it.len }"""),
                 ("borrow_block_pattern", """fn ignore x T, cb (fn (fn slice T), slice T) = { }
-fn main = ignore "x" { f v => f v }"""),
+fn main = ignore 1 { f v => f v }"""),
                 ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
 fn main x arr int = ignore x { it (loop { }) }"""),
-                ("borrow_try_coro", """fn take x str = { }
+                ("borrow_try_coro", """type Note = rec text str
+fn take x Note = { }
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore "x" { let _ = spawn coro take (try it) }"""),
-                ("borrow_try_block", """fn ignore x T, cb (fn (fn str), opt T) = { }
-fn main = ignore "x" { f v => f (try v) }"""),
-                ("discard_try_block", """fn ignore x T, cb (fn opt T) = { }
-fn main = ignore "x" { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
-                ("select_never_optional", """fn ignore x T, cb (fn wchan opt T) = { }
-fn main = ignore "x" { select { send it (loop { }) _ => { } } }"""),
+fn main = ignore (Note { "x" }) { let _ = spawn coro take (try it) }"""),
+                ("borrow_try_block", """type Note = rec text str
+fn ignore x T, cb (fn (fn Note), opt T) = { }
+fn main = ignore (Note { "x" }) { f v => f (try v) }"""),
+                ("discard_try_block", """type Note = rec text str
+fn ignore x T, cb (fn opt T) = { }
+fn main = ignore (Note { "x" }) { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
+                ("select_never_optional", """type Note = rec text str
+fn ignore x T, cb (fn wchan opt T) = { }
+fn main = ignore (Note { "x" }) { select { send it (loop { }) _ => { } } }"""),
                 ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }
-fn main x arr int = ignore x { try send it (loop { }) }"""),
-                ("match_block_parameter", """fn ignore x T, cb (fn opt T) = { }
-fn main = ignore "x" { match it { Some y => { let _ = y }; None => { } } }"""),
+fn main x int = ignore x { try send it (loop { }) }"""),
+                ("match_block_parameter", """type Note = rec text str
+fn ignore x T, cb (fn opt T) = { }
+fn main = ignore (Note { "x" }) { match it { Some y => { let _ = y }; None => { } } }"""),
                 ("repeated_program", """type Job = rec n int
 fn work x Job = { }
 fn run x T = { let _ = prog work }
@@ -6421,9 +6426,9 @@ fn main b Bag = {
                 ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
                 ("callback_tuple_layout", """fn ignore x T, cb (fn -> opt T, int) = { }
-fn main = ignore "x" { "x", 1 }"""),
+fn main = ignore 1 { 2, 1 }"""),
                 ("callback_tuple_return", """fn ignore x T, cb (fn -> opt T, int) = { }
-fn main = ignore "x" { return "x", 1 }"""),
+fn main = ignore 1 { return 2, 1 }"""),
                 ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
                 ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
                 ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),
