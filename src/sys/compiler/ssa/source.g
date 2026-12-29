@@ -3809,6 +3809,7 @@ fn moves_array tree ref types.Source, stack slice Step, id u32 -> bool = {
 -- owner slot. Transfer the handle, never the slot, into Some.
 -- Standalone runtime bodies have no ownership or placement tables.
 -- A result and an arm of a choice take a buffer's handles along.
+-- settle_value's step takes no handles. Who takes them is below it.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -3834,7 +3835,6 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if !address && parent.kind != parse.Index && parent.kind != parse.Field && !indexing then return "unsupported owner array use"
   }
   if handle_buffer t (instance.outer t value) then {
-    -- settle_value's step takes no handles. Who takes them is below it.
     let settles = stack.len != 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase == tree.nodes.len + 2
     let depth = if settles then stack.len - 1 else stack.len
     if depth == 0 then return "unsupported handle buffer result"
