@@ -2788,7 +2788,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "await_results": b"".join(
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
-                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                                           b"owners", b"discarded", b"canceled", b"races", b"crowded", b"ok")),
                           "await_numbers": "".join(
                               line + "\n" for line in suite.markers(Path("src/tests/await_numbers.g"), "run")).encode(),
                           "keep_slices": b"keep_slices: ok\n",
