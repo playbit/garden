@@ -59,12 +59,12 @@ def begin(garden, tree):
 
 def started(garden, ok):
     """Start two programs by identity, so that init asks Source for each build."""
-    held = handles(garden)
+    held = handles(garden)[0]
     for n in (1, 2):
         code = re.findall(RUNTIME["HASH"], garden("src", "hash", "main", f"started{n}.main"))[1]
         garden("start", code, f"started{n}", ok=ok)
-        # Source lets go just after it has answered init.
-        RUNTIME["wait"](lambda: handles(garden) == held, "Source to drop the result")
+        # Source lets go just after it has answered init, which keeps the program that runs.
+        RUNTIME["wait"](lambda: handles(garden)[0] == held, "Source to drop the result")
 
 
 def repeated(garden, console, build, tree):
