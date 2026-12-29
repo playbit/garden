@@ -87,12 +87,9 @@ If the boot selection requires a compiler, reject missing or mismatched
 bytes. A change of recipe can cause a cold miss. Never relabel old rows
 or invalidate an independently retained boot selection.
 
-**Result.** Keep the fresh child's deadline, successful exit and reply
-checks. Validate the returned read-only Memory directly, including size,
-trailer, runtime and asset bindings. Handle diagnostics directly too.
-Remove the synthetic Linux reply and its redundant digest pass. Keep
-the result alive through consumption and release it on every exit.
-Init still verifies the bytes it admits.
+**Result.** Source and init read the compiler's one Memory
+[in place](#the-private-compiler-endpoint). Init verifies the bytes it
+admits and commits its own copy.
 
 ## The private compiler endpoint
 
@@ -143,23 +140,31 @@ A standalone runtime uses three roots and the union of their records.
 The compiler receives no handle for the source graph, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
-reply carries the length and a Memory object that can be read and passed
-on. An exit alone does not prove that the bytes are final, because the
-compiler may have given its writer away. Source therefore maps the object
-with `SYS_MAP_FROZEN`, which Bedrock refuses while any capability to write
-it exists, in a cell or in a message. No such capability can be made
-later. Source checks the size, hashes the bytes in place, then verifies
-the program and blob metadata. Diagnostic replies carry no capability. Errors, a full
+reply carries the length and a Memory object that Source can read and
+pass on. Source maps it
+frozen, which Bedrock refuses while anything can still write it. The
+compiler's own handles are gone before its exit status is readable.
+Source checks the size, hashes the bytes once and verifies the program
+and blob metadata, all in place. It keeps the Memory until the request
+is answered, then drops it, whether the build succeeded or not. For an
+explicit build that is once the gateway has taken the last bytes.
+Diagnostic replies carry no capability. Errors, a full
 completion queue or deadline expiry release the job without publishing.
 The job budget is 120 seconds.
 
 Init accepts build results on its private Channel
-to that source cell. The compiler's Memory comes in the same message.
-Init makes the same frozen check, copies the bytes into the binary's Space
-and hashes that copy, which has to match Source's result. It then drops the
-object. The object stays charged to the ended compiler's slot until both have
-dropped it, and no cell starts in that slot before then. A new runtime
-goes to init the same way. [The exchange](../cell/build_cache.h)
+to that source cell. The same message carries the compiler's Memory.
+Init makes the frozen check again, copies the bytes into the binary's
+Space and hashes that copy, which has to match Source's result. It then
+drops its handle. A new runtime goes to init the same way.
+[The exchange](../cell/build_cache.h)
+
+The Memory stays charged to the share the compiler ran in until both
+have dropped it, and Bedrock gives no new cell that slot before then.
+Source serves one request at a time, so a slow client keeps one such
+Memory, or one object of init's pool for a cache hit. Init's pool evicts
+other objects meanwhile. Each build also uses about 6 MiB of init's and of
+Source's window addresses, of which a cell has 256 GiB for its life.
 
 ```mermaid
 sequenceDiagram

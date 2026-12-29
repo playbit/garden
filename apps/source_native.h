@@ -131,6 +131,8 @@ static int64_t native_start(int64_t mem, int64_t tx, uint64_t deadline) {
     return child;
 }
 
+/* Take the compiler's binary as job_binary, or say why there is none. A
+ * capability left on the queue goes with rx. */
 static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
     /* Wait for the writer to end before reading the returned Memory. Ask the
      * Cell: init may have got the event if the compiler ended at once. */
@@ -157,33 +159,37 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
             }
         }
         if (ended && reply) {
-            const struct sys_event* e = reply;
-            if (e->kind != SYS_EVENT_MESSAGE)
+            if (reply->kind != SYS_EVENT_MESSAGE)
                 return "native compiler stopped";
-            if (e->ncaps == 0 && e->size && e->size <= BUILD_DIAG_MAX) {
+            if (!reply->ncaps && reply->size) {
                 /* compile_job returns a single NUL for a program over the slot limit. */
-                if (e->size == 1 && !e->payload[0]) {
+                if (reply->size == 1 && !reply->payload[0]) {
                     if (private_build)
                         build_failure.status = INIT_E_TOOBIG;
                     return "program exceeds 4 MiB";
                 }
-                struct build_error err = { BUILD_COMPILE, 1, 0 };
-                memcpy(build_buffer, &err, sizeof err);
-                memcpy(build_buffer + sizeof err, e->payload, e->size);
-                build_reply.kind = BUILD_ERROR;
-                build_reply.size = sizeof err + e->size;
-                return NULL;
+                /* Printing can wait for the gateway, after the event is gone. */
+                static char diagnostic[SYS_MSG_MAX + 1];
+                memcpy(diagnostic, reply->payload, reply->size);
+                diagnostic[reply->size] = 0;
+                return diagnostic;
             }
-            if (e->ncaps != 1 || e->size != 4)
-                return "invalid native reply";
             uint32_t size;
-            memcpy(&size, e->payload, 4);
-            int64_t memory = (int64_t)e->caps[0];
+            if (reply->ncaps != 1 || reply->size != sizeof size)
+                return "invalid native reply";
+            memcpy(&size, reply->payload, sizeof size);
+            /* The compiler's handles went before its status came. A writer
+             * still there could change the bytes after they are checked. */
+            struct sys_mem_info info;
+            const uint8_t*      bytes = cell_mem_frozen((int64_t)reply->caps[0], &info);
+            if (!bytes || !size || size > SYS_PROGRAM_SIZE_MAX || size > info.size)
+                return "invalid native result";
+            cell_assert(!job_memory);
+            job_memory = (int64_t)reply->caps[0];
+            job_binary = bytes;
+            job.meta.size = size;
             cell_event_remove(at);
-            build_reply.kind = BUILD_BINARY;
-            return job_keep(memory, size <= SYS_PROGRAM_SIZE_MAX ? size : 0)
-                     ? NULL
-                     : "invalid native result";
+            return NULL;
         }
         if (cell_wait_after(head, deadline) == SYS_E_FULL)
             return "native build completion queue full";

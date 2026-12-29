@@ -248,20 +248,16 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
 /* Only verified emitter output enters the backend. The graph reader remains
  * open across the job. The gateway owns the request slot until DONE. */
-static int64_t compiler, build_jobs;
-static uint8_t sdk_digest[32], frontend[32], backend[32]; /* Source and compiler */
-/* The executable of the last build, in the compiler's Memory. No capability
- * can write it any more. job.meta.size is its length. */
-static int64_t             job_memory;
-static const uint8_t*      job_binary;
+static int64_t             compiler, build_jobs;
+static uint8_t             sdk_digest[32], frontend[32], backend[32]; /* Source and compiler */
+static const uint8_t*      job_binary; /* a build's binary, until its request is answered */
+static int64_t             job_memory; /* the compiler's Memory, which holds job_binary */
 static struct build_result job;
 
 static uint64_t retired_compiler;
 static uint32_t build_id;
-/* The serialized build reuses the resolved tree's model for C, then its reply. */
-_Static_assert(
-    32 + BUILD_BINARY_MAX <= BUILD_C_MAX && EDIT_BYTES_MAX <= BUILD_C_MAX,
-    "the build buffer holds canonical source or one complete binary reply");
+/* The serialized build reuses the resolved tree's model for its input. */
+_Static_assert(EDIT_BYTES_MAX <= BUILD_C_MAX, "the build buffer holds canonical source");
 static uint8_t*            build_buffer;
 static uint32_t            unit_size, received;
 static struct build_header build_reply;
@@ -449,8 +445,8 @@ static void cancel_reply(int64_t reply) {
     }
 }
 
-/* Init gets a clone, so that an explicit build can still answer with the
- * bytes. Bedrock takes the clone back if init has stopped listening. */
+/* The build's Memory to init with a message. Source keeps its own handle,
+ * because an explicit build still has to answer with the bytes. */
 static int64_t send_result(
     int64_t channel, const void* data, uint32_t size, struct sys_attachment* caps, uint32_t count) {
     int64_t clone = cell_cap_clone(job_memory, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
@@ -463,103 +459,47 @@ static int64_t send_result(
     return sent;
 }
 
-/* A build's result and executable to init on reply (cell/build_cache.h). */
+/* A build's result to init on reply (cell/build_cache.h). */
 static int64_t job_answer(int64_t reply) {
     struct sys_attachment cap;
     return send_result(reply, &job, sizeof job, &cap, 0);
 }
 
+/* The request is over: its result goes, and the mapping with it. */
 static void job_release(void) {
-    if (job_memory)
-        cell_cap_drop(job_memory);
+    if (job_memory && cell_cap_drop(job_memory) < 0)
+        fail("drop build result");
     job_memory = 0;
     job_binary = NULL;
 }
 
-/* Take the reply's executable. A clean exit does not prove that nothing else
- * has the writer. Bedrock maps an object as frozen only if no capability can
- * write it, and none can be made from then on. */
-static bool job_keep(int64_t memory, uint32_t size) {
-    struct sys_mem_info info;
-    job_memory = memory;
-    job_binary = cell_mem_frozen(memory, &info);
-    job.meta.size = size;
-    if (job_binary && size && size <= BUILD_BINARY_MAX && size <= info.size)
-        return true;
-    job_release();
-    return false;
-}
-
 #ifdef LLVM_CONTROL
-/* The worker's reply arrives as bytes. */
-static bool job_copy(const uint8_t* bytes, uint32_t size) {
-    int64_t writer = cell_mem_create((size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+/* The service's binary in a Memory of its own, as the G compiler's comes. */
+static bool service_memory(void) {
+    int64_t writer = cell_mem_create((job.meta.size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
     void*   to = writer < 0 ? NULL : cell_mem_map(writer, NULL);
-    int64_t reader = 0;
     if (to) {
-        memcpy(to, bytes, size);
-        reader = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+        memcpy(to, job_binary, job.meta.size);
+        job_memory = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+        if (job_memory < 0)
+            job_memory = 0;
     }
     if (writer > 0)
         cell_cap_drop(writer);
-    return reader > 0 && job_keep(reader, size);
+    job_binary = job_memory ? cell_mem_frozen(job_memory, NULL) : NULL;
+    return job_binary;
 }
-#endif
 
-static int build_result(const struct build_export* x) {
+/* The service's framed reply: a binary with its digest, or a diagnostic. */
+static int service_result(void) {
     if (build_reply.kind == BUILD_BINARY) {
-#ifdef LLVM_CONTROL
-        uint8_t  digest[32];
-        uint32_t reply = build_reply.size - sizeof digest;
-        sha256(build_buffer + sizeof digest, reply, digest);
-        if (!memcmp(digest, build_buffer, sizeof digest)
-            && job_copy(build_buffer + sizeof digest, reply))
-#endif
-        {
-            uint32_t n = job.meta.size;
-            sha256(job_binary, n, job.meta.binary);
-            if (x && x->kind == EXPORT_RUNTIME) {
-                if (n >= SYS_RUNTIME_HEADER + 4 && n <= SYS_RUNTIME_MAX
-                    && !memcmp(job_binary, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
-                    return 0;
-                out_put(&sink_err, "source: invalid runtime build\n");
-                return 2;
-            }
-            if (x && x->kind == EXPORT_LINK
-                && (n < SYS_BINARY_SHARED
-                    || memcmp(job_binary + SYS_BINARY_RUNTIME, x->runtime, 32)))
-            {
-                out_put(&sink_err, "source: wrong runtime in linked app\n");
-                return 2;
-            }
-            struct sys_program trailer;
-            if (n < sizeof trailer)
-                return 2;
-            memcpy(&trailer, job_binary + n - sizeof trailer, sizeof trailer);
-            if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
-                || memcmp(trailer.key.code, job.identity.program, 32))
-            {
-                out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
-                return 2;
-            }
-            struct cell_asset_manifest m;
-            if (!cell_assets(job_binary, n, &m)) {
-                out_put(&sink_err, "source: malformed executable blob manifest\n");
-                return 2;
-            }
-            static uint8_t slots[BLOBS_MAX][32];
-            uint32_t       count = blob_slots(graph.ck, slots);
-            if (count != m.count || (count && memcmp(m.slots, slots, count * sizeof slots[0]))) {
-                out_put(
-                    &sink_err,
-                    "source: executable blob manifest differs from the checked program\n");
-                return 2;
-            }
+        uint8_t digest[32];
+        job_binary = build_buffer + sizeof digest;
+        job.meta.size = build_reply.size - sizeof digest;
+        sha256(job_binary, job.meta.size, digest);
+        if (!memcmp(digest, build_buffer, sizeof digest) && service_memory())
             return 0;
-        }
-#ifdef LLVM_CONTROL
         out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
-#endif
     } else {
         struct build_error error;
         memcpy(&error, build_buffer, sizeof error);
@@ -586,6 +526,48 @@ static int build_result(const struct build_export* x) {
     }
     retire_compiler();
     return 2;
+}
+#endif
+
+/* Check job_binary, of job.meta.size bytes, against the request, and name
+ * it by its digest. Init checks the bytes it receives on its own. */
+static int build_result(const struct build_export* x) {
+    uint32_t n = job.meta.size;
+    sha256(job_binary, n, job.meta.binary);
+    if (x && x->kind == EXPORT_RUNTIME) {
+        if (n >= SYS_RUNTIME_HEADER + 4 && n <= SYS_RUNTIME_MAX
+            && !memcmp(job_binary, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
+            return 0;
+        out_put(&sink_err, "source: invalid runtime build\n");
+        return 2;
+    }
+    if (x && x->kind == EXPORT_LINK
+        && (n < SYS_BINARY_SHARED || memcmp(job_binary + SYS_BINARY_RUNTIME, x->runtime, 32)))
+    {
+        out_put(&sink_err, "source: wrong runtime in linked app\n");
+        return 2;
+    }
+    struct sys_program trailer = { 0 };
+    if (n >= sizeof trailer)
+        memcpy(&trailer, job_binary + n - sizeof trailer, sizeof trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
+        || memcmp(trailer.key.code, job.identity.program, 32))
+    {
+        out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
+        return 2;
+    }
+    struct cell_asset_manifest m;
+    if (!cell_assets(job_binary, n, &m)) {
+        out_put(&sink_err, "source: malformed executable blob manifest\n");
+        return 2;
+    }
+    static uint8_t slots[BLOBS_MAX][32];
+    uint32_t       count = blob_slots(graph.ck, slots);
+    if (count != m.count || (count && memcmp(m.slots, slots, count * sizeof slots[0]))) {
+        out_put(&sink_err, "source: executable blob manifest differs from the checked program\n");
+        return 2;
+    }
+    return 0;
 }
 
 /* Emitted fault locations name lines in the person's canonical files.
@@ -921,7 +903,11 @@ submit:
 #endif
     if (!failure) {
         awaiting_binary = 0;
-        status = build_result(x);
+#ifdef LLVM_CONTROL
+        status = service_result();
+        if (!status)
+#endif
+            status = build_result(x);
         complete = 0;
     } else {
 #ifdef LLVM_CONTROL

@@ -18,7 +18,7 @@ guest-llvm: $(B)/llvm-files $(SOURCE_OBJS) $(APP_OBJS)
 	@$(APP_LD) $(APP_OBJS) $(GUEST)/llvm.o $(SOURCE_OBJS) -o $(GUEST)/llvm.elf
 	@$(OBJCOPY) -O binary $(GUEST)/llvm.elf $(GUEST)/llvm.bin
 
-guest-compiler: guest-support guest-llvm $(addprefix $(B)/tests/compiler/,guest.g.bin stuck.g.bin late_fault.g.bin writer.g.bin)
+guest-compiler: guest-support guest-llvm $(addprefix $(B)/tests/compiler/,guest.g.bin answers.g.bin)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_CHECKED -c apps/source.c -o $(GUEST)/source.o
 	@set -eu; d=$(GUEST); for sdk in $$d _build/web/native/guest; do \
 	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \

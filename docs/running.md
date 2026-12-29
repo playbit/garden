@@ -2377,8 +2377,8 @@ python3 -Bu tests/source-runtime.py
    equal program and binary digests and a comment edit under `sourceof`.
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
-   `jobs.py` has compiler jobs succeed, fail and hang and checks that no
-   cell or Space stays. It also boots images whose compiler is missing or
+   `jobs.py` has compiler jobs succeed, fail, hang and answer wrongly and checks
+   that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    The tests use disposable profiles.
 
