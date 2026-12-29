@@ -366,6 +366,15 @@ static int compiler_event(const struct sys_event* e) {
     return 1;
 }
 
+/* A boot message's kind, or 0 for any other message. */
+static uint32_t boot_kind(const struct sys_event* e) {
+    struct sys_boot_message m;
+    if (e->size != sizeof m)
+        return 0;
+    memcpy(&m, e->payload, sizeof m);
+    return m.kind;
+}
+
 static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
@@ -2656,12 +2665,10 @@ void cell_main(const struct sys_boot_info* boot) {
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway)
             cell_msg_recv(gateway, 1);
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
-            && e->size == sizeof(struct sys_boot_message) && e->ncaps == 2 && !build_jobs)
+            && boot_kind(e) == SYS_BOOT_BUILD && e->ncaps == 2 && !build_jobs)
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            if (m.kind != SYS_BOOT_BUILD)
-                fail("unexpected compiler grant");
             compiler = (int64_t)e->caps[0];
             build_jobs = (int64_t)e->caps[1];
             cell_msg_recv(build_jobs, 1);

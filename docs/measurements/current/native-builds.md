@@ -21,6 +21,11 @@ became a program that native G builds. A one-line program still takes
 1.21 s, and the compiler's peak memory is within 2 MiB of before.
 [Dec 29, the compiler as a program](../compiler-program.md)
 
+From the compiler's end to init having committed Home takes 5.1 ms, down
+from 6.7, since both read the compiler's Memory in place. Init holds 1 MiB
+less. Whole builds did not measurably change.
+[Dec 29, one Memory for a result](../build-result-memory.md)
+
 ## Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full
