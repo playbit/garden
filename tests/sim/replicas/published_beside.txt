@@ -1,0 +1,13 @@
+# A branch is published over another while a program has a file open there. The
+# publication brings only another file, so the open one is saved.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 2
+0 look Anna r1
+0 fork Ben r1
+0 save Ben b 4
+0 look Ben r2
+0 hold s0 Anna
+0 edit s0 a
+0 publish Anna r1 r2
+0 finish s0 6

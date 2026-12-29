@@ -21,6 +21,9 @@ global root std.fs.Root
 -- What a person keeps open while other things happen.
 global held arr 2 std.fs.Session
 
+-- The file that a person has open for writing in each.
+global edits arr 2 std.fs.Token
+
 fn reserved tag byte -> arr 32 byte = {
   var key = arr 32 byte
   for i in 0..32 { key[i] = tag }
@@ -158,6 +161,25 @@ fn save s ref std.fs.Session, c ref Command = {
   done (put s w (body c.c) (id c))
 }
 
+-- A file is open for writing until it is saved, or its session ends.
+fn edit c ref Command = {
+  use std.fs
+  let s = ref held[c.a]
+  if !fs.same edits[c.a] (fs.any ()) then { let _ = fs.close s edits[c.a] fs.DISCARD ({ }) }
+  let w = fs.open s (path c.b) (if c.op == 27 then fs.WRITE + fs.EXCLUSIVE else fs.WRITE) (fs.any ())
+  edits[c.a] = w.file
+  done w
+}
+
+fn finished c ref Command = {
+  use std.fs
+  let s = ref held[c.a]
+  let r = put s (fs.Result { file = edits[c.a] }) (body c.c) (id c)
+  if r.status != fs.Ok then { let _ = fs.close s edits[c.a] fs.DISCARD ({ }) }
+  edits[c.a] = fs.any ()
+  done r
+}
+
 fn change s ref std.fs.Session, c ref Command = {
   use std.fs
   let source = fs.open s (path c.b) fs.READ (fs.any ())
@@ -175,6 +197,22 @@ fn change s ref std.fs.Session, c ref Command = {
   let top = fs.lookup s 1
   if top.status != fs.Ok then return failed top.status
   done (if c.op == 7 then fs.move s source top (path c.c) 0 (id c) else fs.copyat s source top (path c.c) 0 (id c))
+}
+
+-- A file or folder goes from one branch to the same place in another.
+fn bring c ref Command = {
+  use std.fs
+  let shown, a = view c.a
+  if shown != fs.Ok then return failed shown
+  let opened, b = view c.c
+  if opened != fs.Ok then return failed opened
+  var left = try a
+  var right = try b
+  let source = fs.open (ref left) (path c.b) fs.READ (fs.any ())
+  if source.status != fs.Ok then return failed source.status
+  let top = fs.lookup (ref right) 1
+  if top.status != fs.Ok then return failed top.status
+  done (fs.copybetween (ref left) source (ref right) top (path c.b) 0 (id c))
 }
 
 fn catalogued c ref Command = {
@@ -306,6 +344,7 @@ fn offer c ref Command = {
 
 fn hold c ref Command = {
   held[c.a] = std.fs.Session { }
+  edits[c.a] = std.fs.any ()
   let status, s = if c.op == 11 then view c.b else std.fs.exact (ref root) (sha256 c.data[0..c.len])
   if let opened = s then held[c.a] = opened
   failed status
@@ -446,8 +485,12 @@ fn run c ref Command, taking ref sys.fs.peer.Stage = {
     11 | 12 => hold c
     13 => save (ref held[c.a]) c
     14 => contents (ref held[c.a])
+    26 | 27 => edit c
+    28 => finished c
+    29 => bring c
     15 => {
       held[c.a] = std.fs.Session { }
+      edits[c.a] = std.fs.any ()
       failed std.fs.Ok
     }
     16 => {
