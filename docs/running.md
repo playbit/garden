@@ -3067,6 +3067,29 @@ Home must ignore Share when the test presses it as an agent. As in the next
 scenario the person's press comes from an `input=` script, for which the
 Garden starts again.
 
+### Projects shared between two Macs
+
+[`tests/home-two-macs.py`](../tests/home-two-macs.py) runs that scenario with
+Anna's Garden on one Mac and Ben's on another, which a cable joins. **Use a
+trusted cable only.** Nothing on it is encrypted, and neither end proves who it
+is. [Pairing](pairing_plan.md) is to change that.
+
+Put the same built checkout in one folder on both Macs. Run the test on a
+Mac that can log in to both without a password. Give each login and its
+address on the cable, from `ipconfig getifaddr bridge0`.
+
+```sh
+python3 tests/home-two-macs.py --root garden-two-macs --out /tmp/two \
+    me@mac1.local=169.254.1.1 me@mac2.local=169.254.2.2
+```
+
+That Mac only says what to do next. After the scenario the link is held
+still for 12 seconds while both make a branch. Then each Garden loses power
+once while linked. At last the test saves small edits on one Mac and
+times when an open Text Editor on the other shows them, both ways. `--measure`
+shares a project and goes straight to that. For both Gardens on one Mac,
+give it twice with the address 127.0.0.1.
+
 ### An agent in a project's branch
 
 After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It
