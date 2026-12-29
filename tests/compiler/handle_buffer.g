@@ -1,8 +1,8 @@
 -- A buffer whose elements have handles owns them. The handles move with the
--- buffer when a function or a block gives it, an arm chooses it or another
--- variable is set to it. They stay when a block or a choice is only read.
+-- buffer when a function or a block gives it, also by an early return, an arm
+-- chooses it or another variable is set to it. They stay when a block or a choice is only read.
 -- Every handle is dropped once: a missed drop runs the cell out of handles in
--- the last two loops.
+-- the last three loops.
 
 type Held = rec name str, m cap Memory
 
@@ -70,6 +70,7 @@ fn main = {
   globals ()
   replaced ()
   only_read ()
+  returned ()
 }
 
 fn passed_on = {
@@ -158,4 +159,53 @@ fn only_read = {
   var all = 3
   for i in 0..20000 { all = all + read (i % 5) }
   print "read " all "\n"
+}
+
+fn pick a buffer Held, b buffer Held, body (fn int -> int) -> buffer Held = {
+  if body 1 == 1 then return a
+  b
+}
+
+fn second a buffer Held, b buffer Held, body (fn int -> int) -> buffer Held = {
+  let _ = body a.len
+  return b
+}
+
+fn renamed a buffer Held, b buffer Held, body (fn int -> int) -> buffer Held = {
+  let _ = body a.len
+  let c = b
+  c
+}
+
+fn nested n int, body (fn int -> int) -> buffer Held = {
+  let a = one n
+  let b = one (n + 1)
+  let c = one (n + 1)
+  if body n > 2 then return if n > 3 then a else b
+  { c }
+}
+
+-- What each of these calls returns, one digit each.
+fn round n int -> int = {
+  let a = one 1
+  let b = one 2
+  var c = pick a b { it + n % 2 }
+  var d = pick (one 3) (one 4) { it + n % 2 }
+  var e = second (one 5) c { it }
+  let f = one 6
+  var g = renamed f d { it }
+  var h = nested n { it }
+  let i = one 7
+  let j = one 8
+  let k = if n % 2 == 0 then pick i j { it + 1 } else i
+  var all = digits (ref e) * 1000 + digits (ref g) * 100 + digits (ref h) * 10
+  if let v = map k[0].m then all = all + int v[0]
+  all
+}
+
+fn returned = {
+  for n in 0..5 { print (round n) " " }
+  var all = 0
+  for n in 0..20000 { all = all + round (n % 5) }
+  print all "\n"
 }
