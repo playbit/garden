@@ -3,9 +3,10 @@
 One disk and one cache key see four selections of Source, compiler and support
 objects. A is the installed one. In turn the compiler alone changes, then the
 support objects alone, then a compiler that cannot read Source's request takes
-its place, and A returns. A change costs one job for each program, and a repeat
-or a restart none. An image with a working compiler that its manifest does not
-name does not boot. A program from the host's Clang shares the saved count.
+its place, and A returns. A change costs one job for each program and form,
+exported or linked with a runtime. A repeat or a restart costs none. An image
+with a working compiler that its manifest does not name does not boot. A
+program from the host's Clang shares the saved count.
 
 What each selection must produce comes from the minimal VM (tools/native-build.py),
 which has no part in the installed build.
@@ -112,9 +113,13 @@ class Profile:
         code = self.code(snapshot)
         at = self.console.stat().st_size
         answer = act()
-        log = self.console.read_bytes()[at:]
-        assert re.findall(rb"native: (\w+)(?: (\w+) (\w+))?", log.replace(b"native: checking frozen application", b"")) == [
-            (b"build", code.encode(), tool.hex().encode())] * count, log[-1500:]
+
+        def started():
+            return re.findall(rb"native: (build|runtime)(?: (\w+) (\w+))?\r", self.console.read_bytes()[at:])
+
+        # The answer can arrive before the last lines of the console.
+        self.wait(lambda: len(started()) >= count, f"{count} jobs")
+        assert started() == [(b"build", code.encode(), tool.hex().encode())] * count, self.console.read_bytes()[-1500:]
         return answer
 
     def export(self, name, miss):
