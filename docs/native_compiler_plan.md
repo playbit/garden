@@ -137,22 +137,17 @@ Proceed now, in parallel with the native seed and image build. The
 requires verified boot inputs and native recovery. Rebuilding Bedrock
 in G and recovering a failed kernel remain separate D6 work.
 
-1. **Prove recovery with native compilers.** In the [Source suite](../tests/compiler/source.py)
-   use one offline profile and key. Build with A, edit and save work,
-   select a changed working B, then a broken C. Count actual compiler
-   starts. Expect a miss on change and zero jobs on repeat and after
-   restart. Reject a substituted compiler. A failed trial must publish
-   nothing and preserve pins. Return to A, hit its retained build,
-   rebuild the edit and reopen saved work. Keep independent differential
-   checks where useful outside the installed path.
-2. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
+[Recovery with native compilers](running.md#replacing-the-installed-compiler)
+runs without the service. No test or image sends it a compilation request.
+
+1. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
    Bind the exact approved inputs in T. Supply private installation
    grants directly and remove the SDK preface, acknowledgement and INFO.
    Exercise wrong keys, changed roles, cold fills, corrupt bindings,
    collection, restart and fallback. Verify a prepared appliance and
    a minimal builder with no installation authority.
-3. **Remove the transport and its callers.** Use native replies directly.
-   Delete the LLVM comparison boot, GBD1 framing, synthetic replies,
+2. **Remove the transport and its callers.** Use native replies directly.
+   Delete Source's LLVM build, GBD1 framing, synthetic replies,
    Linux service, private pipes, compiler port and Pi's temporary
    `/dev/vport0p8` file.
    Remove the service's filesystem, packaging, guest LLVM download,
@@ -230,9 +225,10 @@ applications and runtimes, including on the [editable Pi](running.md#edit-and-re
 Source retains an independent C admission
 check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
-checks recovery against a separately signed LLVM control, including
-an incompatible compiler, rollback and saved work. It also boots a
-prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md),
+boots a prepared parent and child without a compiler. The [replacement
+test](running.md#replacing-the-installed-compiler) checks recovery from
+another compiler, other support objects and an incompatible compiler,
+with rollback and saved work. See the [initial comparison](measurements/native-installed.md),
 [runtime loop results](measurements/native-loops.md) and
 [measurements at the switch](measurements/native-default.md).
 

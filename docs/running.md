@@ -35,12 +35,12 @@ Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
 
-To update the Linux service or LLVM control, run `gmake linux-worker-package`
+To update the Linux service, run `gmake linux-worker-package`
 on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
 `build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
 The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
 Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
-`gmake test-compiler-parity` and `python3 tests/source-build.py --llvm`.
+`gmake test-compiler-parity` and `python3 tests/source-build.py`.
 Publish the archive on blob.garden under the Base58 spelling of its raw
 SHA-256 and commit the HTTPS pin. Mac development images use the pinned service, including after edits
 to its sources. Rebuilding the control package requires CMake, Ninja,
@@ -156,9 +156,7 @@ With a running instance whose source graph contains the program,
 Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
-retry and boot without the port. Add `--llvm` to exercise the former
-worker's diagnostics, deadlines and filesystem boundary in a signed
-control image. Run `gmake test-compiler-parity` on Apple silicon to
+retry and boot without the port. Run `gmake test-compiler-parity` on Apple silicon to
 compare Hello and Home with the Mac helper. Check the ISA, runtime,
 assets and program metadata across compilers and the exact native
 bytes on a cache hit, including after a reboot.
@@ -2342,6 +2340,7 @@ python3 -Bu tests/compiler/runtime.py
 python3 -Bu tests/compiler/program.py
 python3 -Bu tests/compiler/linker.py
 python3 -Bu tests/compiler/source.py
+python3 -Bu tests/compiler/replacement.py
 python3 -Bu tests/compiler/jobs.py
 python3 -Bu tests/source-runtime.py
 ```
@@ -2377,6 +2376,7 @@ python3 -Bu tests/source-runtime.py
    equal program and binary digests and a comment edit under `sourceof`.
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
+   `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
    `jobs.py` has compiler jobs succeed, fail and hang and checks that no
    cell or Space stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
@@ -2388,16 +2388,29 @@ gets a program root or three runtime roots, their stored records and
 link inputs. Check that changing the compiler causes one miss and that
 verified hits launch no jobs. Build Home and the compiler with the full
 graph resident. Compare with the checked-stream control and repeat
-runtime edit and rollback with the LLVM control.
+runtime edit and rollback.
 
-For N8.7 import a program on a disposable disk, remove its input tree
-and switch from LLVM to the installed G compiler. Edit the stored
-program and restart. Reorder just the support objects and require one
-new job, then a verified hit. Pair the reader with an incompatible
-compiler and check that failure leaves the previous launch pin intact.
-Restore the LLVM compiler and its reader, rebuild the edit, roll back
-to the original program and restart with the build port off. The
-same label must reopen its counter at each step.
+#### Replacing the installed compiler
+
+`python3 -Bu tests/compiler/replacement.py` boots signed images in turn
+on one offline disk with one cache key. A program keeps its count under
+one label through all of them.
+
+| Image | Differs from A in | Expect |
+|---|---|---|
+| A | | Build a program, save work, edit it, build again. |
+| B | `/compiler` alone | One job for each program, none on repeat or after a restart. |
+| Reordered | The support objects in Source alone | The same, with other bytes. |
+| Substituted | `/compiler` works, but the manifest names A's | No boot. The next image finds the disk as it was. |
+| C | `/compiler` cannot read Source's request | Each build fails. No binary, pin or edit changes. |
+| A | | No job for earlier builds, one for the edit made under C. |
+
+Then it collects, builds a collected program again to the same bytes and
+starts the pinned original with no compiler. The [minimal
+VM](source-build.md#building-outside-garden) says which bytes A, B and
+the reordered image must produce. A copy of the program from the host's
+Clang shares the saved count, as a check on the native code that does
+not depend on the G compiler.
 
 On another disk, stage the G4 root and a persistent child using the
 G compiler. Boot that trial twice with an empty share, no network
@@ -2767,20 +2780,10 @@ The private checked input used to bootstrap the test compiler fits
 393,216 records of 16 bytes (6 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
-verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
-installed G compiler and LLVM control on the same Hello and Home
-snapshots. Sample zero warms the two images and seeds their separate
-authenticated caches. Each compiler gets ten cold builds, ten first
-hits after reboot and ten immediate repeats per program. Time the runtime
-build separately on each cold disk. The installed runner needs a
-profile outside the shared checkout.
-
-Run `python3 -Bu tests/compiler/execution.py --installed` after the
-comparison. It runs the verified Hello and Home outputs saved in
-`_build/native/qualification`, using identical companion cells. Measure
-Hello's ring loops and the boot request through Home's first frame.
-Read Home's memory charge after the frame. The [qualification results](measurements/native-installed.md)
-include the compiler payloads and the runtime loop comparison.
+verified hits. The installed runner needs a profile outside the shared
+checkout. The [qualification results](measurements/native-installed.md)
+compare the installed G compiler with Clang, which the image carried
+until then.
 
 After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. After the source

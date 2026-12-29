@@ -10,15 +10,7 @@ guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 # the compiler checks T invalidation. Chromium uses only the web ISA.
 ifneq ($(TARGET),web)
 guest-frozen: guest-compiler
-# Only this signed test control compiles emitted C in the guest.
-.PHONY: guest-llvm
-guest-llvm: $(B)/llvm-files $(SOURCE_OBJS) $(APP_OBJS)
-	@mkdir -p $(GUEST)
-	@$(APP_CC) $(SOURCE_INCLUDE) -DLLVM_CONTROL -c apps/source.c -o $(GUEST)/llvm.o
-	@$(APP_LD) $(APP_OBJS) $(GUEST)/llvm.o $(SOURCE_OBJS) -o $(GUEST)/llvm.elf
-	@$(OBJCOPY) -O binary $(GUEST)/llvm.elf $(GUEST)/llvm.bin
-
-guest-compiler: guest-support guest-llvm $(addprefix $(B)/tests/compiler/,guest.g.bin stuck.g.bin late_fault.g.bin)
+guest-compiler: guest-support $(addprefix $(B)/tests/compiler/,guest.g.bin stuck.g.bin late_fault.g.bin)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_CHECKED -c apps/source.c -o $(GUEST)/source.o
 	@set -eu; d=$(GUEST); for sdk in $$d _build/web/native/guest; do \
 	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \
@@ -45,6 +37,14 @@ guest-reordered: guest-frozen
 	@$(APP_LD) $(APP_OBJS) $(B)/obj/apps/source.o $(SOURCE_OBJS) $(REORDERED)/sdk.o -o $(REORDERED)/frozen.elf
 	@$(OBJCOPY) -O binary $(REORDERED)/frozen.elf $(REORDERED)/frozen.bin
 endif
+
+# The probe of replacement.py from the host's Clang.
+.PHONY: guest-control
+guest-control: $(APP_OBJS) $(APP_LANG)
+	@$(APP_LANG) build $(CONTROL)/src probe.main > $(CONTROL)/probe.c
+	@$(APP_CC) -c $(CONTROL)/probe.c -o $(CONTROL)/probe.o
+	@$(APP_LD) $(APP_OBJS) $(CONTROL)/probe.o -o $(CONTROL)/probe.elf
+	@$(OBJCOPY) -O binary $(CONTROL)/probe.elf $(CONTROL)/probe.bin
 
 ifeq ($(TARGET),web)
 .PHONY: guest-browser
