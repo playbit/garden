@@ -53,6 +53,8 @@
  *                                    name; a program's hash is its root's
  *                                    code hash
  *   lang mains src                   the qualified name of each namespace main function
+ *   lang sources src name...         the bound source hash of each definition, as sourceof
+ *                                    gives it, from one reading of the tree
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
@@ -116,7 +118,8 @@ enum command {
     C_FIND,
     C_REFS,
     C_MAINS,
-    C_ASSETS
+    C_ASSETS,
+    C_SOURCES
 };
 
 static int usage(void) {
@@ -127,7 +130,7 @@ static int usage(void) {
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
         "[--refs] | "
-        "lang mains dir | lang assets dir program | lang blob file\n"
+        "lang mains dir | lang sources dir name... | lang assets dir program | lang blob file\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments] | lang cursor [dir]\n",
@@ -610,11 +613,14 @@ int main(int argc, char** argv) {
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
     bool deps = argc == 5 && (!strcmp(argv[1], "build") || !strcmp(argv[1], "check"));
-    if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
+    bool sources = argc >= 4 && !strcmp(argv[1], "sources");
+    if (argc < 3 || (argc > 5 && !sources)
+        || (argc == 5 && !refs && !deps && !sources && strcmp(argv[1], "show") != 0))
+    {
         return usage();
     }
     uint32_t columns = 0; /* show's width, 0 for the canonical form */
-    if (argc == 5 && !refs && !deps) {
+    if (argc == 5 && !refs && !deps && !sources) {
         columns = fmt_columns(argv[4]);
         if (columns == 0) {
             fprintf(
@@ -646,6 +652,8 @@ int main(int argc, char** argv) {
         cmd = C_ASSETS;
     } else if (strcmp(argv[1], "mains") == 0) {
         cmd = C_MAINS;
+    } else if (strcmp(argv[1], "sources") == 0) {
+        cmd = C_SOURCES;
     } else {
         return usage();
     }
@@ -661,12 +669,12 @@ int main(int argc, char** argv) {
      * whole and built from its main, and hash takes one of its definitions.
      * The reading commands are a tree's: a namespace or nothing for list, a
      * name for show and find. */
-    if (cmd == C_MAINS    ? (!tree || name != NULL)
-        : cmd == C_ASSETS ? (!tree || name == NULL)
-        : reading         ? (!tree || (name == NULL && cmd != C_LIST))
-        : cmd == C_HASH   ? name == NULL
-        : tree            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
-                          : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
+    if (cmd == C_MAINS                        ? (!tree || name != NULL)
+        : cmd == C_ASSETS || cmd == C_SOURCES ? (!tree || name == NULL)
+        : reading                             ? (!tree || (name == NULL && cmd != C_LIST))
+        : cmd == C_HASH                       ? name == NULL
+        : tree                                ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
+                                              : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
     {
         return usage();
     }
@@ -716,6 +724,8 @@ int main(int argc, char** argv) {
                 if (!status)
                     status = asset_manifest(ck, &answer);
             }
+        } else if (cmd == C_SOURCES) {
+            status = errors || source_roots(ck, (char*)(ck + 1), argv + 3, argc - 3, &answer);
         } else if (cmd == C_MAINS) {
             status = errors != 0;
             for (uint32_t d = 1; status == 0 && d < ck->def_count; d++) {

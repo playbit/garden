@@ -278,21 +278,38 @@ static int directory_source(struct graph* g, uint32_t root) {
     return hash_components(w->nodes, w->edges, w->path, w->stack, root, store_group, g);
 }
 
+static struct graph* directory_graph(struct checker* ck, char* passes) {
+    struct source_scratch* scratch = (void*)passes;
+    struct graph*          g = &scratch->graph;
+    g->u = *ck->u;
+    g->ck = ck;
+    g->err = ck->u->err;
+    g->obj = scratch->object;
+    g->source = &scratch->work;
+    g->source->write = 0;
+    g->source->edge_count = 0;
+    memset(g->source->nodes, 0, ck->def_count * sizeof(struct hnode));
+    return g;
+}
+
+int source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out) {
+    struct graph* g = directory_graph(ck, passes);
+    for (int i = 0; i < count; i++) {
+        uint32_t d = names_full(ck, names[i]);
+        if (!d)
+            out_put3(ck->u->err, "lang: no definition named ", names[i], "\n");
+        if (!d || !directory_source(g, d))
+            return 1;
+        char hash[65];
+        graph_hex(graph_source_id(g, d), hash);
+        out_put3(out, hash, "\n", "");
+    }
+    return 0;
+}
+
 int source_fold(struct checker* ck, char* passes) {
     struct unit*  u = ck->u;
-    struct graph* g = u->bound;
-    if (!g) {
-        struct source_scratch* scratch = (void*)passes;
-        g = &scratch->graph;
-        g->u = *u;
-        g->ck = ck;
-        g->err = u->err;
-        g->obj = scratch->object;
-        g->source = &scratch->work;
-        g->source->write = 0;
-        g->source->edge_count = 0;
-        memset(g->source->nodes, 0, ck->def_count * sizeof(struct hnode));
-    }
+    struct graph* g = u->bound ? u->bound : directory_graph(ck, passes);
     for (uint32_t n = ck->source_calls; n; n = u->nodes[n].d) {
         struct node*       call = &u->nodes[n];
         const struct node* a = &u->nodes[call->b];
