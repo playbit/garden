@@ -3422,7 +3422,7 @@ static void wire_session(void) {
 
 struct object {
     uint8_t  hash[SHA256_SIZE]; /* the binary it holds */
-    int64_t  mem;               /* READ only, frozen; 0 for an empty slot */
+    int64_t  mem;               /* no WRITE, frozen; 0 for an empty slot */
     uint64_t size;              /* the binary's bytes; 0 for an empty slot */
     uint64_t last_use;          /* the start that last took it */
 };
@@ -3441,10 +3441,9 @@ static struct pin pins[PINS_MAX];
 static uint32_t   pin_count;
 static uint32_t   unpins;
 
-static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
-static uint8_t*       listing;                 /* init's object for BINARIES, mapped with WRITE */
-static int64_t        listing_clone;           /* its READ clone, until a reply carries it */
-static uint8_t        chunk[SYS_MEM_COPY_MAX]; /* copy between binary objects */
+static const uint8_t* transfer;      /* the gateway's object, READ, from the first PUSH */
+static uint8_t*       listing;       /* init's object for BINARIES, mapped with WRITE */
+static int64_t        listing_clone; /* its READ clone, until a reply carries it */
 
 /* Durability. A binary stored is committed there and then, its entry and
  * its Space in one COMMIT without SYNC, since a Space exists from the
@@ -4519,10 +4518,10 @@ static int64_t own_walk(bool count_own) {
  * after it has a parent that ran then, from the same object. Init's own
  * capabilities to a binary object change only by init's ops, none of
  * which runs between the pages, so the second walk counts them as they
- * were then: init hands a binary object's capability to nobody, and were
- * one in another table or inside a message, the object would count as
- * held, which is right: it would not be init's alone to drop. Nothing to
- * walk while the pool is empty. */
+ * were then. Source gets a clone for an explicit build (export_request).
+ * While that is in its table or inside a message the object counts as
+ * held, which is right: it is not init's alone to drop. Nothing to walk
+ * while the pool is empty. */
 static int64_t objects_held(void) {
     bool filled = false;
     for (uint32_t o = 0; o < OBJECTS_MAX; o++) {
@@ -4647,8 +4646,9 @@ static int64_t binary_memory(uint64_t size, int64_t keep) {
 
 /* A frozen copy of the binary hash that entry e names: a new Memory
  * object of its size filled from the entry's Space, its bytes hashed on
- * the way (cell_binary_read), and a READ capability kept while the one that
- * writes is dropped. The capability, or the error. */
+ * the way (cell_binary_read), and a READ capability kept, which can be
+ * cloned and sent, while the one that writes is dropped. The capability, or
+ * the error. */
 static int64_t frozen_copy(
     const uint8_t hash[SHA256_SIZE], const struct binary_entry* e, int64_t keep) {
     int64_t writer = binary_memory(e->size, keep);
@@ -4656,29 +4656,7 @@ static int64_t frozen_copy(
         return writer;
     }
     int64_t r = cell_binary_read(e, hash, writer, NULL);
-    int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ);
-    drop(writer);
-    return frozen;
-}
-
-/* A copy of pool object o's binary in a Memory object of its own, 64 KiB
- * at a time through chunk: a capability to it with rights, which lack
- * WRITE, or the error. */
-static int64_t object_copy(int64_t o, uint32_t rights) {
-    int64_t writer = binary_memory(objects[o].size, o);
-    if (writer < 0) {
-        return writer;
-    }
-    for (uint64_t at = 0; at < objects[o].size; at += sizeof chunk) { /* Bound: INIT_BINARY_MAX */
-        uint64_t left = objects[o].size - at;
-        int64_t  n = (int64_t)(left < sizeof chunk ? left : sizeof chunk);
-        if (!cell_mem_copy(objects[o].mem, (int64_t)at, chunk, n, SYS_RIGHT_READ)
-            || !cell_mem_copy(writer, (int64_t)at, chunk, n, SYS_RIGHT_WRITE))
-        {
-            fail("bug: MEM_COPY between binary objects init holds refused");
-        }
-    }
-    int64_t frozen = cell_cap_clone(writer, rights);
+    int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     drop(writer);
     return frozen;
 }
@@ -7643,7 +7621,7 @@ static int export_request(const struct sys_event* e) {
         answer = built.meta.binary;
         size = sizeof built.meta.binary;
     } else if (o >= 0) {
-        cap = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        cap = cell_cap_clone(objects[o].mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
         r = cap < 0 ? cap : (int64_t)built.meta.size;
     } else {
         r = o;
