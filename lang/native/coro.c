@@ -35,7 +35,7 @@ enum state {
 enum { REFUSED = -1 };
 /* How a reader's values arrive. Other tasks run between a select taking a
  * value and its arm's receive, and one can close or move the reader. So the
- * select keeps this from when the arm was offered. */
+ * select keeps this from when it takes the value. */
 struct source {
     uint32_t size;  /* of a fixed or packed value within the cell, or 0 */
     bool     local; /* a handle within the cell */
@@ -49,8 +49,7 @@ struct offer {
         const struct record_offer* record;
         const struct expected*     expected;
     };
-    uint32_t      stride;
-    struct source from;
+    uint32_t stride;
 };
 /* An array stride is always a positive width at most SYS_MSG_MAX. */
 enum { RECORD_OFFER = UINT32_MAX, MESSAGE_OFFER = UINT32_MAX - 1 };
@@ -1115,6 +1114,8 @@ static bool match(int64_t h, uint64_t* word) {
                     *word = a.word;
                 else
                     t->word = *word;
+                if (kind_of(h) == RX)
+                    t->from = source_of(&channels[index_of(h)]);
                 t->chosen = j + 1;
                 t->accepted = true;
             }
@@ -1172,6 +1173,7 @@ static void deliver(int64_t h, const struct sys_event* e) {
                     continue;
                 cell_assert(selected[id] && t->offers[j].word == (uintptr_t)selected[id]);
                 memcpy(selected[id], e, sizeof *e);
+                t->from = source_of(&channels[index_of(h)]);
                 t->chosen = j + 1;
                 t->accepted = true;
                 ready(id);
@@ -1881,8 +1883,6 @@ void app_select_typed(int64_t h, int64_t slot, const uint8_t* name, uint64_t whe
                 ch->record = true;
             offer(h, (uintptr_t)select_buffer(ch->size));
         }
-        struct task* me = &tasks[current];
-        me->offers[me->filled - 1].from = source_of(ch);
     } else
         offer(DISABLED, 0);
 }
@@ -1894,8 +1894,6 @@ void app_select_cap(int64_t h) {
     if (ch && !ch->rx) {
         cell_assert(!ch->size);
         offer(h, 1);
-        struct task* me = &tasks[current];
-        me->offers[me->filled - 1].from = source_of(ch);
     } else
         app_select_typed(h, -1, NULL, 0);
 }
@@ -1912,6 +1910,12 @@ _Static_assert(sizeof(struct expected) == 48, "expected message ABI");
 enum { EXPECT_PACKET = UINT32_MAX };
 
 uint32_t app_holder_size(const struct layout*, uint32_t);
+
+/* Is admissible once an arm has described its receive. A select in a
+ * program that describes none then links no schema code. A static pointer
+ * would become a direct call, which links it. */
+bool (*app_admits)(struct offer, struct source);
+static bool admissible(struct offer, struct source);
 
 /* Follows the offer of a typed receive. A message is checked before it
  * chooses the arm, as in g_bedrock_deliver, while every operand is
@@ -1941,6 +1945,7 @@ void app_select_expect(
     };
     a->stride = MESSAGE_OFFER;
     a->expected = x;
+    app_admits = admissible;
 }
 
 void app_select_until(int64_t enabled, int64_t deadline) {
@@ -2058,8 +2063,6 @@ static int try_bytes(struct offer a) {
 
 static int  try_record(struct offer);
 static void release_record(struct offer);
-static bool admissible(struct offer);
-
 /* A malformed message is dropped and leaves the arm waiting. Only a
  * reader watched by valid ends with None. */
 static int try_message(struct offer a) {
@@ -2067,7 +2070,7 @@ static int try_message(struct offer a) {
     for (;;) {
         bool had = ch && ch->stored;
         int  status = try_recv(a.h, &a.word);
-        if (status != 1 || admissible(a))
+        if (status != 1 || app_admits(a, source_of(ch)))
             return status;
         /* This look brought the message in, and it is gone again. Take
          * back what deliver counted for it, and nothing else, so that a
@@ -2124,7 +2127,7 @@ static int64_t choose(void) {
                 me->accepted = status == 1;
                 if (typed) {
                     me->selected = a.h;
-                    me->from = a.from;
+                    me->from = source_of(channel_of(a.h, RX));
                 }
                 if (!me->fallback) /* With a default a select never suspends. */
                     turn();
@@ -2146,17 +2149,15 @@ static int64_t choose(void) {
         if (!me->chosen || !me->accepted)
             continue;
         struct offer a = me->offers[me->chosen - 1];
-        if (a.stride != MESSAGE_OFFER || admissible(a))
+        if (a.stride != MESSAGE_OFFER || app_admits(a, me->from))
             continue;
         me->accepted = false;
         if (!malformed(a.h))
             me->chosen = 0; /* Choose again among the same operands. */
     } while (!me->chosen);
     struct offer choice = me->offers[me->chosen - 1];
-    if (choice.h < 0 && kind_of(choice.h) == RX && choice.word) {
+    if (choice.h < 0 && kind_of(choice.h) == RX && choice.word)
         me->selected = choice.h;
-        me->from = choice.from;
-    }
     return me->chosen;
 }
 
@@ -3512,32 +3513,28 @@ static int message_fields(
 
 bool app_check(
     const uint8_t*, uint32_t, const uint8_t*, uint64_t, uint32_t, const struct layout*, uint32_t);
+bool app_check_items(const uint8_t*, uint64_t, uint32_t, const uint8_t*, uint32_t);
 
 /* Whether the message delivered to a select can choose arm a. Release
  * the attachments of one which cannot. The arm's receive repeats the
  * check as it imports them, so the two must agree. */
-static bool admissible(struct offer a) {
+static bool admissible(struct offer a, struct source from) {
     const struct expected* x = a.expected;
     struct sys_event*      e = (struct sys_event*)a.word;
     uint16_t               fields[MESSAGE_FIELDS];
     bool                   ok;
     if (x->type == EXPECT_PACKET)
-        ok = packet_fits(a.from, e);
+        ok = packet_fits(from, e);
     else if (x->size) {
-        if (a.from.replica)
+        if (from.replica)
             replica_message(e, x->size);
         ok = message_fields(fields, e, x->size, x->lo, x->hi, x->table) >= 0
           && (!x->schema
               || app_check(x->schema, x->len, e->payload, e->size, x->size, x->table, x->type));
-    } else {
-        static uint64_t items[1 + SYS_MSG_MAX / 8];
-        ok = !e->ncaps && e->size % x->type == 0;
-        if (ok && x->schema) {
-            items[0] = e->size / x->type;
-            memcpy(items + 1, e->payload, e->size);
-            ok = app_check_array(items, x->type, x->schema, x->len);
-        }
-    }
+    } else
+        ok = !e->ncaps && e->size % x->type == 0
+          && (!x->schema
+              || app_check_items(e->payload, e->size / x->type, x->type, x->schema, x->len));
     if (!ok)
         retire(e);
     return ok;

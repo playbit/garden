@@ -70,21 +70,26 @@ int64_t app_check_packed(
 }
 
 /* Validate the whole live array as a fixed array. Checking each
- * element separately would reject links to another element. Exclude
- * the count word from the address space of valid targets. */
-int64_t app_check_array(const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
+ * element separately would reject links to another element. */
+bool app_check_items(
+    const uint8_t* items, uint64_t count, uint32_t stride, const uint8_t* shape, uint32_t len) {
     cell_assert(schema_parse(&parsed, shape, len) == 0);
     struct schema_node* root = &parsed.nodes[1];
     cell_assert(
         root->kind == SCHEMA_ARR && !root->owns && !root->slices
         && parsed.nodes[root->child].size == stride && stride);
-    if (*src > UINT32_MAX / stride)
-        return 0;
+    if (count > UINT32_MAX / stride)
+        return false;
     root->kind = SCHEMA_ARRN;
-    root->n = (uint32_t)*src;
+    root->n = (uint32_t)count;
     root->var = 0;
     root->size = root->n * stride;
-    return schema_check(&parsed, (const uint8_t*)(src + 1), root->size) == 0;
+    return schema_check(&parsed, items, root->size) == 0;
+}
+
+/* Exclude the count word from the address space of valid targets. */
+int64_t app_check_array(const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    return app_check_items((const uint8_t*)(src + 1), *src, stride, shape, len);
 }
 
 /* Non-persistent numeric variants with explicit non-u32 tags carry a
