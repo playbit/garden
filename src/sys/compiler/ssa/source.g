@@ -1960,7 +1960,7 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
     if rhs.kind == parse.If || rhs.kind == parse.IfLet then pending = record_arms tree t inferred writes arms pending binding n.b home
   }
   if encoding tree tree.nodes[int n.b] then push writes Write { n.b, home | ADDRESS }
-  if instance.stack_sequence rhs_type.kind && (tree.nodes[int n.b].kind == parse.Block || sequence_choice tree n.b) then pending = sequence_arms tree t inferred targets writes arms pending n.b home
+  if instance.stack_sequence rhs_type.kind && (tree.nodes[int n.b].kind == parse.Block || n.kind == parse.Let && (types.operand tree n.b).kind == parse.Field || sequence_choice tree n.b) then pending = sequence_arms tree t inferred targets writes arms pending n.b home
   pending
 }
 
@@ -2690,7 +2690,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- supplies the data and length separately.
 fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, kind types.Kind -> u32, str = {
   let init = tree.nodes[int id]
-  if init.kind == parse.If || init.kind == parse.IfLet || init.kind == parse.Match || init.kind == parse.Block then return id, ""
+  if init.kind == parse.If || init.kind == parse.IfLet || init.kind == parse.Match || init.kind == parse.Block || (types.operand tree id).kind == parse.Field then return id, ""
   if init.kind == parse.Call && (tree.refs[int tree.nodes[int init.a].token] != 0 || encoding tree init) then return id, ""
   if init.kind == parse.Prefix then {
     let port = receive tree init
@@ -2715,7 +2715,7 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   let stride = stride_of t item
   if stride == 0 || n.kind == parse.Let && tree.nodes[int n.a].next != 0 then return "unsupported buffer initializer"
   if home == 0 && current == 0 || imports.stack == 0 then return "buffer capacity"
-  if n.kind == parse.Let && (encoding tree init || init.kind == parse.If || init.kind == parse.IfLet || init.kind == parse.Match || init.kind == parse.Block) then return ""
+  if n.kind == parse.Let && (encoding tree init || init.kind == parse.If || init.kind == parse.IfLet || init.kind == parse.Match || init.kind == parse.Block || init.kind == parse.Field) then return ""
   let port = receive tree init
   if port != 0 && item.kind == types.Buffer then return receive_sized f s imports tree t item (home - imports.base) 0
   if port != 0 then { return receive_array f s pool imports tree t item home 0 }
@@ -7827,59 +7827,48 @@ fn lend_home tree ref types.Source, targets view u32, node u32, home u32 -> u32 
 -- would not release it, so it cannot have a name.
 fn nested_owner t ref types.Table, item types.Type -> bool = item.kind == types.Optional && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0 && !owning_option t item
 
--- Collect sequence results of blocks and branches in reverse evaluation
--- order. All of its calls copy to the same binding before leaving
--- the arm, so later calls cannot overwrite the selected sequence.
--- A call, a copy or a buffer is built there. Any other value is copied there
--- once it is evaluated (settle_value).
+-- Give home, a binding's stack, to every expression that can supply its
+-- value: through blocks, the arms of choices and inlined calls. A call, a
+-- copy or a buffer is built there. Any other value is copied there once it
+-- is evaluated (settle_value).
+-- The calls are saved in reverse evaluation order. Each copies its result
+-- there before leaving its arm, so a later call cannot overwrite it.
 -- An arm that leaves control flow never initializes the binding.
 -- An inlined call can end at a return, which then initializes it.
 fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, before int, id u32, home u32 -> int = {
-  var branch = id
-  var end = before
-  loop {
-    branch = lend_home tree targets branch home
-    let n = tree.nodes[int branch]
+  var rest = buffer u32
+  var waiting = instance.save rest 0 id
+  var pending = before
+  while waiting > 0 {
+    waiting = waiting - 1
+    let node = lend_home tree targets rest[waiting] home
+    let n = tree.nodes[int node]
     if n.kind == parse.Match then {
       var arm = n.b
       while arm != 0 {
-        let choice = tree.nodes[int arm]
-        end = instance.save arms end Write { choice.b, home }
-        arm = choice.next
+        waiting = instance.save rest waiting tree.nodes[int arm].b
+        arm = tree.nodes[int arm].next
       }
-      break
+      continue
     }
-    if n.kind != parse.If && n.kind != parse.IfLet then {
-      end = instance.save arms end Write { branch, home }
-      break
+    if n.kind == parse.If || n.kind == parse.IfLet then {
+      waiting = instance.save rest waiting n.b
+      waiting = instance.save rest waiting n.c
+      continue
     }
-    end = instance.save arms end Write { n.b, home }
-    branch = n.c
-  }
-  for i in 0..(end - before) / 2 {
-    let saved = arms[before + i]
-    arms[before + i] = arms[end - i - 1]
-    arms[end - i - 1] = saved
-  }
-  var pending = before
-  for i in before..end {
-    let a = Write { lend_home tree targets arms[i].node home, home }
-    if (instance.outer t inferred[int arms[i].node]).kind == types.Never then continue
-    let leaf = types.operand tree a.node
+    if (instance.outer t inferred[int node]).kind == types.Never then continue
+    let leaf = types.operand tree node
     if leaf.kind == parse.Prefix && tree.input.tokens[int leaf.token].kind == lex.Copy then {
-      targets[int a.node] = home
+      targets[int node] = home
       continue
     }
     if leaf.kind != parse.Call then {
-      if !sequence_source tree t inferred targets writes a.node then return -1
-      push writes Write { a.node, home | SETTLED_VALUE }
+      if !sequence_source tree t inferred targets writes node then return -1
+      push writes Write { node, home | SETTLED_VALUE }
       continue
     }
     let head = tree.nodes[int leaf.a]
-    if tree.refs[int head.token] != 0 then {
-      arms[pending] = a
-      pending = pending + 1
-    } else if encoding tree leaf || lex.same (types.spelling tree head) "buffer" then targets[int a.node] = home else return -1
+    if tree.refs[int head.token] != 0 then pending = instance.save arms pending Write { node, home } else if encoding tree leaf || lex.same (types.spelling tree head) "buffer" then targets[int node] = home else return -1
   }
   pending
 }

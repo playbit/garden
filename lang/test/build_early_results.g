@@ -5,6 +5,7 @@
 -- run: grown 1 5 of 201 9, records de 2 9, each time 0 9 1 9 2 9
 -- run: across a wait 1 9 8, after another 3 9 8, encoded 1 2 then 3 4
 -- run: an option's 1 9 8, a field in a branch 1 9 8, received 5 6
+-- run: a field 1 9 8, nested branches 1 9 8 2 9 8 3 9 8, awaited 5 9 8 6 9 8
 -- run: of a slice 1 1, of records 6 6 4 4
 -- A let or var keeps the buffer that a call with a block returns early, on a
 -- stack of its own as it does the value of the last expression. Bindings after
@@ -213,6 +214,45 @@ fn chosen c int = {
   r.xs[0] = 4
   see v w u
 }
+fn direct = {
+  var r = Row { 1, list 1 }
+  let v = r.xs
+  let w = list 9
+  let u = list 8
+  r.xs[0] = 4
+  see v w u
+}
+fn branches n int = {
+  var r = Row { 1, list 1 }
+  let v = if n < 3 then {
+    if n == 1 then r.xs else list 2
+  } else match n {
+    3 => if r.n == 1 then list 3 else r.xs
+    _ => r.xs
+  }
+  let w = list 9
+  let u = list 8
+  r.xs[0] = 4
+  see v w u
+}
+fn later n int -> buffer int = {
+  let tx, rx = channel int 1
+  let _ = send tx n
+  list (try recv rx)
+}
+fn chosen_wait n int, f (fn int -> int) -> buffer int = {
+  let a = spawn coro later n
+  if f 1 == 1 then return try await a
+  let b = spawn coro later (n + 1)
+  let _ = await a
+  try await b
+}
+fn wait_early n int = {
+  let v = chosen_wait 5 { it + n }
+  let w = list 9
+  let u = list 8
+  see v w u
+}
 fn message = {
   let tx, rx = channel arr byte 2
   let _ = send tx (encode Pair { 5, 6 })
@@ -288,6 +328,15 @@ fn main = {
   chosen 1
   print ", received"
   message ()
+  print "\na field"
+  direct ()
+  print ", nested branches"
+  branches 1
+  branches 2
+  branches 3
+  print ", awaited"
+  wait_early 0
+  wait_early 1
   print "\nof a slice"
   projected ()
   print ", of records"
