@@ -28,8 +28,7 @@
  * (sys.fs.SESSIONS). Home needs 7 for each of its 6 drawings and its own.
  * With the Appearance page open those are 33 in an offscreen boot and 36
  * with a model. By reading the source the vault and the account make 40,
- * and a model turn with replies in flight up to 45. RUNTIME_STACK in
- * src/sys/compiler/program.g covers a drop nested through all of both. */
+ * and a model turn with replies in flight up to 45. */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
 #define CO_CHANNELS_MAX      96u    /* channels live at once, up to about 87 in Home */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */

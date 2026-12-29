@@ -226,7 +226,7 @@ def inspect_reserve(elf):
     inspect_frame(elf, "cell_cap_grow", 64, helpers)
     inspect_frame(elf, "shell_attempt", 80, leaves + helpers[:2] + ["g_clone_reserve"] * 2 + helpers[2:])
     # Admission adds 80 bytes above either reservation path. The budget
-    # read and any reclaim check follow it and use at most 16 more.
+    # read and any reclaim check follow it and use at most 48 more.
     inspect_frame(elf, "c_admit", 80, ["c_attempt"] + helpers[:2])
     inspect_frame(elf, "shell_admit", 80, ["shell_attempt", "g_clone_admit", "share_chain_left",
                                            "g_clone_admit"] + helpers[:2])
@@ -254,7 +254,8 @@ def inspect_reserve(elf):
     for name in ("share_sub", "cap_drop", "object_release"):
         inspect_frame(elf, name, 16, [])
     inspect(elf, "g_cap_drop")
-    for name in ("share_chain_left", "share_own_fits", "chain_add"):
+    inspect_frame(elf, "share_own_fits", 48, [])
+    for name in ("share_chain_left", "chain_add"):
         inspect_frame(elf, name, 16, [])
     inspect_frame(elf, "cap_table_grow", 64, ["memset", "memset"])
     inspect_frame(elf, "memset", 0, [])
@@ -272,9 +273,10 @@ def compare(name):
         inspect_frame(elf, "memset", 0, [])
         inspect(elf, "g_mailbox_reach")
     if name == "discard":
-        inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_discard"])
+        inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_finish", "c_discard"])
         inspect_frame(elf, "shell_collect", 16, ["shell_reach", "shell_handoff"])
-        inspect_frame(elf, "shell_handoff", 160, ["g_mailbox_handoff", "shell_discard"])
+        inspect_frame(elf, "shell_handoff", 160,
+                      ["g_mailbox_handoff", "shell_finish", "shell_discard"])
         inspect(elf, "g_mailbox_handoff")
         inspect_frame(elf, "c_finish", 32, ["c_discard", "c_unbind", "c_teardown"])
         inspect_frame(elf, "shell_finish", 80,
@@ -302,7 +304,7 @@ def compare(name):
         inspect_frame(elf, "share_sub", 16, [])
     if name in ("release", "discard"):
         inspect_frame(elf, "c_teardown", 96, ["endpoint_pair_free"])
-        inspect_frame(elf, "shell_teardown", 176 if name == "discard" else 160,
+        inspect_frame(elf, "shell_teardown", 176,
                       ["g_endpoint_teardown", "shell_release"])
         inspect(elf, "g_endpoint_teardown")
         inspect_frame(elf, "endpoint_pair_free", 32, ["entry_free", "entry_free"])
@@ -346,7 +348,8 @@ def compare(name):
     if name == "release":
         labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
-        labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain "]
+        labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain ",
+                  "sweep ", "mixed "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
     if name == "unbind":

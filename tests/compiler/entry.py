@@ -737,6 +737,7 @@ def qualify(model_dir, scanners):
                        "yield (); assert xs[0] == n && xs[2047] == n + 2047 }\n"
                        "fn main = { for i in 0..100 { let task = spawn coro work i; try await task } }"),
         ("task_frames", Path("tests/compiler/task_frames.g").read_text()),
+        ("nested_drop", Path("tests/compiler/nested_drop.g").read_text()),
         ("task_wide", "type Wide = rec data arr 17 int\n"
                       "fn run a arr 2 int -> Wide = { var r = Wide { }; r.data[16] = a[1]; r }\n"
                       "fn main = { var a = arr 2 int; a[1] = 42; let t = spawn coro run a; "
@@ -2023,7 +2024,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2486,7 +2487,6 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
-        ("deep_drop", Path("tests/compiler/deep_drop.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
@@ -2739,7 +2739,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
-                          "kept_channels": b"kept: true true 42\n", "deep_drop": b"deep drop: 0\n",
+                          "kept_channels": b"kept: true true 42\n",
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
@@ -2768,7 +2768,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                                             b"4 chosen 4104240224, returned 4133240224 left 240224\n",
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
-                          "task_frames": b"task frames: 42\n",
+                          "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",

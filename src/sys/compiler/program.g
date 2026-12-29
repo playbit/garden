@@ -1,3 +1,7 @@
+-- Runtime calls run on their caller's stack. The build checks that the
+-- deepest one fits (tools/native-stack.py).
+const RUNTIME_STACK int = 48 * 1024
+
 -- Checked functions have dense IDs in reach order. Private names use
 -- that order so two namespaces can both define the same bare name.
 fn symbol obj ref arm64.object.File, id int -> int = {
@@ -427,19 +431,10 @@ type Usage = rec
   next int,
   done bool
 
--- The stack kept free below the deepest G frame for a call into the
--- runtime. A drop nests once for each finished task whose result owns
--- the next and each channel whose queue does. lang/co.h allows 127
--- tasks and 96 channels, at 80 and 208 bytes: 30,768 bytes with the
--- frames around them. The next deepest, 25,440 bytes, is a receive
--- that applies a replicated batch to the cell's store. The compiler
--- refuses a message that owns a task, which would need 35,168.
-const RUNTIME_STACK int = 32 * 1024
-
 -- The checked call graph is acyclic. Walk it in postorder, recording
 -- the largest callee path once per function. Spawn starts a fresh
 -- stack and does not add the target's frame to its caller's peak.
--- Reserve RUNTIME_STACK for runtime calls within SYS_STACK_SIZE (1 MiB).
+-- Add RUNTIME_STACK within SYS_STACK_SIZE (1 MiB).
 -- A selected child runs below cell_main's dispatcher. All spawned
 -- tasks in a program reuse pool runs of the same whole-page size.
 fn stacks data str, p ref input.Program, paths view Usage, pool ref ssa.Pool -> str = {
