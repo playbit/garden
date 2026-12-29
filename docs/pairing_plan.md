@@ -277,14 +277,14 @@ compartment for pair secrets, and the peer port's bytes change. In step 4 the pa
 Garden listens on a network for the first time, gets the peer port, two `Info.plist`
 keys and its first permission request.
 
-## Open decisions
+## Decisions
 
-1. **Nearby or the AP first?** Recommended: nearby. It needs no account, which is
-   what [the vision](project.md#the-vision) asks for. The AP needs no Mac code
-   or permission and reaches a Pi. It would come sooner for one person with two Macs and an account.
-2. **Do Macs on one account compare symbols?** Recommended: yes, once for each pair.
-   Trusting the account key saves that minute, but then whoever has the key
-   can connect.
-3. **Ship paired projects before membership?** Recommended: yes, with the page saying
-   that Ben can change everything. The alternative is to hold sharing between
-   people until saves are signed, and pair only one's own Macs until then.
+Rasmus settled these on 2026-12-29.
+
+1. **Nearby comes before the AP.** It needs no account, which is what
+   [the vision](project.md#the-vision) asks for. The AP needs no Mac code or
+   permission and reaches a Pi, and follows in step 5.
+2. **Macs on one account compare symbols too**, once for each pair. Trusting the
+   account key would save that minute, but then whoever has the key could connect.
+3. **Paired projects ship before membership**, with the page saying that Ben can
+   change everything.
