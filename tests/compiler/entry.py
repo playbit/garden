@@ -136,6 +136,7 @@ def qualify(model_dir, scanners):
              ("send_word", "receive_word"), ("split_send", "split_reply"),
              ("split_messages", "compiler.messages"), ("compiler.grants", "compiler.grant_reader")]
     page_source = "type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nfn page n int -> ref Row = ref rows[n]\n"
+    grown = "type E = rec m buffer int\nglobal g E\nfn put e ref int, n int = { e = n }\nfn main = { push g.m 1; "
     forward = ('fn main = { let tx, rx = channel opt wchan int 1; let out, input = channel int 1; '
                'try send tx (Some out); drop tx; for v in rx { let tx2, rx2 = channel opt wchan int')
     closed = '; drop rx2 }; select { recv input _ => {}; default => panic "open" } }'
@@ -422,11 +423,6 @@ def qualify(model_dir, scanners):
         ("sized_offer", 'type E = rec id u16, body arr byte\n'
                         'fn main = { let tx, rx = channel E 1; let e = E { 42, copy "hi" }; '
                         'select { send tx e ok => assert ok }; let v = try recv rx; assert v.body.len == 2 }'),
-        ("sized_order", 'type E = rec id u16, body arr byte\n'
-                        'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
-                        'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
-                        'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
-                        'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("event_enum", 'type Device = rec id u32\n'
                        'type E = enum Error device Device, kind u32, message arr byte | Lost device Device, reason u32, message arr byte\nfn main = { let tx, rx = channel E 1; try send tx Error { Device { 7 }, 1, copy "error" }; let e = try recv rx; match e { Error d k m => assert d.id == 7 && k == 1 && m[4] == 114; _ => panic "wrong" } }'),
         ("event_lost", 'type Device = rec id u32\n'
@@ -1384,6 +1380,7 @@ def qualify(model_dir, scanners):
         ("build_trim", Path("lang/test/build_trim.g").read_text()),
         ("build_trim_return", Path("lang/test/build_trim_return.g").read_text()),
         ("build_lend_some", Path("lang/test/build_lend_some.g").read_text()),
+        ("build_replace_handle", Path("lang/test/build_replace_handle.g").read_text()),
         ("build_arr", Path("lang/test/build_arr.g").read_text()),
         ("array_forward", "fn check b view byte, n int = { assert b.len == n }\n"
                           "fn show x ref arr byte = { check x 2; print x x.len }\n"
@@ -2020,7 +2017,7 @@ def qualify(model_dir, scanners):
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
-            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "stack_sizes", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
+            if name in ("scrub", "scrub_task", "child_args", "child", "task_frames", "nested_drop", "stack_sizes", "select_words", "build_blocks", "build_names", "build_select", "build_until", "build_co", "build_chan", "build_co_tags", "maybe_pack", "memory_releases", "memory_mapped", "memory_atomic", "opt_ref", "tails", "tuples", "build_global_empty", "build_type_names", "build_fixed", "dead_print", "array_ref_print", "array_forward", "trim_after_print", "build_move", "build_trim", "build_trim_return", "build_lend_some", "build_replace_handle", "build_buffer", "build_arr", "sequence_stop", "sequence_print", "array_print", "batch", "nopsite", "print_return", "mixedprint", "ordered", "fullprint"):
                 (tree / "prelude.g").write_text(prelude)
             if name == "literal_comment":
                 (tree / "prelude.g").write_text(prelude.replace("fn printflush =", "-- edited\nfn printflush ="))
@@ -2271,6 +2268,11 @@ def qualify(model_dir, scanners):
         ("type Row = rec a buffer 2 int\nglobal rows arr 2 Row\nglobal more arr 2 Row\n"
          "fn page n int -> ref Row = { if n == 0 then return ref rows[0]; ref more[0] }\n"
          "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        # The rest of the form holds a reference into the buffer that a later argument or the loop's body replaces.
+        (grown + "put (ref g.m[0]) (0 + { g.m = buffer int; 1 }) }", 22, 2),
+        (grown + "let r = ref g; put (ref r.m[0]) (0 + { r.m = buffer int; 1 }) }", 22, 3),
+        (grown + "let r = ref g; put (ref g.m[0]) (0 + { r.m = buffer int; 1 }) }", 22, 3),
+        (grown + "let r = ref g; for z in r.m[0..1] { r.m = buffer int; print z } }", 22, 3),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2473,9 +2475,11 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
-    # exporter ends an unnamed value with its statement, not its arm, and
-    # copies a record that a block ends in before one of its fields is read.
-    # It assigns a record with a nested one in place, without a temporary.
+    # exporter ends an unnamed value with its statement, not its arm,
+    # copies a record that a block ends in before one of its fields is read,
+    # and empties a record before it reads the field that replaces the old
+    # one's. It assigns a record with a nested one in place, without a
+    # temporary.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
@@ -2499,10 +2503,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
+        ("handle_buffer", Path("tests/compiler/handle_buffer.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
         ("kept_values", Path("tests/compiler/kept_values.g").read_text()),
         ("never_arm", Path("tests/compiler/never_arm.g").read_text()),
         ("inline_returns", Path("tests/compiler/inline_returns.g").read_text()),
+        ("build_early_results", Path("lang/test/build_early_results.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
@@ -2520,6 +2526,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
         ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
         ("field_order", Path("tests/compiler/field_order.g").read_text()),
+        ("sized_order", 'type E = rec id u16, body arr byte\n'
+                        'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
+                        'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
+                        'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
+                        'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
+        ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2533,7 +2545,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results", "keep_slices"):
+    for name in ("held_stacks", "await_results", "await_numbers", "keep_slices"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2757,6 +2769,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
+                          "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
                           "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
                           "block_field": b"block 1 21 21 41 41\n",
@@ -2784,6 +2797,11 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
+                          "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
+                                              b"grown to 104 ending 99, emptied to 0\n"
+                                              b"2 a text past fifteen bytes, part text, its part ex\n"
+                                              b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
+                                              b"handles 4096 8192 4, a global's 8192 12288 2\n",
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
@@ -2794,8 +2812,12 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "await_results": b"".join(
                               b"await_results: " + part + b"\n"
                               for part in (b"forms", b"timing", b"choices", b"tuples", b"sources", b"borrows",
-                                           b"owners", b"discarded", b"canceled", b"races", b"ok")),
+                                           b"owners", b"discarded", b"canceled", b"races", b"crowded", b"ok")),
+                          "await_numbers": "".join(
+                              line + "\n" for line in suite.markers(Path("src/tests/await_numbers.g"), "run")).encode(),
                           "keep_slices": b"keep_slices: ok\n",
+                          "build_early_results": "".join(
+                              line + "\n" for line in suite.markers(Path("lang/test/build_early_results.g"), "run")).encode(),
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",
@@ -2808,6 +2830,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "build_buffer": b"5000 12497500 1 4999\n3 0 2 1\n2 1 30\n7 1 2\n2",
                           "build_trim": b"3 0 2\n3 c 2 ab 0 1",
                           "build_trim_return": b"trim ok\n", "build_lend_some": b"wrap ok\n",
+                          "build_replace_handle": b"replaced: 1 5 9\n",
                           "build_arr": b"hello 5 ell 3\nHELLO\n3 cd 2 hello\n13 abcabc",
                           "array_print": b"1AB2", "sequence_print": b"AB1C2", "sequence_write": b"bcd", "dead_print": b"true",
                           "opt_ref": b"7 23\n",

@@ -23,6 +23,8 @@ fn trailer link ref collection.Link, form int -> buffer byte = {
 }
 
 fn install c ref publication.Command, saved ref Saved, ctx slice resolver.Stamp, sync bool -> std.fs.Status = {
+  let marked = peer.mark c.stamp.epoch
+  if marked != std.fs.Ok then return marked
   if let body = c.inlinebody then return compact.install c saved ctx body sync
   var deps = buffer std.fs.Token
   let tagged = collection.active && !c.link.plain
@@ -301,5 +303,6 @@ fn replay k std.fs.Digest, size int, magic str -> std.fs.Status = {
     if read != fs.Ok then return read
   }
   let result = admit k size { } packet
-  if result == fs.Missing then fs.Damaged else result
+  if result != fs.Ok then return if result == fs.Missing then fs.Damaged else result
+  peer.recall history[history.len - 1].stamp.epoch
 }

@@ -729,11 +729,11 @@ static void put_case(struct hasher* h, uint32_t n) {
 
 /* spawn coro f a b, spawn cell f a b: the instance started and its arguments. */
 /* A spawn with no name given names its cell, when it names one, by the
- * last word of its function's namespace (lang/croot.c, roots_spawn_word),
+ * last word of its function's namespace (lang/program.c, roots_spawn_word),
  * which is in no node the hash covers: the word is put, so that a spawned
  * function moved to another namespace changes the spawner's code hash.
  * Decision: put for every such spawn, named or not, since which spawns
- * name a cell is known from the whole program alone (lang/croot.c,
+ * name a cell is known from the whole program alone (lang/program.c,
  * roots_named), and a hash that differs where the emitted code does not
  * is safe, where one alike for two tables is not. */
 static void put_spawn_word(struct hasher* h, uint32_t n) {
@@ -745,7 +745,7 @@ static void put_spawn_word(struct hasher* h, uint32_t n) {
     def_str(h->ck, h->ck->gnodes[g].def, f);
     char* last = strrchr(f, '.');
     if (last == NULL) {
-        put_str(h, "", 0); /* the root namespace: no word, which the emitter refuses */
+        put_str(h, "", 0); /* the root namespace: no word, which the last checks refuse */
         return;
     }
     *last = 0;

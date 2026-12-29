@@ -3309,24 +3309,6 @@ static void walk_call(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
     }
 }
 
-/* The field of a construction's argument a: a named one's by its name, a
- * positional one's the next of the fields, *next, which it advances. */
-static uint32_t cons_field(const struct stacks* st, uint32_t fields, uint32_t a, uint32_t* next) {
-    if (at(st, a)->kind == N_NAMED) {
-        for (uint32_t p = fields; p != 0; p = at(st, p)->next) {
-            if (tok_eq(st->ck, at(st, p)->tok, at(st, a)->tok)) {
-                return p;
-            }
-        }
-        return 0;
-    }
-    uint32_t p = *next;
-    if (p != 0) {
-        *next = at(st, p)->next;
-    }
-    return p;
-}
-
 /* Whether the field p is the handle an in field of fields names. */
 static int is_in_handle(const struct stacks* st, uint32_t fields, uint32_t p) {
     for (uint32_t q = fields; q != 0; q = at(st, q)->next) {
@@ -3343,7 +3325,7 @@ static uint32_t cons_binding(
     const struct stacks* st, uint32_t args, uint32_t fields, uint32_t tok) {
     uint32_t next = fields;
     for (uint32_t a = args; a != 0; a = at(st, a)->next) {
-        uint32_t p = cons_field(st, fields, a, &next);
+        uint32_t p = given_field(st->ck, fields, a, &next);
         if (p != 0 && tok_eq(st->ck, at(st, p)->tok, tok)) {
             const struct node* v = at(st, at(st, a)->kind == N_NAMED ? at(st, a)->a : a);
             if (v->kind != N_NAME || st->ck->u->toks[v->tok].kind != T_LOWER) {
@@ -3399,7 +3381,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                 bit_set(st->borrowed, b, bit_get(hs.borrowed, b));
             }
             uint32_t value = at(st, a)->kind == N_NAMED ? at(st, a)->a : a;
-            uint32_t p = cons_field(st, fields, a, &next);
+            uint32_t p = given_field(st->ck, fields, a, &next);
             uint32_t ft = p != 0 ? field_type(st->ck, p) : TY_ERR;
             if (!pass)
                 place_field(

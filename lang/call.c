@@ -567,12 +567,19 @@ const char* print_fn(uint32_t through) {
     }
 }
 
+/* The function a print calls, which the prelude has in the root namespace,
+ * 0 in a tree without it. */
+uint32_t print_def(struct checker* ck, const char* name) {
+    uint32_t d = names_find(ck, NS_ROOT, name, (uint32_t)strlen(name));
+    return d != 0 && ck->defs[d].kind == D_FN ? d : 0;
+}
+
 /* These calls have no syntax nodes. Record them in the same lexical instance
  * as an explicit call, including calls in a global initializer. */
 static void print_edge(struct checker* ck, const char* name) {
-    uint32_t d = names_find(ck, NS_ROOT, name, (uint32_t)strlen(name));
-    if (d == 0 || ck->defs[d].kind != D_FN)
-        return; /* emission diagnoses a missing printer */
+    uint32_t d = print_def(ck, name);
+    if (d == 0)
+        return; /* a program's checks report it (lang/program.c) */
     check_def(ck, d);
     uint32_t none[FN_VARS_MAX] = { 0 };
     uint32_t g = instance_get(ck, d, none, NULL, 0);
@@ -705,6 +712,19 @@ static uint32_t check_load(struct checker* ck, const char* name, uint32_t args) 
         check_error(ck, 9, "Arity", "%s has too many arguments", name);
     }
     return t;
+}
+
+uint32_t given_field(const struct checker* ck, uint32_t fields, uint32_t a, uint32_t* next) {
+    uint32_t f = *next;
+    if (at(ck, a)->kind == N_NAMED) {
+        for (f = fields; f != 0 && !tok_eq(ck, at(ck, f)->tok, at(ck, a)->tok); f = at(ck, f)->next)
+        {}
+        return f;
+    }
+    if (f != 0) {
+        *next = at(ck, f)->next;
+    }
+    return f;
 }
 
 /* The builtin named by a resolved call head, including a device declaration. */
@@ -1391,7 +1411,7 @@ static int spawn_word_ok(struct checker* ck, uint32_t s) {
  * argument can be, since a spawn's arguments are fixed-size. Decision:
  * every spawn of a cell is an opt cell, None when Bedrock answers that the name
  * is held, since whether a spawn names its cell is known only once the
- * program's call graph is whole (lang/croot.c, roots_named), after this
+ * program's call graph is whole (lang/program.c, roots_named), after this
  * check has typed it. spawn prog p "word" value: p a prog, the "prog f" the
  * parser made of a function's name or a value (lang/resolve.c
  * spawn_target), and the argument if the signature asks for one. kind is the
