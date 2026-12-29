@@ -3045,6 +3045,15 @@ static void versions_case(void) {
         share_pin(&ga, check[0], SHARE_INSTALLED, &closure) == SHARE_OK
             && share_pin(&ga, check[1], SHARE_PUBLISHED, &closure) == SHARE_OK,
         "install one version and publish another");
+    /* A program as large as the real check has the other kind of run pin. */
+    uint8_t small[33] = { 'q' }, large[33] = { 'r' }, version = 2;
+    memcpy(small + 1, check[2], 32);
+    memcpy(large + 1, check[2], 32);
+    need(
+        kv_begin_write(ga.s, 1) >= 0 && kv_del(ga.s, KV_WRITER, small, sizeof small) == 0
+            && kv_put(ga.s, KV_WRITER, large, sizeof large, &version, 1) == 0
+            && kv_commit(ga.s, KV_WRITER) >= 0,
+        "keep one version as a large program");
     struct share_roots dropped, left;
     need(share_drop_versions(&ga, check[SHARE_PINS_MAX], &dropped), "drop the other versions");
     expect((int)dropped.count, SHARE_PINS_MAX - 2, "every version kept on demand");
