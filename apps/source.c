@@ -796,7 +796,8 @@ static int export_cached(
 static int source_build(
     struct graph* g, const struct source_request* q, const uint8_t* draft, const uint8_t* derived) {
     if (!build_jobs) {
-        out_put(g->err, "source: builds need a verified installation\n");
+        out_put(
+            g->err, "source: builds need a verified installation and the Source its image names\n");
         return 2;
     }
     bool         kept = private_build && g->closure_kept && !memcmp(g->read_root, job_source, 32);

@@ -49,6 +49,11 @@ parallel set of feature flags or a second edition of Garden.
 
 ## Reusable boot media
 
+Use the same composition for [a hosted test machine](machines_plan.md#hosted-garden-for-development)
+and a physical installation. A boot should cost only what its selected
+system needs. Keep the test corpus and optional shared downloads out
+of the foundation. Changing the root on a compatible target reuses it.
+
 **Design.** Write an SD card once. Power on [Lobby](machines_plan.md#deploy-a-facility-map)
 and the facility map appears. Later, turn that same Pi into a ticket
 display by selecting a different G root. Keep the machine identity
@@ -222,7 +227,7 @@ flowchart LR
 Each service gets only its subgraph. Its Images must already be held
 by the running selection. Init keeps restart handles for the display
 and filesystem. The native Source leaf remains separate. Its measured
-identity and the installation's compiler grant still control the build
+identity and the installation's manifest still control the build
 port. An authenticated local row for the exact service P, B and size
 is additionally required for privileged gateway, clipboard and vault
 grants. An ordinary child consults only its selection.

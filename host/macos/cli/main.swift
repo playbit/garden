@@ -384,7 +384,7 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     }
     if result == -39 { return false } // INIT_E_NOSOURCE
     if result == -40 { throw Failure("source stage failed: could not retain the local source closure and its blob receipts") }
-    if result == -36 { throw Failure("source stage failed: a build is missing, and nothing here can make it: this boot is not a verified installation, or its installation has no compiler") }
+    if result == -36 { throw Failure("source stage failed: a build is missing, and nothing here can make it: this boot is not a verified installation, its Source is not the one its image names, or its installation has no compiler") }
     if result == SYS_E_BUSY { throw Failure("source stage failed: source build or transfer is busy") }
     if result == -2 { throw Failure("source stage failed: incompatible Bedrock or unsupported executable") }
     if result == INIT_E_TOOBIG {

@@ -168,7 +168,7 @@ The starter tests below also hold back the reader for 32 completions.
 
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
-without the compiler device in both a checkout and an installed Garden.
+without the installation's key or compiler in both a checkout and an installed Garden.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,
@@ -559,7 +559,7 @@ compiler and desktop on an **installed editable** Pi 5. A is the working
 installation. B has its own copy of A's store and profile key. A reboot
 into A cannot see later writes to B, or vice versa. Keep a card backup.
 Use a trusted Mac, checkout and SSH connection. The Mac temporarily holds
-a complete private profile, including the compiler key.
+a complete private profile, including the installation's key.
 
 ```mermaid
 flowchart TD
@@ -640,7 +640,7 @@ build grants, C owner, Source, toolchain and compatible writers. Keep
 [isolated upgrades](#trying-a-new-pi-foundation) for changes to any of
 those contracts. Use two trusted installed KMS boot directories built
 against this checkout. Keep paired archives private. The staging Mac
-temporarily holds a copy of the profile and its compiler key.
+temporarily holds a copy of the profile and its installation key.
 
 ```mermaid
 flowchart LR
@@ -1657,7 +1657,7 @@ The test declares a small model dependency in the next selection and
 checks its GPU stream through Home recovery.
 
 **Keep existing profiles on `./run.sh dev`.** Use a compatible foundation,
-compiler grant and profile key throughout this exercise.
+compiler and profile key throughout this exercise.
 
 | What you open | What the test checks |
 |---|---|
@@ -1730,7 +1730,7 @@ Inspect `#gateway` under **Instances → This instance → Running Cells**
 to see its read-only Instance. Use `garden tree`
 or `garden shot -f "_build/$name.png"` after presentation. On a later
 launch use just `garden boot background=1 service=0 network=0` with
-the same profile and name. Keep the foundation and compiler grants
+the same profile and name. Keep the foundation and compiler
 compatible. To [update source](#update-development-source) separately,
 use `garden src` for this instance in place of `devsrc`.
 
@@ -1772,7 +1772,7 @@ garden stage SOURCE_HASH if=REVIEW_HASH
 ```
 
 This replaces trial only. A different store identity, source hash or slot header invalidates approval.
-The running system needs the verified compiler grant and local bootstrap
+The running system needs a verified installation and local bootstrap
 bytes. Explicit trials and recovery boots cannot replace themselves.
 
 For a compatible trial, review the builds in `garden roots`. Use the
@@ -2312,6 +2312,10 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 the VM's own cell with itself and compares every byte. Then it plants a
 fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
 that no batch leaves a stale result.
+Run `python3 tests/compiler/prepare.py` to compare the
+[source records](source-build.md#preparing-source-in-g) that this VM makes
+with the C graph's. Give `--tree DIR ROOT` for the first differences of one
+program.
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it

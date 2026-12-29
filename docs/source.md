@@ -1248,7 +1248,7 @@ Init delivers restricted grants directly to the recipient.
   [label and retirement protocol](vault.md#retiring-a-programs-stored-data).
   The managed desktop and native device require the image's verified
   [clipboard](clipboard.md). Local copy and paste still work without
-  the compiler grant. Init keeps clipboard administration and gives
+  a verified installation. Init keeps clipboard administration and gives
   each Home a fresh private port. The root cannot register clients or
   unlock the vault.
 

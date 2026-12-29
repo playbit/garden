@@ -172,8 +172,13 @@ def refused(at):
         log = at.console.read_bytes()
         assert (b"installation withheld: init differs from boot manifest" in log) == (name == "init"), log[-1500:]
         assert (b"init has the installation" in log) == (name == "source"), log[-1500:]
+        withheld = b"init: builds withheld: source differs from the boot manifest"
+        assert (withheld in log) == (name == "source"), log[-1500:]
         assert "builds need a verified installation" in at.garden("src", "build", APP, ok=False)
         at.garden("halt")
+    pack(at.build, edit=lambda grants: bytes(32) + grants[32:])
+    at.garden(*BOOT, ok=False)
+    assert b"boot: Bedrock differs from boot manifest" in at.console.read_bytes()
     # Flags that this Bedrock does not know, and a word that only the runner adds.
     pack(at.build, edit=lambda grants: grants[:-4] + b"\3\0\0\0")
     at.garden(*BOOT, ok=False)

@@ -86,7 +86,7 @@ if [ ! -e "$disk" ]; then
     work=$(mktemp -d "$profile/install.XXXXXX")
     instance=${work##*/}
     if [ "$mode" = installed ]; then
-      # Only the profile's own disk.img gets a persistent compiler key.
+      # Only the profile's own disk.img gets a persistent installation key.
       export GARDEN_PROFILE="$work"
       if [ -f "$key" ]; then ln "$key" "$work/build-cache.key"; fi
     fi

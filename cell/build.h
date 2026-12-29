@@ -1,6 +1,6 @@
-/* Source-only SDK stream. Both machines are little-endian. BUILD_BINARY
- * covers the complete flat image, including any ordered resource manifest.
- * Neither direction carries resource payloads. */
+/* How Source frames a compiler's result in its own buffer. BUILD_BINARY
+ * covers the complete flat image, including any ordered resource manifest,
+ * without resource payloads. */
 #ifndef GARDEN_BUILD_H
 #define GARDEN_BUILD_H
 #include <stdint.h>

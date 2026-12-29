@@ -19,7 +19,7 @@ struct sys_manifest;
 /* A verified installation: cachekey=, which only the runner that checked
  * the image adds, and the image's manifest. The word says where the key
  * comes from. saved is the one the runner or an installed Pi's store keeps,
- * new is for a store that lasts one boot. A key that should be saved is
+ * new is for a store that lasts one boot or a disposable card. A key that should be saved is
  * never replaced by a new one: under it every kept build would be refused. */
 extern struct sys_manifest boot_manifest;
 int                        boot_installed(void);

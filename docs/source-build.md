@@ -33,8 +33,10 @@ Three decisions stay separate.
 installation. `saved` takes the installation's key from the runner, or on
 an installed Pi from the private file beside its store. `new` makes one for
 a store that ends with the boot, as in a browser tab or on a disposable Pi.
-A saved key that cannot be read withholds the grant. It is never replaced
-by a new one, which would refuse every kept build.
+A saved key that cannot be read is never replaced by a new one, which would
+refuse every kept build. On the Mac the boot goes on without the grant. On
+an installed Pi it ends. A disposable card built with `PI5_STORE=1` keeps
+its store and still gets a new key, so each boot builds its programs again.
 
 The image carries [`/build-grants`](../cell/sys.h), `struct sys_manifest`:
 the digests of Bedrock, init, Source, the offline first cell and the
@@ -78,8 +80,8 @@ Init checks the private executable object of the selected source role
 against the manifest and starts the source cell from those same bytes. This
 applies to the binary selected by `source=` on a direct boot and to the
 Source object loaded from current, good or trial, including the content
-leaf of a G desktop. A Source that differs gets no job Channel, and an
-attempted build reports why. Restart and fallback repeat the checks.
+leaf of a G desktop. A Source that differs gets no job Channel. Init's
+console says so, and an attempted build names it among the possible causes. Restart and fallback repeat the checks.
 
 For a source slot init looks up the manifest's gateway, vault and clipboard
 with the active toolchain and authenticates the cached build. Only a match
@@ -187,26 +189,29 @@ ordered objects. The web build uses the same Mac VM.
 
 ```mermaid
 flowchart LR
-    T["Source tree"] -->|"imported once"| F["freeze"]
-    F -->|"root and records, or a diagnostic"| D["native-build.py"]
+    T["Source tree"] -->|"its .g files"| D["native-build.py"]
     I["target.bin, runtime.bin, sdk"] --> D
     subgraph VM["Garden VM, one for the batch"]
-        P["batch cell"] -->|"a new cell for each job"| C1["compile: Hello"]
-        P --> C2["compile: Home"]
+        P["batch cell"] -->|"the files once, then names"| S["prepare: the whole tree"]
+        S -->|"Hello's request"| C1["compile: Hello"]
+        S -->|"Home's request"| C2["compile: Home"]
     end
-    D <-->|"peer port: requests, answers"| P
+    D <-->|"peer port: files, names, answers"| P
     D -->|"written aside, then renamed"| O["ROOT.bin or ROOT.err"]
 ```
 
-The [batch cell](../tools/compiler/batch.g) gives every job a fresh
+One cell [prepares the source](#preparing-source-in-g) of every root
+from the files. The [batch cell](../tools/compiler/batch.g) gives every job a fresh
 [compiler](../src/sys/compiler/guest.g) in a cell with read-only input
 and one reply Channel. A refusal, a fault or a passed deadline costs only that
 job. Each request is the [`native_request`](../apps/source_native.h) that
 Source sends, but leaves the writer interface for the caller to check. The
 framing around it belongs to the two files and is no interface. A cell
 that runs out of memory fails the batch, since that says nothing about
-the program. The driver checks only sizes. Its caller admits each
-binary against the checked program, as Source does.
+the program. So does a fault of the cell that prepares the source, or its
+silence for a minute longer than a job's deadline. The driver checks only
+sizes. Its caller admits each binary against the checked program, as Source
+does.
 
 ### What the seed is made of
 
@@ -227,7 +232,7 @@ and `src/c` files that a full image adds to the source tree.
 | Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them, `/batch` too. |
 | Bootstrap runtime page | [`cell/runtime/mem.c`](../cell/runtime/mem.c) | All of it. It goes into every program. |
 | Target descriptor | [`target.c`](../lang/native/target.c) | 34 bytes of constants |
-| `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Imports the tree and writes source closures. |
+| `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Prepares the source of `/batch` for the pinned seed, which cannot do it in G. It goes when the pin advances. |
 | Host tests | Tests of `bedrock/` and `lib/` that these parts wait for | All of them. None is in the image. |
 
 Run [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check the
@@ -334,7 +339,7 @@ so an evicted program compiles again offline.
 ```mermaid
 flowchart LR
   F["/compiler"] -->|"bytes match the manifest"| B[Bedrock]
-  B -->|"SYS_BOOT_BUILD: frozen bytes"| I[Init]
+  B -->|"SYS_BOOT_INSTALLATION: frozen bytes"| I[Init]
   I -->|"IMAGE and SELECT, once a boot"| P[Program]
   S[Source] -->|"Job: read-only request, reply writer"| I
   P --> C["#compiler"]
@@ -343,9 +348,11 @@ flowchart LR
   C -->|"read-only binary or diagnostic"| S
 ```
 
-Bedrock refuses to boot if the file is missing or differs from its digest
-in the manifest. Init copies the bytes once into Memory of its own that
-nobody can write, hashes them and [prepares a Program](system.md#prepared-programs).
+If the manifest says that the image has a compiler, Bedrock refuses to boot
+when the file is missing or differs from its digest. Init copies the bytes
+once into Memory of its own that nobody can write and [prepares a
+Program](system.md#prepared-programs) under the manifest's digest, which
+Bedrock checks against that Memory.
 The digest enters the [toolchain identity](#from-clicker-to-an-executable), so another
 compiler never answers from this one's cache rows. An older image brings
 its own compiler, and the rows built with it count again.
@@ -363,20 +370,54 @@ version and carry one job's leavings to the next.
 
 ## Preparing source in G
 
-**Separate experiment.** Today [freeze](../tools/compiler/freeze.c)
-imports a tree into a temporary graph and writes each requested closure.
-Try the [G reader](../tests/compiler/frontend.py) on the same immutable
-directory. Start with the compiler tree. Compare the existing record
-bytes, root identities, dependencies, assets and diagnostics, then
-exercise the full tree, including unused definitions and malformed
-input. A successful build from one closure cannot establish whole-tree
-parity.
+[`sys.compiler.prepare`](../src/sys/compiler/prepare.g) reads an immutable
+directory and gives the source records of a program, with no graph or
+store in between. Its input is the files as
+[`source_file` frames](../lang/mirror_format.h), the format that Source
+takes a [project revision](revisions.md) in. Its output is the records of
+[Source packs](source-pack.md), under the same identities.
 
-Use the same records for an external checkout and a retained project
-revision. Show how the first directory reaches the reader without
-needing to compile that reader first. Remove the temporary graph and
-host importer from this path only after equivalence and a working cold
-start. Keep mutable editing and independent admission separate.
+```mermaid
+flowchart LR
+    F["Files as frames"] --> P["Parse and declare every file"]
+    P --> W["From the root, bind and write<br/>each definition it reaches"]
+    W -->|"text and edges"| G["Hash each group of definitions<br/>that need each other"]
+    G --> R["Records of the closure"]
+    P -.->|"syntax or declaration error"| X["Every root refused"]
+    W -.->|"a use that names nothing"| Y["This root refused"]
+```
+
+The frontend that checks programs parses, declares and binds the names.
+Preparing adds the stored text, in which each name is written absolute,
+and the hash of each group. Roots share what they both reach.
+
+**Preparing is no check.** Every file is parsed, and every definition
+declared, because what a name means depends on all the names around it.
+An error there refuses every root. A definition that no root reaches is
+not bound, so an unknown name in it goes unseen. An unknown name in one
+that is reached stays as written, for the compiler to report. Run
+`_build/lang check src`, or the G [frontend](../tests/compiler/frontend.py),
+to check a whole tree.
+
+**A checkout** is sent by the driver above. A change of one file sends
+and reads the tree again. [Measurements](measurements/current/source-preparation.md)
+
+**The compiler's own source** needs no other path. `/batch` holds the
+reader and can prepare and compile itself. `gmake native-seed` still builds it
+with the pinned [retained seed](#the-retained-seed), which is older than the
+reader and greets the driver with `R`. The driver then prepares that one
+program with [`freeze.c`](../tools/compiler/freeze.c), until the pin advances. A seed made from this checkout
+greets with `S` and reads the source itself.
+
+**A project revision inside Garden** still goes through Source's graph.
+Its frames can also hold `bindings`, the hashes of dependencies outside the
+directory, and files that a constant names as `blob "./path"`. The G
+reader refuses both, and Source has yet to call it. Mutable editing and
+Source's own admission of a binary stay separate from it.
+
+Run [`tests/compiler/prepare.py`](../tests/compiler/prepare.py) after a
+change to the frontend. It compares every definition of `src/` and of the
+compiler's tree, small trees and each compiler test text with the C graph.
 
 ## From Clicker to an executable
 

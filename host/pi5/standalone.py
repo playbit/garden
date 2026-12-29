@@ -293,7 +293,7 @@ def verify_upgrade():
             and digest(slot / "checksums") == info["base"]
             and digest(a / "store") == info["original"]
             and digest(a / "build-cache.key") == digest(b / "build-cache.key") == info["key"],
-            "The original installation or compiler key changed")
+            "The original installation or its key changed")
     for name in assets:
         require(digest(bank / name) == info["files"][name][1], f"Changed {name}")
     line = (bank / "garden.txt").read_text()

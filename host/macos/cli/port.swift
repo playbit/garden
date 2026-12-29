@@ -1909,7 +1909,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case _ where selection != nil && linked == nil && (result == SYS_E_INVALID || result == -8):
         throw Failure(sourceRefusal(c, result))
-    case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, or its installation has no compiler")
+    case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, its Source is not the one its image names, or its installation has no compiler")
     case -37: throw Failure("\(hash): checked build failed verification")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
