@@ -1223,6 +1223,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     let notes = changes[templates[origin].first_write..templates[origin + 1].first_write]
     for note in notes {
       let slot = int note.node
+      if source.conflicts tree.nodes[slot].kind writes[slot] note.value then return "conflicting storage"
       if note.value == source.ADDRESS then writes[slot] = writes[slot] | source.ADDRESS else writes[slot] = writes[slot] & source.ADDRESS | note.value
     }
     code.swap_slots item targets

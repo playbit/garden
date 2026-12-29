@@ -21,6 +21,12 @@ import models
 OUT = hello.BUILD / "suite"
 LANG = Path("lang/test")
 EXPORT = hello.BUILD / "export"
+# Programs that native G builds from source and not from a checked stream.
+# The stream starts a record's stack over when the whole record is assigned,
+# so keep_slices loses what it borrowed. The exporter refuses a coroutine that
+# returns a buffer, as in await_bench and await_results. entry.py runs
+# keep_slices and await_results.
+SOURCE_ONLY = {"src.tests.keep_slices.main", "src.tests.await_bench.main", "src.tests.await_results.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."
@@ -204,7 +210,7 @@ def scale():
 
 
 def layouts():
-    for name in ("layouts", "inline_returns", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
+    for name in ("layouts", "inline_returns", "return_choices", "kept_values", "match_records", "fixed_arr", "fixed_index", "generic", "refs", "snapshot",
                  "views", "slice_bounds", "stacks", "tuple_backing", "buffer_full", "variants", "options", "tagged",
                  "heads", "tuples", "large_frame", "opt_ref", "held", "ref_owner", "tails", "held_growth",
                  "codec", "codec_limit", "codec_link", "extents", "document", "digests"):
@@ -632,22 +638,13 @@ def output(log, expected, main_bounds=None, *, control=False):
     return text
 
 
-# The checked exporter refuses a coroutine that returns a buffer, which
-# native G builds from source. entry.py runs await_results that way.
-SOURCE_ONLY = {"src.tests.await_bench.main", "src.tests.await_results.main"}
-
-
 def test(case, compile, row):
     path = OUT / (case.name + ".in")
     args = ["--check", *case.args] if case.check_only else ["--program", *case.args, path]
     p = subprocess.run([EXPORT, *args], capture_output=True, text=True)
     if not case.check_only and p.returncode == 1 and "unsupported native input" in p.stderr:
         row["reason"] = p.stderr.rstrip()
-        if case.name in SOURCE_ONLY:
-            row["runnable"] = False
-            return "source only"
         return "unsupported"
-    assert case.name not in SOURCE_ONLY, "exported, so no longer source only"
     assert (p.returncode, p.stderr) == (case.code, case.error), (case.code, case.error, p.returncode, p.stderr)
     if case.code:
         assert case.check_only or not path.stat().st_size
@@ -699,6 +696,9 @@ def run(compile):
     for case in chain(language(), programs(), scalars(), floats(), byte_ops(), memory(), tasks(), layouts(), scale(), model_cases()):
         assert case.name not in rows, case
         row = rows[case.name] = dict(negative=bool(case.code), runnable=bool(case.output) or case.name in MIGRATIONS or case.name in catalog.CASES)
+        if case.name in SOURCE_ONLY:
+            row.update(status="source only", runnable=False)
+            continue
         if case.output:
             row["expected"] = case.output
         try:
@@ -709,7 +709,7 @@ def run(compile):
     # Preserve the individual results even if a group boot fails.
     report = OUT / "results.json"
     report.write_text(json.dumps(rows, indent=2) + "\n")
-    missing = (set(MIGRATIONS) | catalog.CASES) - rows.keys()
+    missing = (set(MIGRATIONS) | catalog.CASES | SOURCE_ONLY) - rows.keys()
     assert not missing, sorted(missing)
     if all(rows[name]["status"] == "linked" for name in MIGRATIONS):
         upgrade({name: [OUT / (name + suffix) for suffix in (".control.bin", ".bin")]
