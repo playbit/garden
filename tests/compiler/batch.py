@@ -3,8 +3,9 @@ and gmake TARGET=web native-seed.
 
 Build Hello, Home and the compiler, rebuild the image's own cell with itself
 and compare every byte. Then plant a fault, a hang and a hoard in the compiler
-cell. Check that the first two cost one job each, that the hoard fails the
-batch, and that no batch leaves a stale result.
+cell. Check that the first two cost one job each, and that the hoard, or a
+fault in the cell that reads the source, fails the batch. No batch leaves a
+stale result.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,10 +29,14 @@ PLANT = '''  let input = map slice byte job.input
     }
   }
 '''
+READER = '''      var why = buffer byte
+      if compiler.lex.same name.bytes[0..name.size] "cases.reader" then assert false
+'''
 CASES = '''fn good = print "good\\n"
 fn last = print "last\\n"
 fn fault = print "PLANT_FAULT\\n"
 fn hang = print "PLANT_HANGS\\n"
+fn reader = {}
 fn hoard = print "PLANT_HOARD\\n"
 fn wrong = { let _ = 1 + "a string" }
 '''
@@ -85,14 +90,16 @@ def planted(tmp):
     tree = tmp / "planted"
     shutil.copytree(SEED / "src", tree)
     text = (tree / "batch.g").read_text()
-    line = PLANT.splitlines(True)[0]
-    assert text.count(line) == 1
-    (tree / "batch.g").write_text(text.replace(line, PLANT))
+    for plant in (PLANT, READER):
+        line = plant.splitlines(True)[0]
+        assert text.count(line) == 1, line
+        text = text.replace(line, plant)
+    (tree / "batch.g").write_text(text)
     build(tmp / "plant", ["batch.main"], tree=tree)
     (tree / "cases.g").write_text(CASES)
     cpio = image(tmp / "plant.cpio", tmp / "plant/batch.main.bin")
     with ThreadPoolExecutor() as pool:
-        for check in [pool.submit(recovery, tmp, tree, cpio), pool.submit(shortage, tmp, tree, cpio),
+        for check in [*(pool.submit(f, tmp, tree, cpio) for f in (recovery, reader, shortage)),
                       *(pool.submit(killed, tmp, tree, cpio, victim) for victim in ("vm", "driver"))]:
             check.result()
 
@@ -109,6 +116,12 @@ def recovery(tmp, tree, cpio):
         for name, text in (("fault", "the compiler cell faulted"), ("hang", "passed its deadline"),
                            ("missing", "no such definition"), ("wrong", "E008")):
             assert text in errors[f"cases.{name}.err"], (name, errors)
+
+
+def reader(tmp, tree, cpio):
+    """A fault of the cell that reads the source is no program's."""
+    roots = ["cases.reader", "cases.good"]
+    assert build(stale(tmp / "reader", roots), roots, "--image", cpio, status=2, tree=tree) == {}
 
 
 def shortage(tmp, tree, cpio):
@@ -195,13 +208,15 @@ exec {SEED.resolve()}/vzrun "$@"
 
 
 def broken(tmp):
-    """A tree that does not parse refuses every root and builds none."""
+    """A tree that does not parse refuses every root with the whole report."""
     tree = tmp / "broken"
     shutil.copytree(SEED / "src", tree)
     (tree / "cases.g").write_text(CASES + "fn unfinished = (\n")
+    for i in range(200):
+        (tree / f"broken{i}.g").write_text("fn unfinished = (\n")
     roots = ["cases.good", "cases.last"]
     out = build(stale(tmp / "refused", roots), roots, status=1, tree=tree)
-    assert sorted(out) == [root + ".err" for root in roots] and all(text.startswith(b"E0") for text in out.values()), out
+    assert sorted(out) == [root + ".err" for root in roots] and all(text.count(b"\nE0") == 200 for text in out.values()), out
 
 
 def main():

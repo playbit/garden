@@ -54,10 +54,10 @@ sequenceDiagram
     S->>I: Job with frozen input and reply writer
     I->>C: Start approved Program with that job
     I-->>S: Cell handle
-    C-->>S: Read-only Memory or diagnostic
-    S->>S: Check completion, bytes and requirements
+    C-->>S: Length and Memory or diagnostic
+    S->>S: Check completion, frozen bytes and requirements
     Note over S,I: Stop on failure or diagnostic
-    S-->>I: Checked result and direct edges
+    S-->>I: Read access to same Memory, length and direct edges
     I->>I: Independently verify, authenticate and publish
   else Miss without compiler
     I->>I: Report unavailable build
@@ -87,21 +87,38 @@ If the boot selection requires a compiler, reject missing or mismatched
 bytes. A change of recipe can cause a cold miss. Never relabel old rows
 or invalidate an independently retained boot selection.
 
-**Result.** Keep the fresh child's deadline, successful exit and reply
-checks. Validate the returned read-only Memory directly, including size,
-trailer, runtime and asset bindings. Handle diagnostics directly too.
-Remove the synthetic Linux reply and its redundant digest pass. Keep
-the result alive through consumption and release it on every exit.
-Init still verifies the bytes it admits. Separately compare the current
-chunked transfer with passing Memory to init. Require stable bytes,
-correct charging, bounded peak memory and cleanup on refusal or cancellation
-before removing the transfer buffer.
+**Result.** Return the exact length and one Memory capability on success.
+A diagnostic carries no executable. Require both the reply and successful
+child completion within the deadline. Source must obtain a frozen mapping.
+A read-only handle or the child's exit alone cannot exclude other writers.
+Check length, trailer, runtime and asset bindings. Give init read access
+to those same bytes. Init independently verifies the bytes and direct
+requirements it admits and commits a private durable entry. Release
+temporary references on every path, including cancellation and late
+replies. An export may need its own reader until delivery completes.
+
+Remove the synthetic reply, redundant digest pass, staging buffer and
+offset requests between Source and init once every consumer of that
+buffer has moved. Keep external streaming where a transport requires it.
+Test reply followed by fault, a surviving writer, short or oversized
+results and repeated jobs. Measure copied bytes, mapped address space,
+peak charged memory and how long exports hold the owner's resources.
+
+**Experiment after transfer.** A capability transfer leaves the charge
+with its owner. [Program admission](../bedrock/program.c) checks ownership
+and absence of writers. Try letting init allocate the output, keep read
+access and supply the compiler the sole writer. After successful checks,
+can init use the frozen output for the first launch without reading it
+back from storage? Compare with a right-sized copy for small binaries.
+Avoid retaining a maximum-sized buffer per live program. Preserve cold
+launch after eviction and restart. Defer a new ownership operation.
 
 ## The private compiler endpoint
 
-The normal and packaged images embed the G compiler, ordered support
-objects, bootstrap page and target descriptor in Source. They carry the
-Linux service for startup authentication. The runner
+The normal and packaged images carry the G compiler as a
+[program of its own](#selecting-the-compiler). Source embeds the ordered
+support objects, bootstrap page and target descriptor. The images also
+carry the Linux service for startup authentication. The runner
 verifies private copies of the kernel and initramfs against the bundle
 manifest, checks the boot options and provisions a cache key on console
 port 8. Only the 32-byte profile key travels on that device. Inside the
@@ -110,7 +127,7 @@ pipes and exposes those pipes as a single private Garden endpoint.
 
 The optional [browser compiler image](web.md#compiling-in-the-browser)
 uses the web target's instruction set and generates its own cache key
-for the ephemeral store. It uses the same private endpoint and child protocol.
+for the ephemeral store. It uses the same private endpoint and compiler protocol.
 
 While the port is attached, the bootstrap permits only a vouched-for
 Bedrock binary to execute, including on a boot-slot restart. A root that
@@ -137,14 +154,12 @@ Across VM launches this requires the same persistent profile key.
 
 Apps and the gateway may ask for a program by identity. After checking
 the root and its direct start requirements, [Source](../apps/source_native.h)
-forks a child with read-only Memory and one reply Channel. A 104-byte
+has init start the compiler with read-only Memory and one reply Channel. A 104-byte
 header describes the target, request kind, input lengths and any selected
 runtime. The payload contains the root and its length-prefixed immutable
 records, followed by the default page when needed and the link objects.
 A standalone runtime uses three roots and the union of their records.
-The trusted child entry drops both Spaces inherited by an unnamed fork
-before calling G, revoking the runtime heap mapping too. The compiler
-receives no handle for the store, compiler service or cache.
+The compiler receives no handle for the source graph, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
 reply carries the length and a read-only Memory object. Source checks
@@ -165,7 +180,7 @@ sequenceDiagram
   participant I as Init
   participant S as Source cell
   participant H as Linux startup service
-  participant G as G compiler child
+  participant G as G compiler
   H-->>I: Private boot preface with instance key and SDK fingerprint
   I-->>H: Acknowledge complete preface
   I->>S: Grant build endpoint, private reply memory and checked front-end identity
@@ -174,7 +189,9 @@ sequenceDiagram
   alt Cache miss
     I->>S: Build this code hash
     S->>S: Resolve frozen graph root, check hash and record starts
-    S->>G: Read-only snapshot and target inputs
+    S->>I: Job with a read-only snapshot and target inputs
+    I->>G: Start the approved Program on the Job
+    I-->>S: Cell
     G-->>S: Read-only binary or diagnostic
     S->>S: Verify child exit and result
     S-->>I: Checked result and starts, or diagnostic
@@ -237,7 +254,7 @@ A translation unit can span many fills of the 4 KiB output ring.
 The first header byte starts a single monotonic deadline for input,
 compilation and linking. The budget is 120 seconds. The
 [editable Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
-uses the G compiler in a child of Source and only uses the service
+uses the image's G compiler and only uses the service
 for its startup grant. Garden's Linux
 kernel omits `setitimer`, so the service polls the pipes and each child's
 pidfd with the remaining time. It kills and reaps an overdue child and
@@ -296,26 +313,29 @@ ordered objects. The web build uses the same Mac VM.
 
 ```mermaid
 flowchart LR
-    T["Source tree"] -->|"imported once"| F["freeze"]
-    F -->|"root and records, or a diagnostic"| D["native-build.py"]
+    T["Source tree"] -->|"its .g files"| D["native-build.py"]
     I["target.bin, runtime.bin, sdk"] --> D
     subgraph VM["Garden VM, one for the batch"]
-        P["batch cell"] -->|"a new cell for each job"| C1["compile: Hello"]
-        P --> C2["compile: Home"]
+        P["batch cell"] -->|"the files once, then names"| S["prepare: the whole tree"]
+        S -->|"Hello's request"| C1["compile: Hello"]
+        S -->|"Home's request"| C2["compile: Home"]
     end
-    D <-->|"peer port: requests, answers"| P
+    D <-->|"peer port: files, names, answers"| P
     D -->|"written aside, then renamed"| O["ROOT.bin or ROOT.err"]
 ```
 
-The [batch cell](../tools/compiler/batch.g) gives every job a fresh
+One cell [prepares the source](#preparing-source-in-g) of every root
+from the files. The [batch cell](../tools/compiler/batch.g) gives every job a fresh
 [compiler](../src/sys/compiler/guest.g) in a cell with read-only input
 and one reply Channel. A refusal, a fault or a passed deadline costs only that
 job. Each request is the [`native_request`](../apps/source_native.h) that
 Source sends, but leaves the writer interface for the caller to check. The
 framing around it belongs to the two files and is no interface. A cell
 that runs out of memory fails the batch, since that says nothing about
-the program. The driver checks only sizes. Its caller admits each
-binary against the checked program, as Source does.
+the program. So does a fault of the cell that prepares the source, or its
+silence for a minute longer than a job's deadline. The driver checks only
+sizes. Its caller admits each binary against the checked program, as Source
+does.
 
 ### What the seed is made of
 
@@ -336,7 +356,7 @@ and `src/c` files that a full image adds to the source tree.
 | Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them, `/batch` too. |
 | Bootstrap runtime page | [`cell/runtime/mem.c`](../cell/runtime/mem.c) | All of it. It goes into every program. |
 | Target descriptor | [`target.c`](../lang/native/target.c) | 34 bytes of constants |
-| `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Imports the tree and writes source closures. |
+| `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Prepares the source of `/batch` for the pinned seed, which cannot do it in G. It goes when the pin advances. |
 | Host tests | Tests of `bedrock/` and `lib/` that these parts wait for | All of them. None is in the image. |
 
 Run [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check the
@@ -432,52 +452,94 @@ an edit, a new header layout and a renamed word.
 
 ## Selecting the compiler
 
-**Target for installed builds.** Retain the approved executable for
-`sys.compiler.guest.compile_job` and its direct requirements as an
-ordinary [prepared program](system.md#prepared-programs). Supply it
-to Source at startup. A miss starts that exact child, including the
-first build offline after eviction. Starting it cannot require a
-further compilation. The [self-rebuild](measurements/compiler-replacement.md)
-exercised this entry with a fixture selection.
+The installed compiler is the ordinary program
+`sys.compiler.guest.compile_job`. The [build](../lang/native/native.mk)
+compiles it in the [minimal VM](#building-outside-garden) from the
+compiler's own sources, so it depends on no application and not on the
+generated `sys.platform`. Every image with a build port carries the
+binary as `/compiler` beside `/build-grants`. It starts without a build,
+so an evicted program compiles again offline.
 
-Keep the [existing request and reply](../apps/source_native.h). Grant
-only read-only input and a reply writer, with isolated, disposable
-scratch space. Verify that repeated jobs neither inherit Source's Spaces
-nor accumulate named storage. Keep all publication, deadline, admission
-and child-exit checks with the caller. A trial compiler can produce
-results for inspection without publishing to the trusted cache.
+```mermaid
+flowchart LR
+  F["/compiler"] -->|"bytes match the manifest"| B[Bedrock]
+  B -->|"SYS_BOOT_BUILD: frozen bytes"| I[Init]
+  I -->|"IMAGE and SELECT, once a boot"| P[Program]
+  S[Source] -->|"Job: read-only request, reply writer"| I
+  P --> C["#compiler"]
+  I -->|"temporary heap and store, own share"| C
+  I -->|Cell| S
+  C -->|"read-only binary or diagnostic"| S
+```
 
-Remove the [generated driver](../lang/native/native.mk), its symbol
-renaming and trailer removal, the link into Source and the compiler's
-special fork dispatch. Preserve the separate review child. Leave the
-startup service in place until its authentication and recovery duties
-have a qualified replacement.
+Bedrock refuses to boot if the file is missing or differs from its digest
+in the manifest. Init copies the bytes once into Memory of its own that
+nobody can write, hashes them and [prepares a Program](system.md#prepared-programs).
+The digest enters the [toolchain identity](#from-clicker-to-an-executable), so another
+compiler never answers from this one's cache rows. An older image brings
+its own compiler, and the rows built with it count again.
 
-**Before extracting the worker**, bind its exact approved selection
-to both the build grant and toolchain identity. Today the Source digest
-covers the embedded compiler. Init and Source must agree on what
-actually ran. Keep target, runtime, ordered objects, options and any
-preparation inputs that affect output covered. Reject a substituted
-worker. Check a miss on change, reuse on an identical build and
-rollback after a failed trial. Keep the Source digest until independent
-admission and cache validity across Source changes are demonstrated.
+Source holds neither the Program nor the Instance. It sends each Job to
+init on their private Channel, and init starts that Program and nothing
+else. The Cell goes to Source, whose drop ends the compiler. A job
+therefore ends with its deadline, a refusal or Source itself.
+
+The compiler runs on its own share of memory. Its heap and store are
+[temporary Spaces](store.md) without a label or an owner. They end with
+the cell or at recovery and are never replicated. A child of Source would
+get two Spaces under the source graph's store that stay for each compiler
+version and carry one job's leavings to the next.
 
 ## Preparing source in G
 
-**Separate experiment.** Today [freeze](../tools/compiler/freeze.c)
-imports a tree into a temporary graph and writes each requested closure.
-Try the [G reader](../tests/compiler/frontend.py) on the same immutable
-directory. Start with the compiler tree. Compare the existing record
-bytes, root identities, dependencies, assets and diagnostics, then
-exercise the full tree, including unused definitions and malformed
-input. A successful build from one closure cannot establish whole-tree
-parity.
+[`sys.compiler.prepare`](../src/sys/compiler/prepare.g) reads an immutable
+directory and gives the source records of a program, with no graph or
+store in between. Its input is the files as
+[`source_file` frames](../lang/mirror_format.h), the format that Source
+takes a [project revision](revisions.md) in. Its output is the records of
+[Source packs](source-pack.md), under the same identities.
 
-Use the same records for an external checkout and a retained project
-revision. Show how the first directory reaches the reader without
-needing to compile that reader first. Remove the temporary graph and
-host importer from this path only after equivalence and a working cold
-start. Keep mutable editing and independent admission separate.
+```mermaid
+flowchart LR
+    F["Files as frames"] --> P["Parse and declare every file"]
+    P --> W["From the root, bind and write<br/>each definition it reaches"]
+    W -->|"text and edges"| G["Hash each group of definitions<br/>that need each other"]
+    G --> R["Records of the closure"]
+    P -.->|"syntax or declaration error"| X["Every root refused"]
+    W -.->|"a use that names nothing"| Y["This root refused"]
+```
+
+The frontend that checks programs parses, declares and binds the names.
+Preparing adds the stored text, in which each name is written absolute,
+and the hash of each group. Roots share what they both reach.
+
+**Preparing is no check.** Every file is parsed, and every definition
+declared, because what a name means depends on all the names around it.
+An error there refuses every root. A definition that no root reaches is
+not bound, so an unknown name in it goes unseen. An unknown name in one
+that is reached stays as written, for the compiler to report. Run
+`_build/lang check src`, or the G [frontend](../tests/compiler/frontend.py),
+to check a whole tree.
+
+**A checkout** is sent by the driver above. A change of one file sends
+and reads the tree again. [Measurements](measurements/current/source-preparation.md)
+
+**The compiler's own source** needs no other path. `/batch` holds the
+reader and can prepare and compile itself. `gmake native-seed` still builds it
+with the pinned [retained seed](#the-retained-seed), which is older than the
+reader and greets the driver with `R`. The driver then prepares that one
+program with [`freeze.c`](../tools/compiler/freeze.c), until the pin advances. A seed made from this checkout
+greets with `S` and reads the source itself.
+
+**A project revision inside Garden** still goes through Source's graph.
+Its frames can also hold `bindings`, the hashes of dependencies outside the
+directory, and files that a constant names as `blob "./path"`. The G
+reader refuses both, and Source has yet to call it. Mutable editing and
+Source's own admission of a binary stay separate from it.
+
+Run [`tests/compiler/prepare.py`](../tests/compiler/prepare.py) after a
+change to the frontend. It compares every definition of `src/` and of the
+compiler's tree, small trees and each compiler test text with the C graph.
 
 ## From Clicker to an executable
 
@@ -499,12 +561,13 @@ a compositor client drew Clicker's first frame and exited 0.
    the native object bundle, target descriptor and bootstrap runtime.
    This gives H. The LLVM control has a separate identity covering its
    [worker manifest](../linux/compiler/image.py).
-   Init hashes the actual source-cell binary it launches (S) and
-   takes H from the trusted port's private preface. Source computes T
-   independently from S and its public INFO. The active ID is
-   `T = SHA256("garden-g2-v1" || S || H)` (ASCII tag, no NUL, two
-   32-byte digests). A different front end, SDK or recipe selects another
-   cache key. A code start requires an established T.
+   Init hashes the actual source-cell binary (S) and compiler (C) it
+   launches and takes H from the trusted port's private preface. Source
+   computes T independently from S and C, which init gives it, and its
+   public INFO. The active ID is
+   `T = SHA256("garden-g2-v2" || S || C || H)` (ASCII tag, no NUL, three
+   32-byte digests). A different front end, compiler, SDK or recipe
+   selects another cache key. A code start requires an established T.
 2. **Hit.** Init looks up `i || P || T` in its private cache. A new,
    versioned entry holds B, the required Bedrock digest (or zero),
    direct statically known start edges, the binary length and an
