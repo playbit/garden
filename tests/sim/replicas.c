@@ -560,10 +560,10 @@ static int64_t next_branch(const char* text, int64_t id) {
 /* The words of the section's covers line. */
 static struct set covers_of(const char* s, size_t n) {
     struct set  covers = { 0 };
-    const char* at = s ? memmem(s, n, "\ncovers", 7) : NULL;
+    const char* at = s ? memmem(s, n, "covers", 6) : NULL;
     if (!at)
         return covers;
-    for (at += 7; *at == ' ';) {
+    for (at += 6; *at == ' ';) {
         const char* word = ++at;
         while (*at != ' ' && *at != '\n')
             at++;
@@ -1328,7 +1328,7 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
     size_t               n = 0;
     const char*          s = section(r->shown, branch, &n);
     const int64_t        now = rows_most(r, s, n), any = 1 + births(&r->have, i);
-    struct entry         e, unused;
+    struct entry         e;
     uint32_t             count, removed = 0;
     made(from, i, &count);
     if (!small)
@@ -1340,16 +1340,16 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
         const uint32_t  at = 108 + 24 * (uint32_t)(b[104] | b[105] << 8) + b[106];
         struct revision v = { .len = b[107] };
         memcpy(v.bytes, b + at, v.len <= sizeof v.bytes ? v.len : 0);
-        /* If each has files that the other has not, a merge can bring back a
-         * folder that neither shows. */
-        const char*  text = text_of(&v);
-        const size_t size = text ? strlen(text) : 0;
-        int64_t      more = 0, others = 0;
-        for (const char* at = text; entry_next(&at, text + size, &e);)
-            more += !entry_of(s, n, e.id, &unused);
-        for (const char* at = s; entry_next(&at, s + n, &e);)
-            others += !entry_of(text, size, e.id, &unused);
-        most = !text || memmem(text, size, " list 10", 8) || (more && others) ? any : now + more;
+        /* With saves on both sides a merge can bring back a folder that neither
+         * shows. One with many saves to join doesn't say which it has. */
+        const char*      text = text_of(&v);
+        const size_t     size = text ? strlen(text) : 0;
+        const struct set has = covers_of(s, n), gets = covers_of(text, size);
+        const bool       known =
+            set_any(&has) && set_any(&gets) && !memmem(text, size, " list 10", 8);
+        most = known && set_within(&has, &gets) ? rows_of(text, size)
+             : known && set_within(&gets, &has) ? now
+                                                : any;
     } else if (saves[i].branch) {
         /* Deleted folders come back with what is saved in them. */
         const int64_t parent = word_at(b + (small ? 80 : 88));
@@ -1359,7 +1359,7 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
     }
     most = most < any ? most : any;
     return set_size(&r->have) < journal_most && r->left > changed && most <= files_most
-        && (!in_session((int)(r - replica), branch) || most - now <= r->room);
+        && (!in_session((int)(r - replica), branch) || most - rows_of(s, n) <= r->room);
 }
 
 /* Only its receiver ever had what a liar wrote. Without that it never was, and
