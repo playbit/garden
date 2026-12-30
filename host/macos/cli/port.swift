@@ -2384,7 +2384,7 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
     }
 }
 
-// What a status below 0 means, where the source cell gave no reason.
+// What a status below 0 means.
 func sourceRefusal(_ c: Connection, _ status: Int64) -> String {
     if status == SYS_E_INVALID {
         return "the source operation was refused (-1): \(c.instance.name) has no source cell (a line of binaries names one with "
