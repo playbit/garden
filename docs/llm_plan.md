@@ -306,7 +306,7 @@ five ids in the embedding and the head, beside the LoRA.
 
 ## 6) Any program can use a model
 
-Home is the llm cell's only client so far. This section opens models to
+Home and the text editor use the llm cell. This section opens models to
 every G program and lets the model run in this instance, on another of
 the person's machines, at Playbit or at a vendor. The interface is
 `std.llm`. **Decided** marks what is settled. The steps say what is built.
@@ -528,7 +528,7 @@ Each step builds and runs before the next.
 | Step | What | Acceptance |
 |---|---|---|
 | 17 | Conversations in `std.llm` | Done. `sys.llm` serves `Open`, and Home uses it. Init and the desktop's supervisor make the Channel once and clone its writer for each new Home. GLM1's records are gone, and `cell/llm.h` keeps init's grant. On the v6 weights `tests.llm_ask` gives the text, counts and statuses it gave before, a second turn reads the first answer, and after a conversation dropped while it is read or answered the next one's text comes in under 0.3 s on an M5 Max. `tests.llm_talk` covers the queue without a model. Home shows the load, repairs, follows up and discards with `tests.home_stream`. Not run: the v8b weights. |
-| 18 | A second program | The text editor rewrites a selection. Home sends it the writer in [`text_editor.Ask`](../src/sys/text_editor.g), since its `Open` already uses all eight attachments. With an answer running in a Home thread, the editor shows one ahead, then its text. Closing the editor midway leaves Home's answers unchanged. |
+| 18 | A second program | Done. The text editor [rewrites a selection](../src/sys/text_editor/rewrite.g). Home sends it the writer in [`text_editor.Ask`](../src/sys/text_editor.g), since its `Open` already uses all eight attachments. `tests/editor-rewrite.py` has an answer running in a Home thread: the editor shows one ahead, then its text, and closing the editor midway leaves Home's answer whole. On the v6 weights the editor's coroutine answered eight short requests on an M5 Max, seven of them in 0.4 to 1.1 s each and the first after the load. Seven answers did what was asked. That model puts code in a fence although it is told not to, so the editor takes off a fence around the whole answer. Not run: the v8b weights. |
 | 19 | A kept state | The second turn of a 2,830-token conversation prefills only what is new. Its ids equal those of the same ids prefilled whole, or the difference is explained. Check first that prefill can start between chunks and off a pool of four tokens. Record the time to the first token before and after. |
 | 20 | Another machine | Step 4 of the [machines plan](machines_plan.md#placing-workers-from-g), with Home and the editor unchanged. A link has eight directions, so it carries four conversations. |
 | 21 | A hosted model | On an instance with no weights and a signed-in account, the editor rewrites a selection. The account's count matches the tokens in Done. A second account's count is unchanged. Past its limit, a Go is `Failed` with the reason. Dropping a `Chat` stops the GPU's work. |

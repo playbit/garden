@@ -97,6 +97,16 @@ type Ends = rec models opt wchan std.llm.Open, poke opt wchan int
 
 global ends Ends
 
+-- The Channel to the llm cell for a program that Home starts.
+fn lend -> opt wchan std.llm.Open = {
+  let e = ref ends
+  if let models = e.models then {
+    e.models = Some (clone models)
+    return Some models
+  }
+  None
+}
+
 -- How many of a thread's person's messages the model was last given: it
 -- is not taken again until the person writes more, whatever its turn
 -- added. 0 until Home's first turn in the thread, which waits for an

@@ -3144,6 +3144,12 @@ use **Check** to retry those bytes. A later revision can still wake
 the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
 
+The same channel can bring the editor a Channel to a
+[language model](llm_plan.md#6-any-program-can-use-a-model). Select text and
+choose **Rewrite...** to say what should change. The new text shows below
+the file as it is written. You can edit it before **Replace**, which one undo
+takes back. Without a model the button does not show.
+
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
 tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
 file with several saved versions opens with the one that its supplier
@@ -3177,6 +3183,27 @@ The supplier checks the bytes before and after closing.
   prog0=/garden/_build/programs/sys/home/launch/starter.g.bin \
   prog1=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
+```
+
+### Rewriting a passage with the model
+
+After `gmake`, `python3 -B tests/editor-rewrite.py` opens Home's Clock
+document in the text editor while a thread of Home's waits for the same
+model. A [script](../src/tests/text_editor/model.g) plays the model behind
+the llm cell's own queue, so it takes no weights. The editor says that one
+answer is ahead, then shows the new text. The test replaces, undoes and
+saves it, has answers fail, stops one, and closes the editor while it
+queues. The thread must have its whole answer both times. `--out` keeps
+screenshots.
+
+With the [weights](llm_plan.md#trying-it) and `src/` in the store
+`llmstore`, this boots the desktop's Home with the G model. Choose
+**Settings...**, **Date & Time**, an offset and **Edit as Text**.
+
+```sh
+_build/garden boot -n llmstore service=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
+  _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin _build/apps/source.bin \
+  _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
 ```
 
 ### Constants in the text editor
