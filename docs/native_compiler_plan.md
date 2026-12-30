@@ -251,8 +251,8 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 220 check reports,
-144 accepted build inputs and 261 rejections, including diagnostic
+directory trees in a G cell. The pinned fixtures match 221 check reports,
+145 accepted build inputs and 264 rejections, including diagnostic
 order and source locations. The test names the 18 that differ: G lacks
 some of the [last checks](../lang/program.c), names one missing print
 function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
