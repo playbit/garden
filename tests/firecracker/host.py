@@ -86,6 +86,16 @@ class Bench:
         return done.returncode, done.stdout, done.stderr
 
 
+def source(kind, flags=0, where=b"main", name=b""):
+    # struct source_request: kind, flags, text, columns, base, session, where, name, other
+    return struct.pack("<IIII32s72s72s592s592s", kind, flags, 0, 0, b"", b"", where, name, b"")
+
+
+def refused(said):
+    kind, data = said[-1]
+    return kind == 108 or kind == 107 and struct.unpack("<IIq", data)[2] < 0
+
+
 def start(digest, watch):
     # struct agent_start: hash, flags, ram_mib, name, reserved to 272 bytes
     return digest + struct.pack("<II", 64 if watch else 0, 0) + b"hello".ljust(232, b"\0")
@@ -220,8 +230,17 @@ def drive(bench):
     print(f"     in {time.monotonic() - began:.3f} s")
     ended = one.answer(129)
     check("the watched end goes to the client that asked", ended[-1][0] == 129 and ended[-1][1][:16] == started[0][1], ended)
+    check("with the program's own exit, 0", struct.unpack("<qQ", ended[-1][1][16:32]) == (0, 1), ended)
     two.send(5)
     check("and to nobody else", {k for k, _ in two.answer(107, 108)} == {102, 107}, "")
+    # A pushed program runs by the hash of its own bytes. That says nothing of
+    # a source, and nothing here may answer as if it did.
+    two.send(22, source(18))  # what `garden src log main` asks
+    said = two.answer(107, 108)
+    check("a source operation is refused, there is no Source", refused(said), said)
+    two.send(11, bytes(32) + start(digest, False)[32:] + source(30, 0x800, name=b"tests.hello.main"))
+    said = two.answer(107, 108)
+    check("so is a start that asks for a trusted build", refused(said) and 126 not in {k for k, _ in said}, said)
     # Requests of two clients that are in flight at once, and receipts that
     # nobody is owed, which the guest would answer in somebody's turn.
     for _ in range(30):
@@ -270,7 +289,10 @@ def drive(bench):
           and code == 2 and "halt it first" in err, out + err)
     both = [subprocess.Popen([bench.garden, "host", "halt", "dev"], env=bench.env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True) for _ in range(2)]
-    out, code, err = "".join(p.communicate(timeout=40)[0] for p in both), max(p.returncode for p in both), ""
+    said = [(p.communicate(timeout=40)[0], p.returncode) for p in both]
+    # The one that comes after the end hears that.
+    code = 0 if any(c == 0 for _, c in said) and all(c == 0 or "is not running" in t for t, c in said) else 1
+    out, err = str(said), ""
     _, listed, _ = bench.host("instances")
     check("and halt ends it, also when two ask", code == 0 and "dev: stopped, r3" in listed, out + err + listed)
 
