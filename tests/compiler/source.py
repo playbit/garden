@@ -29,9 +29,7 @@ VERSIONS = {
     "incompatible": ("frozen", "tests/compiler/guest.g.bin"),
     # The compiler that replacement.py edits.
     "edited": ("frozen", "native/replacement/compiler.bin"),
-    # Compilers for jobs.py.
-    "stuck": ("frozen", "tests/compiler/stuck.g.bin"),
-    "late_fault": ("frozen", "tests/compiler/late_fault.g.bin"),
+    "answers": ("frozen", "tests/compiler/answers.g.bin"),  # For jobs.py.
 }
 MAKE = ["gmake", "-s", "-f", "Makefile"]
 for script in ("hello", "linker", "source"):

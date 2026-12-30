@@ -10,7 +10,7 @@ guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 # the web ISA.
 ifneq ($(TARGET),web)
 guest-frozen: guest-compiler
-guest-compiler: guest-support $(addprefix $(B)/tests/compiler/,guest.g.bin stuck.g.bin late_fault.g.bin)
+guest-compiler: guest-support $(addprefix $(B)/tests/compiler/,guest.g.bin answers.g.bin)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_CHECKED -c apps/source.c -o $(GUEST)/source.o
 	@set -eu; d=$(GUEST); for sdk in $$d _build/web/native/guest; do \
 	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \

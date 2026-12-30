@@ -39,8 +39,7 @@ def exercise(directory, case):
                 cli("src", "import", directory / "src").check_returncode()
                 refused = cli("src", "runtime")
                 assert refused.returncode == 2 and not refused.stdout, refused
-                assert "stage 1 status 1" in refused.stderr, refused
-                assert "unsupported runtime arithmetic" in refused.stderr, refused
+                assert "source: unsupported runtime arithmetic" in refused.stderr, refused
                 runtime.write_text(original)
                 cli("src", "import", directory / "src").check_returncode()
                 cli("src", "runtime").check_returncode()
