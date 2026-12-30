@@ -386,7 +386,7 @@ def main():
         shutil.copyfile(branches, reverse)
         selections = []
         for image, service in ((branches, "apps/fs"), (reverse, "tests/fs_branch_mount")):
-            log = boot(image, "", program="fs_branches", service=f"/{service}.g.bin")
+            log = boot(image, "", program="fs_branches", service=f"/garden/_build/{service}.g.bin")
             assert "backlinks and pinned heads verified" in log, log[-5000:]
             selections.append([line for line in log.splitlines() if line.startswith("fs: merged row ")])
             log = boot(image, "", program="fs_branches")
