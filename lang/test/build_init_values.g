@@ -22,8 +22,9 @@ fn row n int, name str -> Row = Row { n, name }
 fn yes n int -> bool = n > 0
 
 global empty int = {
-  let xs = buffer (Pair int str)
-  xs.len
+  let xs = buffer slice int
+  let ys = buffer (Pair int str)
+  xs.len + ys.len
 }
 global count int = {
   var xs = buffer int

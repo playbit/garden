@@ -471,7 +471,7 @@ fn handle_buffer t ref types.Table, item types.Type -> bool = {
 -- its padding. A holder would need a deep copy.
 fn stride_of t ref types.Table, seq types.Type -> int = {
   let item = instance.outer t seq.a
-  if (seq.kind == types.Fixed || seq.kind == types.View) && item.kind == types.Slice && (instance.outer t item.a).kind == types.Byte then return 16
+  if (seq.kind == types.Fixed || seq.kind == types.View) && item.kind == types.Slice && plain_stride t (instance.outer t item.a) != 0 then return 16
   if split_buffer t seq || (seq.kind == types.Fixed || seq.kind == types.View || seq.kind == types.Slice) && item.kind == types.Named && int item.plain < t.layouts.len && !owns_fields t item && t.layouts[int item.plain].shape == placement.HELD then return int t.layouts[int item.plain].size
   if nullable t item && (instance.outer t item.a).kind == types.View then return 16
   if owned_array t seq then {
@@ -487,6 +487,11 @@ fn stride_of t ref types.Table, seq types.Type -> int = {
     if row.shape != placement.FIXED || row.flags & (placement.REFERENCE | placement.LINK | placement.SLICE | placement.OBJECT) != 0 then return 0
     return int row.size
   }
+  plain_stride t item
+}
+
+-- An element that is copied as it is, and so has no slice of its own.
+fn plain_stride t ref types.Table, item types.Type -> int = {
   let ty = scalar item.kind
   if input.scalar ty then return input.width ty / 8
   if relative_link t item then return 4
@@ -8052,7 +8057,7 @@ fn global_view tree ref types.Source, t ref types.Table, inferred slice u32, nod
 fn split_buffer t ref types.Table, item types.Type -> bool = {
   if item.kind != types.Buffer then return false
   let child = instance.outer t item.a
-  child.kind == types.Slice && (instance.outer t child.a).kind == types.Byte || (child.kind == types.Named || child.kind == types.Optional) && int child.plain < t.layouts.len && t.layouts[int child.plain].shape == placement.HELD
+  child.kind == types.Slice && plain_stride t (instance.outer t child.a) != 0 || (child.kind == types.Named || child.kind == types.Optional) && int child.plain < t.layouts.len && t.layouts[int child.plain].shape == placement.HELD
 }
 
 fn push_record f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, seq types.Type, stack ref buffer Step, depth ref int, step Step, base u32, value u32 -> str = {
