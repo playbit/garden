@@ -40,7 +40,10 @@ by a table of each type's layout. [Where the time goes](native-slice-copies.md)
 | Native service | 249.7 ms | 247.0–251.9 |
 
 Twelve boots of each, turn and turn about, on the same kernel, client and
-Bedrock. Load average 5. Home's first frame [does not differ](native-default.md).
+Bedrock, those of 32607ff62 with 69fed8d6b merged. The service through C is `_build/apps/fs.g.bin`
+of 31927d007, copied beside the native one and named in its place on the
+command line of the test's `project`. Each service opened the disk it had
+made. Load average 5. Home's first frame [does not differ](native-default.md).
 
 ## Run it
 
