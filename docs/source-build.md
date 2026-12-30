@@ -91,14 +91,10 @@ or invalidate an independently retained boot selection.
 [in place](#the-private-compiler-endpoint). Init verifies the bytes it
 admits and commits its own copy.
 
-**Experiment after transfer.** A capability transfer leaves the charge
-with its owner. [Program admission](../bedrock/program.c) checks ownership
-and absence of writers. Try letting init allocate the output, keep read
-access and supply the compiler the sole writer. After successful checks,
-can init use the frozen output for the first launch without reading it
-back from storage? Compare with a right-sized copy for small binaries.
-Avoid retaining a maximum-sized buffer per live program. Preserve cold
-launch after eviction and restart. Defer a new ownership operation.
+**First launch.** Init reads the binary back from the store. Copying it from
+init's checked draft would save 4 ms for Home. Keeping the compiler's output
+would hold 4 MiB for every small program.
+[Measured on Dec 29](measurements/first-launch-object.md)
 
 ## The private compiler endpoint
 
