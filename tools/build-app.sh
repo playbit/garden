@@ -141,7 +141,7 @@ done
 # A directory is looked at with its files: a file that left it or was
 # renamed in it changes no file's time. Not the files of an editor or of
 # the Finder, whose names begin with a dot.
-cure="run make, or make $record, which builds the compiler, the runtime and their tests and no app"
+cure="run make, or make $record, which builds the compiler and the runtime and no app"
 for input in $APP_WATCH; do
   [ -e "$input" ] || die "$input is missing from the sources named by $record: $cure"
 done
@@ -183,7 +183,7 @@ if [ -n "$program" ]; then
   binary=$b/$path
   # Make checks this binary again: a source put back later with its old time
   # would not tell it to. The check costs lang's reading, not a compile.
-  rm -f "$b/src.programs"
+  rm -f "$b/src.programs" "$b/tests.programs"
   python3 -B tools/programs.py --build "$b" --tree "$tree" "$program=$path" >&2
   echo "$binary"
   exit 0

@@ -1,4 +1,4 @@
-"""Run after gmake. Only a copy of the compiler fixture gets the experimental layout."""
+"""Run after gmake full. Only a copy of the compiler fixture gets the experimental layout."""
 from contextlib import chdir
 from pathlib import Path
 import re

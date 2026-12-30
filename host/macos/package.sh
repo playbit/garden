@@ -32,7 +32,7 @@ for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/bedro
   _build/apps/init.bin _build/apps/gateway.g.bin \
   _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.g.bin _build/apps/fs.g.bin _build/programs/sys/home/drawings.g.bin _build/apps/clipboard.g.bin \
   _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
-  _build/app.env _build/tests/counter.g.bin; do
+  _build/app.env; do
   [ -f "$f" ] || _err "$f: no such file (did you run make?)"
 done
 [ -f $bundle/Contents/Resources/Assets.car ] \

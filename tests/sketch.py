@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""After gmake, run python3 tests/sketch.py [--out DIR] on an Apple silicon Mac."""
+"""After gmake full, run python3 tests/sketch.py [--out DIR] on an Apple silicon Mac."""
 
 import argparse
 import hashlib

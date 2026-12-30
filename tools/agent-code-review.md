@@ -173,8 +173,8 @@ state that the caller must change atomically, that requirement can justify
 a single operation. Drop the finding if the simpler composition loses a
 required guarantee or just moves the complexity to callers.
 
-Run a cheap check when it can settle the question. `gmake build` builds
-without rewriting sources and runs host tests whose inputs changed,
+Run a cheap check when it can settle the question. `gmake build test-host`
+builds without rewriting sources and runs host tests whose inputs changed,
 including the library model tests under ASan and UBSan. For a guest test,
 use the [run recipe](../docs/running.md#tests-by-subsystem) and check the
 console for its expected output and cell exit. The Mac runner uses
@@ -322,7 +322,7 @@ you reject or that is already covered. A finding that needs a scope or
 design decision stays visible in the PR description until a person decides;
 it does not disappear.
 
-Before committing fixes, build with `gmake`, run `tests/hello` on the
+Before committing fixes, build with `gmake`, run `gmake test-host`, run `tests/hello` on the
 image and exercise the changed acceptance criteria. Use `background=1`
 for tests that open a Mac window (AGENTS.md 3.4–3.6). Push the fixes
 to the same PR. Have an independent reviewer check the fixes and their

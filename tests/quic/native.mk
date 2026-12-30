@@ -19,9 +19,6 @@ $(QUIC_VECTOR_TREE)/.ready: tests/quic/native.mk
 
 QUIC_PROGRAMS := $(foreach a,$(QUIC_VECTOR_APPS:.g=),$(subst /,.,$a).main=$a.g.bin)
 
-# The list above determines which vector executables enter the developer image.
-$(B)/initramfs.cpio: tests/quic/native.mk
-
 .PHONY: quic-vectors
 quic-vectors: $(QUIC_VECTOR_BINS)
 	@set -eu; run() { \
