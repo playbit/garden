@@ -587,8 +587,10 @@ a compositor client drew Clicker's first frame and exited 0.
    then installed and on-demand closures, main, live edit sessions and
    historical commits. In a tree it hashes every `main` first, then the other
    functions until one matches. Source remembers in memory which definition
-   each of those `main`s was, up to 1,024 programs. A later request for one of
-   them loads and checks only what that definition reaches, without a search.
+   each of those `main`s and the program it found was, up to 1,024 programs. A
+   later request for one of them loads and checks only what that definition
+   reaches, without a search. A program that has the hash but fails its checks
+   ends the lookup with their diagnostic.
    Both are hashes of contents, so no edit makes an entry wrong. If the
    definition has been collected, Source searches. Init gives Source an absolute deadline of the build budget plus 30 seconds.
    Source reserves the job budget and a one-second reply allowance.
