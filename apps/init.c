@@ -5991,7 +5991,7 @@ static int64_t write_current(
  * frozen Memory, zero for no catalog, or a refusal. The caller keeps
  * the Memory alive for as long as it uses the catalog. */
 static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset_catalog* out) {
-    if (s->version == SYS_BOOT_SLOT_SELECTION && !s->has_catalog)
+    if (boot_edges(s) && !s->has_catalog)
         return 0;
     const struct sys_boot_program* p = &s->programs[s->program_count - 1];
     if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
@@ -6009,7 +6009,7 @@ static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset
     }
     if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
         drop(mem);
-        return s->version == SYS_BOOT_SLOT_SELECTION ? INIT_E_ASSETS : 0;
+        return boot_edges(s) ? INIT_E_ASSETS : 0;
     }
     if (!system_assets_open(out, mem, e.size)) {
         drop(mem);
@@ -6069,7 +6069,7 @@ static bool good_approved(void) {
  * good to keep installs a selection that gets no services. Another init
  * gets no key from this image and its selections stay as they are. */
 static int64_t write_chosen(const struct sys_boot_slot* target, uint64_t bytes) {
-    if (target->version != SYS_BOOT_SLOT_SELECTION
+    if (target->version != SYS_BOOT_SLOT_APPROVED
         || memcmp(target->init_hash, bootstrap_digest, 32))
         return write_current(target, bytes, NULL);
     if (!approved(target, PREPARED) && !approved(target, CHOSEN))

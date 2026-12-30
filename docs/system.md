@@ -234,7 +234,7 @@ and the image's own service P. An ordinary child consults only its
 selection.
 
 An archived v3 owner runs its original list without reconstructing
-edges. Both new paths use v4.
+edges. Both new paths use the v4 selection, which v5 keeps and approves.
 
 ### Use the existing storage
 

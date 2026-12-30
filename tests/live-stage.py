@@ -509,6 +509,12 @@ def exercise(profile):
         assert "booting good" in log() and refusal not in log()
         assert "gateway" in garden("cells")
         garden("halt")
+        edited(8)
+        boot_edited("B from a version 4 slot")
+        assert "revision 2 Iris Studio" in log() and "irises and poppies" in log()
+        assert refusal not in log()
+        garden("roots", ok=False)
+        garden("halt")
         edited(6)
         boot_edited("B after a refused commit")
         assert unapproved(headers()[2]) == unapproved(trial) and headers()[:2] == [current, good]

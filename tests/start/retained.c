@@ -47,6 +47,14 @@ static void malformed(struct sys_boot_slot h) {
     cell_assert(boot_graph(&h));
     h.has_catalog = 1;
     cell_assert(!boot_graph(&h)); /* edge into the catalog */
+    h.has_catalog = 0;
+    h.approval[31] = 1;
+    boot_binding(&h, h.binding);
+    cell_assert(boot_bound(&h));
+    h.version = SYS_BOOT_SLOT_SELECTION; /* v4 keeps those bytes zero */
+    cell_assert(!boot_bound(&h));
+    h.approval[31] = 0;
+    cell_assert(boot_bound(&h));
     h.version = SYS_BOOT_SLOT_SOURCE;
     boot_binding(&h, h.binding);
     cell_assert(boot_selection(&h, &s) < 0);
@@ -98,7 +106,7 @@ static void seed(void) {
         cell_assert(!selection_bind(&s, i, hashes[i], e, i == WORKER ? 1 : 2));
     }
     seal_fixture(&h, &s);
-    if (h.version == SYS_BOOT_SLOT_SELECTION)
+    if (h.version == SYS_BOOT_SLOT_APPROVED)
         malformed(h);
     cell_assert(stage_write(&h) >= 0 && activate(h.binding) >= 0);
     memcpy(s.entries[WORKER].binary, hashes[OTHER], 32);

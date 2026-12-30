@@ -53,7 +53,7 @@ static void binding_tag(
     keyed_tag("garden-g2-cache-v2", key, COMPILED_KEY, metadata, len, tag);
 }
 
-/* What init says of a version 4 selection, in its slot. PREPARED: this
+/* What init says of a version 5 selection, in its slot. PREPARED: this
  * installation's init built it from the source its header names. CHOSEN:
  * the owner then asked for it by CHOOSE or ACTIVATE. The binding covers
  * the foundation, every program's P and B, their order and their edges. */
@@ -67,7 +67,7 @@ static void approval_tag(enum approval kind, const uint8_t binding[32], uint8_t 
 
 /* False too when this boot has no key to check with. */
 static bool approved(const struct sys_boot_slot* s, enum approval kind) {
-    if (!build_jobs || s->version != SYS_BOOT_SLOT_SELECTION)
+    if (!build_jobs || s->version != SYS_BOOT_SLOT_APPROVED)
         return false;
     uint8_t tag[32];
     approval_tag(kind, s->binding, tag);

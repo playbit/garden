@@ -2821,14 +2821,13 @@ refuses a version 3 slot. Boot a disk containing a source current with a
 version 3-capable image.
 
 **Version 4** retains the prepared selection in the same 1,280-byte
-header. Only version 4 assigns these bytes.
+header. Only versions 4 and 5 assign these bytes.
 
 | Offset | Bytes | Selection fields |
 |---|---|---|
 | 172 | 32 | Sixteen little-endian 16-bit masks. Bit j in mask i names direct dependency j of entry i. |
 | 204 | 1 | One if the final counted pair is a packed catalog, otherwise zero |
-| 205 | 32 | Approval, or zero |
-| 237 | 19 | Zero |
+| 205 | 51 | Zero |
 
 The count still includes the optional catalog. The graph excludes it.
 New selections for either first cell retain one such pair whenever
@@ -2844,7 +2843,15 @@ The checksum uses the version 3 field order with domain `GRDNBOOT4`,
 followed by the one-byte catalog flag and the counted masks, including
 the zero catalog mask when present. This binds kinds, order and all
 direct sets even when changing an edge leaves the reachable set intact.
-**The approval** is HMAC-SHA-256 under the installation key over the 18
+**Version 5** is version 4 with an approval in 32 of its zero bytes. Its
+checksum is version 4's, so a build has one binding in both.
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 205 | 32 | Approval |
+| 237 | 19 | Zero |
+
+The approval is HMAC-SHA-256 under the installation key over the 18
 bytes `garden-selection-1`, one kind byte, the 16-byte installation
 identity and the 32-byte build binding. The kind is `p`, prepared, or `c`,
 chosen. Init writes the first at `STAGE` and the second at `CHOOSE` or
@@ -2854,12 +2861,12 @@ that has neither. Otherwise they copy it as it is, and it gets no
 services. A copy of the header keeps its approval.
 [What the approval permits](system.md#keeping-software-independently-of-the-compiler-cache)
 
-The approval is outside the checksum, and Bedrock does not check it. A
-slot written before it has zeros there and no approval. Its own init runs
-it as before. A Bedrock or init from before it refuses a slot that has
-one, as it requires those bytes to be zero, and that init's collection
-deletes nothing while it cannot read a slot. Use an image from after this
-change to boot a selection staged by one.
+The approval is outside the checksum, and Bedrock does not check it. Init
+stages version 5 only. It reads a version 4 slot as a selection without
+an approval, whose stored init runs it as before. An older Bedrock
+refuses a version 5 slot by its version, and an older init's collection
+deletes nothing while it meets one. Use a version 5-capable image to boot
+a selection staged by one.
 
 Attempts stay outside the checksum. Previous headers require the same
 version and both inline digests. The stored Bedrock and first cell run

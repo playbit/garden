@@ -1469,7 +1469,8 @@
 #define SYS_BOOT_SLOT_GOOD        1 /* what it falls back to after two attempts */
 #define SYS_BOOT_SLOT_TRIAL       2 /* what STAGE writes */
 #define SYS_BOOT_SLOT_MAGIC       SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
-#define SYS_BOOT_SLOT_SELECTION   4 /* checked source pairs with direct dependency indexes */
+#define SYS_BOOT_SLOT_APPROVED    5 /* what STAGE writes: a selection with init's approval of it */
+#define SYS_BOOT_SLOT_SELECTION   4 /* the same pairs and indexes, from before approvals */
 #define SYS_BOOT_SLOT_SOURCE      3 /* source-selected slot, with a checked program list */
 #define SYS_BOOT_SLOT_VERSION     2 /* packaged slot, with a role line */
 #define SYS_BOOT_SLOT_EMPTY       0 /* state: no root */
@@ -1920,20 +1921,20 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
  * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_BEDROCK. */
 struct sys_boot_slot {
     uint64_t magic;            /* SYS_BOOT_SLOT_MAGIC */
-    uint32_t version;          /* packaged (2), source list (3) or selection (4) */
+    uint32_t version;          /* packaged (2), source list (3) or selection (4, 5) */
     uint32_t state;            /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
     uint32_t attempts;         /* boots as current while good held another root */
     uint32_t line_len;         /* the line's bytes, below SYS_BOOT_LINE_MAX */
     uint64_t bedrock_size;     /* the Bedrock binary's bytes, 1 to SYS_BOOT_SLOT_BEDROCK_MAX */
     uint64_t init_size;        /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
-    uint8_t  root[32];         /* source hash (v3/v4) or packaged root hash (v2) */
+    uint8_t  root[32];         /* source hash (v3 to v5) or packaged root hash (v2) */
     uint8_t  bedrock_hash[32]; /* SHA-256 of the Bedrock binary */
     uint8_t  init_hash[32];    /* SHA-256 of init's binary */
-    uint32_t program_count;    /* v3/v4: root followed by its local program closure */
-    uint8_t  binding[32];      /* v3/v4: checksum of source and staged build identities */
-    uint16_t direct[SYS_BOOT_LINE_MAX / 64]; /* v4 only: bit j names pair j */
-    uint8_t  has_catalog;  /* v4 only: final pair is the packed catalog, outside the graph */
-    uint8_t  approval[32]; /* v4 only: init's keyed tag, prepared or chosen, or zero */
+    uint32_t program_count;    /* v3 to v5: root followed by its local program closure */
+    uint8_t  binding[32];      /* v3 to v5: checksum of source and staged build identities */
+    uint16_t direct[SYS_BOOT_LINE_MAX / 64]; /* v4/v5: bit j names pair j */
+    uint8_t  has_catalog;  /* v4/v5: final pair is the packed catalog, outside the graph */
+    uint8_t  approval[32]; /* v5 only: init's keyed tag, prepared or chosen */
     uint8_t  zero[19];     /* v2/v3: all 84 bytes from offset 172 remain zero */
     union {
         char line[SYS_BOOT_LINE_MAX]; /* v2: NUL-padded role words */
@@ -2294,8 +2295,8 @@ _Static_assert(
     "the slots where the language lays out eight opt handles after the 256 bytes");
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
-_Static_assert(offsetof(struct sys_boot_slot, direct) == 172, "v4 dependency masks");
-_Static_assert(offsetof(struct sys_boot_slot, approval) == 205, "v4 approval tag");
+_Static_assert(offsetof(struct sys_boot_slot, direct) == 172, "v4/v5 dependency masks");
+_Static_assert(offsetof(struct sys_boot_slot, approval) == 205, "v5 approval tag");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
 _Static_assert(
     sizeof(struct sys_boot_slot) <= SYS_BOOT_SLOT_BEDROCK, "a slot's header before its Bedrock");

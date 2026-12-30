@@ -120,6 +120,12 @@ void cell_main(const struct sys_boot_info* boot) {
             memcpy(trial, s, SYS_BLOCK_SIZE);
             (void)child(s = trial, true);
             break;
+        case 8: /* slots as an image from before approvals wrote them */
+            for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
+                slot_at(k)->version = SYS_BOOT_SLOT_SELECTION;
+                memset(slot_at(k)->approval, 0, sizeof slot_at(k)->approval);
+            }
+            break;
         default: fail("no such edit");
     }
     boot_binding(s, s->binding);

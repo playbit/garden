@@ -1160,8 +1160,8 @@ root cannot increase its grants.
 | Boot | First cell | What chooses the programs |
 |---|---|---|
 | Packaged (v2) | [C init](../apps/init.c) | The role line. Home owns the display unless an explicit compositor does. |
-| Source (v4, previously v3), `wchan int` | C init | Each service receives its own [reachable selection](system.md#booting-a-staged-system-offline). The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
-| Source (v4, previously v3), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the retained selection. No agent service. |
+| Source (v5, previously v3 and v4), `wchan int` | C init | Each service receives its own [reachable selection](system.md#booting-a-staged-system-offline). The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
+| Source (v5, previously v3 and v4), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the retained selection. No agent service. |
 
 ### Initial grants and tests
 
@@ -1414,7 +1414,7 @@ the running Bedrock.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
    Init copies the completed choices to the slot in discovery order.
-   Version 4 retains the direct indexes in the approved header.
+   Version 5 retains the direct indexes and init's approval in the header.
    Commit trial only with durable dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed
