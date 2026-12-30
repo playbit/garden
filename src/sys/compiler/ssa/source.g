@@ -2485,6 +2485,11 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         while value != 0 {
           let lent = instance.borrows t t.items[int param].a
           if (lent || addressed t (instance.outer t inferred[int value])) && !settle_values catalog tree t inferred targets writes active need value lent then return "data stack capacity"
+          if !lent && replaceable tree t inferred value then {
+            let home = stack_run 1 active need
+            if home == 0 then return "data stack capacity"
+            push writes Write { value, home | SETTLED_VALUE }
+          }
           value = tree.nodes[int value].next
           param = t.items[int param].b
         }
@@ -5858,6 +5863,7 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
           aggregate.store_value f s slot (emit f s { op = CONST, ty = BOOL, imm = 1 })
           put s (aggregate.address f s slot 8)
         } else put s slot
+        if owns_fields t item then s.owner[s.count - 1] = item.plain
       } else {
         let base = instance.outer t inferred[int parent.node]
         let size, offset, _ = field_layout imports tree t base (u32 (parent.phase - resume))
@@ -5866,7 +5872,6 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
         if !aggregate.transfer_bytes f s addr 0 (int t.layouts[int item.plain].size) imports.clear imports.move then return "nested reset capacity"
         put s addr
       }
-        if owns_fields t item then s.owner[s.count - 1] = item.plain
     } else if home >= int ADDRESS then {
       let dst = if home == int ADDRESS then take s else s.path.slots[home - int ADDRESS]
       if home == int ADDRESS then first = first - 1
@@ -6241,12 +6246,12 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     lastset[locals] = 0
     s.path.slots[locals] = take s
     if owns_fields t item || optional_record t item then {
+      lastset[locals] = 0 - int (writes[int n.a] & ADDRESS - 1)
       if kind == parse.Name && !take_owner f s tree init then return "expected local record"
       retain f s imports locals item.plain
     }
   } else if instance.stack_sequence item.kind then {
     if phase == 0 then {
-      lastset[locals] = 0 - int (writes[int n.a] & ADDRESS - 1)
       let operand, error = sequence_operand tree t inferred targets n.b item.kind
       if error.len != 0 then return error
       if operand != 0 then {
@@ -7411,6 +7416,7 @@ fn raw_send f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
       }
       put s slot
     }
+    if !absent then s.owner[s.count - 1] = if writer || returned then inferred[int id] else types.intern t types.Optional inferred[int id] 0
     depth = instance.save stack (copy depth) Step { step.node, 2 }
     depth = schedule_value t inferred stack (copy depth) msg 0
   } else if !tasks.send_raw f s imports.builtin[input.SEND_RAW] imports.unpack (if writer then 2 else if cloned then 1 else 0) then return "sendraw capacity"
@@ -7420,7 +7426,6 @@ fn raw_send f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
 fn raw_operand tree ref types.Source, gift u32 -> u32 = {
   let node = tree.nodes[int gift]
   if node.kind == parse.Call && tree.refs[int tree.nodes[int node.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int node.a]) "Some" then return node.b
-    if !absent then s.owner[s.count - 1] = if writer || returned then inferred[int id] else types.intern t types.Optional inferred[int id] 0
   gift
 }
 
@@ -8329,6 +8334,30 @@ fn names_place tree ref types.Source, t ref types.Table, inferred slice u32, id 
   let n = tree.nodes[int id]
   if n.kind == parse.Block then return n.c == id && addressed t item
   n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy && sized && !instance.stack_sequence item.kind
+}
+
+-- Whether an argument takes an owner's record from a local that a later
+-- argument can give a new record, in the same place. The function may assign
+-- the local anywhere: a needless copy does no harm.
+fn replaceable tree ref types.Source, t ref types.Table, inferred slice u32, id u32 -> bool = {
+  let item = instance.outer t inferred[int id]
+  if tree.nodes[int id].next == 0 || !stack_record t item || !owns_fields t item then return false
+  var found = false
+  lending.places tree lending.Place { id, false } { place =>
+    let n = tree.nodes[int place.node]
+    if n.kind == parse.Name && assigned tree tree.refs[int n.token] then found = true
+    true
+  }
+  found
+}
+
+fn assigned tree ref types.Source, slot u32 -> bool = {
+  for n in tree.nodes {
+    if n.kind != parse.Assign then continue
+    let to = types.operand tree n.a
+    if to.kind == parse.Name && tree.refs[int to.token] == slot then return true
+  }
+  false
 }
 
 -- A buffer of records with stacks of their own is copied from its header, so

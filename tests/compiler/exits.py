@@ -54,6 +54,9 @@ CALLS = {
     "renewed": "var c = tap t; let _ = take c (if true then { c = tap t; Q } else 0)",
     "renewed_handle": "var c = clone t.tx; let _ = lent c (if true then { c = clone t.tx; Q } else 0)",
     "renewed_lent": "var c = clone t.tx; see (ref c); let _ = lent c (if true then { c = clone t.tx; Q } else 0)",
+    "renewed_record": "var c = held t; let v = whole c (if true then { c = Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
+    "renewed_tried": "var c = Some (held t); let v = whole (try c) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
+    "renewed_choice": "var c = held t; let v = whole (if n > 9 then held t else c) (if true then { c = Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_option": "var c = may t; let _ = take (try c) (if true then { c = may t; Q } else 0)",
 }
 FIELDS = {
