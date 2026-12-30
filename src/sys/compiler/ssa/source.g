@@ -6295,6 +6295,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
     let issue = prepare_globals f s imports tree t inferred targets stack depth
     if issue.len != 0 then return issue
   }
+  let arrived = s.filled
   while depth > 0 {
     depth = depth - 1
     let step = stack[depth]
@@ -6426,7 +6427,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if s.path.current != 0 then {
           let issue = initialize_global f s pool imports tree t inferred step n locals
           if issue.len != 0 then return issue
-          if !aggregate.idle f s imports.idle s.filled then return "stack release"
+          if !aggregate.idle f s imports.idle (s.filled & (s.filled ^ arrived)) then return "stack release"
         }
         let name = int imports.offsets[phase - 1].name
         let length = (fault_name tree n).len
