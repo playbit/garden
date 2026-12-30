@@ -1,5 +1,5 @@
-# With Main open in a session there is no room to open Anna, and a save there
-# is refused. It's done once the session is closed.
+# With Main open in a session there is just room to open Anna, and none for a
+# new file there, so that save is refused. It's done once the session is closed.
 0 save Main d/a 0
 0 save Main d/b 1
 0 look Main r0

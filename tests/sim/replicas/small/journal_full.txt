@@ -1,4 +1,4 @@
-# Device 0 fills the journal with 32 saves. A delete is none of the 28 changes,
+# Device 0 fills the journal with 48 saves. A delete is none of the 28 changes,
 # so those are not used up. Then nothing can be saved, moved, deleted or closed
 # there, and what is there stays, also after a restart.
 0 save Main a 0
@@ -33,6 +33,22 @@
 0 save Main b 28
 0 remove Main b
 0 save Main b 30
+0 remove Main b
+0 save Main b 32
+0 remove Main b
+0 save Main b 34
+0 remove Main b
+0 save Main b 36
+0 remove Main b
+0 save Main b 38
+0 remove Main b
+0 save Main b 40
+0 remove Main b
+0 save Main b 42
+0 remove Main b
+0 save Main b 44
+0 remove Main b
+0 save Main b 46
 0 remove Main b
 0 save Main a 70
 0 move Main a c

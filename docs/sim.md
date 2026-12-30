@@ -313,8 +313,9 @@ showed before, with the other devices and with the records in its store.
 has it.
 
 `_build/replicas-small` is the same explorer over the same filesystem, compiled
-with room for 9 files, 32 saves and 28 changes of files in place of 4,096, 1,024
-and 11,268. So most scenarios come to a [limit of a project](file_system.md#branches-of-a-project).
+with room for 9 files, 48 saves and 28 changes of files in place of 4,096, 1,024
+and 11,268. So one scenario in four ends with a device that has no room for what
+the others made, because of a [limit of a project](file_system.md#branches-of-a-project).
 
 ```sh
 _build/replicas explore 1 1000
@@ -366,8 +367,8 @@ answer and what it may change.
 | **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
 | **a made-up record** | it is refused, or left for later as it names something that is not there. Either changes nothing. Or it is one that some other writer could have made. Then it is kept as it was sent, is there after a restart, and every other device takes it too. It is never in the name of the device that gets it, and its new files have IDs that the link allows |
-| **a limit** | `Full` is the answer when what is asked for does not fit, and only then. It changes nothing. A record that does not fit is left for later. What is closed gives all its room back |
-| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, they agree once everyone has deleted files, unless a journal is full |
+| **a limit** | what does not fit is answered `Full` and changes nothing. What fits by what the device shows is never `Full`. A record that does not fit is left for later. What is closed gives all its room back |
+| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, everyone deletes files, and then they agree. That is not asked of a device whose journal has filled up meanwhile, or that shows a made-up name which no operation can give |
 
 A selection of a whole revision and the choice between two saves of one file
 are different things. A branch has one revision, which holds all the saves
@@ -436,8 +437,9 @@ Two runs of one build give the same.
   open branch, which then can't be read here.
 - **Aliases, branches in one another and ordinary files beside them.** Neither a
   client nor a made-up record makes one.
-- **The limits in their real size.** Only `replicas-small` comes to them. No
-  scenario fills a client's open handles or the service's sessions.
+- **The limits in their real size.** Only `replicas-small` comes to them. The one
+  on files that merges moved in open views is out of its reach too. No scenario
+  fills a client's open handles or the service's sessions.
 - **Large files.** Every body fits one block of the store.
 - **The store below a commit.** A commit is whole or gone, which is what the
   [storage world](#storage) tests.
