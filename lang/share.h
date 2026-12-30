@@ -76,6 +76,8 @@ enum share_result share_pin(
  * give them in dropped. One that is also published stays pinned for that. */
 int share_drop_versions(struct graph* g, const uint8_t root[32], struct share_roots* dropped);
 
+/* For a pinned run in the open readers. A miss requires a full check. */
+int share_run_assets(struct graph* g, const uint8_t root[32], struct share_assets* assets);
 int share_restore_runs(struct graph* g, struct share_inventory* inv);
 int share_list_installed(struct graph* g);
 int share_collect(struct graph* g, struct share_inventory* work, uint32_t* removed);
