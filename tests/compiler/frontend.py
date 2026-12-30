@@ -110,7 +110,7 @@ def regressions():
         # The source route has no buffer of its own in a global's initializer.
         ("paren_global", "type Pair A B = rec a A, b B\nglobal empty int = {\n  let xs = buffer (Pair int str)\n  xs.len\n}\n"
                          "fn main = { let _ = empty }", "", False),
-        # C places what a block takes and gives where it is written, called or not.
+        # What a block takes and gives is laid out where it is written, called or not.
         ("block_slice", 'fn ignore x T, cb (fn slice T) = { }\nfn main = ignore "x" { }', "", False),
         ("block_option", 'fn ignore x T, cb (fn opt T) = { }\nfn main = ignore "x" { }', "", False),
         ("block_result", 'fn ignore x T, cb (fn -> opt T, int) = { }\nfn main = ignore "x" { "x", 1 }', "", False),
