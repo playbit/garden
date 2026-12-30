@@ -2967,11 +2967,13 @@ fn keep_loan t ref types.Table, tree ref types.Source, locals view Local, owner 
 -- Replacing a fixed handle invalidates earlier operands, but leaves
 -- references into the containing record valid.
 -- What was read out of a value is refused as that, and by nothing else.
-fn replaces t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, destination Access, held u32, taking bool = {
+-- What was mapped from the value stays valid where it is kept. The
+-- function's caller loses it all the same.
+fn replaces t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, destination Access, held u32, taking bool, kept bool = {
   let whole = (through t target).kind
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
-  let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
+  let resized = !kept && (whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable))
   var read_out = false
   if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer || taking) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
@@ -3003,7 +3005,7 @@ fn replaces t ref types.Table, tree ref types.Source, locals view Local, slot in
       }
     }
     let part = if slot == 0 && (receiver_slot != 0 || taking) && destination.loan != 0 then t.loans[int destination.loan - 1].field else byte 0
-    shrink t tree locals target_slot 0 0 held 0 part
+    shrink t tree locals target_slot 0 0 (if resized then held else 0) 0 part
     if t.uses.len > before then {
       if slot == 0 && receiver_slot != 0 then t.uses[before].ordinal = destination.token
       if !resized then t.loans[int t.uses[before].statement - 1].live = 0
@@ -3022,7 +3024,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if types.recovering t && !reference t value && contains t tree value Handles then {
     holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
   }
-  replaces t tree locals slot target value destination held false
+  replaces t tree locals slot target value destination held false false
   if access.linked != 0 then {
     let owner = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
     let own = destination.loan == 0 && owner != 0 && owner <= locals.len && !reference t locals[owner - 1].ty
@@ -6116,11 +6118,11 @@ fn moves_part t ref types.Table, tree ref types.Source, stack slice Frame, local
   let taken = (outer t value).kind == types.Optional && !contains t tree value VariableSize && slot >= 0
   let given = taken && locals[slot].binding == BlockParam && locals[slot].loan != 0 && t.loans[int locals[slot].loan - 1].given
   if taken && !given && (locals[slot].binding == Var || reference t locals[slot].ty) then {
-    let resized = contains t tree value Mapping
-    if types.recovering t && (invalidates tree stack node || !resized) then {
+    if types.recovering t then {
       var origin = access
       origin.token = place
-      replaces t tree locals 0 value value origin (if resized && stack.len != 0 then stack[stack.len - 1].held else 0) true
+      let kept = !contains t tree value Mapping || !invalidates tree stack node
+      replaces t tree locals 0 value value origin (if stack.len == 0 then 0 else stack[stack.len - 1].held) true kept
     }
     return
   }
