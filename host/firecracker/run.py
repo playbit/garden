@@ -42,6 +42,10 @@ AGENT_HALT = struct.pack("<II", 8, 0)  # struct agent_header, cell/agent.h
 HALT_SECONDS = 10
 CONSOLE_MAX = 64 << 20  # a guest that prints forever cannot fill the parent's disk
 KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
+# A sandbox goes away when its guest powers off. Its reset, which also follows
+# a panic, left the VM hanging on Firecracker 1.19, so the runner ends that one.
+RESET = re.compile(rb"^\[ *\d+\.\d+\] (Kernel panic - not syncing|reboot: Restarting system)")
+RESET_SECONDS = 2  # for the rest of the kernel's report, after panic=1
 CELL_EXIT = re.compile(rb"^bedrock: cell (\d+): exit (-?\d+):")
 CELL_FAULT = re.compile(rb"^bedrock: cell (\d+): fault:")
 
@@ -205,6 +209,8 @@ class Boot:
     def read_line(self, text):
         if KERNEL.match(text):
             self.stage("kernel")
+            if RESET.match(text):
+                asyncio.get_running_loop().call_later(RESET_SECONDS, self.stop, "reset")
         if not text.startswith(b"bedrock: "):
             return
         self.stage("bedrock")
@@ -284,10 +290,12 @@ class Boot:
         cells = self.state["cells"]
         if self.stopping == "timeout":
             return "timeout", 3
-        if self.state.get("killed"):
+        if self.state.get("killed") and self.stopping != "reset":
             return "killed", 2
         if "bedrock" not in self.state["stages"]:
             return "Bedrock never started", 2
+        if self.stopping == "reset":
+            return "the guest reset itself", 2
         if status:
             return "Firecracker failed", 2
         if self.stopping == "halt":

@@ -88,7 +88,7 @@ running service without one has `bedrock` and no `agent`. A failed boot has an `
 |---:|---|
 | 0 | `completed`: every cell exited 0. `halted`: an orderly stop. |
 | 1 | `a cell failed` |
-| 2 | `Bedrock never started`, `Bedrock ended before any cell did`, `Firecracker failed`, `killed` |
+| 2 | `Bedrock never started`, `Bedrock ended before any cell did`, `Firecracker failed`, `the guest reset itself`, `killed` |
 | 3 | `timeout` |
 
 The guest's exit status leaves the VM only on its console, so the outcome is
