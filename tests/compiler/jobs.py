@@ -72,6 +72,8 @@ def repeated(garden, console, build, tree):
     for n in range(1, 14):
         assert Path(probe(garden, n)).stat().st_size
         assert handles(garden) == held, n
+    # An answer can arrive before the last lines of the console.
+    RUNTIME["wait"](lambda: console.read_bytes().count(b"native: build ") >= 15, "15 jobs on the console")
     assert console.read_bytes().count(b"native: build ") == 15
     # The native runtime subset refuses this aggregate in the compiler itself.
     garden("src", "put", "trial", "sys.runtime", stdin="""fn memset dst view byte, value byte = {
@@ -115,6 +117,7 @@ def answers(garden, console, build, tree):
         assert handles(garden) == held, ask
     # A runtime has checks of its own.
     assert "invalid runtime build" in garden("src", "runtime", "trial", ok=False)
+    RUNTIME["wait"](lambda: b"late fault" in console.read_bytes(), "the late fault on the console")
     assert console.read_bytes().count(b"late fault") == 1
     assert handles(garden) == held
     settled(garden, before)
