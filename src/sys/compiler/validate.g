@@ -371,7 +371,9 @@ fn waits t ref types.Table, f instance.Function = {
 -- so take the first of those that the block is written in.
 fn caller q ref instance.Queue, edge instance.Call, member u32 -> u32 = {
   for i in 0..q.functions.len { if q.functions[i].vertex == u32 edge.caller then return u32 i + 1 }
-  for i in 0..q.functions.len { if q.functions[i].live && q.functions[i].member == member then return u32 i + 1 }
+  for i in 0..q.functions.len {
+    if q.functions[i].live && q.functions[i].member == member then return u32 i + 1
+  }
   0
 }
 

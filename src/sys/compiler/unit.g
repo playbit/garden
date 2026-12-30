@@ -1543,7 +1543,9 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
 -- read from it.
 fn past_argument input ref parse.Input, first int -> int = {
   var i = first
-  while input.tokens[i].kind == lex.Full || !parse.starts input.tokens[i].kind && input.tokens[i].kind != lex.Lbrace && parse.starts_expression input i parse.Normal { i = parse.after input i }
+  while input.tokens[i].kind == lex.Full || !parse.starts input.tokens[i].kind && input.tokens[i].kind != lex.Lbrace && parse.starts_expression input i parse.Normal {
+    i = parse.after input i
+  }
   loop {
     var depth = 0
     loop {
@@ -1576,7 +1578,9 @@ fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse
     id = p.nodes[int id].next
   }
   var at_token = parse.after input (int p.nodes[int call.a].token)
-  while input.tokens[at_token].kind == lex.Dot { at_token = parse.after input (parse.after input at_token) }
+  while input.tokens[at_token].kind == lex.Dot {
+    at_token = parse.after input (parse.after input at_token)
+  }
   var param = first_param
   id = call.b
   while id != 0 {
@@ -1866,6 +1870,7 @@ fn repeats prior types.Issue, item types.Issue -> bool = {
   prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same before outlives
 }
 
+-- The binding pass named it. An initializer has just the one statement.
 fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue = {
   var merge = false
   var last = 3
@@ -1900,9 +1905,10 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       if repeated_tag then continue
     }
     if item.code == 7 && lex.same item.message[0..item.message.len] "unresolved name" then {
-      -- The binding pass named it. An initializer has just the one statement.
       var named = false
-      for prior in diagnostics { if prior.code == 0 && prior.member == item.member then named = true }
+      for prior in diagnostics {
+        if prior.code == 0 && prior.member == item.member then named = true
+      }
       if named then continue
     }
     if item.code == 7 && lex.same item.message[0..item.message.len] "expected a local" && i > 0 && diagnostics[i - 1].member == item.member then continue

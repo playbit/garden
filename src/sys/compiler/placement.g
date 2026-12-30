@@ -893,6 +893,8 @@ type Outside = rec
 -- An optional reference may be absent after filtering
 -- the inputs of a call. Clearing a link needs no root.
 -- Save the enclosing stack mask on the boundary itself.
+-- A coroutine outlives what its caller holds. It borrows
+-- only from what never ends.
 fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, member u32, first u32, peak ref int = {
   var used = if copy peak == input.STACKS then u64 0xffffffffffffffff else (u64 1 << u64 (copy peak)) - 1
   var slots = arr input.STACKS u64
@@ -979,15 +981,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         t.statement = loan.statement
         if loan.arm_join then {
           let join = t.loans[int loan.source - 1]
-          if loan.unrooted then { if join.shrinking then types.detail t 21 "a shrinkable global needs a single root" (name_after join) 0 1 } else if join.clash then {
+          if loan.unrooted then {
+            if join.shrinking then types.detail t 21 "a shrinkable global needs a single root" (name_after join) 0 1
+          } else if join.clash then {
             let arm = t.loans[int join.source - 1]
             let prior = t.loans[int join.prior - 1]
             let global_last = arm.shrinking && !prior.shrinking
             types.detail t 21 "a shrinkable global needs a single root" (name_after (if global_last then arm else prior)) (name_after (if global_last then prior else arm)) 1
           }
         } else if loan.to_coroutine then {
-          -- A coroutine outlives what its caller holds. It borrows
-          -- only from what never ends.
           if loan.local != 0 || loan.sources != 0 || loan.last_temp != 0 || loan.shrinking then types.detail t 21 "borrowed coroutine argument" (if loan.local == instance.PARTIAL then 0 else loan.root_name) 0 0
         } else if loan.link_join then {
           if loan.wide || loan.retarget != 0 && !same_root t.loans[int loan.retarget - 1] loan then types.detail t 23 "links into two roots" 0 0 0
@@ -1207,6 +1209,7 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
 -- record is known only here. The frontend reports it at the
 -- argument (checked_place).
 -- An arm that names a reference to parameters reaches no local.
+-- The other root goes on, which ends first, or the first of two globals.
 fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f instance.Body, index int, effects ref buffer u64 = {
   for i in int f.first_loan..int f.end_loan {
     var item = t.loans[i]
@@ -1321,7 +1324,6 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       item.told = item.told || prior.told
       item.clash = prior.shrinking && (if item.shrinking then prior.definition != item.definition else item.local != 0 || item.sources != 0) || item.shrinking && !prior.shrinking && (prior.local != 0 || prior.sources != 0)
       if item.told && item.clash then {
-        -- The other root goes on, which ends first, or the first of two globals.
         item.conflict = true
         if item.shrinking then {
           item.definition = prior.definition

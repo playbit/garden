@@ -232,6 +232,7 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
 
 -- An array can be lent after leaving this block. Move its
 -- local place onto the statement stack before the conversion.
+-- The value's stack stays, but the binding's name ends here.
 fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int, before_scope u32 -> Access = {
   var out = access
   let composite = types.recovering t && !reference t value && contains t tree value Roots
@@ -242,7 +243,6 @@ fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Acces
     if types.recovering t && source == 0 && access.expires && access.token != 0 && reference t value then source = stored_loan t tree value access
     out.loan = close_loan t value source mark true before_scope
   } else if varies && source != 0 then {
-    -- The value's stack stays, but the binding's name ends here.
     out.loan = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), scope_end = true, rank = 3 * t.scope, undivided = t.loans[int source - 1].undivided }
   }
   if access.expires && int (access.storage & PARTIAL - 1) > mark && sized (outer t value).kind && contains t tree value VariableSize then {
@@ -3326,6 +3326,8 @@ fn join_root prior u16, root u16 -> u16 = {
 -- Whichever arm supplies the view type, convert the array
 -- arm to a borrow before joining their possible roots.
 -- The first arm says whether the result is all of its root (lang/roots.c rtop).
+-- A new value of the statement's own has no loan. The global that
+-- another arm gives clashes with it as with any temporary.
 fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32, all_literal bool, access Access = {
   if t.recording_body && pinned t tree value access.origin then frame.access.origin = Component
   frame.access.local_array = frame.access.local_array || access.local_array
@@ -3350,8 +3352,6 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
         push t.uses (use_site site value LoanCheck)
       }
     }
-    -- A new value of the statement's own has no loan. The global that
-    -- another arm gives clashes with it as with any temporary.
     let own = source == 0 && access.root != STATIC && !reference t value && (sized (outer t value).kind || contains t tree value VariableSize)
     let rooted = if own then frame.access.loan else source
     if types.recovering t && rooted != 0 && own != frame.own_arm then {
@@ -7441,9 +7441,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if let issues = t.issues then {
     var partial = false
-    for issue in issues {
-      if types.stage issue < 3 then partial = true
-    }
+    for issue in issues { if types.stage issue < 3 then partial = true }
     if partial then {
       validate.signatures t tree q fields
       return
