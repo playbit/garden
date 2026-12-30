@@ -2020,7 +2020,7 @@ whose binary is damaged, another size or another program's is deleted,
 with the entry when the bytes are not the hash's. The pin survives. A
 tag mismatch, and a row whose binary the cache holds no longer, take the
 build-on-miss path. A build's result is at most 16,777,184 bytes
-(`BUILD_BINARY_MAX`), which is the build service's bound and not the
+(`BUILD_BINARY_MAX`), which is a build's bound and not the
 cache's. Init takes it from the source cell in pieces of a megabyte, as
 a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)

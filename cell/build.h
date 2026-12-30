@@ -1,23 +1,8 @@
-/* How Source frames a compiler's result in its own buffer. BUILD_BINARY
- * covers the complete flat image, including any ordered resource manifest,
- * without resource payloads. */
+/* Bounds on a build inside Garden, for Source and init. */
 #ifndef GARDEN_BUILD_H
 #define GARDEN_BUILD_H
 #include <stdint.h>
-enum build_kind { BUILD_BINARY = 1, BUILD_ERROR };
-enum build_stage { BUILD_SERVICE, BUILD_COMPILE, BUILD_LINK, BUILD_FLATTEN };
-enum build_failure { BUILD_SETUP = 1, BUILD_IO, BUILD_TIMEOUT, BUILD_OUTPUT };
-#define BUILD_C_MAX      (16u << 20)
-#define BUILD_BINARY_MAX 16777184u /* a reply's body less its digest */
-#define BUILD_DIAG_MAX   8192u
-#define BUILD_SECONDS    120 /* cold Home can take over a minute on the guest CPU */
-struct build_header {
-    uint32_t magic, kind, id, size;
-};
-struct build_error {
-    uint32_t stage, status, truncated;
-};
-_Static_assert(sizeof(struct build_header) == 16, "build reply header");
-_Static_assert(sizeof(struct build_error) == 12, "build diagnostic header");
-_Static_assert(32 + BUILD_BINARY_MAX == BUILD_C_MAX, "a reply fits the source cell's buffer");
+#define BUILD_C_MAX      (16u << 20) /* Source's buffer for the compiler's input */
+#define BUILD_BINARY_MAX 16777184u   /* the largest binary a build gives (docs/store.md) */
+#define BUILD_SECONDS    120         /* cold Home can take over a minute on the guest CPU */
 #endif

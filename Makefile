@@ -709,7 +709,7 @@ test-lang-docs: $(APP_LANG) $(APP_OBJS) cell/cell.ld
 # because what it says can change with no prerequisite's time, when a file
 # leaves cell/, and so that a make always cures the script's refusal. No
 # value holds a quote.
-$(B)/app-backend: tools/app-backend.c cell/build.h Makefile
+$(B)/app-backend: tools/app-backend.c Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
@@ -1206,7 +1206,7 @@ GARDEN_BIN := $(GARDEN_APP)/Contents/MacOS
 # another package, one fetched before or not, vzrun is linked again against
 # that one, three seconds and no download; package.ok's time alone would
 # leave a vzrun of the other package standing.
-$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h cell/build.h deps/dawn/package $(DAWN)/package.ok Makefile
+$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h deps/dawn/package $(DAWN)/package.ok Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN) $(B)/obj/vzrun
