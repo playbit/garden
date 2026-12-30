@@ -452,8 +452,8 @@ static int build_files(struct graph* g) {
     return parse(u) || check_begin(g->ck, u);
 }
 
-/* Reserve the host's complete job and terminal-reply budget before sending
- * any frame. Expiring a source search leaves the compiler available on retry. */
+/* A source search that runs past this leaves too little of the request's
+ * time for a full compiler job and its answer. */
 static uint64_t lookup_deadline;
 static int      lookup_expired(void) {
     return build_now() >= lookup_deadline;

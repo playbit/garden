@@ -3,7 +3,7 @@
 For the size and reproducibility of the batch program and installed
 worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
-## Raspberry Pi 5
+## Kept builds on Raspberry Pi 5
 
 Across three rounds on 8d9f9a8c2, the median launch bounds for an
 edited Tide Clock were 1028–1076 ms for the first build and 202–254 ms
@@ -46,7 +46,7 @@ became a program that native G builds. A one-line program still takes
 Checking the compiler's result for Home takes Source 1.5 ms, 3.5 ms
 before it read the result in place. [Dec 29, a result read in place](../compiler-result.md)
 
-## Raspberry Pi 5
+## Compiling on Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full
 Home compiles took 2.60 s at the median. The same edit before and after
