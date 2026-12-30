@@ -1441,39 +1441,9 @@ fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32,
   true
 }
 
--- A function's result comes from its last expression or from a return. Each
--- arm of a choice leaves its value where it lies. The return keeps the stack
--- of the one that was chosen, and an inlined call keeps them all. One that
--- initializes a binding puts the value on the binding's stack, home.
-fn sequence_result tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, arms ref buffer Write, pending ref int, node u32, home u32 -> bool = {
-  if home != 0 then {
-    pending = sequence_arms tree t inferred targets writes arms (copy pending) node home
-    return copy pending >= 0
-  }
-  var rest = buffer u32
-  push rest node
-  var next = 0
-  while next < rest.len {
-    let id = lend_home tree targets rest[next] 0
-    next = next + 1
-    let n = tree.nodes[int id]
-    if n.kind == parse.Match then {
-      var arm = n.b
-      while arm != 0 {
-        push rest tree.nodes[int arm].b
-        arm = tree.nodes[int arm].next
-      }
-    } else if n.kind == parse.If || n.kind == parse.IfLet then {
-      push rest n.c
-      push rest n.b
-    } else if (instance.outer t inferred[int id]).kind != types.Never && !sequence_source tree t inferred targets writes id then return false
-  }
-  true
-}
-
 fn sequence_choice tree ref types.Source, node u32 -> bool = {
   let kind = tree.nodes[int node].kind
-  kind == parse.If || kind == parse.IfLet || kind == parse.Match
+  kind == parse.If || kind == parse.IfLet || kind == parse.Match || kind == parse.Select
 }
 
 -- The scope of the inlined call that a return leaves.
@@ -2056,27 +2026,37 @@ fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializ
   if initializing then catalog.initial = catalog.initial | mask
 }
 
--- What a choice can end in: the arms of a match, the last expressions of
--- blocks and those of the choices within them.
+-- Save the values that a choice gives, one for each arm. A node that is not
+-- a choice saves none.
+fn save_arms tree ref types.Source, rest ref buffer u32, top int, node u32 -> int = {
+  let n = tree.nodes[int node]
+  var next = top
+  if n.kind == parse.If || n.kind == parse.IfLet then {
+    next = instance.save rest next n.b
+    next = instance.save rest next n.c
+  } else if n.kind == parse.Match || n.kind == parse.Select then {
+    var arm = if n.kind == parse.Match then n.b else n.a
+    while arm != 0 {
+      let a = tree.nodes[int arm]
+      next = instance.save rest next (if n.kind == parse.Match then a.b else a.c)
+      arm = a.next
+    }
+  }
+  next
+}
+
+-- What a choice can end in: its arms, the last expressions of blocks and
+-- those of the choices within them.
 fn choice_ends tree ref types.Source, node u32 -> buffer u32 = {
   var ends = buffer u32
-  var waiting = buffer u32
-  push waiting node
-  var i = 0
-  while i < waiting.len {
-    let id = sequence_tail tree waiting[i]
-    let n = tree.nodes[int id]
-    if n.kind == parse.If || n.kind == parse.IfLet then {
-      push waiting n.b
-      push waiting n.c
-    } else if n.kind == parse.Match then {
-      var arm = n.b
-      while arm != 0 {
-        push waiting tree.nodes[int arm].b
-        arm = tree.nodes[int arm].next
-      }
-    } else push ends id
-    i = i + 1
+  var rest = buffer u32
+  var waiting = instance.save rest 0 node
+  while waiting > 0 {
+    waiting = waiting - 1
+    let id = sequence_tail tree rest[waiting]
+    let next = save_arms tree rest waiting id
+    if next == waiting then push ends id
+    waiting = next
   }
   ends
 }
@@ -2152,7 +2132,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
   var pending = 0
   let output = instance.result t q.functions[order[function_index]].signature
   if instance.stack_sequence (instance.outer t output).kind && instance.stack_sequence (instance.outer t inferred[int body]).kind then {
-    if !sequence_result tree t inferred targets writes arms pending body 0 then return "unsupported sequence result"
+    if sequence_arms tree t inferred targets writes arms 0 body 0 < 0 then return "unsupported sequence result"
   }
   var initializer = u32 0
   var initializing = root
@@ -2606,7 +2586,8 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           depth = instance.save stack depth return_end
         }
         if n.a != 0 && instance.stack_sequence value.kind then {
-          if !sequence_result tree t inferred targets writes arms pending n.a home then return "unsupported sequence result"
+          pending = sequence_arms tree t inferred targets writes arms pending n.a home
+          if pending < 0 then return "unsupported sequence result"
         }
         depth = instance.save stack depth (int n.a)
       }
@@ -2709,7 +2690,7 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- supplies the data and length separately.
 fn sequence_operand tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, id u32, kind types.Kind -> u32, str = {
   let init = tree.nodes[int id]
-  if init.kind == parse.If || init.kind == parse.IfLet || init.kind == parse.Match || init.kind == parse.Block || (types.operand tree id).kind == parse.Field then return id, ""
+  if sequence_choice tree id || init.kind == parse.Block || (types.operand tree id).kind == parse.Field then return id, ""
   if init.kind == parse.Call && (tree.refs[int tree.nodes[int init.a].token] != 0 || encoding tree init) then return id, ""
   if init.kind == parse.Prefix then {
     let port = receive tree init
@@ -2734,7 +2715,7 @@ fn place_sequence f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   let stride = stride_of t item
   if stride == 0 || n.kind == parse.Let && tree.nodes[int n.a].next != 0 then return "unsupported buffer initializer"
   if home == 0 && current == 0 || imports.stack == 0 then return "buffer capacity"
-  if n.kind == parse.Let && (encoding tree init || init.kind == parse.If || init.kind == parse.IfLet || init.kind == parse.Match || init.kind == parse.Block || init.kind == parse.Field) then return ""
+  if n.kind == parse.Let && (encoding tree init || sequence_choice tree n.b || init.kind == parse.Block || init.kind == parse.Field) then return ""
   let port = receive tree init
   if port != 0 && item.kind == types.Buffer then return receive_sized f s imports tree t item (home - imports.base) 0
   if port != 0 then { return receive_array f s pool imports tree t item home 0 }
@@ -3869,8 +3850,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let parent = tree.nodes[int next.node]
     if parent.kind != parse.Index && parent.kind != parse.Field && !split_buffer t (instance.outer t value) then return "unsupported handle buffer use"
     let result = next.node == 0 && next.phase >= 0 || parent.kind == parse.Return
-    let chosen = (parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match) && parent.a != id
-    if writes[int id] & BORROW_HANDLE == 0 && (result || chosen) then consume_owner f s tree n
+    if writes[int id] & BORROW_HANDLE == 0 && result then consume_owner f s tree n
   }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
@@ -4899,7 +4879,7 @@ fn expression_type imports ref Imports, tree ref types.Source, t ref types.Table
     if (instance.outer t result.a).kind == types.View then return input.STR
     return if n.kind == parse.Call then layout.FIRST else PTR
   }
-  if n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match then {
+  if n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match || n.kind == parse.Select then {
     if supported_ref imports tree t result || instance.stack_sequence result.kind then return PTR
   }
   if n.kind == parse.Call && (supported_ref imports tree t result || sequence_ref t result) then return layout.FIRST
@@ -7025,7 +7005,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
 fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, readers view u32, stack ref buffer Step, depth ref int, step Step, choices ref buffer Choice, open ref int, locals ref int, lastset view int -> str = {
   let result = instance.outer t inferred[int step.node]
   let record = (result.kind == types.Named || result.kind == types.Optional && !optional_handle t result) && inline_size imports tree t result != 0
-  let ty = if record || stack_record t result then layout.FIRST else representation t inferred[int step.node]
+  let ty = if record || stack_record t result then layout.FIRST else if instance.stack_sequence result.kind then PTR else representation t inferred[int step.node]
   if ty < 0 || ty == input.CAP then return "unsupported select result"
   let first = tree.nodes[int step.node].a
   if step.phase == 0 then {
@@ -7990,8 +7970,11 @@ fn lend_home tree ref types.Source, targets view u32, node u32, home u32 -> u32 
 -- would not release it, so it cannot have a name.
 fn nested_owner t ref types.Table, item types.Type -> bool = item.kind == types.Optional && int item.plain < t.layouts.len && t.layouts[int item.plain].flags & placement.HANDLE != 0 && !owning_option t item
 
--- Give home, a binding's stack, to every expression that can supply its
--- value: through blocks, the arms of choices and inlined calls. A call, a
+-- Mark every expression that can supply a sequence: through blocks, the arms
+-- of choices and inlined calls. Without a home it is a function's result, and
+-- each arm leaves its value where it lies. The return keeps the stack of the
+-- one that was chosen, and an inlined call keeps them all.
+-- Otherwise home is the stack of the binding that gets the value. A call, a
 -- copy or a buffer is built there. Any other value is copied there once it
 -- is evaluated (settle_value).
 -- The calls are saved in reverse evaluation order. Each copies its result
@@ -8005,21 +7988,16 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   while waiting > 0 {
     waiting = waiting - 1
     let node = lend_home tree targets rest[waiting] home
-    let n = tree.nodes[int node]
-    if n.kind == parse.Match then {
-      var arm = n.b
-      while arm != 0 {
-        waiting = instance.save rest waiting tree.nodes[int arm].b
-        arm = tree.nodes[int arm].next
-      }
-      continue
-    }
-    if n.kind == parse.If || n.kind == parse.IfLet then {
-      waiting = instance.save rest waiting n.b
-      waiting = instance.save rest waiting n.c
+    let next = save_arms tree rest waiting node
+    if next != waiting then {
+      waiting = next
       continue
     }
     if (instance.outer t inferred[int node]).kind == types.Never then continue
+    if home == 0 then {
+      if !sequence_source tree t inferred targets writes node then return -1
+      continue
+    }
     let leaf = types.operand tree node
     if leaf.kind == parse.Prefix && tree.input.tokens[int leaf.token].kind == lex.Copy then {
       targets[int node] = home

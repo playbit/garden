@@ -2475,6 +2475,21 @@ or build port and an initramfs containing only Bedrock, the cell
 launcher and the required directories and console. Check the selected
 root, program, executable, readiness and the child's two visits.
 
+#### Measuring what a restart forgets
+
+After `gmake`, in a checkout with a short path, run
+`python3 -u tests/compiler/reuse.py`. It compares the persistent cache, reuse
+within one boot and that reuse with selections kept by name. It installs a
+desktop once and clones its disk for each trial. Five rounds take about
+25 minutes. A trial boots one edit trace three times, restarts after dropping a
+draft whose program it kept, boots twice without a compiler and collects.
+
+The policy lives in [a test-only copy of init](../tests/fixtures/build-reuse.h),
+which can turn a cache hit into a miss and nothing else. The tool stops if the
+unpatched copy differs from the shipped init. `--stock` runs the trace with
+the shipped init as a control. `--summary _build/reuse.jsonl` prints the
+tables again. [Results](measurements/build-reuse.md)
+
 #### Offline compiler recovery
 
 After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
