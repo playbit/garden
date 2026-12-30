@@ -12,8 +12,8 @@ BUILD = ROOT / "_build"
 
 def boot(disk, words, programs):
     log = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                          f"console=hvc0 driver_async_probe=virtio-pci {words} -- {programs} /apps/init.bin",
-                          "2048", "4", f"disk={disk}"],
+                          f"console=hvc0 share=garden driver_async_probe=virtio-pci {words} -- {programs} /garden/_build/apps/init.bin",
+                          "2048", "4", f"share={ROOT}", f"disk={disk}"],
                          cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          timeout=100).stdout.decode(errors="replace")
     lines = [line for line in log.splitlines() if line.startswith("record_")]
@@ -24,8 +24,8 @@ def boot(disk, words, programs):
 
 def lookups(disk):
     words = "fs=0 first=1 fsids=2-100"
-    lines = boot(disk, words, "/tests/record_lookup.g.bin")
-    cold = boot(disk, words, "/tests/record_lookup.g.bin")
+    lines = boot(disk, words, "/garden/_build/tests/record_lookup.g.bin")
+    cold = boot(disk, words, "/garden/_build/tests/record_lookup.g.bin")
     # Init starts the program again when it ends. Each run looks up 64 records,
     # whose own blocks have to be loaded, and 64 keys that name none.
     runs = sum(" records, absent " in line for line in cold)
@@ -36,7 +36,7 @@ def lookups(disk):
 
 def project(disk):
     words = "fs=0 fsclient=1 first=2 fsids=project:" + "5a" * 16
-    programs = "/apps/fs.g.bin /tests/record_project.g.bin"
+    programs = "/garden/_build/apps/fs.g.bin /garden/_build/tests/record_project.g.bin"
     boots = [boot(disk, words + ":2-600", programs)] + [boot(disk, words, programs) for _ in range(3)]
     print("\n".join(line for lines in boots for line in lines))
     for word, lines in zip(("made", "opened", "opened", "opened"), boots):

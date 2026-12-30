@@ -60,11 +60,21 @@ gmake
 ./run.sh _build/tests/hello.bin
 ```
 
-`gmake -j` is supported. The default build formats sources, builds
-Bedrock, launcher, apps, test binaries and Mac tools, and runs host tests.
+`gmake -j` is supported. The default build formats sources and builds
+Bedrock, launcher, system programs, the tests in C and the Mac tools.
 It fetches the Linux kernel and creates the initramfs and a sparse 1 TiB store,
 whose volume grows as it fills (docs/store.md, "The device").
-Later builds reuse them. `gmake test` runs the same host tests and boots
+Later builds reuse them. Build one test in G with
+`tools/build-app.sh tests.hello.main`. It also builds the programs that
+one can start, listed in `_build/tests/<name>.g.deps`.
+
+`gmake full` also builds every test in G and runs the host tests. The recipes
+below that name a `_build/tests/<name>.g.bin` expect one or the other.
+`gmake test-programs` builds the tests alone, among them the ones under
+`tests/fixtures/` and `tests/quic/`, which have source trees of their own and
+no build one at a time. After an edit of a library or the runtime, a test
+binary stays as it was until one of these builds it again.
+`gmake test-host` runs the host tests alone. `gmake test` runs them and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 The Tests workflow checks formatting and runs `gmake test-host test-lang-docs`.
 Pushes to main, default manual runs and same-repository pull requests use Garden's
@@ -83,8 +93,8 @@ Run `gmake test-lang-docs` locally to check the G examples in
 `docs/lang.md`, or `gmake test` on a virtualization-capable Mac for the
 guest tests.
 `gmake build` skips formatting. With a changed compiler or runtime,
-`gmake _build/app.env` rebuilds the prerequisites and tests needed for
-one-app builds even if another app prevents a full build. If the bootstrap
+`gmake _build/app.env` rebuilds the compiler and runtime that
+one-app builds need even if another app prevents a full build. If the bootstrap
 runtime's code or exports change, run a full `gmake` for the target to
 update Bedrock in an existing image. Rebuilding an identical
 runtime keeps one-app builds working. After a file of
@@ -100,7 +110,7 @@ tools/build-app.sh tests.hello.main    # _build/tests/hello.g.bin
 
 `tools/build-app.sh` reads the toolchain and flags from `_build/app.env`.
 A personal program such as `rsms.pong.main` builds to
-`_build/programs/rsms/pong.g.bin`. The full build includes it in the image.
+`_build/programs/rsms/pong.g.bin`, and the full build builds it too.
 Existing `apps.paint.main` and `tests.hello.main` keep their paths in
 `_build/apps` and `_build/tests`. A binary’s path supplies its default cell
 name and private store when loaded. The vault, `sys.vault.main`, builds
@@ -169,7 +179,7 @@ recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
 Run `python3 tests/sourceof.py --guest` to compare a session creator's
 directory and graph binaries and check cache reuse and shared closure
-replay on a disposable profile. The host cases run with `gmake`.
+replay on a disposable profile. The host cases run with `gmake full`.
 Run `python3 tests/stop.py` to check the CLI and MCP against scripted
 STOP replies, slot reuse and incomplete inspection.
 Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
@@ -195,12 +205,15 @@ Only the full build builds `apps/source.c`. A run reads binaries from the
 repository over virtio-fs, so an app edit needs no new initramfs. The
 source tree and `lang` commands are in the [G primer](lang-primer.md).
 
-The runner can also boot hello from the initramfs, with the share detached.
+`sealed=1` boots the same line with the share detached. `run.sh` adds
+the named binaries, and each program their selection starts, to a copy
+of the image that it removes after the run. They keep their names under
+`/garden`. It refuses `input=` and `frames=`, which use the share, and
+the VM ends with the script. The build port refuses the copy, whose
+digest is not the [runner's](source-build.md#the-private-compiler-endpoint).
 
 ```sh
-_build/vzrun _build/linux/Image _build/initramfs.cpio \
-  "console=hvc0 driver_async_probe=virtio-pci -- /tests/hello.bin" \
-  2048 4 disk=_build/store.img
+./run.sh sealed=1 _build/tests/hello.bin
 ```
 
 Read the console for the cell's exit and expected output. For hello, look
@@ -1827,7 +1840,7 @@ choice. Use the option for one boot only. This requires neither a gateway
 in the outgoing system nor a management boot. The G-only headless first
 cell does not maintain a previous choice. [Boot sequence](source.md#staging-and-boot)
 
-Run `python3 tests/desktop-start.py` after `gmake` for a cold client start,
+Run `python3 tests/desktop-start.py` after `gmake full` for a cold client start,
 explicit cache hit, edit and replacement, failed build, reboot, vault-backed
 retirement and a modified gateway. The test replaces a client under
 the same Home, then faults Home with the client attached. It checks
@@ -2241,11 +2254,11 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 |---|---|
 | Native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Build and execution measurements](measurements/current/native-builds.md) |
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
-| Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. The default build runs this under ASan and UBSan before linking Bedrock. [Byte stream and invariants](../bedrock/test/cap_test.c) |
-| Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and the default build runs it under ASan and UBSan before linking Bedrock. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
+| Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. `gmake test-host` runs this under ASan and UBSan. [Byte stream and invariants](../bedrock/test/cap_test.c) |
+| Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and `gmake test-host` runs it under ASan and UBSan. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
 | The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
 | Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
-| Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after a build boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
+| Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after `gmake full` boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
 | Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
 | Bedrock clone rights (A5–A6) | [Run the optional Lean comparison and proofs](#bedrock-conformance-and-proofs) with `gmake conform` and `gmake prove`. |
@@ -2254,12 +2267,12 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | QUIC streams (M13) | `gmake quic-echo` after a Garden build. [Caller example](../tests/quic/caller.c) · [Independent echo server](../tests/quic/peer/server.go) |
 | RAM, stacks and sharing | `ramtouch`, `stack`, `guard`, `membench`, `boundary`. Use `hog` with `neighbour`. [Promise accounting](../tests/promise.c) · [Stack growth after a refusal](../tests/swell.c) · [Large objects](../tests/large.c) |
 | Store ownership and crash recovery | `space`, `owner`, `header`, `share`, `counter`, `uncommitted`, `notes`, `board`, `bench`. Boot `owner` three times on one disk to check birth, retirement and recovery. Boot `reclaim` three times alongside `stall` for the page and GiB reclamation timings. Check the stopped disk with `gmake _build/storeverify` and `_build/storeverify disk.img`. Boot `race` twice on the same test store to verify committed revisions. For deliberate damage, [look up the physical pages](revisions.md#6-programs) with `_build/storeverify disk.img --places` and use [corrupt.sh](../tools/corrupt.sh) between boots on a disposable copy. |
-| Local immutable blobs | After `gmake` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the former flat-record limit, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that the replicator detects an ordinary raw child becoming a tree, and links two journals. Both converge while the private backup stays outside discovery. |
+| Local immutable blobs | After `gmake full` and `gmake _build/storeverify`, run `python3 tests/blobs.py`. Four boots share a disposable 256 MiB disk. The harness cuts VM power before and after seal, verifies the disk after each boot, checks canonical fixtures independently, and exercises corruption, truncation, offset overflow and storage exhaustion. An additional boot reads a physically damaged copy. A fresh 1 GiB disk exercises a repeated 256 MiB seal, the former flat-record limit, and 70 distinct empty blobs. The harness then stores a valid KV-tree backup in a private record, reboots with the replicator, checks that the replicator detects an ordinary raw child becoming a tree, and links two journals. Both converge while the private backup stays outside discovery. |
 | Global blob retention | Run the [local provider and two-store guest acceptance](../ap/guest.md#retained-blob-acceptance) for authenticated PUT, interruption and signed-out verified GET after publisher shutdown and provider restart. |
 | Retained public blob eviction | [Drop, re-fetch and reclaim under disk pressure](#local-blob-cache-eviction). |
-| Persistent G object fields | After `gmake` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
-| Persistent G slices | After `gmake`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
-| Offline file namespace (M13) | After `gmake`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
+| Persistent G object fields | After `gmake full` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
+| Persistent G slices | After `gmake full`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
+| Offline file namespace (M13) | After `gmake full`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
 | A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
@@ -2271,7 +2284,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `result_stacks` (values that functions return), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `tests/compiler/entry.py` runs `one_stack.g`, native G's helpers with one free stack, and `source_stacks.g`, results the checked exporter cannot describe. `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2283,7 +2296,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Prefilled Channel at program spawn | Run `./run.sh incognito=1 _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
 | Transfer-only Channel writer | Run `./run.sh incognito=1 _build/tests/channel_promotion.g.bin _build/tests/channel_promotion.bin`. The accepted message keeps a transfer-only writer when a parked send also offers it through a nested queue. The C peer receives 42. Both cells exit 0. [G test](../src/tests/channel_promotion.g) · [C peer](../tests/channel_promotion.c) |
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
-| Starter-supplied spaces | `python3 tests/start/check.py` after `gmake` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |
+| Starter-supplied spaces | `python3 tests/start/check.py` after `gmake full` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vault_bench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | Conversations with a model | `./run.sh incognito=1 _build/tests/llm_talk.g.bin` runs `sys.llm`'s conversations and queue in a second cell with a scripted engine, without a GPU or weights. It covers growth, refusals, dropping a conversation at each stage and one that stops reading, which takes 30 s. |
 | The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers each conversation without model weights. [Run recipe](../src/tests/llm_probe.g) |
@@ -2294,12 +2307,13 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G Cell completion | `./run.sh incognito=1 _build/tests/cell_wait.g.bin` exercises a [late wait, transfers, competing cases, cancellation and drop](../src/tests/cell_wait.g). Expect a stranded child to exit 2, one deliberate child fault, `cell_wait: ok` and cell 0 exiting 0. Run `start_fail.g.bin` for the separate startup diagnostic and `spawn_count.g.bin` for reuse of a named child. |
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
-| G independent start | After `gmake`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
-| Explicit preparation | After `gmake`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
+| G independent start | After `gmake full`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
+| Explicit preparation | After `gmake full`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
 | Retained boot | `python3 -B tests/start/retained.py` after `gmake` exercises two worker choices, collection, offline return and refusal of altered edges on disposable disks. Add `--measure` for [device traffic and verification](measurements/retained-boot.md). |
+| Collection from selections | `python3 -u tools/retention-study/exercise.py` after `gmake` compares [a prototype](../tools/retention-study/README.md) that reads exact selections with today's collector, on disposable disks. Add `--measure` for [keys, bytes and store pages](measurements/retained-selections.md), or name groups to run only those. |
 | Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
-| G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| G program spawn | `tools/build-app.sh tests.prog_spawn.main` also builds the two programs it starts. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
 | A window in the compositor's cell | `./run.sh incognito=1 compositor=0 gpu=1 input=tests/own_window.input _build/tests/own_window.g.bin _build/apps/gpu.g.bin` takes the Display as a Home that owns it does, sends to the compositor while it leaves what the compositor sends untaken, and counts the input it gets. It prints `own_window: replies ok`, `own_window: input ok` and `own_window: picks ok`. A compositor that waited for its window would leave every coroutine asleep. [Test](../src/tests/own_window.g) |
 | G select | Run `./run.sh incognito=1 _build/tests/select_recv.g.bin` for drain, EOF, disabled cases, cancellation and ownership, `select_send.g.bin` for competing sends and backpressure. For Home after service loss, whose fonts init loads, run `./run.sh incognito=1 fs=0 first=2 _build/apps/fs.g.bin _build/tests/home_services.g.bin _build/apps/init.bin`. Each prints its name followed by `ok`. |
 | G scheduler with unread messages | Run `./run.sh incognito=1 _build/tests/queued_wait.g.bin`. The [test](../src/tests/queued_wait.g) fills all 16 completion slots, waits for a pending sender’s close, a report carrying a fresh reader, a deadline, a child start and end and two loan returns, then checks the Memory grants in order. Look for `queued_wait: ok` and cell 0 exiting 0. |
@@ -2336,6 +2350,8 @@ Run `python3 tests/compiler/prepare.py` to compare the
 [source records](source-build.md#preparing-source-in-g) that this VM makes
 with the C graph's. Give `--tree DIR ROOT` for the first differences of one
 program.
+Run `python3 tests/compiler/edit.py` to build twelve programs before and after an
+edit and check [which results it changes](source-build.md#what-determines-a-result).
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
@@ -2389,8 +2405,8 @@ python3 -Bu tests/source-runtime.py
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
-   `jobs.py` has compiler jobs succeed, fail, hang and answer wrongly and checks
-   that no cell, Space or result stays. It also boots images whose compiler is missing or
+   `jobs.py` has compiler jobs succeed, fail, hang, answer wrongly and lose
+   their client and checks that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    The tests use disposable profiles.
 
@@ -2429,6 +2445,21 @@ G compiler. Boot that trial twice with an empty share, no network
 or build port and an initramfs containing only Bedrock, the cell
 launcher and the required directories and console. Check the selected
 root, program, executable, readiness and the child's two visits.
+
+#### Measuring what a restart forgets
+
+After `gmake`, in a checkout with a short path, run
+`python3 -u tests/compiler/reuse.py`. It compares the persistent cache, reuse
+within one boot and that reuse with selections kept by name. It installs a
+desktop once and clones its disk for each trial. Five rounds take about
+25 minutes. A trial boots one edit trace three times, restarts after dropping a
+draft whose program it kept, boots twice without a compiler and collects.
+
+The policy lives in [a test-only copy of init](../tests/fixtures/build-reuse.h),
+which can turn a cache hit into a miss and nothing else. The tool stops if the
+unpatched copy differs from the shipped init. `--stock` runs the trace with
+the shipped init as a control. `--summary _build/reuse.jsonl` prints the
+tables again. [Results](measurements/build-reuse.md)
 
 #### Offline compiler recovery
 
@@ -2479,7 +2510,7 @@ output hashes against fresh Mac runs.
 
 #### Independent foundation recovery
 
-After `gmake`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
+After `gmake full`, run `python3 -Bu tests/compiler/recovery.py` on the Mac.
 It boots fresh VMs on disposable disks without the checkout, network
 or build port. One disk tests interrupted staging, a failure before
 the first cell, a broken compiler, interrupted confirmation, promotion
@@ -2530,7 +2561,7 @@ disposable store after the exercise.
 
 #### Compiler preparation and bootstrap
 
-After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
+After `gmake full`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
 and [explicit preparation](system.md#preparing-and-starting-software) by
 C, checked-stream and frozen-source launchers of editors from the
@@ -2538,7 +2569,7 @@ checked-stream and frozen-source compilers. Source builds each editor
 and its worker together. Each pairing gets a fresh store and checks cold builds,
 warm reuse, collection and a change of profile key.
 
-Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake` for N8.0.
+Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake full` for N8.0.
 The host checks the standalone compiler and workloads once. Each boot
 pins one compiler by digest. Its parent starts a new cell per request.
 Compare the complete executables under `_build/native/bootstrap/` and
@@ -2546,7 +2577,7 @@ the exact replies to the N7 linker cases. Add `--measure` for a warm-up
 and ten alternating seed and native pairs. The guest timer includes
 starting and awaiting the compiler. It excludes peer transport.
 
-For the N8.1 lexer, run `python3 -Bu tests/compiler/lex.py` after `gmake`.
+For the N8.1 lexer, run `python3 -Bu tests/compiler/lex.py` after `gmake full`.
 Compare the C and native builds of the G scanner with `lang/lex.c`
 on raw files, invalid bytes and the source and token limits.
 The length prefixes in these fixtures belong to the test peer.
@@ -2632,7 +2663,9 @@ with a record, byte array or mailbox argument. Build a caller and children
 for every scalar argument type for Mac and web. On the Mac, check the value
 each child receives in its first message. Where the checked-stream control
 supports the program, compare complete flat images including program identity
-for Mac and web. Run both profiles in a disposable Mac instance with their matching
+for Mac and web. The control has the C compiler's stack releases, so the
+programs named in `RELEASES` must differ from it and are checked by running
+the Mac image. The image of `tests.compiler.guest.main` is not run. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed
@@ -2666,9 +2699,10 @@ record containing a Memory and its mapped view, read the view and check
 replacement of a live owner before passing its successor to a helper.
 Start the source-built compiler job worker with Memory and a reply
 channel in its first message. Check the mapping, reply and both exits.
-Compare the complete `tests.compiler.guest.main` executable on both
-profiles. Exercise a mailbox reply with a short record string and a
-read-only Memory clone against the packet receiver on Mac.
+Give the source-built compiler cell, `tests.compiler.rebuild.main`, a whole
+program and compare the images it returns for both profiles. Exercise a mailbox reply with a short
+record string and a read-only Memory clone against the packet receiver on
+Mac.
 In `tests.entry.worker`, receive a record with two endpoints. Drop
 the input in a helper, then reply and wait on the transferred endpoints.
 Construct nested records containing strings in their enclosing storage,
@@ -2685,7 +2719,7 @@ The exporter builds the control and seeds the native scanner. Each
 candidate request carries only the pack and target support inputs. This
 test leaves the installed compiler unchanged.
 
-Run `python3 -Bu tests/compiler/discard.py` after `gmake` for a
+Run `python3 -Bu tests/compiler/discard.py` after `gmake full` for a
 [development start](lang.md#a-type-that-changed) on roots of another form.
 It builds each program with the G compiler and the C path, and boots all
 four pairs of old and new program on disposable disks. It checks every
@@ -2774,7 +2808,7 @@ reports for Home and the frontend driver and the whole-tree summary
 for `src`. This uses a 4 GiB VM to keep the full tree in one checker.
 
 [`sys.compiler.constants`](../src/sys/compiler/constants.g) answers an
-editor with a file's `int` and `u32` constants. After `gmake`, run the
+editor with a file's `int` and `u32` constants. After `gmake full`, run the
 [test](../src/tests/compiler/constants.g) and the
 [timing](../src/tests/compiler/constants_time.g).
 
@@ -2847,7 +2881,7 @@ pin in Home after restarting without the publisher, origin or network.
 ### Named Sketch drawings
 
 Build the [offline origin](#installed-ranges-with-an-offline-origin)
-without `--reader` after `gmake`. Run `python3 tests/sketch-files.py`.
+without `--reader` after `gmake full`. Run `python3 tests/sketch-files.py`.
 The [G caller](../src/tests/sketch_files.g) installs `sketch.open_file`,
 creates two drawings, edits through an alias and edits a private copy.
 It checks prefix discovery independently of private drawing validation,
@@ -2860,10 +2894,10 @@ segment. [Save measurements](measurements/sketch-sessions.md)
 
 ```sh
 truncate -s 256M _build/home_clock.img
-words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/home_clock.g.bin /apps/init.bin"
-boot="console=hvc0 driver_async_probe=virtio-pci"
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/home_clock.img
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
+words="fs=0 fsclient=1 first=2 -- /garden/_build/apps/fs.g.bin /garden/_build/tests/home_clock.g.bin /garden/_build/apps/init.bin"
+boot="console=hvc0 share=garden driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 share=. disk=_build/home_clock.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 share=. disk=_build/home_clock.img
 ```
 
 Two named desktops keep separate [Clock
@@ -3191,7 +3225,7 @@ The supplier checks the bytes before and after closing.
 
 ### Constants in the text editor
 
-After `gmake`, `python3 -B tests/editor-controls.py` opens a G file in the
+After `gmake full`, `python3 -B tests/editor-controls.py` opens a G file in the
 text editor with a [supplier](../src/tests/text_editor/source.g) in Home's
 place. It changes a number with a control and in the text, saves, and gets
 another person's version right after. At the end it begins from a version
@@ -3203,7 +3237,7 @@ the same through Home, where the check is built on demand.
 
 [An example](../src/tests/source_controls.g) edits a small reader's font
 size, line height and margin [with controls](source.md#changing-constants-with-controls)
-and as text, and runs the result beside them. After `gmake`:
+and as text, and runs the result beside them. After `gmake full`:
 
 ```sh
 python3 -B tests/source-controls.py --out _build/source-controls
@@ -3293,7 +3327,7 @@ viewer after the other client has continued drawing.
 
 ### Sketch on independent displays
 
-Run `python3 tests/reopen.py` after `gmake`. The [G first cell](../src/tests/reopen.g)
+Run `python3 tests/reopen.py` after `gmake full`. The [G first cell](../src/tests/reopen.g)
 runs on a private disk in one VM. Alice uses the compositor on the memory
 Display. Bob uses a [scene worker](../src/std/scene/worker.g) with a
 separate GPU stream and a 512 × 512 framebuffer. The test supplies pen
@@ -3578,7 +3612,7 @@ of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)
 
-`gmake` also runs the host-side compiler, graph, numeric, schema and store
+`gmake test-host` runs the host-side compiler, graph, numeric, schema and store
 tests. [Compiler test inputs](../lang/test.sh) · [Store model tests](../lib/test/) ·
 [Current measurements and their methods](measurements/README.md)
 
@@ -3715,10 +3749,10 @@ ends. Each later boot prints the time of every step.
 
 ```sh
 truncate -s 1G _build/fs_map.img
-words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/fs_map.g.bin /apps/init.bin"
-boot="console=hvc0 driver_async_probe=virtio-pci"
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/fs_map.img
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/fs_map.img
+words="fs=0 fsclient=1 first=2 -- /garden/_build/apps/fs.g.bin /garden/_build/tests/fs_map.g.bin /garden/_build/apps/init.bin"
+boot="console=hvc0 share=garden driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 share=. disk=_build/fs_map.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 share=. disk=_build/fs_map.img
 ```
 
 [Mapping a whole body](file_system.md#mapping-a-whole-body) · [Measured](measurements/blob-map.md)
@@ -4164,8 +4198,8 @@ The rest of `tests/fs-peer.py` seeds a 256 MiB disk, forks it, and boots the
 two writable branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
-filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
-transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
+filesystem owner (`fs=0 _build/apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
+transport (`peer=1 _build/apps/fstransport.g.bin`, `sys.fs.transport.main`).
 It connects their private Unix sockets and
 forwards bytes. The [link](kvts.md#paired-filesystem-link) stays open and
 carries each new edit until a guest stops.
@@ -4208,7 +4242,7 @@ the missing-role diagnostic and local client admission on a damaged archive.
 
 ### Projects with branches
 
-Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
+Pass `fsids=project:PROJECT:branches:first-last` with `_build/apps/fs.g.bin` to
 mount a project's catalogue. Without `:branches` the same project shows
 just the files of its branch Main, and no session there reaches another
 branch. Any boot can use either selector, for a new project and for one
@@ -4232,11 +4266,11 @@ sweeps a project that an older local branch shares files with.
 [fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
 what refused saves and copies leave behind.
 `tests/fs-peer.py` mounts an existing project through Init. For one
-fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
+fixture alone, build and boot its `_build/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-To open a branch that an older Garden forked, use `/apps/fsbranch.g.bin`
+To open a branch that an older Garden forked, use `_build/apps/fsbranch.g.bin`
 as the filesystem owner and pass
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
 interval for a boot without births. Use one disjoint File ID ledger for
