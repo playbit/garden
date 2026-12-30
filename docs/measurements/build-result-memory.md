@@ -90,6 +90,26 @@ Mappings are never reused in a cell. Init had none for a build. It now uses
 builds in one boot. Source already used as much for a build, and uses more
 for each exported hit, so it runs out first, as before.
 
+## A result used once and discarded
+
+A program of Home's size, whose start also prepares six programs that it can
+start, was built, run in two cells, unpinned and collected while they ran.
+Three such cycles in one boot, on the merge with `b75e0276c`, gave the same
+numbers:
+
+| | Init, MiB charged | Binaries collected |
+|---|---:|---:|
+| Before | 10.5 | |
+| One cell runs, then two | 17.0 | |
+| Both unpinned, then one stopped | 17.0 | 0 |
+| Both stopped | 14.5 | 7 |
+| 16 other programs started since | 11.5 | |
+
+The last stop released the six prepared programs. The 4 MiB that stay are the
+binary in init's pool, which the 16 others evicted. Each cycle compiled all
+seven again. The Spaces in the store and the handles of Source and init were
+the same after each.
+
 ## A client that does not read
 
 Source serves one request at a time, so a stalled client holds one result
