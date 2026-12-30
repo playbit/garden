@@ -39,8 +39,8 @@ data stacks. There is no timer.
 
 | Binary | main | this change |
 |---|---|---|
-| `compositor.g.bin` | 863,452 bytes | 843,388 bytes |
-| `home.g.bin` | 2,820,652 bytes | 2,797,260 bytes |
+| `compositor.g.bin` | 863,452 bytes | 842,876 bytes |
+| `home.g.bin` | 2,820,652 bytes | 2,798,084 bytes |
 
 The code that offers a message to another cell no longer waits, so the
 compiler no longer copies it to each call.
