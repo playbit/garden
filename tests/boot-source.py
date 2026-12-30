@@ -17,7 +17,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from compiler_checks import no_compiler
-from desktop.recovery import HOME, show_home, wait
+from desktop.recovery import HOME, program_output, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -311,13 +311,15 @@ fn app = {
         child.write_text("persist witness int in shared\n" + child_text.replace("send report 7", "send report witness"))
         isolated = stage()
         app = re.findall(HEX, garden("src", "hash", "main", "system.app"))[1]
+        start = console.stat().st_size
         assert "exited with 0" in garden("start", "-w", "100", app, "system")
-        assert "G4 app initialized" in console.read_text()
+        assert "G4 app initialized" in program_output(console, start, "system")
         garden("halt")
         report(select(isolated, "trial", "second", trial=False))
         manage()
+        start = console.stat().st_size
         assert "exited with 0" in garden("start", "-w", "100", app, "system")
-        assert "G4 app retained 41" in console.read_text()
+        assert "G4 app retained 41" in program_output(console, start, "system")
 
         # Each definition fits one graph object. The child needs a second
         # block, then a third. Keep the working trial on the second stage.

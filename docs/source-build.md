@@ -133,6 +133,11 @@ Space and hashes that copy, which has to match Source's result. It then
 drops its handle. A new runtime goes to init the same way.
 [The exchange](../cell/build_cache.h)
 
+For the first launch init reads the binary back from the store. Copying it
+from init's checked draft would save 4 ms for Home. Keeping the compiler's
+output would hold 4 MiB for every small program.
+[Measured on Dec 29](measurements/first-launch-object.md)
+
 The Memory stays charged to the share the compiler ran in until both
 have dropped it, and Bedrock starts no new root in that slot before then.
 Source serves one request at a time, so a slow client keeps one such
