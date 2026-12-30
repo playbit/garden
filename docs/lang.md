@@ -762,6 +762,9 @@ the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A record's `buffer` or `arr` field can
 read the record that the construction replaces, unless it holds handles.
+So can a field holding slices. In a variable, a field or through a `ref`, it
+finds the fields written before it replaced: `t = Two { a = t.b, b = t.a }`
+gives both the old `t.b`.
 A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
 pushed element or an assigned value. As a function's result, a branch's
@@ -861,6 +864,12 @@ a scope through a binding local to that scope, even when the record came
 from an outer option or variant. Use the record inside the arm, unwrap with
 `try`, or carry the reference directly in `opt ref T`. An ordinary reference
 bound by the pattern retains its original root. [Scope examples](../lang/test/err_scope_value.g)
+
+A block's parameter of a type variable, as in `body (fn T)`, may hold
+references that its caller was given. When it does, the block may use it or
+return it whole, but cannot store it outside the block, since what it refers
+to may end before that place does. Store an index or a field without references instead.
+[Generic block examples](../lang/test/err_given.g)
 
 **Mapped records.** In `type Mapped = rec mem cap Memory, bytes view byte in mem`,
 the `in` field must be a record view and name an earlier `cap Memory` field.

@@ -4,7 +4,7 @@ Source polled `CLOCK` during Clang's run, and init polled a `NOP` while
 waiting for Source to publish the result. Both cells now use timed `WAIT`
 when their completion queues are empty, with build deadlines on the
 supervisor's monotonic clock. The reply and cache protocols still run
-through the [private compiler endpoint](../source-build.md#the-private-compiler-endpoint).
+through the [private build Channel](../source-build.md#a-build).
 
 ## Method
 

@@ -106,7 +106,7 @@ static void seed(void) {
     cell_assert(stage_write(&h) >= 0);
     cell_assert(memcmp(h.binding, slot_at(0)->binding, 32));
     /* Give the working cache the second choice under a fixture-local toolchain.
-     * No VM in this test receives a compiler grant. */
+     * No VM in this test is a verified installation. */
     uint8_t key[COMPILED_KEY],
         row[BUILD_TAG_SIZE + sizeof(struct build_metadata) + sizeof(struct build_edge)];
     compiled_key(key, keys[WORKER].code, active_toolchain);
@@ -229,7 +229,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(boot_cap, SYS_CQ_ENTRIES);
     read_boot();
     self_look();
-    cell_assert(!build_jobs && slots_map());
+    cell_assert(!installation_granted && slots_map());
     if (return_previous)
         restore_previous();
     if (root_boot) {
