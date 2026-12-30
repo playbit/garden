@@ -235,12 +235,17 @@ def drive(bench):
     check("and to nobody else", {k for k, _ in two.answer(107, 108)} == {102, 107}, "")
     # A pushed program runs by the hash of its own bytes. That says nothing of
     # a source, and nothing here may answer as if it did.
+    two.send(5)
+    before = [d for k, d in two.answer(107, 108) if k == 102]
     two.send(22, source(18))  # what `garden src log main` asks
     said = two.answer(107, 108)
     check("a source operation is refused, there is no Source", refused(said), said)
     two.send(11, bytes(32) + start(digest, False)[32:] + source(30, 0x800, name=b"tests.hello.main"))
     said = two.answer(107, 108)
     check("so is a start that asks for a trusted build", refused(said) and 126 not in {k for k, _ in said}, said)
+    two.send(5)
+    after = [d for k, d in two.answer(107, 108) if k == 102]
+    check("and neither made a cell", len(after) == len(before) > 0, (before, after))
     # Requests of two clients that are in flight at once, and receipts that
     # nobody is owed, which the guest would answer in somebody's turn.
     for _ in range(30):

@@ -115,11 +115,19 @@ truncate -s 256M store
 echo '{"memory": 256, "cpus": 1, "initramfs": "service.cpio", "line": "gateway=0 first=1 -- /gateway /start"}' > instance.json
 ```
 
-Then `garden boot -n parent/dev` and the CLI's other operations work from the
-Mac. `garden boot -n parent/dev system=ROOT` boots a root the store has
-staged. A boot keeps running when the login ends. The store is all that one
-boot leaves the next. `python3 tests/firecracker/host.py` checks this on the
+Then `garden boot -n parent/dev` works from the Mac, and so do the CLI's
+operations that ask nothing of Source. This worker has none: it refuses
+`garden run` of a program's name, `src`, `start` by name and `build` at a ref.
+Give it a program with `push` and `start` by hash.
+
+`garden boot -n parent/dev system=ROOT` boots a root the store has staged. A
+boot keeps running when the login ends. The store is all that one boot leaves
+the next. `python3 tests/firecracker/host.py` checks this on the
 Mac, with two clients at once.
+
+`garden host only NAME...` limits a key to those instances. It is not a limit
+inside them: who may connect has the whole agent stream, and can run programs
+in that guest and stage and activate a system there.
 
 ## Direct mode
 
