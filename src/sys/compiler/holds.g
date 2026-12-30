@@ -32,7 +32,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   let n = tree.nodes[int node]
   let endpoint = (frame.send || frame.raw_send || frame.device) && node == parent.b || parent.kind == parse.Select && frame.arg != 0 && node == tree.nodes[int frame.arg].a && tree.nodes[int frame.arg].b != 0
   let choice = n.kind == parse.If || n.kind == parse.Match
-  if !(choice && (endpoint && (instance.outer t value).kind != types.Send || parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try || parent.kind == parse.Field && n.kind == parse.Match)) then instance.inplace t tree frames node value access result_type
+  if !(choice && (endpoint && (instance.outer t value).kind != types.Send || parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try)) then instance.inplace t tree frames locals node value access result_type
   if (n.kind == parse.Index || n.kind == parse.Field) && !endpoint && parent.kind == parse.Call && instance.contains t tree value instance.Handles then {
     let _, usage = instance.destination t tree frames node value false result_type
     if usage == instance.Move then event t node access.loan (access.storage & instance.PARTIAL - 1) frame.held false
