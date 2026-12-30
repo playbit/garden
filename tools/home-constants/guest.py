@@ -1,4 +1,4 @@
-"""Compile one private copy with Garden's normal backend. Run the observer twice."""
+"""Compile one private copy as Garden's build does. Run the observer twice."""
 from pathlib import Path
 import subprocess
 import sys
@@ -7,10 +7,8 @@ import tempfile
 
 def build(tree, entry, dest):
     dest.mkdir(parents=True, exist_ok=True)
-    source = dest / "app.g.c"
-    with source.open("wb") as out:
-        subprocess.run(["_build/lang", "build", tree, entry, dest / "app.deps"], stdout=out, check=True)
-    subprocess.run(["_build/app-backend", "--direct", "_build/app.env", source, dest], check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", dest, "--inputs", "_build/native",
+                    "--tree", tree, entry + "=app.bin"], check=True)
     binary = dest / "app.bin"
     print(entry, binary, binary.stat().st_size, "bytes", flush=True)
     return binary
