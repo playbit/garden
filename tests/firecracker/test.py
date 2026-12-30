@@ -164,6 +164,7 @@ def outcomes(bench):
             ("the same after a cell failed, which was init's to judge",
              init + good + second.replace("exit 0", "exit 1") + ended, 0, "completed", 0),
             ("init exits 1", init + good.replace("exit 0", "exit 1") + ended, 0, "a cell failed", 1),
+            ("a cell's end that comes late", up + "bedrock: halt\n" + good, 0, "halted", 0),
             ("a last flush that fails", up + good + second + everyone + "bedrock: store: write failed\n", 0,
              "Bedrock ended before its cells did", 2),
             ("the same in a halt", up + "bedrock: halt\nbedrock: store: write failed\n", 0,
