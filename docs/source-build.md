@@ -307,9 +307,9 @@ image along with faults, hangs, refusals and a killed VM.
 
 ### Programs shared between worktrees
 
-[`tools/programs.py`](../tools/programs.py) builds the programs of the tests.
-A second worktree at the same source boots no compiler. It takes what the
-first one built from `~/Library/Caches/garden-programs`.
+[`tools/programs.py`](../tools/programs.py) builds Garden's own programs
+and the tests. A second worktree at the same source boots no compiler. It
+takes what the first one built from `~/Library/Caches/garden-programs`.
 
 ```mermaid
 flowchart TD

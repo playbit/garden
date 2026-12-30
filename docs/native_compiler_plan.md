@@ -883,7 +883,7 @@ Source graph.
 #### N8.0. Bootstrap the native backend
 
 The [checked test driver](../src/tests/compiler/guest.g) runs as an
-ordinary G program, still compiled through C. Give the seed and
+ordinary G program. Give the seed and
 both rebuilds the same checked driver input, including the backend and
 linker it reaches. Keep the C exporter outside the rebuild loop.
 

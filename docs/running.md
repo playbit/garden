@@ -153,7 +153,10 @@ flowchart LR
 [tools/programs.py](../tools/programs.py) takes a tree and `ROOT=PATH` pairs.
 The Makefile runs it once per tree: `src/`, the QUIC vectors, the store
 fixtures, the blob worker with its fixed clock and, for the web, the gradient
-fixture. A comment changes no program, so it compiles nothing. A program the
+fixture. It takes a program that
+[another worktree built](source-build.md#programs-shared-between-worktrees)
+from the same source. A changed comment builds the programs that reach it
+again, and one whose bytes stay the same keeps its time. A program the
 compiler refuses fails the build with the compiler's reason after the others
 are published, and the files it had before stay as they were. Nothing falls
 back to C. The compiler in the VM is the one the last make built. After a
