@@ -2621,6 +2621,32 @@ static void pong_case(void) {
         "both independent pins took");
     graph_end(&gb, 0);
     need(share_drop(&recipient, main[0]), "drop both pins");
+    /* A compacted copy has the same roots. An older collector can keep
+     * the entry object (e.g. pending) and remove only a dependency. */
+    need(
+        share_pin(&gb, main[0], SHARE_ON_DEMAND, &closure) == SHARE_OK && closure.count > 1,
+        "retain an offline run");
+    uint8_t dependency[33] = { 'o' };
+    memcpy(dependency + 1, closure.entries[1].hash, 32);
+    closure.count = 0;
+    need(kv_compact(gb.s) >= 0, "compact the checked run");
+    kv_stat(gb.s, &before);
+    need(!share_restore_runs(&gb, &closure) && !closure.count, "reopen without a walk");
+    kv_stat(gb.s, &now);
+    need(before.txn == now.txn, "reopening is read only");
+    need(
+        kv_begin_write(gb.s, 1) >= 0 && !kv_del(gb.s, KV_WRITER, dependency, sizeof dependency)
+            && kv_commit(gb.s, KV_WRITER) >= 0 && !share_restore_runs(&gb, &closure)
+            && graph_begin(&gb) && !share_pinned(&gb, main[0], SHARE_ON_DEMAND),
+        "a missing dependency invalidates the run after downgrade");
+    graph_end(&gb, 0);
+    const uint8_t* payload;
+    need(graph_begin(&ga), "read the original dependency");
+    int length = share_lookup(&ga, dependency + 1, &payload);
+    need(
+        length > 0 && share_cache(&gb, dependency + 1, payload, (uint32_t)length),
+        "fetch the dependency again");
+    graph_end(&ga, 0);
     /* A valid, unrelated object can satisfy its own advertised hash.
      * The pending set still has to equal the closure of the requested root. */
     struct share_inventory offered;
@@ -3461,7 +3487,7 @@ static int      blob_file(void* arg, const char* path, const char* bytes, uint32
 }
 static int blob_transfer(const struct share_assets* assets, enum share_pin purpose) {
     (void)assets;
-    return purpose == SHARE_PUBLISHED;
+    return purpose == SHARE_PUBLISHED || purpose == SHARE_ON_DEMAND;
 }
 static void blob_case(void) {
     uint8_t     key[32] = { 51 }, root[32], base[32], id[32], other_id[32];
@@ -3488,6 +3514,8 @@ static void blob_case(void) {
     snprintf(text, sizeof text, "const LOGO str = blob \"%s\"\n", word);
     need(strstr(blob_text, text) != NULL, "a blob constant reads back as it was put");
     source_hash("blobs", "app.main", root);
+    uint8_t first[32];
+    memcpy(first, root, 32);
     ga.transfer_assets = blob_transfer;
     need(
         share_pin(&ga, root, SHARE_PUBLISHED, &closure) == SHARE_OK && closure.assets.count == 1
@@ -3512,6 +3540,46 @@ static void blob_case(void) {
             && !memcmp(closure.assets.entries[0].id, other_id, 32)
             && !memcmp(closure.assets.entries[1].id, id, 32),
         "the closure names the blob of a program it spawns");
+    struct share_assets saved;
+    need(
+        share_pin(&ga, first, SHARE_ON_DEMAND, &closure) == SHARE_OK
+            && share_pin(&ga, root, SHARE_ON_DEMAND, &closure) == SHARE_OK && graph_begin(&ga)
+            && share_run_assets(&ga, root, &saved) && saved.count == 2
+            && !memcmp(saved.entries, closure.assets.entries, 2 * sizeof *saved.entries)
+            && share_run_assets(&ga, first, &saved) && saved.count == 1
+            && !memcmp(saved.entries[0].id, id, 32),
+        "retain each run's exact blob IDs, including the child's");
+    graph_end(&ga, 0);
+    need(
+        kv_begin_write(ga.s, 0) >= 0 && kv_commit(ga.s, KV_WRITER) >= 0 && graph_begin(&ga)
+            && !share_run_assets(&ga, first, &saved) && !share_run_assets(&ga, root, &saved),
+        "a new authored transaction invalidates all run checks even with the same local map");
+    graph_end(&ga, 0);
+    struct kv_stat st;
+    kv_stat(ga.s, &st);
+    uint8_t record[41 + 32 + 32] = { 0 }, check = 'R';
+    put64(record, st.txn + 1);
+    memcpy(record + 8, root, 32);
+    record[40] = 1;
+    memcpy(record + 41, id, 32);
+    sha256(record, 73, record + 73);
+    record[41] ^= 1;
+    need(
+        kv_begin_write(ga.s, 1) >= 0 && !kv_put(ga.s, KV_WRITER, &check, 1, record, sizeof record)
+            && kv_commit(ga.s, KV_WRITER) >= 0 && graph_begin(&ga)
+            && !share_run_assets(&ga, root, &saved),
+        "a damaged blob ID cannot supply holds even with a matching transaction");
+    graph_end(&ga, 0);
+    kv_stat(ga.s, &st);
+    put64(record, st.txn + 1);
+    record[40] = 2;
+    sha256(record, 73, record + 73);
+    need(
+        kv_begin_write(ga.s, 1) >= 0 && !kv_put(ga.s, KV_WRITER, &check, 1, record, sizeof record)
+            && kv_commit(ga.s, KV_WRITER) >= 0 && graph_begin(&ga)
+            && !share_run_assets(&ga, root, &saved),
+        "a truncated check cannot supply holds even with a matching transaction");
+    graph_end(&ga, 0);
     ga.transfer_assets = NULL;
 }
 
