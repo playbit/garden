@@ -458,6 +458,22 @@ flowchart LR
     B -.->|verified reads| Cache
 ```
 
+**Start without an installation key.** Test three small boots. The
+batch compiler takes explicit inputs. A bare root runs the resulting
+Hello. A managed worker with init and the gateway accepts `garden push`
+and `garden start` by byte digest. Check the actual Cell result and
+verify that the upload created no trusted build association. These
+boots need neither Source nor an installation secret. Keeping a data
+volume between boots is independent of keeping trusted builds.
+
+Exercise the opening `garden run` example separately on a destination
+with [Source](#run-where-the-source-lives) and a checked build path.
+Require an explicit refusal on the minimal worker. Never change a source
+request into a local build and upload behind the caller's back.
+Keep [durable approval](source_plan.md#making-build-results-disposable)
+independent of the first hosted pilot. Never include an installation
+key in a reusable image.
+
 **First host to test.** Run Firecracker on one Graviton EC2 parent with
 [Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
 Nitro runs the guests alongside the parent. Linux on the parent manages
