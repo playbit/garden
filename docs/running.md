@@ -475,8 +475,7 @@ Keep the installed compiler and native services matched to the seed.
 Subsequent G edits need neither reprovisioning nor a new Linux image.
 
 This development build uses `sys.compiler` for G applications. The Mac
-seeds the profile with the same Source binary that the Pi runs. The
-offscreen bootstrap uses 4 GiB for the root build.
+seeds the profile with the same Source binary that the Pi runs.
 The compiler reads the stored closure, emits AArch64 and links with
 the bundled support objects. The C frontend still checks admission.
 There is no LLVM executable in this Pi image.
@@ -1277,7 +1276,6 @@ Editing the checkout, `main` or a draft leaves the selection alone.
 Use the [review and choice workflow](#boot-home-from-a-local-g-root)
 to change it. The shipped composition uses the external agent. See
 [local model availability](#an-optional-model-on-the-installed-desktop).
-Both boots of this profile use 4096 MiB.
 
 ```sh
 _build/garden roots -n dev-installed
