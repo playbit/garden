@@ -50,7 +50,8 @@ def build(directory, name):
 
 
 def run(directory, args):
-    for name in ("init", "completion", "watched", "worker", "owned", "tree", "recovered", "orphan", "admission"):
+    for name in ("init", "completion", "watched", "worker", "owned", "tree", "recovered", "orphan", "admission",
+                 "quitter", "refused"):
         build(directory, name)
     disk = directory / "test.img"
     fresh(disk)
@@ -86,6 +87,12 @@ def run(directory, args):
     boot(directory, disk, "first=2 -- /tests/counter.g.bin /tests/counter.bin /garden/init.bin",
          "cell 11 holds its store with WRITE", "capability with WRITE is held",
          "queued WRITE, unflagged start, READ clone and renamed retry passed")
+
+    # The owner ends before init's first grant and is started again.
+    log = boot(directory, disk, "compositor=0 first=1 -- /garden/quitter.bin /garden/refused.bin",
+               "cell 0 closed its boot Channel before it took its grants",
+               "quitter: the second start holds the Display and the Input")
+    assert log.count("bedrock: cell 0: exit 1:") == 2, log
 
     # Boot names include their terminating NUL in SYS_BOOT_PATH_MAX (232).
     for length in (231, 232):

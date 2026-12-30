@@ -1255,7 +1255,8 @@ Init delivers restricted grants directly to the recipient.
 ### Desktop recovery
 
 On the [packaged desktop](store.md#the-boot-space) C init supervises
-the owner and collects both loans. On the [source desktop](../src/sys/desktop/root.g)
+the owner and collects both loans. An owner that ends before init has
+sent its grants is handled like one that ends just after. On the [source desktop](../src/sys/desktop/root.g)
 the **G root owns Display and scene Memory and supervises Home**.
 C init still manages the GPU stream, restricted grants and independently
 funded clients.
