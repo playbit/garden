@@ -2727,7 +2727,7 @@ warning, the values after an exit with and without a commit, and the
 objects left in the store. [rootseed](../tests/rootseed.c) puts entries
 and objects into a version 1 form and damages one entry between boots.
 
-Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
+Run `python3 -Bu tests/compiler/corpus.py` after `gmake full` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
@@ -2753,8 +2753,8 @@ For a focused rerun with an existing compiler use
 `python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
 Include the full set to exercise scenarios that need several programs.
 
-Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
-source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
+Run `python3 -Bu tests/compiler/selfhost.py` after `gmake full` to rebuild
+the standalone source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
 once. Starting with the C-built G seed, use each output as the next
 compiler in a fresh VM. Compare stages two and three of each revision,
 check a changed MOVZ for 42, then restore the stock inputs and require
