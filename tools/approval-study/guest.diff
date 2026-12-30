@@ -1,0 +1,295 @@
+diff --git a/apps/init.c b/apps/init.c
+index e14ad2c7a..e3e43a80a 100644
+--- a/apps/init.c
++++ b/apps/init.c
+@@ -166,6 +166,7 @@ static uint64_t      compiler_size; /* of the Memory it holds until compiler_pre
+ static uint8_t       compiler_digest[32], compiler_boot[32];
+ static uint8_t source_digest[32], bootstrap_digest[32], bedrock_digest[32], offline_digest[32];
+ static bool    promote_source, return_previous, panel_trial;
++static char    study[SYS_BOOT_PATH_MAX]; /* STUDY: rows, seal, choice or expect:HEX,.. */
+ static uint8_t gateway_code[32], vault_code[32], clipboard_code[32];
+ /* sys.desktop.root.Start. The installed selection chooses the executable
+  * and which of its two display workspaces to open, never a storage label. */
+@@ -1465,6 +1466,9 @@ static void boot_message(const struct sys_event* e, struct sys_boot_message* m)
+             fs_selection(p);
+             return;
+         }
++        case 99: /* STUDY: the mode and, for expect, the statements the runner holds */
++            memcpy(study, m->path, sizeof study);
++            return;
+         case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
+         case SYS_BOOT_AGENT:     agent = cap; return;
+         case SYS_BOOT_PEER:      peer = cap; return;
+@@ -5731,6 +5735,83 @@ static int64_t stage_binary(
+     return r < 0 ? r : (int64_t)e.size;
+ }
+ 
++/* STUDY. One decision: in this installation, this exact selection may
++ * hand the image's three service grants to these programs. */
++#define APPROVAL_KEY 33u
++static void approval_statement(const uint8_t binding[32], uint8_t out[32]) {
++    struct sha256     h;
++    static const char domain[] = "garden-approval-study-1";
++    sha256_init(&h);
++    sha256_update(&h, domain, sizeof domain - 1);
++    sha256_update(&h, installation, sizeof installation);
++    sha256_update(&h, binding, 32);
++    sha256_update(&h, gateway_code, 32);
++    sha256_update(&h, clipboard_code, 32);
++    sha256_update(&h, vault_code, 32);
++    sha256_final(&h, out);
++}
++
++/* The build rows' MAC over a key no row can have: rows begin with i. */
++static void approval_tag(
++    uint8_t kind, const uint8_t binding[32], const uint8_t statement[32], uint8_t tag[32]) {
++    uint8_t key[COMPILED_KEY] = { kind };
++    memcpy(key + 1, binding, 32);
++    binding_tag(key, statement, 32, tag);
++}
++
++static void put_hash(const uint8_t hash[32]) {
++    char out[64];
++    for (uint32_t i = 0; i < sizeof out; i++)
++        out[i] = "0123456789abcdef"[(hash[i / 2] >> (i % 2 ? 0 : 4)) & 15];
++    cell_write(out, sizeof out);
++}
++
++static const char* seal_verdict(uint8_t kind, const uint8_t binding[32]) {
++    if (!build_jobs)
++        return "no-key";
++    uint8_t key[APPROVAL_KEY] = { kind }, statement[32], tag[32], diff = 1;
++    memcpy(key + 1, binding, 32);
++    int64_t t = cache_read();
++    if (t < 0)
++        return "unreadable";
++    const uint8_t* value;
++    int64_t        n = kv_get(cache, t, key, sizeof key, &value);
++    if (n == sizeof tag) {
++        approval_statement(binding, statement);
++        approval_tag(kind, binding, statement, tag);
++        diff = 0;
++        for (uint32_t i = 0; i < sizeof tag; i++)
++            diff |= tag[i] ^ value[i];
++    }
++    cell_assert(kv_end_read(cache, t) == 0);
++    return n == KV_E_NOTFOUND ? "missing" : diff ? "refused" : "approved";
++}
++
++/* Kind a: init prepared this selection. Kind c: the owner chose it, and
++ * only a prepared one can be. Each goes in the same SYNC as the slot, so
++ * they agree on both sides of a kill. After a refused commit the tag stays
++ * in the cache, and a later commit can keep it. The console line is what a
++ * runner that kept the decision itself would have to be told, before this
++ * returns. */
++static int64_t approve(uint8_t kind, const struct sys_boot_slot* h) {
++    if (!build_jobs || !boot_source(h)
++        || (kind == 'c' && seal_verdict('a', h->binding)[0] != 'a'))
++        return 0;
++    uint8_t key[APPROVAL_KEY] = { kind }, statement[32], tag[32];
++    memcpy(key + 1, h->binding, 32);
++    approval_statement(h->binding, statement);
++    approval_tag(kind, h->binding, statement, tag);
++    int64_t r = cache_write(key, sizeof key, tag, sizeof tag);
++    if (kind == 'c')
++        return r;
++    SAY("study: approve ");
++    put_hash(h->binding);
++    SAY(" statement ");
++    put_hash(statement);
++    SAY("\n");
++    return r;
++}
++
+ /* The rest of the slot is private until all builds have succeeded. Restore
+  * the old trial on a cache read or commit failure. */
+ static int64_t stage_write(struct sys_boot_slot* h) {
+@@ -5739,8 +5820,11 @@ static int64_t stage_write(struct sys_boot_slot* h) {
+         && (!boot_source(h) || memcmp(h->init_hash, bootstrap_digest, 32)
+             || memcmp(h->bedrock_hash, bedrock_digest, 32)))
+         return SYS_E_UNSUPPORTED;
++    int64_t r = approve('a', h);
++    if (r < 0)
++        return r;
+     uint8_t* b = (uint8_t*)slot_at(SYS_BOOT_SLOT_TRIAL);
+-    int64_t  r = cell_space_prepare(b);
++    r = cell_space_prepare(b);
+     if (r < 0)
+         return r;
+     memcpy(slot_save, b, SYS_BLOCK_SIZE);
+@@ -6096,6 +6180,16 @@ static int64_t check_build(const struct sys_boot_slot* target) {
+     return r;
+ }
+ 
++/* STUDY: only the owner's own requests come here. Recovery and a return
++ * install what was chosen before, so they write no tag. */
++static int64_t write_chosen(const struct sys_boot_slot* target, uint64_t bytes) {
++    if (study[0] == 'c' && build_jobs && boot_source(target)
++        && seal_verdict('a', target->binding)[0] != 'a')
++        return INIT_E_CHANGED;
++    int64_t r = approve('c', target);
++    return r < 0 ? r : write_current(target, bytes);
++}
++
+ /* Keep the checked inline bytes of the running system. Selection spends
+  * no attempt and does not authorize a restart or confirmation. */
+ static int64_t choose(const struct init_request* q) {
+@@ -6106,7 +6200,7 @@ static int64_t choose(const struct init_request* q) {
+         || !memcmp(trial->binding, launch_build, 32))
+         return SYS_E_INVALID;
+     int64_t r = check_build(trial);
+-    return r < 0 ? r : write_current(trial, sizeof *trial);
++    return r < 0 ? r : write_chosen(trial, sizeof *trial);
+ }
+ 
+ /* A boot from good normally leaves the failed selection for inspection.
+@@ -6169,7 +6263,7 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
+     if (k < 0) {
+         return INIT_E_NOBINARY;
+     }
+-    return write_current(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
++    return write_chosen(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+ }
+ 
+ /* Rotate the single previous header in the same SYNC as good. Return
+@@ -7944,7 +8038,7 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
+ /* A slot pins bytes. To grant authority, additionally require the local
+  * program's authenticated build to name that very object. Never compile
+  * while deciding which services can receive management endpoints. */
+-static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
++static bool rows_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
+     if (!build_jobs || memcmp(code, expected, 32))
+         return false;
+     uint8_t             key[COMPILED_KEY];
+@@ -7956,6 +8050,71 @@ static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t
+         && !memcmp(result.meta.binary, p->binary, 32);
+ }
+ 
++/* STUDY. Every verdict is printed on every boot. Only study= chooses
++ * which of them the grants follow. No word keeps the rows. */
++static bool study_seal, study_choice, study_expect;
++
++static const char* expect_verdict(const uint8_t statement[32]) {
++    const char* p = study + 7;
++    if (length(study, sizeof study) < 7 || memcmp(study, "expect:", 7))
++        return "not-told";
++    while (*p && !study_expect) {
++        uint32_t i = 0;
++        for (; i < 64 && *p == "0123456789abcdef"[(statement[i / 2] >> (i % 2 ? 0 : 4)) & 15]; i++)
++            p++;
++        study_expect = i == 64;
++        while (*p && *p != ',')
++            p++;
++        p += *p == ',';
++    }
++    return study_expect ? "approved" : "refused";
++}
++
++static void study_verdicts(void) {
++    uint8_t     statement[32];
++    uint64_t    begin = build_now();
++    approval_statement(launch_build, statement);
++    const char* seal = seal_verdict('a', launch_build);
++    study_seal = seal[0] == 'a';
++    uint64_t    sealed = build_now();
++    const char* expect = expect_verdict(statement);
++    uint64_t    end = build_now();
++    const char* choice = seal_verdict('c', launch_build);
++    /* The boot line itself names an explicit trial. */
++    study_choice = root_slot == SYS_BOOT_SLOT_TRIAL ? study_seal : choice[0] == 'a';
++    SAY("study: booted ");
++    put_hash(launch_build);
++    SAY(" seal ");
++    put_str(seal);
++    SAY(" choice ");
++    put_str(choice);
++    SAY(" expect ");
++    put_str(expect);
++    SAY(" ns ");
++    put_u64(sealed - begin);
++    SAY(" ");
++    put_u64(end - sealed);
++    SAY("\n");
++}
++
++static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
++    uint64_t begin = build_now();
++    bool     rows = rows_service(slot, code, expected);
++    uint64_t end = build_now();
++    bool     same = build_jobs && !memcmp(code, expected, 32);
++    bool     granted = study[0] == 's' ? same && study_seal
++                     : study[0] == 'c' ? same && study_choice
++                     : study[0] == 'e' ? same && study_expect
++                                       : rows;
++    SAY("study: ");
++    put_str(binaries[slot].path);
++    put_str(rows ? " rows approved" : " rows refused");
++    put_str(granted ? " granted ns " : " withheld ns ");
++    put_u64(end - begin);
++    SAY("\n");
++    return granted;
++}
++
+ /* sys.desktop.root.Services. Init keeps the administration channels. */
+ struct services {
+     uint8_t source[32], gateway[32], vault[32], clipboard[32], gpu[32];
+@@ -7972,6 +8131,7 @@ static void source_services(const struct services* q) {
+     home_cell = display_owner = root_slot_for_role[ROLE_HOME];
+     int64_t mounted = fs != NONE ? start_filesystem() : NONE;
+     int64_t index = start_source();
++    study_verdicts();
+     system_root.managed = agent && verified_service(gateway, q->gateway, gateway_code);
+     /* An offline desktop can run a local session. Only the authenticated
+      * service may receive the device or serve operator-launched clients. */
+@@ -8195,6 +8355,12 @@ static bool source_event(const struct sys_event* e) {
+     if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
+         || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
+         fail("invalid source root message");
++    /* Checked and not chosen. Leave its attempts to run out, so good stays.
++     * A boot without the key cannot check, and confirms as it does today. */
++    if (promote_source && study[0] == 'c' && build_jobs && !study_choice) {
++        SAY("study: not promoted\n");
++        promote_source = false;
++    }
+     if (promote_source && good() < 0)
+         fail("cannot commit good source root");
+     if (panel_trial && root_slot == SYS_BOOT_SLOT_GOOD)
+diff --git a/bedrock/main.c b/bedrock/main.c
+index 8cdef9642..1a4db5e95 100644
+--- a/bedrock/main.c
++++ b/bedrock/main.c
+@@ -957,6 +957,9 @@ static void give_init(
+     const char* payload = env_value(envp, "fspayload=");
+     if (payload && (root ? boot_root_role("fsclient=", 9) : env_value(envp, "fsclient=") != NULL))
+         give_fs_option(b1, payload, SYS_BOOT_FS_PAYLOAD);
++    /* STUDY: the runner's own word, like desktop= on the Pi. */
++    if (env_value(envp, "study="))
++        give_fs_option(b1, env_value(envp, "study="), 99);
+     const char* setup = env_value(envp, "apsetup=");
+     if (setup && (setup[0] != '1' || setup[1] != 0))
+         bedrock_die("apsetup= needs 1");
+diff --git a/host/macos/cli/port.swift b/host/macos/cli/port.swift
+index 5d7ba9f8f..50e0b6fce 100644
+--- a/host/macos/cli/port.swift
++++ b/host/macos/cli/port.swift
+@@ -879,7 +879,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
+ // The service's variables for tests, the harness's and its limits'
+ // (agent.swift), as open passes them to vzrun.
+ func harnessEnv() -> [String] {
+-    [harnessVariable, limitsVariable, "GARDEN_TEST_PASTEBOARD"].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
++    [harnessVariable, limitsVariable, "GARDEN_TEST_PASTEBOARD", "GARDEN_STUDY"].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
+ }
+ 
+ // Init can resolve eight catalog entries and four service binaries before the
+diff --git a/host/macos/main.swift b/host/macos/main.swift
+index 343b82133..174667547 100644
+--- a/host/macos/main.swift
++++ b/host/macos/main.swift
+@@ -289,6 +289,7 @@ let preparationStop: DispatchSourceSignal? = {
+ let reportBoot = bootParentWatch != nil && !args[3].split(separator: " ").contains("--")
+ let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " dhcp=1" : "")
+     + (reportBoot ? " bootreport=1" : "")
++    + (ProcessInfo.processInfo.environment["GARDEN_STUDY"].map { " study=" + $0 } ?? "") // STUDY
+ let ordinaryLine: String
+ if let dashes = args[3].range(of: " -- ") {
+     ordinaryLine = args[3].replacingCharacters(in: dashes, with: " \(guestOptions) -- ")
