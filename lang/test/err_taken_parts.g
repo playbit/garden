@@ -9,6 +9,7 @@
 -- expect: E022 global_block:2 Shrunk kept in a block, which the function it is given to does not see
 -- expect: E027 parameter:1 Moved it.m is part of it, which is no var
 -- expect: E022 whole:3 Shrunk v under t
+-- expect: E022 emptied:3 Shrunk v under r
 -- expect: E021 own_view:1 RootEscapes it -> the block's result
 -- expect: E027 selected:3 Moved v moved at selected:2
 -- What takes an option out of a part leaves None there. So it is a move, and
@@ -87,6 +88,16 @@ fn whole = {
   let t = ref v
   let y = { let n = t.n; if n == 1 then v else make () }
   both t y
+}
+
+-- What give returns keeps its mapping. Its caller loses it all the same.
+fn give x ref Held -> opt cap Memory = x.m
+
+fn emptied = {
+  var v = make ()
+  let r = ref v
+  let y = give (ref v)
+  both r y
 }
 
 fn own_view = given names { view_of it }

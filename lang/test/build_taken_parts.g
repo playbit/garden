@@ -21,6 +21,10 @@ fn give v ref Held -> opt cap Memory = {
   { let n = r.n; if n == 1 then r.part.m else None }
 }
 
+fn run x T, body (fn T) = body x
+
+fn aside v ref Held = run (ref v.part) { v.port = None; assert it.n == 2 }
+
 fn port v ref Held -> opt wchan int = v.port
 
 fn main = {
@@ -30,6 +34,7 @@ fn main = {
   let n = ref v.n
   let p = port v
   let m = give v
+  aside v
   if let _ = p then panic "a port"
   if let _ = m then panic "a memory"
   let a = Held { 3, Part { None, 4 }, None }
