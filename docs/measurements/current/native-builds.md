@@ -3,6 +3,19 @@
 For the size and reproducibility of the batch program and installed
 worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
+## Kept builds on Raspberry Pi 5
+
+Across three rounds on 8d9f9a8c2, the median launch bounds for an
+edited Tide Clock were 1028–1076 ms for the first build and 202–254 ms
+after reboot. The service control's bounds were 1014–1081 ms and
+194–237 ms respectively.
+
+In a separate retest of the halt fix on 00aa31d8a, the replacement
+compiler built the edit once. The clock reopened in 196–250 ms after
+a clean restart and 209–259 ms after restoring the original compiler.
+Both launches reused saved builds.
+[Dec 29, Pi installation grants](../pi5-installation-grant.md)
+
 ## What to build for one test
 
 On the M5 Max, a directly named G Hello ran with a 544 KiB initramfs
@@ -14,6 +27,15 @@ and 128 MiB configured RAM. The full development archive listed
 A clean default build with 35 G programs takes 28.1 s, and took 50.9 s
 through C. After an edit of one test, that test takes 0.9 to 1.0 s, and
 took 0.5 s. [Dec 29, Garden's own programs](../native-image-build.md)
+
+## Many worktrees, M5 Max
+
+A second worktree takes all 369 programs from the first with no compiler
+VM, for 7.5 host CPU seconds, 6.5 of them to check the programs. It took 5.6
+and 7.0 s with ten times more work on the Mac than CPUs. With nothing changed
+a run takes 0.8 s on a Mac less busy, and after an edit in one test 2.0 s.
+[Dec 29, programs shared between worktrees](../program-cache.md) ·
+[Dec 30, many programs checked from one reading](../check-each.md)
 
 ## Outside Garden, M4 Pro
 
@@ -49,7 +71,7 @@ checked draft would save 4 ms for Home. Keeping the compiler's output would
 save little more and hold 4 MiB for every small program. Neither is in Garden.
 [Dec 29, a first launch's object](../first-launch-object.md)
 
-## Raspberry Pi 5
+## Compiling on Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full
 Home compiles took 2.60 s at the median. The same edit before and after

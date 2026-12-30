@@ -56,9 +56,9 @@ whole suite available as an explicit build and in CI.
    starts. Test programs in C and the store fixtures still come in groups.
    Count which targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
-   across trusted worktrees on one machine. This cache can outlive a
-   boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)
-   becomes volatile. Deleting it can cost time but must leave installed
+   across trusted worktrees on one machine. Keep it independent of
+   [installed build reuse](source_plan.md#making-build-results-disposable).
+   It needs no installation key. Deleting it can cost time but must leave installed
    software, grants and recovery unchanged. Use one build receipt for
    local and shared hits. Check the root and exact output-affecting
    inputs, including embedded source identities, direct requirements,
@@ -77,7 +77,7 @@ whole suite available as an explicit build and in CI.
    Supply frozen inputs and collect per-root outputs and diagnostics.
    Keep separate scratch state per job. Check the selected compiler,
    target and returned bytes. A development receipt or a remote digest
-   alone cannot authorize [installed publication](source-build.md#compiling-without-a-linux-service).
+   alone cannot authorize [installed publication](source-build.md#verified-installations).
    Require a clean offline build with the cache empty and no host service.
 
 Compare clean, unchanged, second-worktree and single-edit runs with
@@ -132,7 +132,6 @@ These still emit C. Keep each until its replacement lands:
 | Consumer | What it needs | Owner | Goes when |
 |---|---|---|---|
 | [Probe of a replaced compiler](../tests/compiler/source.mk), `guest-control` | One program built through C to push and start | Compiler bootstrap | The emitter goes, and with it the probe's lines in the replacement test |
-| [Source's build through LLVM](source-build.md#linux-service-and-llvm-control), `LLVM_CONTROL`, which no test or image uses | C and Clang inside Garden | [Service retirement](#retiring-the-linux-compiler-service) | The Linux service goes |
 | [Native comparison suites](../tests/compiler/) | C's output as the expected result | Compiler qualification | Each case states what it prints. A case then needs no second compiler |
 | [Host language suite](../lang/test.sh), [source test](../tests/sourceof.py) and [entry refusals](../tests/entry.py) | Emitted C that Clang accepts | Compiler qualification | The cases run on native G, and refusals come from `lang check` |
 | [Replica explorer](../tests/sim/replica_cell.c) | The filesystem's code on the Mac, outside a cell | Simulation | It explores in a cell, or a host build of native G exists |
@@ -169,41 +168,16 @@ gone, delete the G-to-C emitter, inline suspension expansion, generated
 frames, resume switches, per-root free lists and duplicate scheduler.
 Keep unrelated C applications and foundation objects on their existing
 build paths until their own replacements land. The image switch can
-proceed independently of [Linux service removal](#retiring-the-linux-compiler-service)
-and the Bedrock port.
+proceed independently of the Bedrock port.
 
-### Retiring the Linux compiler service
+### Finishing the native build path
 
-Proceed now, in parallel with the native seed and image build. The
-[installed design](source-build.md#compiling-without-a-linux-service)
-requires verified boot inputs and native recovery. Rebuilding Bedrock
-in G and recovering a failed kernel remain separate D6 work.
+The Linux service is gone. A [verified installation](source-build.md#verified-installations)
+gets its key and manifest from Bedrock, and its kept builds start without a
+compiler. Source and init read a result from the compiler's own Memory
+[in place](source-build.md#a-build).
 
-[Recovery with native compilers](running.md#replacing-the-installed-compiler)
-runs without the service. No test or image sends it a compilation request.
-
-1. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
-   Bind the exact approved inputs in T. Supply private installation
-   grants directly and remove the SDK preface, acknowledgement and INFO.
-   Exercise wrong keys, changed roles, cold fills, corrupt bindings,
-   collection, restart and fallback. Verify a prepared appliance and
-   a minimal builder with no installation authority.
-2. **Remove the transport and its callers.** Use native replies directly.
-   Delete Source's LLVM build, GBD1 framing, synthetic replies,
-   Linux service, private pipes, compiler port and Pi's temporary
-   `/dev/vport0p8` file.
-   Remove the service's filesystem, packaging, guest LLVM download,
-   notices for removed components and obsolete tests with their last users.
-   Check release SDK dependencies as well as image contents. Preserve
-   the native link inputs and the host tools still needed for C.
-
-**Pass when** clean development, packaged, Pi and browser builds have
-no service dependency in the build trace or image. Boot, edit, build,
-repeat and recover offline on persistent installations. Check disposable
-stores within one boot. Exercise [the cache suite](../tests/build-cache.py)
-and the [installed desktop](source_plan.md#the-installed-development-garden).
-Compare image bytes, boot time, peak memory and job counts with main.
-Report remaining host tool dependencies and untested targets explicitly.
+Rebuilding Bedrock in G and recovering a failed kernel remain separate D6 work.
 
 ## Progress
 
@@ -215,7 +189,7 @@ Report remaining host tool dependencies and untested targets explicitly.
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
-| Can we compile without a Linux service? | [Native recovery and direct grants](#retiring-the-linux-compiler-service) qualify its removal. |
+| Can we compile without a Linux service? | Yes. [Verified installations](source-build.md#verified-installations) get their key from Bedrock. |
 | Can we maintain Garden locally? | N8.7–N8.8 qualify the installed compiler and recover on hardware. |
 
 **Test image progress.** These results qualify the compiler in an
@@ -242,8 +216,8 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 246 check reports,
-152 accepted build inputs and 328 rejections, including diagnostic
+directory trees in a G cell. The pinned fixtures match 247 check reports,
+152 accepted build inputs and 331 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in
 [`program.c`](../lang/program.c). C alone still checks the layouts of
@@ -284,8 +258,7 @@ pinned cell objects. Host LLD supplies the byte comparison.
 The [installed driver](../src/sys/compiler/guest.g) reads frozen
 applications and runtimes, including on the [editable Pi](running.md#edit-and-restart-the-pi-desktop-locally).
 Source retains an independent C admission
-check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
-still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
+check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The [Source suite](../tests/compiler/source.py)
 boots a prepared parent and child without a compiler. The [replacement
 test](running.md#replacing-the-installed-compiler) checks recovery from
 another compiler, other support objects and an incompatible compiler,
@@ -753,7 +726,7 @@ references after sizing. Handle out-of-range calls with a checked
 sequence or reject them explicitly. Check entry, fault branch, flags,
 ISA, runtime digest, shared prefix, RAM blocks and minimum pool against
 [the binary contract](../cell/sys.h). Reproduce the separate
-[standalone runtime checks](../linux/compiler/guest.ld.S).
+[standalone runtime checks](../tests/compiler/control.ld.S).
 
 #### Keep placement separate from relocation
 

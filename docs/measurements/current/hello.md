@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, [Dec 29, an installation's key without a Linux service](../installation-grant.md#hello).
+Ten alternating pairs on a busy Mac measured 1,315 → 1,294.5 ns synchronous
+and 6 → 6 ns batched, medians.
+
 M4 Pro, [Dec 27, a machine stack for each coroutine's function](../coroutine-machine-stacks.md#scheduling).
 Eight alternating pairs without CI measured 1,185.5 → 1,184 ns synchronous
 and 6 → 6 ns batched, medians.

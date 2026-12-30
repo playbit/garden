@@ -28,9 +28,11 @@ rm -rf "$out"
 
 garden=_build/garden
 bundle=_build/Garden.app
-# Make what ships from the sources there are now, and collect the notices
-# of what the guest's build service links.
-gmake build _build/release-sdk/clang.ok
+# Make what ships from the sources there are now. A program that another
+# worktree built is a development build's, so this one is built here.
+export GARDEN_PROGRAM_CACHE=
+rm -f _build/src.programs
+gmake build _build/llvm-notices.ok
 [ -f $bundle/Contents/Resources/Assets.car ] \
   || _err "$bundle has no icon: make builds it with actool, which is Xcode's"
 [ -f $bundle/Contents/Resources/skill/SKILL.md ] && [ -x $bundle/Contents/Resources/skill/garden ] \
@@ -69,9 +71,8 @@ rm -f "$part/src/.base"
 trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
 # The compiler in Source makes the bytes that make's did, the ones shipped.
 # Twice, each on a fresh disk, so the second takes nothing from a cache.
-# Building Home takes more than the 2 GiB that a person's Garden has.
 for _ in first repeat; do
-  $garden boot -n package-check incognito=1 offscreen=1 service=0 mem=4096 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
+  $garden boot -n package-check incognito=1 offscreen=1 service=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin >/dev/null
   $garden src -n package-check import "$part/src" >/dev/null
   for pair in "sys.gateway.main apps/gateway.g" "sys.replicator.main apps/replicator.g" "sys.home.drawings.main programs/sys/home/drawings.g" "tests.counter.main tests/counter.g"; do
     set -- $pair
@@ -120,7 +121,7 @@ mv _build/package.store.img "$part/disk.img"
 # written is a few hundred KiB, and unpacks in a few hundredths of a second.
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
 
-cp _build/release-sdk/licenses/*.txt "$res/licenses/"
+cp _build/llvm-notices/*.txt "$res/licenses/"
 
 # The bundle's signature seals what was added. codesign says on its
 # standard error that it replaced the signature make made, and says there

@@ -14,6 +14,11 @@
  *                                    program requires into the file f, as
  *                                    build writes it: its identity and the
  *                                    programs it names
+ *   lang check src out/ name...      that of each program named, from one
+ *                                    reading of the tree: into out/name.deps
+ *                                    what it requires, into out/name.err its
+ *                                    diagnostics, and its status in a line
+ *                                    on stdout, in the order named
  *   lang check src                   the tree's check (lang/run.c, run_tree):
  *                                    every definition, and every function
  *                                    named main as build takes it; one
@@ -53,6 +58,8 @@
  *                                    name; a program's hash is its root's
  *                                    code hash
  *   lang mains src                   the qualified name of each namespace main function
+ *   lang sources src name...         the bound source hash of each definition, as sourceof
+ *                                    gives it, from one reading of the tree
  *
  * Of a text, any number of definitions put into the root namespace, which
  * is how the compiler's tests and the documentation's examples are written:
@@ -96,11 +103,15 @@
  * lang/cmdgraph.c are the only ones of lang that name the process's
  * streams: the library says things through the two sinks main binds to
  * stdout and stderr (lang/out.h). */
+#define _DEFAULT_SOURCE 1 /* fork, sysconf */
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "lang/mirror.h"
 #include "lang/graph_in.h"
 #include "lib/sha256.h"
@@ -109,6 +120,7 @@ enum command {
     C_FMT,
     C_FULL,
     C_CHECK,
+    C_CHECK_EACH,
     C_BUILD,
     C_HASH,
     C_LIST,
@@ -116,18 +128,19 @@ enum command {
     C_FIND,
     C_REFS,
     C_MAINS,
-    C_ASSETS
+    C_ASSETS,
+    C_SOURCES
 };
 
 static int usage(void) {
     fputs(
         "usage: lang build dir program | "
-        "lang check dir [program [requirements]] | "
+        "lang check dir [program [requirements]] | lang check dir out/ program... | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
         "       lang list dir [namespace] | lang show dir name [columns] | lang find dir name "
         "[--refs] | "
-        "lang mains dir | lang assets dir program | lang blob file\n"
+        "lang mains dir | lang sources dir name... | lang assets dir program | lang blob file\n"
         "       lang fmt file.g | lang check file.g [name] | lang build file.g | "
         "lang hash file.g name\n"
         "       lang graph store operation [arguments] | lang cursor [dir]\n",
@@ -593,6 +606,84 @@ static int requirements(struct checker* ck, const char* path) {
     return 0;
 }
 
+/* The name's file in dir, whose name ends with "/". */
+static int beneath(char path[4096], const char* dir, const char* name, const char* suffix) {
+    int n = strchr(name, '/') ? -1 : snprintf(path, 4096, "%s%s%s", dir, name, suffix);
+    return n > 0 && n < 4096;
+}
+
+/* One program's checks in a process of its own, which ends with their status. */
+static _Noreturn void check_child(struct checker* ck, const char* dir, const char* name) {
+    char path[4096];
+    int  err =
+        beneath(path, dir, name, ".err") ? open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666) : -1;
+    if (err < 0 || dup2(err, STDERR_FILENO) < 0) {
+        fprintf(stderr, "lang: cannot write the diagnostics of %s\n", name);
+        _exit(2);
+    }
+    int status = prepare_program(ck, (char*)(ck + 1), name);
+    if (!status)
+        status = beneath(path, dir, name, ".deps") ? requirements(ck, path) : 2;
+    _exit(status);
+}
+
+/* Checks each program in a child, one a CPU at a time. A check writes over
+ * the names, types and nodes of the tree, so each child begins with this
+ * process's memory as the reading left it, which is what a check of one
+ * program begins with, and none sees another's. */
+static int check_each(struct checker* ck, const char* dir, char** names, int count) {
+    struct row {
+        pid_t pid;
+        int   status;
+    }*   rows = calloc((size_t)count, sizeof *rows);
+    long room = sysconf(_SC_NPROCESSORS_ONLN);
+    int  started = 0, ended = 0, failed = 0;
+    if (!rows) {
+        fputs("lang: out of memory\n", stderr);
+        return 2;
+    }
+    /* Bound: each turn starts one child or sees one end. */
+    while (ended < started || (started < count && !failed)) {
+        if (started < count && !failed && started - ended < (room > 0 ? room : 1)) {
+            pid_t pid = fork();
+            if (pid == 0)
+                check_child(ck, dir, names[started]);
+            if (pid > 0)
+                rows[started++].pid = pid;
+            else
+                failed = errno;
+            continue;
+        }
+        int   status;
+        pid_t pid = wait(&status);
+        if (pid < 0 && errno == EINTR)
+            continue;
+        if (pid < 0) {
+            failed = errno;
+            break;
+        }
+        for (int i = 0; i < started; i++) { /* none for a child from before this program */
+            if (rows[i].pid != pid)
+                continue;
+            rows[i].pid = 0;
+            rows[i].status = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            ended++;
+        }
+    }
+    if (failed) {
+        fprintf(stderr, "lang: cannot check in a process each: %s\n", strerror(failed));
+        free(rows);
+        return 2;
+    }
+    int refused = 0;
+    for (int i = 0; i < count; i++) {
+        printf("%d\n", rows[i].status);
+        refused |= rows[i].status != 0;
+    }
+    free(rows);
+    return refused;
+}
+
 int main(int argc, char** argv) {
     enum command cmd = C_FMT;
     struct stat  sb;
@@ -609,11 +700,16 @@ int main(int argc, char** argv) {
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
     bool deps = argc == 5 && !strcmp(argv[1], "check");
-    if (argc < 3 || argc > 5 || (argc == 5 && !refs && !deps && strcmp(argv[1], "show") != 0)) {
+    bool each =
+        argc >= 5 && !strcmp(argv[1], "check") && argv[3][0] && argv[3][strlen(argv[3]) - 1] == '/';
+    bool many = each || (argc >= 4 && !strcmp(argv[1], "sources"));
+    if (argc < 3 || (argc > 5 && !many)
+        || (argc == 5 && !refs && !deps && !many && strcmp(argv[1], "show") != 0))
+    {
         return usage();
     }
     uint32_t columns = 0; /* show's width, 0 for the canonical form */
-    if (argc == 5 && !refs && !deps) {
+    if (argc == 5 && !refs && !deps && !many) {
         columns = fmt_columns(argv[4]);
         if (columns == 0) {
             fprintf(
@@ -630,7 +726,7 @@ int main(int argc, char** argv) {
     } else if (strcmp(argv[1], "full") == 0) {
         cmd = C_FULL;
     } else if (strcmp(argv[1], "check") == 0) {
-        cmd = C_CHECK;
+        cmd = each ? C_CHECK_EACH : C_CHECK;
     } else if (strcmp(argv[1], "build") == 0) {
         cmd = C_BUILD;
     } else if (strcmp(argv[1], "hash") == 0) {
@@ -645,6 +741,8 @@ int main(int argc, char** argv) {
         cmd = C_ASSETS;
     } else if (strcmp(argv[1], "mains") == 0) {
         cmd = C_MAINS;
+    } else if (strcmp(argv[1], "sources") == 0) {
+        cmd = C_SOURCES;
     } else {
         return usage();
     }
@@ -660,12 +758,12 @@ int main(int argc, char** argv) {
      * whole and built from its main, and hash takes one of its definitions.
      * The reading commands are a tree's: a namespace or nothing for list, a
      * name for show and find. */
-    if (cmd == C_MAINS    ? (!tree || name != NULL)
-        : cmd == C_ASSETS ? (!tree || name == NULL)
-        : reading         ? (!tree || (name == NULL && cmd != C_LIST))
-        : cmd == C_HASH   ? name == NULL
-        : tree            ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
-                          : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
+    if (cmd == C_MAINS                                               ? (!tree || name != NULL)
+        : cmd == C_ASSETS || cmd == C_SOURCES || cmd == C_CHECK_EACH ? (!tree || name == NULL)
+        : reading       ? (!tree || (name == NULL && cmd != C_LIST))
+        : cmd == C_HASH ? name == NULL
+        : tree          ? (name == NULL && cmd != C_FMT && cmd != C_CHECK)
+                        : (cmd == C_FULL || (name != NULL && cmd != C_CHECK)))
     {
         return usage();
     }
@@ -715,6 +813,10 @@ int main(int argc, char** argv) {
                 if (!status)
                     status = asset_manifest(ck, &answer);
             }
+        } else if (cmd == C_SOURCES) {
+            status = errors != 0;
+            if (!status)
+                source_roots(ck, (char*)(ck + 1), argv + 3, argc - 3, &answer);
         } else if (cmd == C_MAINS) {
             status = errors != 0;
             for (uint32_t d = 1; status == 0 && d < ck->def_count; d++) {
@@ -724,6 +826,8 @@ int main(int argc, char** argv) {
                     puts(def_str(ck, d, full));
                 }
             }
+        } else if (cmd == C_CHECK_EACH) {
+            status = errors ? 1 : check_each(ck, name, argv + 4, argc - 4);
         } else if (whole) {
             status = run_tree(ck, (char*)(ck + 1), &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {

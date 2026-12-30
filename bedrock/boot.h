@@ -8,19 +8,26 @@
 #ifndef BEDROCK_BOOT_H
 #define BEDROCK_BOOT_H
 
+#include <stdbool.h>
 #include <stdint.h>
+
+struct sys_manifest;
 
 /* At Bedrock's start as PID 1: the environment and the file Bedrock was executed
  * from (AT_EXECFN), kept for the restart. Whether this life is one an
  * earlier life executed (restart=1): the mounts are made already. */
-/* Verified initramfs manifest, enabled by the runner's boot word.
- * Bedrock, C init and Source bytes, then gateway, vault and clipboard
- * code, then the G first cell bytes and the compiler's. */
-extern uint8_t build_grants[8][32];
-int            boot_build_worker(void);
-void           boot_build_check(void);
-void           boot_start(const char** envp, const char* self);
-int            boot_again(void);
+/* A verified installation: cachekey=, which only the runner that checked
+ * the image adds, and the image's manifest. The word says where the key
+ * comes from. saved is the one the runner or an installed Pi's store keeps,
+ * new is for a store that lasts one boot or a disposable card. Bedrock never
+ * replaces a saved key by a new one: under it every kept build would be
+ * refused. */
+extern struct sys_manifest boot_manifest;
+int                        boot_installed(void);
+void                       boot_manifest_check(void);
+bool                       boot_installation_key(uint8_t key[32]);
+void                       boot_start(const char** envp, const char* self);
+int                        boot_again(void);
 /* Enroll the operator's program binaries after Memory and the share are ready. */
 void     boot_programs_load(uint32_t roots, int with_init);
 uint32_t boot_selection(uint32_t root, uint32_t memory, uint64_t size);

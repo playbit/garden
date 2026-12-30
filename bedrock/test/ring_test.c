@@ -182,7 +182,7 @@ static struct {
     struct vm_exit fault;          /* next fault in a directed trace */
     bool           fault_door;     /* the next modeled door is the dedicated fault call */
     bool           at_until;       /* a trace's task in vm_run runs to the deadline it is given */
-    uint32_t       port_eof;       /* 1 + the endpoint owed a build-port EOF, 0 for none */
+    uint32_t       port_eof;       /* 1 + the endpoint owed an EOF, 0 for none */
     bool           booting;        /* in boot, where the host refuses nothing */
     uint32_t       runnable, waiting, parked;
     uint64_t       clock;
@@ -540,7 +540,7 @@ int64_t bedrock_boot_program(uint32_t memory, uint64_t size) {
     return 0;
 }
 
-/* This test host has no Source or trusted compiler grant. */
+/* This test host has no Source or verified installation. */
 int64_t bedrock_request_program(struct cell* c, const struct sys_program_key* key) {
     (void)c;
     (void)key;

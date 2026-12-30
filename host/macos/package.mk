@@ -1,63 +1,9 @@
-# Compile the cell runtime with the pinned LLVM, for the signed comparison
-# compiler (linux/compiler/worker.mk). Garden.app takes only the notices
-# from here.
-SDK_REF := $(B)/release-sdk
-SDK_RES := lib/clang/$(firstword $(subst ., ,$(LLVM_RELEASE)))
-# clang reads CPATH and C_INCLUDE_PATH even for freestanding targets. Keep
-# host shell settings out of both builds, including driver configuration.
-SDK_ENV := /usr/bin/env -i PATH=/usr/bin:/bin
-SDK_CLANG := clang --no-default-config -resource-dir
-SDK_TOOL := $(SDK_ENV) $(LLVM_PKG)/bin/llvm
-SDK_CC := $(SDK_TOOL) $(SDK_CLANG) $(SDK_REF)/$(SDK_RES) $(CELL_FLAGS)
-SDK_OBJS := $(addprefix $(SDK_REF)/,$(CELL_OBJS))
-ifeq ($(TARGET),web)
-SDK_GUEST_NOTICES := $(LLVM_SOURCE)/source.ok linux/compiler/musl-COPYRIGHT
-else
-SDK_GUEST_NOTICES := deps/llvm/guest-package $(GUEST_LLVM_PKG)/package.ok
-endif
-
-# The Mac release package bakes in its cc1 flags. The web helper is built
-# locally using the browser target's flags.
-.PHONY: check-release-compiler
-check-release-compiler: $(LLVM_PKG)/package.ok
-ifeq ($(TARGET),macos)
-	@printf '%s\n' '$(CELL_FLAGS)' | cmp -s - $(LLVM_PKG)/cell.flags || { \
-	  echo "CELL_FLAGS changed: rebuild and pin the LLVM package (docs/running.md)" >&2; exit 1; }
-endif
-
-$(SDK_REF)/clang.ok: deps/llvm/package $(LLVM_PKG)/package.ok host/macos/package.mk $(SDK_GUEST_NOTICES) | check-release-compiler
-ifneq ($(TARGET),web)
-	@cmp $(LLVM_PKG)/cell.flags $(GUEST_LLVM_PKG)/cell.flags
-endif
-	@mkdir -p $(SDK_REF)/lib
-	@rm -rf $(SDK_REF)/lib/clang $(SDK_REF)/licenses
-	@cp -R $(LLVM_PKG)/lib/clang $(SDK_REF)/lib/
-ifeq ($(TARGET),web)
-	@cp -R $(LLVM_PKG)/licenses $(SDK_REF)/
-	@set -e; for lib in libcxx libcxxabi libunwind compiler-rt; do \
-	  cp $(LLVM_SOURCE)/$$lib/LICENSE.TXT $(SDK_REF)/licenses/$$lib.txt; done
-	@cp linux/compiler/musl-COPYRIGHT $(SDK_REF)/licenses/musl.txt
-else
-	@cp -R $(GUEST_LLVM_PKG)/licenses $(SDK_REF)/
-endif
+# Garden.app carries the notices of the pinned LLVM package. Nothing in the
+# app is compiled by it.
+$(B)/llvm-notices.ok: deps/llvm/package $(LLVM_PKG)/package.ok host/macos/package.mk
+	@rm -rf $(B)/llvm-notices
+	@cp -R $(LLVM_PKG)/licenses $(B)/llvm-notices
 	@touch $@
-
-$(addprefix $(SDK_REF)/,$(CELL_C_OBJS)): $(SDK_REF)/$(B)/obj/cell/%.o: cell/%.c
-$(addprefix $(SDK_REF)/,$(CELL_S_OBJS)): $(SDK_REF)/$(B)/obj/cell/%.o: cell/%.S
-$(addprefix $(SDK_REF)/,$(CELL_LIB_OBJS)): $(SDK_REF)/$(B)/obj/cell-lib/%.o: lib/%.c
-$(addprefix $(SDK_REF)/,$(CELL_C_OBJS) $(CELL_S_OBJS)): private SDK_REGS := -mgeneral-regs-only
-$(SDK_REF)/$(B)/obj/cell/start.o: $(RUNTIME).h
-$(SDK_REF)/$(B)/obj/cell/start.o: private SDK_REGS := -mgeneral-regs-only $(CELL_ISA_FLAG) -I$(B)
-$(SDK_OBJS): $(LLVM_PKG)/package.ok $(SDK_REF)/clang.ok Makefile host/macos/package.mk
-	@mkdir -p $(@D)
-	@$(SDK_CC) $(SDK_REGS) -MMD -MP -c $(filter %.c %.S,$^) -o $@
--include $(SDK_OBJS:.o=.d)
-
-# LLD checks that _start is where the comparison compiler's links put it.
-$(SDK_REF)/cell/cell.ld: cell/cell.ld Makefile host/macos/package.mk
-	@mkdir -p $(@D)
-	@{ cat $<; echo 'ASSERT(DEFINED(_start) && _start == 0x$(APP_START), "wrong cell entry address")'; } > $@.tmp
-	@mv $@.tmp $@
 
 ifeq ($(TARGET),macos)
 .PHONY: test-compiler-parity
