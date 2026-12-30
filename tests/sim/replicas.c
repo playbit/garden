@@ -1189,15 +1189,34 @@ static bool made_up(const uint8_t stamp[24]) {
     return word_at(stamp) < 1 || word_at(stamp) > DEVICES;
 }
 
-/* Only its receiver ever had what a liar wrote. Without that it never was. */
-static void forget(int i) {
+/* The files that a record on a device makes have IDs in a row. */
+static int64_t made(const struct replica* r, int i, uint32_t* count) {
+    const struct commit* c = &r->d->disk.commit[r->journal[i]];
+    const uint8_t*       b = r->d->disk.arena + c->at;
+    uint32_t             form, deps, removed, name;
+    memcpy(&form, b + c->size - 4, 4);
+    *count = word_at(b + (form == 8 ? 80 : 88)) != 0;
+    if (form == 8)
+        return word_at(b + 72);
+    memcpy(&deps, b + 128, 4);
+    memcpy(&removed, b + 136, 4);
+    memcpy(&name, b + 140, 4);
+    if (*count)
+        memcpy(count, b + 132, 4);
+    return word_at(b + 144 + 24 * deps + 8 * removed + name + 8);
+}
+
+/* Only its receiver ever had what a liar wrote. Without that it never was, and
+ * neither was a branch that it made. */
+static void forget(const struct replica* r, int i) {
     for (int d = 0; d < DEVICES; d++)
         if (set_has(&replica[d].have, i))
             return;
+    uint32_t count;
+    int64_t  id = made(r, i, &count);
     for (int b = 0; b < branch_count; b++) {
         branches[b].covers.bits[i / 64] &= ~(UINT64_C(1) << (i % 64));
-        branches[b].closed |=
-            !saves[i].branch && saves[i].file == branches[b].id && branches[b].id != MAIN;
+        branches[b].closed |= !saves[i].branch && count && id == branches[b].id;
     }
 }
 
@@ -1218,7 +1237,7 @@ static void lose_power(struct replica* r) {
             r->have.bits[i / 64] ^= UINT64_C(1) << (i % 64);
             set_add(&r->lost, i);
             if (made_up(saves[i].stamp))
-                forget(i);
+                forget(r, i);
         }
     if (r->scanned > disk->count)
         r->scanned = disk->count;
@@ -1537,7 +1556,9 @@ static int64_t other_number(int64_t v) {
         0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 32, 64, 128, 256, -1, INT64_MAX, INT64_MIN, INT64_MAX - 1
     };
     uint32_t k = choose(24);
-    return k < 18 ? some[k] : k < 20 ? v + 1 : k < 22 ? v - 1 : v ^ (INT64_C(1) << choose(63));
+    return k < 18 ? some[k]
+         : k < 22 ? (int64_t)((uint64_t)v + (k < 20 ? 1 : UINT64_MAX))
+                  : v ^ (INT64_C(1) << choose(63));
 }
 
 /* The value of a part, changed. A name or a new file's ID is never that of
@@ -1546,7 +1567,9 @@ static int64_t other_number(int64_t v) {
 static void change(struct record* f, struct part p, const struct replica* r) {
     uint8_t*           at = f->bytes + p.at;
     const struct save* some = &saves[choose((uint32_t)save_count)];
-    int64_t            v = p.size == 8 ? word_at(at) : (int64_t)uint_at(f, p.at, p.size % 8);
+    int64_t            v = p.size == 8 ? word_at(at) : 0;
+    if (p.size <= 4)
+        v = uint_at(f, p.at, p.size);
     switch (p.type) {
         case ROW:
         case BYTE: {
@@ -1652,8 +1675,8 @@ static void alter(struct record* f, const struct replica* r) {
 }
 
 /* The liar did the same at the same time by the same request, with files of its
- * own. */
-static void take_over(struct record* f) {
+ * own. False if that needs more of them than one lie has. */
+static bool take_over(struct record* f) {
     const int64_t name[3] = { LIAR, 1, 200 + lies };
     int64_t       id = first_id(LIAR, 1) + LIE_IDS * lies;
     memcpy(f->bytes + 40, name, 24);
@@ -1667,23 +1690,7 @@ static void take_over(struct record* f) {
                 memcpy(f->bytes + file, &id, 8);
             id++;
         }
-}
-
-/* The files that a record on a device makes have IDs in a row. */
-static int64_t made(const struct replica* r, int i, uint32_t* count) {
-    const struct commit* c = &r->d->disk.commit[r->journal[i]];
-    const uint8_t*       b = r->d->disk.arena + c->at;
-    uint32_t             form, deps, removed, name;
-    memcpy(&form, b + c->size - 4, 4);
-    *count = word_at(b + (form == 8 ? 80 : 88)) != 0;
-    if (form == 8)
-        return word_at(b + 72);
-    memcpy(&deps, b + 128, 4);
-    memcpy(&removed, b + 136, 4);
-    memcpy(&name, b + 140, 4);
-    if (*count)
-        memcpy(count, b + 132, 4);
-    return word_at(b + 144 + 24 * deps + 8 * removed + name + 8);
+    return id <= first_id(LIAR, 1) + LIE_IDS * (lies + 1);
 }
 
 /* What the receiver has taken is as it was sent. It was the liar's to write,
@@ -1720,17 +1727,21 @@ static void check_lie(const struct replica* r, const struct record* f, bool whol
  * some of Main's are given up, though Main never closes. False when the power
  * went at the receiver. */
 static bool try_lie(struct replica* r, struct replica* from, int i, bool change_it) {
-    static struct record f;
+    static struct record f, was;
     static uint8_t       body[INCOMING_MAX];
     const int            slot = slot_of(from, i);
     const struct commit* c = &from->d->disk.commit[from->journal[i]];
-    f.size = c->size;
-    memcpy(f.bytes, from->d->disk.arena + c->at, f.size);
-    take_over(&f);
+    was.size = c->size;
+    memcpy(was.bytes, from->d->disk.arena + c->at, was.size);
+    if (!take_over(&was))
+        return true;
+    f = was;
     told[0] = 0;
     /* Mostly one thing, so that nothing else is wrong with it. */
     for (uint32_t k = change_it ? 1 + choose(8) / 6 : 0; k > 0; k--)
         alter(&f, r);
+    if (change_it && f.size == was.size && !memcmp(f.bytes, was.bytes, f.size))
+        return true; /* changed to what it was */
     bool    small = uint_at(&f, f.size - 4, 4) == 8;
     int64_t branch = word_at(f.bytes + f.size - 24);
     if (!branch) {
@@ -1771,6 +1782,14 @@ static bool try_lie(struct replica* r, struct replica* from, int i, bool change_
             printf("  a lie: %u bytes, %s%s\n", f.size, save_name(i), told);
         check_lie(r, &f, whole, had);
         lies++;
+    } else {
+        int stored = save_find(f.bytes + 40);
+        if (!had && stored >= 0 && set_has(&r->have, stored))
+            fail(
+                "journal: device %d answers %d to %s and has it",
+                (int)(r - replica),
+                status_of(r),
+                save_name(stored));
     }
     return true;
 }
