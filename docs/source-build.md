@@ -604,6 +604,13 @@ a compositor client drew Clicker's first frame and exited 0.
    fault. Release the build slot and partial state. Only successful
    results can publish or launch. A retry checks the cache afresh.
 
+**Scope of the installation key.** Today a persistent hit must establish
+which compiler result was accepted. The [G4 proposal](system.md#keeping-software-independently-of-the-compiler-cache)
+would keep that lookup private to a boot and reopen saved software
+from an approved selection. Keep the checks below for every current
+reader, including collection and service admission, until the
+[replacement is proven](source_plan.md#making-build-results-disposable).
+
 **Verifying a persisted build.** A writer that moves a whole value
 from (P, old T) to (P, current T) preserves both its B and its program
 trailer. Init therefore stores an HMAC-SHA-256 over a fixed domain tag,
