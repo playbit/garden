@@ -2306,14 +2306,14 @@ def qualify(model_dir, scanners):
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
 
-    # C has E021 for a view of what the block itself holds or makes, and
-    # E027 for a part of a global that its function gives away.
+    # A view of what the block itself holds or makes is refused where C
+    # refuses it, and so is a part of a global that its function gives away.
     block = """global shared arr 2 byte
 fn make n int -> arr byte = encode n
 fn view body (fn -> str) -> int = (body ()).len
 fn main = { assert (view { TAIL }) == 5 }"""
     for text, why in [
-        *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
+        *((block.replace("TAIL", tail), "E021 probe.main:1 ") for tail in (
             "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
             "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
             "let a = encode 5; if a.len == 5 then a else \"abc\"",
@@ -2321,7 +2321,7 @@ fn main = { assert (view { TAIL }) == 5 }"""
             "{ let n = 1; let _ = n; shared }", "if shared[0] == 0 then shared else shared",
             "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
         ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
-         "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),
+         "fn main = { if let _ = take 1 then assert false }", "E027 probe.take:1 "),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)

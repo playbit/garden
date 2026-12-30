@@ -672,18 +672,21 @@ fn specialize q ref instance.Queue, t ref types.Table, f instance.Function, site
 -- Calls and tasks run in this cell. A child has its own table.
 -- A named child also needs named ancestors. Propagate both facts
 -- to a fixed point, including cycles through spawn.
-fn child_names paths view Usage, calls slice ssa.source.Edge, initial u32, first_body_call int = {
+fn child_names paths view Usage, calls slice ssa.source.Edge, initial u32, records bool, first_body_call int = {
   var startup = initial
+  var startup_named = records
   var changed = true
   while changed {
     changed = false
     for call in calls[0..first_body_call] {
-      startup = startup | paths[int call.target % ssa.source.SPAWNED].reads
+      let target = paths[int call.target % ssa.source.SPAWNED]
+      startup = startup | target.reads
+      if target.named then startup_named = true
     }
     for i in 1..paths.len - 1 {
       let id = paths.len - 1 - i
       var reads = paths[id].reads | startup
-      var named = paths[id].named
+      var named = paths[id].named || startup_named
       for edge in calls[paths[id].cursor..paths[id + 1].cursor] {
         let target = paths[int edge.target % ssa.source.SPAWNED]
         if int edge.target < ssa.source.CHILD then reads = reads | target.reads
@@ -1107,7 +1110,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     }
   }
   if catalog.persistent || children && (catalog.records || catalog.launcher != 0) then {
-    child_names templates[0..templates.len] calls[0..calls.len] catalog.initial first_body_call
+    child_names templates[0..templates.len] calls[0..calls.len] catalog.initial catalog.initial_records first_body_call
     imports.reads = templates[1].reads
   }
   if catalog.spaces.len != 0 then {

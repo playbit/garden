@@ -242,11 +242,30 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 219 check reports,
-144 accepted build inputs and 261 rejections, including diagnostic
-order and source locations. The test names the 15 that differ: G lacks
-some of the [last checks](../lang/program.c), names one missing print
-function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
+directory trees in a G cell. The pinned fixtures match 246 check reports,
+152 accepted build inputs and 328 rejections, including diagnostic
+order and source locations. G makes its own [last
+checks](../src/sys/compiler/late.g) of a program, as C does in
+[`program.c`](../lang/program.c). C alone still checks the layouts of
+`std.mailbox.Packet`, `std.replica.Boot` and `std.replica.Control`, the
+schema limit of a persistent type and the size of a spawned program's
+boot type. A cell's stores are found by [definition](../src/sys/compiler/validate.g)
+in G and by call in C. So G counts a block handed to a function that never
+calls it, and may name another of several missing stores.
+
+G reports the first type error of a statement. C may go on in the same
+statement and add more, some of which only follow from the first. A
+program that either refuses the other refuses too, but for one: C lets no
+`opt opt ref` leave the block that binds it, wherever the reference points.
+In a single file C also checks the prelude functions that nothing reaches. A
+file that names a global `int` fails there.
+
+The native compile stops at the first error and leaves some checks to the
+check before it, such as a reference held while mapped memory is taken out of
+the same value. That check is C's today. Before C's goes, every program must
+pass the G front end before it is compiled.
+
+The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
