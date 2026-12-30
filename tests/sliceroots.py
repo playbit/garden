@@ -95,8 +95,8 @@ def replicate():
         garden("load", "-n", recipient, "-w", "5", app)
         log = program_output(console, start, "/garden/" + app)
         expected = "user 2: " + full
-        if expected not in log or ": fault:" in log:
-            raise RuntimeError(log)
+        if expected not in log or ": fault:" in console.read_text(errors="replace"):
+            raise RuntimeError(console.read_text(errors="replace")[-8000:])
         print("recipient:", expected, flush=True)
 
 

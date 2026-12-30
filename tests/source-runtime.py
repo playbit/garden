@@ -99,9 +99,9 @@ def exercise(profile, build=BUILD, *, native=True, checked=False):
         code = re.findall(HASH, garden("src", "hash", "main", app))[1]
         original = garden("src", "runtime")
         assert re.fullmatch(HASH, original), original
-        assert jobs() == 1
+        wait(lambda: jobs() == 1, "the runtime's job on the console")
         first = garden("start", app, "edit", "runtime=" + original)
-        assert jobs() == 2
+        wait(lambda: jobs() == 2, "the program's job on the console")
         rollback = re.search("linked (" + HASH + ")", first)[1]
         # Only edit can satisfy the first output check.
         first_edit = observe(1, 103, witness=False)["edit"]
