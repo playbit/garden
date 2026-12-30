@@ -3479,6 +3479,14 @@ static _Noreturn void leave(int64_t code) {
     cell_exit(code);
 }
 
+/* End the run, or with SYS_HALT_RESTART boot again. The row that names a
+ * new build for its program waits for a commit, so every halt makes one. */
+static void halt(uint32_t flags) {
+    commit_if_dirty();
+    hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, flags, 0, 0, 0, 0);
+    fail("INSTANCE_HALT returned");
+}
+
 /* The store's errors as the gateway's: KV_E_FULL is the cache full. */
 static int64_t store_error(int64_t r) {
     return r == KV_E_FULL ? SYS_E_FULL : r;
@@ -6113,8 +6121,7 @@ static void restore_previous(void) {
     if (write_current(&target, sizeof target) < 0)
         fail("cannot commit previous build");
     SAY("init: previous build installed in current\n");
-    hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
-    fail("INSTANCE_HALT returned");
+    halt(SYS_HALT_RESTART);
 }
 
 /* ACTIVATE: the slot holding root, trial, good or current, copied to
@@ -7251,9 +7258,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
             reply(q.kind, SYS_E_INVALID, NULL, 0);
             return 1;
         }
-        commit_if_dirty();
-        hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, q.flags, 0, 0, 0, 0);
-        fail("INSTANCE_HALT returned");
+        halt(q.flags);
     }
     if (kind == INIT_STOP || kind == INIT_PAUSE || kind == INIT_RESUME) {
         int64_t      r = INIT_E_ROLE;
@@ -7314,8 +7319,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
             if (result == 0 && !q.flags) {
                 reply(q.kind, 0, NULL, 0);
                 SAY("init: a root is current: the run restarts\n");
-                hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, SYS_HALT_RESTART, 0, 0, 0, 0);
-                fail("INSTANCE_HALT returned");
+                halt(SYS_HALT_RESTART);
             }
             break;
         case INIT_GOOD:
@@ -7823,8 +7827,7 @@ static void source_agent(const struct sys_event* e) {
             } reply = { { AGENT_DONE, sizeof(struct agent_done) }, { AGENT_HALT, 0, 0 } };
             if (cell_msg_send(agent, &reply, sizeof reply, NULL, 0, 0) < 0)
                 fail("cannot acknowledge agent halt");
-            hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
-            fail("INSTANCE_HALT returned");
+            halt(0);
         } else {
             uint32_t reason =
                 header.type == AGENT_HALT || header.type == AGENT_PING
@@ -8101,11 +8104,10 @@ static bool source_event(const struct sys_event* e) {
         return true;
     }
     if (system_root.halt && e->endpoint == (uint64_t)system_root.halt) {
-        static const struct init_request halt = { .kind = INIT_HALT };
-        if (e->ncaps || e->size != sizeof halt || memcmp(e->payload, &halt, sizeof halt))
+        static const struct init_request ask = { .kind = INIT_HALT };
+        if (e->ncaps || e->size != sizeof ask || memcmp(e->payload, &ask, sizeof ask))
             fail("invalid source halt request");
-        hcall(SYS_OP_INSTANCE_HALT, (uint64_t)instance_, 0, 0, 0, 0, 0);
-        fail("INSTANCE_HALT returned");
+        halt(0);
     }
     if (agent && e->endpoint == (uint64_t)agent) {
         source_agent(e);
