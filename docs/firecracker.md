@@ -136,3 +136,24 @@ another machine through a forwarded socket.
 python3 run.py --dir r2 --store scratch --memory 2048 --timeout 0 Image compiler.cpio "peer=0 first=1 -- /batch /first"
 python3 tools/native-build.py --connect peer.sock --jobs 1 --tree src --out DIR tests.hello.main
 ```
+
+## One disposable parent
+
+[`parent.py`](../host/firecracker/parent.py) launches a single Graviton EC2
+instance ready for sandboxes and takes it down. **It spends money.** Agree
+the account, the region and the limit first.
+
+```sh
+python3 host/firecracker/parent.py up --profile P --region R --subnet S
+python3 host/firecracker/parent.py down --profile P --region R
+```
+
+`up` refuses to run while an earlier parent exists and prints the ssh command
+of the new one. The machine powers off by its own timer `--minutes` after its
+launch, and powering off terminates it with its disk. `down` ends it at once
+and fails unless nothing is left.
+
+Nitro sets sandbox memory aside at boot (`nitro_enclaves.mempool=` on the
+parent's kernel line) and gives a VM all of its RAM and vCPUs from its start
+to its end. `/dev/nitro_enclaves` belongs to root: use `sudo`, or give the
+file's group to the login that `garden host` runs as.

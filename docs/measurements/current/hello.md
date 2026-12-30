@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+Graviton4 `m8g.xlarge`, a Nitro Sandbox in direct mode,
+[Dec 29, the first hosted run](../hosted-graviton.md#start-ram-and-idle).
+Five boots measured 1,754 ns synchronous and 12 ns batched, medians.
+
 M4 Pro, [Dec 27, a machine stack for each coroutine's function](../coroutine-machine-stacks.md#scheduling).
 Eight alternating pairs without CI measured 1,185.5 → 1,184 ns synchronous
 and 6 → 6 ns batched, medians.

@@ -482,7 +482,8 @@ until a workload needs it.
 **Measure capacity before buying more hosts.** Nitro reserves guest RAM
 up front and currently lacks [ballooning and snapshots](https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/comparison-with-kvm.md).
 Measure the smallest working allocation for each root, including startup
-peaks. Compare it with [one small local boot](measurements/hosted-builds.md).
+peaks. Compare it with [one small local boot](measurements/hosted-builds.md)
+and [the first hosted run](measurements/hosted-graviton.md).
 Count parent overhead, idle CPU and wakeups, time to first result, peak
 RAM, persistent bytes, simultaneous successful jobs and cost per completed
 batch including idle time, transfer and retries. Compare with the same
