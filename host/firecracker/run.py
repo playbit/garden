@@ -12,8 +12,10 @@ RUN is a new directory, private to this boot:
   state.json    when the guest reached each stage, then the outcome
   agent.sock    the guest's agent stream, raw cell/agent.h records
   peer.sock     the guest's peer stream, bytes the cells frame themselves
-Each socket serves one client at a time and goes with the boot, so a client
-of an earlier boot cannot reach a later one.
+  lock          held while this runner lives
+The agent stream is shared by up to 32 clients (agentport.py), the peer stream
+has one at a time. Both go with the boot, so a client of an earlier boot
+cannot reach a later one.
 
 STORE is an existing raw file or block device. It stays locked while any
 process of this boot lives. LINE is Bedrock's options, then -- and binaries,
@@ -21,7 +23,8 @@ in one argument: "peer=0 first=1 -- /batch /first".
 
 Exit 0 when Bedrock ran and every cell exited 0, 1 when a cell did not,
 2 when the boot failed or the host could not run it and 3 at --timeout.
-SIGTERM asks a gateway to halt the system before it kills the VM.
+SIGTERM asks a gateway to halt the system before it kills the VM. SIGUSR1
+kills it at once.
 """
 import argparse
 import asyncio
@@ -33,13 +36,13 @@ import re
 import shutil
 import signal
 import stat
-import struct
 import sys
 import time
 
+from agentport import AgentPort
+
 AGENT, PEER = 7001, 7002  # PORT_VSOCK + the port's number, bedrock/port.c
 STORE_MIN = 65536 * 4096  # OSTORE_DEVICE_MIN pages, lib/ostore.h
-AGENT_HALT = struct.pack("<II", 8, 0)  # struct agent_header, cell/agent.h
 HALT_SECONDS = 10
 CONSOLE_MAX = 64 << 20  # a guest that prints forever cannot fill the parent's disk
 KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
@@ -61,9 +64,10 @@ class Failure(Exception):
     """The host cannot start this boot."""
 
 
-class Port:
-    """One of the guest's streams. The guest's end stays open for the whole
-    boot: Bedrock takes a closed port for a host that will be back and polls it."""
+class PeerPort:
+    """The guest's peer stream, for one client at a time. The guest's end stays
+    open for the whole boot: Bedrock takes a closed port for a host that will be
+    back and polls it."""
 
     def __init__(self, on_open):
         self.on_open = on_open
@@ -117,14 +121,6 @@ class Port:
                 await asyncio.gather(client.wait_closed(), return_exceptions=True)
             self.done.set()
 
-    async def drain(self):
-        """What the guest sent last is still on its way to a slow client."""
-        if self.client:
-            try:
-                await asyncio.wait_for(self.done.wait(), DRAIN_SECONDS)
-            except asyncio.TimeoutError:
-                pass
-
     async def from_client(self, reader, writer):
         if self.client:
             writer.close()
@@ -148,6 +144,16 @@ class Port:
             writer.close()
             if self.client is writer:
                 self.client = None
+
+
+async def drain(port):
+    """What the guest sent last is still on its way to a slow client."""
+    if isinstance(port, PeerPort) and not port.client:
+        return  # what nobody has read, nobody will
+    try:
+        await asyncio.wait_for(port.done.wait(), DRAIN_SECONDS)
+    except asyncio.TimeoutError:
+        pass
 
 
 def open_store(path):
@@ -199,7 +205,7 @@ def configuration(args, run):
 class Boot:
     def __init__(self, args):
         self.args, self.run = args, args.dir.resolve()
-        self.state = {"stages": {}, "cells": {}}
+        self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}}
         self.vm = None
         self.stopping = None
         self.end = None  # Bedrock's last word, one of BEDROCK_END's, or reset for the kernel's
@@ -260,15 +266,14 @@ class Boot:
             cells.clear()
 
     def stop(self, why):
-        if not self.stopping:
+        if not self.stopping or why == "cut":  # which does not wait for a halt
             self.stopping = why
             if self.vm:  # else main does it, once there is one
                 asyncio.ensure_future(self.end_vm())
 
     async def end_vm(self):
         """Halt in order through the gateway if there is one, else kill."""
-        if self.stopping == "halt" and self.agent.guest and not self.agent.client:
-            self.agent.guest.write(AGENT_HALT)
+        if self.stopping == "halt" and self.agent.halt():
             try:
                 await asyncio.wait_for(asyncio.shield(self.vm.wait()), HALT_SECONDS)
                 return
@@ -292,10 +297,13 @@ class Boot:
             run.mkdir(mode=0o700)
         except OSError as error:
             raise Failure(f"--dir: {error}") from None
+        self.save()  # who holds the lock, before it is held
+        self.lock = open(run / "lock", "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
         config = run / "config.json"
         config.write_text(json.dumps(configuration(args, run), indent=1) + "\n")
-        self.agent = Port(lambda: self.stage("agent"))
-        self.peer = Port(lambda: self.stage("peer"))
+        self.agent = AgentPort(lambda: self.stage("agent"))
+        self.peer = PeerPort(lambda: self.stage("peer"))
         # The guest finds these when it opens its ports, so they come first.
         for port, name, stream in ((AGENT, "agent", self.agent), (PEER, "peer", self.peer)):
             await asyncio.start_unix_server(stream.from_guest, run / f"v.sock_{port}")
@@ -319,7 +327,9 @@ class Boot:
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             if signal.getsignal(number) != signal.SIG_IGN:  # as nohup leaves SIGHUP
                 loop.add_signal_handler(number, self.stop, "halt")
+        loop.add_signal_handler(signal.SIGUSR1, self.stop, "cut")
         await self.start()
+        turns = asyncio.ensure_future(self.agent.watch())
         try:
             if self.stopping:
                 asyncio.ensure_future(self.end_vm())
@@ -328,12 +338,13 @@ class Boot:
             # A console that cannot be kept ends the boot too.
             _, status = await asyncio.gather(self.console(self.vm.stdout), self.vm.wait())
             self.stage("ended")
-            await asyncio.gather(self.agent.drain(), self.peer.drain())
+            await asyncio.gather(drain(self.agent), drain(self.peer))
             outcome, code = self.judge(status)
             self.state.update(outcome=outcome, vmm_status=status)
             self.save()
             return outcome, code
         finally:
+            turns.cancel()
             if self.vm.returncode is None:
                 self.vm.kill()
 
