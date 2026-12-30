@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+On a saved Tide Clock profile, checking the run transaction moved the
+median first Home flip from 2.678 s to 2.324 s from Linux startup.
+The Pi read 30.7 MiB less before the first GPU request and 0.7 MiB less
+by the flip. Three direct warm restarts per image, selector bypassed.
+[Dec 29, saved Source runs](../pi5-saved-source.md)
+
 Skipping camera discovery saved about 620 ms in firmware. A protected
 restart reached the first KMS frame at 11.294 s and responded to
 Alt-Space at 11.527 s. An experimental merged tree reached the

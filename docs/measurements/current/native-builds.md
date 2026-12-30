@@ -45,6 +45,12 @@ save little more and hold 4 MiB for every small program. Neither is in Garden.
 
 ## Raspberry Pi 5
 
+After three saved restarts per build, the edited Tide Clock reopened
+with zero jobs. Median launch bounds moved from 175–223 ms to
+202–252 ms with run checks. The overlap leaves the cost of deferring
+program validation uncertain.
+[Dec 29, saved Source runs](../pi5-saved-source.md)
+
 After reducing register allocation and parallel copy work, three full
 Home compiles took 2.60 s at the median. The same edit before and after
 took 4.03 s and 2.60 s. Prepare to review took 7.69 s at the median.
