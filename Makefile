@@ -513,7 +513,7 @@ APP_CC := $(CC) $(CELL_FLAGS)
 APP_LD := $(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -Wl,--gc-sections -T cell/cell.ld
 APP_OBJS := $(CELL_OBJS)
 # A development pair for garden push. Keep the boot SDK, installed app
-# paths and compiler manifest unchanged. Use the ordinary cell targets
+# paths and build manifest unchanged. Use the ordinary cell targets
 # and flags, substituting only the entry object at the final app link.
 RUNTIME_SRC ?= cell/runtime/mem.c
 .PHONY: runtime-app
@@ -707,7 +707,7 @@ test-lang-docs: $(APP_LANG) $(APP_OBJS) cell/cell.ld
 # because what it says can change with no prerequisite's time, when a file
 # leaves cell/, and so that a make always cures the script's refusal. No
 # value holds a quote.
-$(B)/app-backend: tools/app-backend.c cell/build.h Makefile
+$(B)/app-backend: tools/app-backend.c Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
@@ -938,21 +938,23 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
-# Exact bootstrap bytes, then G program identities, the G first cell's bytes
-# and the compiler's. Init authenticates each program's checked build for the
-# active toolchain before granting authority.
+# struct sys_manifest (cell/sys.h). Exact bootstrap bytes, then G program
+# identities, the G first cell's bytes and the compiler's, then the flag that
+# says the image carries that compiler. Init authenticates each program's
+# checked build for the active toolchain before granting authority.
 $(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(GUEST)/compiler.bin $(B)/src.ok
 	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.clipboard.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@shasum -a 256 $(wordlist 4,5,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 256
+	@printf '\001\000\000\000' >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 260
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
 # The initramfs the page boots (host/web/mkcpio.sh): Bedrock, the launcher and
-# the cells. The development image adds the compiler grant service.
+# the cells. The development image adds the compiler.
 build: $(B)/garden.cpio $(B)/resource-programs
 .PHONY: repack-web
 repack-web:
@@ -967,7 +969,7 @@ $(B)/garden.cpio: $(B)/c-entries.ok $(B)/system-assets $(B)/bedrock $(B)/cell-la
 web-compiler: $(B)/garden-compiler.cpio $(B)/resource-programs-compiler
 $(B)/resource-programs-compiler: $(B)/garden-compiler.cpio
 	@test -f $@ || host/web/mkcpio.sh --compiler $(APPS:%=%.bin) > /dev/null
-$(B)/garden-compiler.cpio: $(B)/garden.cpio $(B)/cc-files $(B)/build-grants
+$(B)/garden-compiler.cpio: $(B)/garden.cpio $(B)/build-grants
 	@echo "build $@"
 	@host/web/mkcpio.sh --compiler $(APPS:%=%.bin) > /dev/null
 else ifeq ($(MACOS),)
@@ -992,11 +994,7 @@ pi5-display: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/tests/panel
 $(B)/mesa/libs.cpio: host/pi5/runtime.sh _build/linux/gen_init_cpio
 	@sh host/pi5/runtime.sh
 
-# The installed Pi uses the Mac seed's profile key. Only disposable
-# boots need the ephemeral service.
 PI5_INSTALLED := $(filter installed,$(PI5_STORE))
-$(B)/pi-gpu/cc-files: $(B)/pi-gpu/garden-cc-service $(B)/cc-files
-	@python3 linux/compiler/grant.py $@ $< $(GUEST)
 
 $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
 	@mkdir -p $(@D)
@@ -1014,7 +1012,7 @@ pi5-selector: _build/linux/gen_init_cpio host/pi5/selector.c lib/sha256.c lib/sh
 .PHONY: pi5-kms
 pi5-kms: $(B)/bedrock $(B)/cell-launcher $(B)/system-assets $(B)/kms/service \
     $(B)/apps/init.bin $(B)/apps/home.g.bin $(B)/apps/gpu.g.bin $(B)/apps/clipboard.g.bin $(B)/apps/fs.g.bin \
-    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants $(B)/$(if $(PI5_INSTALLED),,pi-gpu/)cc-files \
+    $(B)/apps/gateway.g.bin $(B)/apps/source.bin $(B)/build-grants \
     $(if $(PI5_INSTALLED),$(B)/Garden.app.ok $(B)/garden,$(B)/pi-gpu/initial.store)
 	@sh linux/build.sh pi5 kms
 
@@ -1144,7 +1142,7 @@ _build/linux/Image _build/linux/gen_init_cpio: _build/linux/%: linux/package $(L
 # (bedrock/main.c, console_open); every other node comes from the devtmpfs
 # Bedrock mounts on /dev, since the kernel mounts none for an initramfs
 # (docs/m1.md 1.2, docs/m2.md 8).
-$(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
+$(B)/initramfs.cpio: $(B)/system-assets $(B)/build-grants $(B)/bedrock $(B)/cell-launcher _build/linux/gen_init_cpio Makefile
 	@echo "build $@"
 	@{ \
 	  echo "dir /dev 0755 0 0"; \
@@ -1153,7 +1151,6 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 	  echo "dir /proc 0755 0 0"; \
 	  echo "file /cell $(B)/cell-launcher 0755 0 0"; \
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
-	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
 	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
@@ -1216,7 +1213,7 @@ GARDEN_BIN := $(GARDEN_APP)/Contents/MacOS
 # another package, one fetched before or not, vzrun is linked again against
 # that one, three seconds and no download; package.ok's time alone would
 # leave a vzrun of the other package standing.
-$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h cell/build.h deps/dawn/package $(DAWN)/package.ok Makefile
+$(GARDEN_BIN)/GardenVM: $(wildcard host/macos/*.swift) $(wildcard host/macos/*.cc) $(wildcard host/macos/*.h) host/macos/gpuring.c cell/gpu.h cell/clipboard.h deps/dawn/package $(DAWN)/package.ok Makefile
 	@echo "build $@"
 	@$(SWIFTC)
 	@mkdir -p $(GARDEN_BIN) $(B)/obj/vzrun
@@ -1304,7 +1301,7 @@ $(GARDEN_SKILL)/SKILL.md: $(wildcard host/macos/skill/*) Makefile
 # same date, is drawn with that build's icon, or with the placeholder
 # when that build had none (docs/vzrun.md 9). The date is no part of
 # what the signature seals.
-# Only the runner's manifest can authorize a compiler port on a boot.
+# Only the runner's manifest can authorize an installation's key on a boot.
 BUILD_IMAGES := $(GARDEN_APP)/Contents/Resources/build-images
 $(BUILD_IMAGES): _build/linux/Image $(B)/initramfs.cpio
 	@mkdir -p $(@D)
@@ -1343,7 +1340,6 @@ endif
 ifneq ($(MACOS),)
 include deps/llvm/build.mk
 include host/macos/package.mk
-include linux/compiler/worker.mk
 endif
 include tools/compiler/seed.mk
 

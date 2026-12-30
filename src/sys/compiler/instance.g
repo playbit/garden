@@ -31,7 +31,10 @@ type Function = rec
   started bool,
   initializes bool,
   suspends bool,
-  next u32
+  reached bool,
+  follows u32,
+  next u32,
+  rank u32
 
 const BUCKETS int = 4096
 
@@ -69,9 +72,6 @@ type Queue = rec
   suspending_global u32,
   unchecked_trim bool,
   has_globals bool,
-  emit_code byte,
-  emit_member u32,
-  emit_statement u32,
   peer_error u32,
   count int,
   edge_count int,
@@ -84,7 +84,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | MailboxMessage#19 | Suspension#20 | Inplace#21 | EnterBlock#22 | LeaveBlock#23 | CopyStack#24
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | Suspension#19 | Inplace#20 | EnterBlock#21 | LeaveBlock#22 | CopyStack#23
 
 -- For LoanCheck the statement indexes the loan that carries
 -- the actual statement. CopyStack claims and holds a copy that a call's
@@ -106,6 +106,11 @@ fn use_site statement u32, value u32, kind UseKind -> Use = Use { statement, u16
 -- Callers are checked before callees. Record the possible sources
 -- as we visit operands and filter each argument in callee order.
 -- A direct join has no callee. A return carries its diagnostic site.
+-- A join of a shrinkable global with another root is a clash, told where
+-- the arms join. What reads the joined value does not tell it again.
+-- At the end of a scope, end_of says which kind it is, of_record that the
+-- value is a record holding the references, and unheld that a field took a
+-- view of a new array, which no scope keeps. One that escaped is told there.
 type Loan = rec
   root_name u32,
   caller_name u32,
@@ -114,6 +119,12 @@ type Loan = rec
   source u32,
   retarget u32,
   link_store bool,
+  link_join bool,
+  arm_join bool,
+  unrooted bool,
+  clash bool,
+  told bool,
+  to_coroutine bool,
   first_closed u16,
   shrink u16,
   field byte,
@@ -122,6 +133,7 @@ type Loan = rec
   affected u64,
   invalidated bool,
   callback bool,
+  given bool,
   shrink_root u32,
   operation u32,
   checked_place u32,
@@ -146,9 +158,13 @@ type Loan = rec
   last_fixed u16,
   last_temp u32,
   before_scope u32,
+  limit u32,
   rank u32,
   scope_end bool,
-  arm_end bool,
+  end_of byte,
+  of_record bool,
+  escaped bool,
+  unheld bool,
   single_place bool,
   conflict bool,
   other_name u32,
@@ -222,16 +238,59 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
   site
 }
 
+-- A view of a value itself is rooted in the value, whatever it refers to.
+fn viewed_loan t ref types.Table, tree ref types.Source, value u32, access Access -> u32 = {
+  let own = t.recording_body && access.loan != 0 && !borrows t value
+  if own && access.temporary && !contains t tree value Mapping then {
+    return loan t { root_name = access.token, local = PARTIAL, rank = 3 * (t.scope + 1), last_temp = u32 t.loans.len + 1 }
+  }
+  if own && t.loans[int access.loan - 1].given then return loan t (local_loan t tree value access)
+  stored_loan t tree value access
+}
+
+-- A record that holds references is rooted in the binding it lies in.
+-- A new one is rooted where they point, which its loan says if any does.
+fn held_loan t ref types.Table, tree ref types.Source, value u32, target u32, access Access -> u32 = {
+  if access.loan == 0 && access.temporary && !reference t target && contains t tree value TupleRoots then return 0
+  if borrows t target then viewed_loan t tree value access else stored_loan t tree value access
+}
+
+-- A place outlives the statement that stores to it. So it cannot hold a
+-- reference into a temporary, also when a view field borrows an array.
+-- Nor can it hold one into a binding of a rank from limit, whose scope
+-- ends before the place's.
+fn stored_in t ref types.Table, target u32, source u32, token u32, place u32, limit u32, before_scope u32 = {
+  if !t.recording_body || source == 0 then return
+  let site = loan t { source = source, token = token, operation = place, first_closed = PARTIAL, limit = limit, before_scope = before_scope, statement = t.statement }
+  push t.uses (use_site site target LoanCheck)
+}
+
+-- A block's result is read after the block and its parameters are gone.
+-- What the caller gave it is not (block_parameters).
+fn leaves_block t ref types.Table, tree ref types.Source, value u32, result u32, access Access, scope u32 = {
+  if !borrows t result && !contains t tree result TupleRoots then return
+  stored_in t result (held_loan t tree value result access) 0 0 (3 * (scope + 1) + 1) 0
+}
+
 -- An array can be lent after leaving this block. Move its
 -- local place onto the statement stack before the conversion.
-fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int, before_scope u32 -> Access = {
+-- The value's stack stays, but the binding's name ends here. A block that
+-- a call takes ends with its result, which leaves_block checks by name.
+fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Access, mark int, before_scope u32, body bool -> Access = {
   var out = access
-  let composite = types.recovering t && !reference t value && contains t tree value Roots
+  let several = (outer t value).kind == types.Tuple
+  let composite = t.recording_body && !reference t value && contains t tree value (if several then TupleRoots else Roots)
   var source = access.loan
-  if composite && access.expires && !access.temporary then source = stored_loan t tree value access
-  if reference t value || composite then {
+  let varies = (types.recovering t || body && t.recording_body) && !reference t value && contains t tree value VariableSize
+  if (composite || varies) && access.expires && !access.temporary then source = stored_loan t tree value access
+  if body then {
+    if reference t value || composite || varies then out.loan = source
+  } else if reference t value || composite then {
     if types.recovering t && source == 0 && access.expires && access.token != 0 && reference t value then source = stored_loan t tree value access
     out.loan = close_loan t value source mark true before_scope
+    if composite && !several && out.loan != 0 then t.loans[int out.loan - 1].of_record = true
+  } else if varies && source != 0 then {
+    out.loan = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), scope_end = true, rank = 3 * t.scope, undivided = t.loans[int source - 1].undivided }
   }
   if access.expires && int (access.storage & PARTIAL - 1) > mark && sized (outer t value).kind && contains t tree value VariableSize then {
     out.storage = 0
@@ -983,6 +1042,8 @@ type Frame = rec
   held u32,
   prior_hold u32,
   use_start u32,
+  own_arm bool,
+  arm_contents u32,
   use_split u32,
   first_arm u32,
   before_arm int,
@@ -1131,7 +1192,8 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32, storage bool -> 
 fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, expected u32 = {
   let token = tree.refs[int n.token]
   if token == 0 || token >= 0x80000000 then {
-    types.reject t 8 "expected a constructor"
+    let word = types.spelling tree n
+    if word.len == 1 && lex.upper word[0] then types.detail t 7 "unresolved name" n.token 0 0 else types.reject t 8 "expected a constructor"
     return
   }
   let owner = types.member tree.definitions (token - 1)
@@ -1159,7 +1221,7 @@ fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.
     return
   }
   if n.kind == parse.Name && (body.kind != parse.Enumeration || fields != 0) then {
-    types.reject t 8 "expected a variant without fields"
+    types.detail t 8 (if fields != 0 then "a variant takes its fields" else "expected a variant without fields") n.token 0 0
     return
   }
   let count = boot.count tree fields
@@ -1428,6 +1490,8 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           access.temporary = false
         }
         access.root = part_root t tree field (copy access)
+        let given = access.loan != 0 && t.loans[int access.loan - 1].given && !borrows t base
+        if given && contains t tree field Roots then access.loan = 0
         if t.recording_body && borrows t declared then {
           let source = stored_loan t tree field (copy access)
           access.loan = loan t { source = source, far = true }
@@ -1656,10 +1720,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.detail t 8 "atomic load takes an integer type" 0 0 ty
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments to std.atomic.load"
-    } else if t.recording_body then {
-      let kind = if lex.same word "std.mailbox.split" then MailboxMessage else Message
-      push t.uses (use_site t.statement ty kind)
-    }
+    } else if t.recording_body then push t.uses (use_site t.statement ty Message)
     frame.call.bindings[0] = ty
     return frame.call.signature
   }
@@ -1891,6 +1952,13 @@ fn program_head tree ref types.Source, target parse.Node -> u32 = {
   name
 }
 
+-- The token of the name that a chain of fields starts from.
+fn base tree ref types.Source, first u32 -> u32 = {
+  var id = first
+  while tree.nodes[int id].kind == parse.Field { id = tree.nodes[int id].a }
+  tree.nodes[int id].token
+}
+
 -- A bare function starts with no arguments. A leading string
 -- names a cell and is never passed to its entry function.
 fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.Node = {
@@ -1909,7 +1977,7 @@ fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.No
   let head = types.operand tree target.a
   let i = fold.declaration tree head
   if head.kind != parse.Name || i < 0 || tree.nodes[int tree.definitions[i].node].kind != parse.Function || tree.nodes[int tree.definitions[i].node].c == 0 then {
-    types.reject t 8 (if n.flags == 1 then "spawn coro starts a function of the program" else "spawn cell starts a function of the program; a prog is started by spawn prog")
+    types.detail t 8 (if n.flags == 1 then "spawn coro starts a function of the program" else "spawn cell starts a function of the program; a prog is started by spawn prog") (base tree target.a) 0 0
   }
   target
 }
@@ -1928,8 +1996,8 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
-    } else if parse.primitive word || parse.constructor word then {
-      types.reject t 7 "unresolved function"
+    } else if parse.primitive word || parse.constructor word || word.len == 1 && lex.upper word[0] then {
+      types.detail t 7 "unresolved function" head.token 0 0
       return
     } else {
       frame.call.signature = system_signature t q.clock word
@@ -1941,7 +2009,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-      types.reject t 8 "expected a direct function call"
+      types.detail t 8 "the head of a call is a name" (base tree n.a) 0 0
       return
     }
     let i = types.member tree.definitions (token - 1)
@@ -1977,15 +2045,15 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word str, n parse.Node, context u32 -> bool = {
   if lex.same word "push" || lex.same word "trim" then {
     let expected = if lex.same word "push" then 2 else 1
-    if boot.count tree n.b != u32 expected then types.reject t 9 "wrong number of arguments"
+    if boot.count tree n.b != u32 expected then types.detail t 9 "wrong number of arguments" tree.nodes[int n.a].token (u32 expected) (boot.count tree n.b)
   } else if lex.same word "drop" || lex.same word "clone" || lex.same word "lend" then {
-    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "expected one handle argument"
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "expected one handle argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
   } else if lex.same word "Some" then {
-    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "Some takes one argument"
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "conversion takes one argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
     let want = outer t context
     if want.kind == types.Optional then frame.param = want.a
   } else if numeric (types.scalar word) then {
-    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "conversion takes one argument"
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "conversion takes one argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
     let kind = types.scalar word
     frame.expected = types.intern t kind 0 0
     frame.param = if fold.maximum kind != 0 then types.intern t types.IntOperand frame.expected 0 else frame.expected
@@ -2004,14 +2072,16 @@ fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word 
 
 -- Check the receiver before giving the new element its context.
 -- A reference grants write access even when the binding is a let.
-fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
+fn buffer_element t ref types.Table, value u32, access Access, pushing bool -> u32 = {
   let xs = through t value
   if xs.kind != types.Buffer && xs.kind != types.Bound then {
-    types.reject t 8 "expected a buffer"
+    types.detail t 8 "expected a buffer" (if pushing then 0 else 1) 0 value
     return 0
   }
   t.written = true
-  if (outer t value).kind != types.Ref && !access.writable then types.reject t 14 "buffer is not writable"
+  if (outer t value).kind != types.Ref && !access.writable then {
+    if access.readonly || access.token != 0 then immutable t access false else types.reject t 14 "buffer is not writable"
+  }
   if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
   if access.made then types.detail t 14 "field only set at construction" access.made_field 0 access.made_type
   xs.a
@@ -2019,17 +2089,11 @@ fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
 
 -- A print expands after all its arguments have been checked. Its
 -- implicit calls have no written arguments, including when a user
--- supplies a generic replacement for a prelude printer.
+-- supplies a generic replacement for a prelude printer. The last checks
+-- of a program name a printer that the prelude lacks.
 fn implicit q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, edges ref buffer Call, name str = {
   let owner = (bind.lookup b s tree.input name).owner
-  if owner == 0 || tree.nodes[int tree.definitions[int owner - 1].node].kind != parse.Function then {
-    if q.emit_code == 0 then {
-      q.emit_code = 7
-      q.emit_member = t.member
-      q.emit_statement = t.statement
-    }
-    return
-  }
+  if owner == 0 || tree.nodes[int tree.definitions[int owner - 1].node].kind != parse.Function then return
   let decl = tree.nodes[int tree.definitions[int owner - 1].node]
   let sig = types.declared t tree decl
   let _ = call q t edges 0 { member = owner - 1, signature = sig, arity = t.variables.len }
@@ -2104,7 +2168,7 @@ fn printable t ref types.Table, tree ref types.Source, frame ref Frame, arg pars
     }
   }
   let x = through t value
-  if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.fail t "cannot print this type"
+  if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.mismatch t "cannot print this type" 0 value
   x.kind
 }
 
@@ -2122,16 +2186,6 @@ fn string_constant tree ref types.Source, n parse.Node -> bool = {
   if i < 0 then return false
   let decl = tree.nodes[int tree.definitions[i].node]
   decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.String
-}
-
--- Missing printers and bad escapes belong to emission. Keep the first site,
--- even in a dead statement, behind ordinary checking failures.
-fn literal_site q ref Queue, t ref types.Table, tree ref types.Source, n parse.Node = {
-  if q.emit_code == 0 && tree.input.tokens[int n.token].bad_escape then {
-    q.emit_code = 10
-    q.emit_member = t.member
-    q.emit_statement = t.statement
-  }
 }
 
 fn string_type t ref types.Table, tree ref types.Source, constant parse.Node -> u32 = {
@@ -2338,6 +2392,14 @@ type Local = rec
   outer_count u16,
   unused u32
 
+-- A name that a pattern binds belongs to the branch or the pass, which
+-- ends before the block that holds the statement.
+fn branch_local t ref types.Table, tree ref types.Source, scope slice Local, narrowed int, token u32, ty u32, mutable bool -> Local = {
+  var local = declare t tree scope narrowed token ty mutable
+  local.scope = t.scope + 1
+  local
+}
+
 -- The opening brace is the binding site for an implicit parameter.
 fn local_name tree ref types.Source, token u32 -> str = {
   if tree.input.tokens[int token].kind == lex.Lbrace then "it" else parse.spelling tree.input (int token)
@@ -2376,7 +2438,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
     let name = local_name tree token
     for local in scope {
       if lex.same name (local_name tree local.token) then {
-        types.reject t 6 "name already bound"
+        types.detail t 6 "name already bound" token 0 0
         break
       }
     }
@@ -2457,25 +2519,24 @@ fn tuple_borrows t ref types.Table, value u32 -> bool = {
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access, before_scope u32, first int -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
-    types.reject t 8 "binding has no value"
+    types.detail t 8 "binding has no value" tree.nodes[int n.a].token 0 0
     return count
   }
   if t.items[int value].kind == types.Range then {
     types.reject t 8 "a range is not a value"
     return count
   }
-  if access.linked != 0 then {
-    let site = loan t { source = access.linked, stored = true, link_store = true, token = n.a, statement = t.statement }
+  var linked = if access.linked != 0 then n.a else u32 0
+  while linked != 0 {
+    let site = loan t { source = access.linked, stored = true, link_store = true, token = linked, statement = t.statement }
     push t.uses (use_site site value LoanCheck)
+    linked = tree.nodes[int linked].next
   }
   let init = types.operand tree n.b
-  if init.kind == parse.Field && access.token != 0 && access.place && (!access.writable || (outer t value).kind != types.Optional) && contains t tree value Handles then {
-    types.detail t 27 "move from a field" access.token (if access.writable || access.parameter then 0 else 1) init.token
-    return count
-  }
   let mutable = tree.input.tokens[int n.token].kind == lex.Var
   var name = n.a
   var list = if t.items[int value].kind == types.Tuple then t.items[int value].a else u32 0
+  let together = list != 0 && access.loan != 0 && contains t tree value TupleRoots
   let arity = if list == 0 then u32 1 else types.count t list
   if boot.count tree name != arity then {
     types.detail t 9 "wrong number of bindings" 0 arity (boot.count tree name)
@@ -2531,7 +2592,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       locals[count].expires = access.expires
       let closed_site = close_loan t item access.loan start false before_scope
       if closed_site != 0 && closed_site != access.loan then t.loans[int closed_site - 1].token = locals[count].token
-    }
+    } else if together || contains t tree item Roots then stored_in t item access.loan locals[count].token 0 0 before_scope
     if t.error.len != 0 then return count
     count = count + 1
     name = tree.nodes[int name].next
@@ -2683,19 +2744,39 @@ fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> boo
 fn copy_use t ref types.Table, value u32, destination u32, access Access, node u32, context u32 = {
   if !t.recording_body then return
   let origin = if destination != 0 && reference t destination then access.origin else copied access
-  if origin == Whole then return
+  if origin == Whole then {
+    link_use t value access node context
+    return
+  }
   let kind = if origin == Component then PartCopy else BoundCopy
   let target = if kind == PartCopy && payload_kind t value != types.Tuple then referent t value else value
   push t.uses Use { t.statement, u16 target, kind, false, node, context, 0 }
+}
+
+-- A new value that holds a link lies in no root yet. Say where it
+-- would go, a place in the source or one of the contexts of a copy.
+fn link_use t ref types.Table, value u32, access Access, node u32, context u32 = {
+  if access.linked == 0 then return
+  let site = loan t { source = access.linked, stored = true, link_store = true, token = node, caller_name = context, statement = t.statement }
+  push t.uses (use_site site value LoanCheck)
+}
+
+-- The links of one value reach one root. Keep the last, as each
+-- branch or field after the first is compared with those before it.
+fn join_link t ref types.Table, value u32, prior u32, source u32 -> u32 = {
+  if source == 0 then return prior
+  let site = loan t { source = source, retarget = prior, link_join = true, stored = true, statement = t.statement }
+  if t.recording_body then push t.uses (use_site site value LoanCheck)
+  site
 }
 
 -- A stored borrow cannot track later changes to a shrinkable
 -- global. Callback results have the same restriction because
 -- their caller only tracks roots supplied by the callback inputs.
 -- A slice copied into storage owns its elements.
-fn stored_use t ref types.Table, tree ref types.Source, value u32, target u32, access Access, token u32, owner u32, node u32 = {
-  copy_use t value target access node 0
-  if !t.recording_body || access.loan == 0 then return
+fn stored_use t ref types.Table, tree ref types.Source, value u32, target u32, access Access, token u32, owner u32, node u32, context u32 = {
+  copy_use t value target access node context
+  if !t.recording_body || access.loan == 0 || context == 5 && access.linked != 0 then return
   if !borrows t target && (outer t target).kind != types.Tuple && !contains t tree target Roots then return
   let site = loan t { source = access.loan, statement = t.statement, stored = true, token = token, caller_name = owner }
   push t.uses (use_site site value LoanCheck)
@@ -2710,7 +2791,14 @@ fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Or
 -- Some preserves the payload's storage. A block or choice copies
 -- a fixed-size part to a temporary, except for results kept by address.
 fn temporary_value access Access -> Access = {
-  Access { capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local }
+  Access { link_field = access.link_field, capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local }
+}
+
+-- A choice or a block that gives a fixed array gives a copy, unless its
+-- elements contain mappings. A mapped handle keeps its original place.
+fn copied_array t ref types.Table, tree ref types.Source, value u32 -> bool = {
+  let kind = (outer t value).kind
+  (kind == types.Fixed || kind == types.Bound) && !contains t tree value Mapping
 }
 
 -- A scalar copied out of a block or choice no longer aliases the place.
@@ -2725,6 +2813,7 @@ fn yielded t ref types.Table, tree ref types.Source, value u32, access Access ->
     result.temporary = true
   }
   if fixed then result.storage = 0
+  if copied_array t tree value && !contains t tree value Roots then result.loan = 0
   if numeric payload.kind || payload.kind == types.Bool then result.loan = 0
   if !access.part || !t.recording_body then return result
   if reference t value then result.part = false else if fixed && (outer t value).kind != types.Tuple then {
@@ -2824,7 +2913,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   }
   let slot = local_slot tree locals target
   if slot < 0 then {
-    types.reject t 7 "expected a local"
+    types.detail t 7 "expected a local" target.token 0 0
     return 0, 0
   }
   frame.mark = slot + 1
@@ -2884,24 +2973,22 @@ fn keep_loan t ref types.Table, tree ref types.Source, locals view Local, owner 
   for i in owner - 1..locals.len { locals[i].active = 0 }
 }
 
--- Retargeting a local cursor keeps any pin it has acquired.
--- The read type is a reference. The field stores a relative offset.
+-- A place loses what it holds, to a new value or to what takes it.
 -- Replacing a fixed handle invalidates earlier operands, but leaves
 -- references into the containing record valid.
 -- What was read out of a value is refused as that, and by nothing else.
-fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, access Access, destination Access, held u32, rhs_node u32 = {
+-- What was mapped from the value stays valid where it is kept. The
+-- function's caller loses it all the same.
+fn replaces t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, destination Access, held u32, taking bool, kept bool = {
   let whole = (through t target).kind
-  if types.recovering t && !reference t value && contains t tree value Handles then {
-    holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
-  }
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
-  let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
+  let resized = !kept && (whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable))
   var read_out = false
-  if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
+  if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer || taking) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
   }
-  if (stack_sequence whole || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+  if (stack_sequence whole || types.recovering t && contains t tree (referent t target) Handles) && !reference t value && destination.loan != 0 && (resized || !taking) then {
     let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
     if resized && !read_out && through != 0 then {
       let site = loan t { source = destination.loan, checked_place = destination.token, statement = t.statement }
@@ -2914,7 +3001,8 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if !read_out && !reference t value && (resized || replaces_handle) then {
     let before = t.uses.len
     let dst = tree.nodes[int destination.token]
-    let receiver_slot = if dst.kind == parse.Field && tree.nodes[int dst.a].kind == parse.Name then local_slot tree locals tree.nodes[int dst.a] + 1 else 0
+    let base = if dst.kind == parse.Field || dst.kind == parse.Index then binding_of tree locals dst else u16 0
+    let receiver_slot = if base == ABSENT then 0 else int base
     var target_slot = if slot != 0 then slot else if receiver_slot != 0 then receiver_slot else int (destination.storage & PARTIAL - 1)
     if target_slot == 0 && destination.loan != 0 && types.recovering t then target_slot = int (destination.root & PARTIAL - 1)
     if (target_slot == 0 || target_slot > locals.len) && destination.loan != 0 && types.recovering t then {
@@ -2926,22 +3014,36 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
         source = item.source
       }
     }
-    let part = if slot == 0 && receiver_slot != 0 && destination.loan != 0 then t.loans[int destination.loan - 1].field else byte 0
-    shrink t tree locals target_slot 0 0 held 0 part
+    let part = if slot == 0 && (receiver_slot != 0 || taking) && destination.loan != 0 then t.loans[int destination.loan - 1].field else byte 0
+    shrink t tree locals target_slot 0 0 (if resized then held else 0) 0 part
     if t.uses.len > before then {
       if slot == 0 && receiver_slot != 0 then t.uses[before].ordinal = destination.token
       if !resized then t.loans[int t.uses[before].statement - 1].live = 0
     }
-  }
-  if access.linked != 0 then {
-    let site = loan t { source = access.linked, stored = true, link_store = true, token = destination.token, retarget = destination.loan, holds_root = contains t tree value Handles, statement = t.statement }
-    push t.uses (use_site site value LoanCheck)
   }
   if read_out then {
     let far = t.loans[int destination.loan - 1].far
     let site = loan t { source = destination.loan, statement = t.statement, checked_place = destination.token, root_name = (if far then 0 else locals[slot - 1].token) }
     push t.uses (use_site site value LoanCheck)
   }
+}
+
+-- Retargeting a local cursor keeps any pin it has acquired.
+-- The read type is a reference. The field stores a relative offset.
+fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, access Access, destination Access, held u32, rhs_node u32, before_scope u32 = {
+  if types.recovering t && !reference t value && contains t tree value Handles then {
+    holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
+  }
+  replaces t tree locals slot target value destination held false false
+  if access.linked != 0 then {
+    let owner = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
+    let own = destination.loan == 0 && owner != 0 && owner <= locals.len && !reference t locals[owner - 1].ty
+    let place = if own then loan t { root_name = locals[owner - 1].token, local = u16 owner } else destination.loan
+    let site = loan t { source = access.linked, stored = true, link_store = true, token = destination.token, retarget = place, holds_root = contains t tree value Handles, statement = t.statement }
+    push t.uses (use_site site value LoanCheck)
+  }
+  var stored = access
+  stored.linked = 0
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -2952,7 +3054,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     } else {
       let ty = outer t place
       if ty.kind != types.Ref then {
-        types.reject t 8 "incompatible assignment"
+        types.mismatch t "incompatible assignment" place value
         return
       }
       local.unused = 0
@@ -2975,7 +3077,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     let changed = prior.target != PARTIAL && access.root != 0 && access.root != PARTIAL && prior.target != access.root | PARTIAL
     if t.recording_body && (changed || access.expires != prior.expires) && access.root != ABSENT then push t.uses Use { t.statement, u16 value, EscapingResult, false, access.token, 0, 0 }
   } else if destination.link_field then {
-    copy_use t value place access rhs_node 0
+    copy_use t value place stored rhs_node 0
     if !t.recording_body || access.root == ABSENT || !reference t value then return
     let rhs = stored_loan t tree value access
     if destination.loan != 0 && rhs != 0 then {
@@ -2985,22 +3087,21 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   } else if (outer t place).kind != types.Slice then {
     let owner = int (destination.storage & PARTIAL - 1)
     if !destination.link_field then keep_loan t tree locals (if slot != 0 then slot else owner) place access.loan
-    if types.recovering t && destination.token != 0 && reference t place && !destination.link_field then {
-      let base = int (borrow_root t value access & PARTIAL - 1)
-      if destination.loan != 0 && access.loan != 0 then {
+    if t.recording_body && destination.token != 0 && !destination.link_field && (reference t place || contains t tree place Roots) then {
+      let holder = if slot != 0 then slot else owner
+      let source = held_loan t tree value place access
+      let named = slot != 0 && !reference t locals[slot - 1].ty
+      if destination.loan != 0 && source != 0 && !named then {
+        stored_in t place source 0 destination.token 0 before_scope
         let dst = t.loans[int destination.loan - 1]
-        let site = loan t { source = access.loan, retarget = (if dst.far then dst.source else destination.loan), operation = destination.token, statement = t.statement, root_name = access.token }
+        let site = loan t { source = source, retarget = (if dst.far then dst.source else destination.loan), operation = destination.token, statement = t.statement, root_name = access.token }
         push t.uses (use_site site value LoanCheck)
-      } else if access.expires && base > 0 && base <= locals.len && (owner == 0 || owner > locals.len || locals[owner - 1].scope < locals[base - 1].scope || reference t locals[owner - 1].ty) then {
-        types.detail t 21 "escape to place" locals[base - 1].token destination.token 0
-        let _ = types.collect t
+      } else {
+        let known = holder != 0 && holder <= locals.len && !reference t locals[holder - 1].ty
+        stored_in t place source 0 destination.token (3 * (if known then locals[holder - 1].scope + 1 else 1)) before_scope
       }
     }
-    if types.recovering t && slot != 0 && access.loan != 0 && !reference t place && contains t tree place Roots then {
-      let site = loan t { source = access.loan, token = locals[slot - 1].token, first_closed = u16 (slot + 1), scope_end = true, before_scope = u32 t.loans.len, statement = t.statement }
-      push t.uses (use_site site value LoanCheck)
-    }
-    stored_use t tree value place access 0 destination.token rhs_node
+    stored_use t tree value place stored 0 destination.token rhs_node 0
   }
 }
 
@@ -3189,8 +3290,9 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, token u32, left
   let x = outer t left
   let y = outer t right
   if op == lex.And || op == lex.Or then {
-    if x.kind != types.Bool && x.kind != types.Never || y.kind != types.Bool && y.kind != types.Never then types.reject t 8 "expected boolean operands"
-    return types.intern t types.Bool 0 0
+    let boolean = types.intern t types.Bool 0 0
+    if x.kind != types.Bool && x.kind != types.Never then types.mismatch t "expected boolean operands" boolean left else if y.kind != types.Bool && y.kind != types.Never then types.mismatch t "expected boolean operands" boolean right
+    return boolean
   }
   if span t left != 0 || span t right != 0 then {
     let point = if span t left != 0 then left else right
@@ -3207,7 +3309,8 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, token u32, left
   }
   let bits = op == lex.Amp || op == lex.Bar || op == lex.Caret || op == lex.Shl || op == lex.Shr
   if bits && (fold.maximum x.kind == 0 || fold.signed x.kind) then types.detail t 8 "expected unsigned operands" token 0 left
-  if types.recovering t && (x.kind == types.Ref || x.kind == types.Optional) then types.detail t 8 "expected numeric operands" token 0 left
+  let equal = (op == lex.Eq || op == lex.Ne) && (x.kind == types.Bool || tag_only tree x)
+  if !numeric x.kind && !equal then types.detail t 8 "expected numeric operands" token 0 left
   let scale = op == lex.Star || op == lex.Slash
   let named_left = t.items[int left].kind == types.Alias
   let named_right = t.items[int right].kind == types.Alias
@@ -3217,8 +3320,6 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, token u32, left
       if !named_left && op == lex.Slash then types.detail t 8 "cannot divide a scalar by a quantity" token 0 right
     } else if !(if named_left then b else a) then types.mismatch t "incompatible operands" left right
     if named_right then result = right
-  } else if !numeric x.kind then {
-    if !(op == lex.Eq || op == lex.Ne) || !(x.kind == types.Bool || tag_only tree x) then types.detail t 8 "expected numeric operands" token 0 left
   } else if scale && named_left then {
     if op == lex.Star then types.detail t 8 "cannot multiply two quantities" token left right
     result = unnamed t left
@@ -3256,15 +3357,12 @@ fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool =
 
 -- Wait for the common result type. A later arm can turn an
 -- earlier view into a slice. Only mark this choice's own joins.
--- A fixed array choice owns a copy unless its elements
--- contain mappings. A mapped handle keeps its original place.
 -- A conflicting join fails here even when a later call
 -- discards this argument or a projection reads just its length.
-fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
-  let kind = (outer t value).kind
-  if (kind == types.Fixed || kind == types.Bound) && !contains t tree value Mapping then {
+fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access, contents u32 -> Access = {
+  if copied_array t tree value then {
     var result = yielded t tree value access
-    result.loan = 0
+    result.loan = contents
     return result
   }
   if access.loan != 0 && t.loans[int access.loan - 1].prior != 0 && (borrows t value || contains t tree value VariableSize || contains t tree value Mapping) then {
@@ -3307,23 +3405,42 @@ fn join_root prior u16, root u16 -> u16 = {
 -- Whichever arm supplies the view type, convert the array
 -- arm to a borrow before joining their possible roots.
 -- The first arm says whether the result is all of its root (lang/roots.c rtop).
+-- A new value of the statement's own has no loan. The global that
+-- another arm gives clashes with it as with any temporary. A link read in
+-- one arm beside None in another is a copy of the link, no reference.
 fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32, all_literal bool, access Access = {
   if t.recording_body && pinned t tree value access.origin then frame.access.origin = Component
   frame.access.local_array = frame.access.local_array || access.local_array
   frame.access.part = frame.access.part || access.part
+  frame.access.link_field = frame.access.link_field || access.link_field
   frame.access.pins = frame.access.pins | access.pins
   frame.access.parts = frame.access.parts | access.parts
   let prior = frame.fields
+  if t.items[int value].kind != types.Never && access.linked != 0 then frame.access.linked = join_link t value frame.access.linked access.linked
   if t.items[int value].kind != types.Never then {
     let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
     let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t tree value access else access.loan
+    if contains t tree value Roots then frame.arm_contents = join_loan t frame.arm_contents (held_loan t tree value value access)
     if source != 0 then {
       let earlier = frame.access.loan
       let first = if prior == 0 then source else earlier
       let form = tree.nodes[int frame.node].kind
       let whole = form == parse.Match || form == parse.Select || first == 0 || t.loans[int first - 1].undivided
-      frame.access.loan = loan t { prior = earlier, source = source, undivided = whole }
+      let holds = reference t value || sized (outer t value).kind || by_address || borrows t value || contains t tree value VariableSize || contains t tree value Roots
+      let joined = types.recovering t && earlier != 0 && holds
+      frame.access.loan = loan t { prior = earlier, source = source, undivided = whole, told = joined }
+      if joined && !frame.own_arm then {
+        let site = loan t { source = frame.access.loan, statement = t.statement, joining = true, arm_join = true }
+        push t.uses (use_site site value LoanCheck)
+      }
     }
+    let own = source == 0 && access.root != STATIC && !reference t value && (sized (outer t value).kind || contains t tree value VariableSize)
+    let rooted = if own then frame.access.loan else source
+    if types.recovering t && rooted != 0 && own != frame.own_arm then {
+      let site = loan t { source = rooted, statement = t.statement, joining = true, arm_join = true, unrooted = true }
+      push t.uses (use_site site value LoanCheck)
+    }
+    frame.own_arm = frame.own_arm || own
     if access.expires && frame.access.token == 0 then frame.access.token = access.token
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
@@ -3357,6 +3474,13 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
     return
   }
   if t.items[int value].kind == types.Never then return
+  let linked = payload_kind t value == types.Link
+  if frame.access.link_field && linked != (payload_kind t prior == types.Link) then {
+    frame.access.part = false
+    frame.access.origin = BoundValue
+    if linked then frame.fields = value
+    return
+  }
   let kind = (outer t value).kind
   if frame.literal != all_literal && numeric kind && (outer t prior).kind == kind then {
     if !all_literal then frame.fields = value
@@ -3406,7 +3530,7 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
         let _ = fold.count t tree tree.definitions[index].node 0
       }
       if index < 0 || t.values[index].state != fold.FOLDED then {
-        types.fail t "expected an integer constant"
+        if index < 0 && (types.spelling tree n).len == 1 then types.detail t 7 "unresolved name" n.token 0 0 else types.fail t "expected an integer constant"
         return top
       }
       let decl = tree.nodes[int tree.definitions[index].node]
@@ -3494,7 +3618,7 @@ fn enum_heads q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       let binding = tree.nodes[int name]
       let _ = reserve_value t ty t.uses.len
       pattern_binding t ty binding.token
-      locals[end] = declare t tree locals[0..end] frame.narrowed binding.token ty false
+      locals[end] = branch_local t tree locals[0..end] frame.narrowed binding.token ty false
       locals[end].origin = if copied_part t tree ty then Component else frame.pattern_owner
       if reference t ty then {
         locals[end].loan = frame.pattern_loan
@@ -3594,7 +3718,7 @@ fn next_arm q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fra
         let _ = read_link t subject.a frame.pattern_owner parse.Match
         let _ = reserve_value t subject.a t.uses.len
         pattern_binding t subject.a tree.nodes[int arm.a].token
-        locals[count] = declare t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
+        locals[count] = branch_local t tree locals[0..count] frame.narrowed tree.nodes[int arm.a].token subject.a false
         locals[count].origin = frame.pattern_origin
         if reference t subject.a then {
           locals[count].loan = undivided t frame.pattern_loan false
@@ -3753,7 +3877,9 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
       if statement then discard t tree value
       held = close_scope t tree frame.mark locals[0..count] value access (copy held) statement
       if !statement then {
-        join_arm t tree frame value literal (leave_scope t tree value access frame.mark frame.before_scope)
+        let left = leave_scope t tree value access frame.mark frame.before_scope false
+        if left.loan != 0 && t.loans[int left.loan - 1].scope_end then t.loans[int left.loan - 1].end_of = 3
+        join_arm t tree frame value literal left
       }
       held = arm_places t frame (copy held) (arm.next == 0)
       frame.case_result = copy held > frame.before_arm
@@ -3792,10 +3918,10 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         }
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
-      } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
+      } else if !fits t frame.expected value true then types.mismatch t "incompatible send value" frame.expected value
       let _ = reserve_value t binding t.uses.len
       pattern_binding t binding tree.nodes[int arm.d].token
-      locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
+      locals[frame.mark] = branch_local t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
     }
   }
   frame.expected = arm_hint t frame.param frame.fields
@@ -3824,7 +3950,7 @@ fn loop_element t ref types.Table, value u32, mutable bool, origin Origin -> u32
   if source.kind == types.Range then return types.intern t types.Int 0 0
   let base = through t value
   if sized base.kind then return read_type t base.a origin parse.For
-  types.reject t 8 "expected a range, collection or receive channel"
+  types.mismatch t "expected a range, collection or receive channel" 0 value
   0
 }
 
@@ -3841,9 +3967,11 @@ fn index_base t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   frame.access = access
   frame.access.storage = borrow_root t value access | PARTIAL
+  let given = access.loan != 0 && t.loans[int access.loan - 1].given && !borrows t value
+  if given && contains t tree base.a Roots then frame.access.loan = 0
   if range then {
     frame.access.root = frame.access.storage
-    frame.access.loan = stored_loan t tree value access
+    frame.access.loan = viewed_loan t tree value access
   }
   frame.access.place = !range
   frame.access.origin = owner t tree value access.origin
@@ -3991,9 +4119,13 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     }
     return
   }
-  if types.recovering t && payload_kind t target == types.Link && access.root != ABSENT then frame.access.linked = stored_loan t tree value access
-  stored_use t tree value target access frame.subject frame.call.signature frame.arg
-  if borrows t target then frame.access.loan = join_loan t frame.access.loan (stored_loan t tree value access) else if contains t tree target Roots then frame.access.loan = join_loan t frame.access.loan access.loan
+  if types.recovering t && payload_kind t target == types.Link && access.root != ABSENT then frame.access.linked = join_link t value frame.access.linked (stored_loan t tree value access)
+  stored_use t tree value target access frame.subject frame.call.signature frame.arg 0
+  if borrows t target then {
+    let source = stored_loan t tree value access
+    if source != 0 && access.temporary && !borrows t value then t.loans[int source - 1].unheld = true
+    frame.access.loan = join_loan t frame.access.loan source
+  } else if contains t tree target Roots then frame.access.loan = join_loan t frame.access.loan (held_loan t tree value target access)
   if access.borrowed_local || access.expires && (reference t target || !access.temporary && contains t tree target Roots) then frame.access.borrowed_local = true
   var root = result_root t tree value access
   if reference t target && !reference t value then { root = access.storage }
@@ -4052,8 +4184,8 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     }
     return operand.a, result
   }
-  if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, Access { origin = Component, expires = true, temporary = true }
-  types.reject t 8 "copy needs a reference, view or slice"
+  if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, Access { loan = (if contains t tree operand.a Roots then stored_loan t tree value access else 0), origin = Component, expires = true, temporary = true }
+  types.detail t 8 "copy needs a reference, view or slice" 0 0 value
   return 0, temporary
 }
 
@@ -4083,11 +4215,11 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.call.signature = unnamed t scope[index].ty
   if t.recording_body then {
     let borrowed, _ = result_loans t tree frame.call.signature
-    if borrowed then frame.block_loan = loan t { local = u16 (index + 1) }
+    if borrowed then frame.block_loan = loan t { root_name = tree.nodes[int n.a].token, local = u16 (index + 1) }
   }
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
-  if types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
+  if types.count t frame.param != boot.count tree frame.arg then types.detail t 9 "wrong number of arguments" tree.nodes[int n.a].token (types.count t frame.param) (boot.count tree frame.arg)
 }
 
 -- A callback borrows tuple parts by its declaration, before
@@ -4118,7 +4250,9 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     returned.place = false
     if t.items[int output].kind != types.Unit then {
       if !argument t frame.call output value returned then types.mismatch t "wrong block result" (subst t frame.call output) value
-      stored_use t tree value (subst t frame.call output) access 0 0 0
+      let given = subst t frame.call output
+      leaves_block t tree value given access t.scope
+      stored_use t tree value given access 0 0 0 5
     }
   } else {
     if frame.atomic && frame.subject == 0 && t.items[int item.a].kind == types.Variable then frame.subject = value
@@ -4134,13 +4268,10 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       return
     }
     let call = tree.nodes[int frame.node]
-    if call.kind == parse.Prefix && call.flags == 1 && t.items[int value].kind != types.Never && borrows t (subst t frame.call item.a) && access.root != STATIC then {
-      var root = access.token
-      if access.loan != 0 && t.loans[int access.loan - 1].root_name != 0 then root = t.loans[int access.loan - 1].root_name
-      if access.loan == 0 || !t.loans[int access.loan - 1].callback && (t.loans[int access.loan - 1].definition == 0 || t.loans[int access.loan - 1].shrinking) then {
-        types.detail t 21 "borrowed coroutine argument" root 0 0
-        let _ = types.collect t
-      }
+    if t.recording_body && call.kind == parse.Prefix && call.flags == 1 && t.items[int value].kind != types.Never && (borrows t (subst t frame.call item.a) || contains t tree value Roots) then {
+      let source = held_loan t tree value (subst t frame.call item.a) access
+      let site = loan t { source = source, to_coroutine = true, stored = true, statement = t.statement }
+      if source != 0 then push t.uses (use_site site value LoanCheck)
     }
     if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
       frame.access.loan = stored_loan t tree value access
@@ -4149,7 +4280,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t tree value access
       input.prior = frame.access.loan
-      input.source = access.loan
+      let made = access.temporary && !contains t tree value Mapping
+      input.source = if !borrows t value && access.loan != 0 && (made || t.loans[int access.loan - 1].given) then 0 else access.loan
       input.static_data = access.root == STATIC
       input.argument = byte index
       var formal = outer t (subst t frame.call item.a)
@@ -4203,6 +4335,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let part = access.part && !reference t item.a && contains t tree value AnyLinks
       if pinned t tree value access.origin || part && !contains t tree item.a DirectLinks then {
         copy_use t value item.a access frame.arg 0
+      } else if access.linked != 0 then {
+        if !borrows t (subst t frame.call item.a) then link_use t value access frame.arg 0
       } else if part && site.kind == parse.Prefix && site.flags == 2 && frame.payload_part == 0 then {
         frame.payload_part = value
       }
@@ -4280,7 +4414,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       frame.heads = 0
       frame.callbacks = true
       frame.param = t.items[int frame.call.signature].a
-      frame.arg = n.b
+      frame.arg = if start then (resolve.invocation tree.nodes n).b else n.b
     }
     let item = t.items[int frame.param]
     let block = (outer t item.a).kind == types.Function
@@ -4291,7 +4425,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
         if arg.kind == parse.Block && !frame.explicit then types.detail t 8 "expected a value argument" 0 0 wanted
         return wanted
       }
-      if arg.kind != parse.Block then types.mismatch t "expected a block argument" 0 wanted
+      if arg.kind != parse.Block then types.mismatch t "expected a block argument" 0 item.a
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.reject t 4 "more than 4 block parameters"
       if t.error.len != 0 then return 0
@@ -4316,7 +4450,8 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
     }
     if block then {
       if start then {
-        if n.flags == 1 then types.reject t 21 "a block -> the coroutine" else types.reject t 8 "spawn cell starts a function with no block parameter"
+        if n.flags == 1 then types.reject t 21 "a block -> the coroutine" else if t.items[int (result t frame.call.signature)].kind == types.Unit then types.reject t 8 "spawn cell starts a function with no block parameter"
+        let _ = types.collect t
       }
       frame.heads = frame.heads + 1
     }
@@ -4337,6 +4472,34 @@ fn reserve_items t ref types.Table, sig u32, first int = {
     cursor = if tuple then layout_use t item.a cursor Layout else reserve_value t item.a cursor
     list = item.b
   }
+}
+
+-- An arm that binds a handle takes it out of the value matched on, which
+-- is then gone on every path.
+fn arms_take t ref types.Table, tree ref types.Source, first u32, value u32 -> bool = {
+  var subject = outer t value
+  if reference t value || !contains t tree value Handles then return false
+  if subject.kind == types.Packed then subject = outer t subject.a
+  var id = first
+  while id != 0 {
+    let arm = tree.nodes[int id]
+    id = arm.next
+    if arm.a == 0 then continue
+    if subject.kind != types.Named then return true
+    let body = tree.nodes[int tree.nodes[int subject.a].a]
+    var variant = body.a
+    while variant != 0 && tree.nodes[int variant].token + 1 != tree.refs[int tree.nodes[int arm.c].token] {
+      variant = tree.nodes[int variant].next
+    }
+    if variant == 0 then continue
+    var field = tree.nodes[int variant].a
+    while field != 0 {
+      let f = tree.nodes[int field]
+      if contains t tree (field_type t tree f subject.b) Handles then return true
+      field = f.next
+    }
+  }
+  false
 }
 
 type Consumption = enum#byte Read#0 | Move#1 | Discard#2
@@ -4368,6 +4531,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
           if parent.kind == parse.Match then {
             let subject = matched_place tree child
             if subject.kind != parse.Name && subject.kind != parse.Field && subject.kind != parse.Index then return wrapped, Move
+            if arms_take t tree parent.b implied then return wrapped, Move
           }
           return wrapped, if parent.kind == parse.IfLet then Move else Read
         }
@@ -4598,7 +4762,11 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   value
 }
 
-fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, node u32, parent ref Frame -> int = {
+-- A parameter outlives no block. One of a type variable is a value that the
+-- block's caller got from its own. So what it reaches outlives the block, but
+-- no place outside: its rank is between theirs. What is read out of its
+-- fields is in the parameter all the same. The parameters' scope is within.
+fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, node u32, parent ref Frame, within u32 -> int = {
   let n = tree.nodes[int node]
   let params = parent.fields
   var declared = (outer t t.items[int parent.param].a).a
@@ -4616,7 +4784,11 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     scope[end] = declare t tree scope[0..end] narrowed token item.a false
     scope[end].binding = BlockParam
     scope[end].node = if implicit then node else name
-    if t.recording_body && borrows t item.a then scope[end].loan = loan t { root_name = token, local = u16 (end + 1), callback = true }
+    let formal = t.items[int declared].a
+    let own = borrows t formal || contains t tree formal Roots
+    let holds = !borrows t item.a && contains t tree item.a Roots
+    scope[end].scope = within
+    if t.recording_body && (borrows t item.a || holds && !own) then scope[end].loan = loan t { root_name = token, local = u16 (end + 1), callback = true, given = !own, rank = 3 * within + (if own then u32 2 else 0) }
     scope[end].target = u16 t.items[int declared].a
     declared = t.items[int declared].b
     scope[end].origin = BoundValue
@@ -4652,9 +4824,10 @@ fn return_target t ref types.Table, tree ref types.Source, frame ref Frame, n pa
 -- owned parts borrows the temporary, even under option tags.
 fn function_result t ref types.Table, tree ref types.Source, value u32, target u32, access Access = {
   copy_use t value target access 0 1
-  if !t.recording_body then return
-  if (access.loan != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple || contains t tree target Roots) then {
-    let site = loan t { source = access.loan, static_data = access.root == STATIC, statement = t.statement }
+  if !t.recording_body || access.linked != 0 then return
+  let held = if contains t tree value Roots then held_loan t tree value target access else access.loan
+  if (held != 0 || access.root == STATIC) && (borrows t target || t.items[int target].kind == types.Tuple || contains t tree target Roots) then {
+    let site = loan t { source = held, static_data = access.root == STATIC, statement = t.statement }
     push t.uses (use_site site value LoanCheck)
   }
   if t.items[int target].kind == types.Tuple && t.items[int value].kind == types.Tuple then {
@@ -4690,8 +4863,8 @@ fn check_return t ref types.Table, tree ref types.Source, stack view Frame, fram
     returned.place = false
     if !argument t target.call pattern value returned then types.mismatch t "wrong return type" pattern value
     target.subject = subst t target.call pattern
-    if types.recovering t && borrows t target.subject && access.expires && int (borrow_root t value access & PARTIAL - 1) > target.mark then types.detail t 21 "block return escapes" access.token 0 0
-    stored_use t tree value target.subject access 0 0 0
+    leaves_block t tree value target.subject access (u32 frame.mark)
+    stored_use t tree value target.subject access 0 0 0 5
   } else {
     lend t frame.param value access
     if !fits t frame.param value true then types.mismatch t "wrong return type" frame.param value
@@ -4728,13 +4901,13 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
       return context
     }
-    if resolve.builtin word then types.reject t 15 "a function is not a value" else types.reject t 7 "unresolved name"
+    if resolve.builtin word then types.detail t 15 "a function is not a value" n.token 0 0 else types.detail t 7 "unresolved name" n.token 0 0
     return 0
   }
   let index = types.member tree.definitions (slot - 1)
   let data = tree.nodes[int tree.definitions[index].node]
   if data.kind == parse.Type && slot == data.token + 1 then {
-    types.reject t 8 "a type is not a value"
+    types.detail t 8 "a type is not a value" n.token 0 0
     return 0
   }
   if data.kind == parse.Function then {
@@ -4762,7 +4935,6 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
   if byte_constant tree data then {
     if !lex.upper (types.spelling tree data)[0] then types.reject t 8 "expected a string constant"
     access.root = STATIC
-    literal_site q t tree tree.nodes[int data.b]
     return string_type t tree data
   }
   construct t tree frame n context
@@ -4784,7 +4956,8 @@ fn check_result t ref types.Table, tree ref types.Source, decl parse.Node, compl
     let _ = join_use t expected t.uses.len
     if t.items[int expected].kind != types.Unit then function_result t tree value expected access
   } else if decl.kind == parse.Global && (outer t expected).kind != types.Slice then {
-    stored_use t tree value expected access decl.token 0 0
+    stored_use t tree value expected access decl.token 0 tree.definitions[int t.member].node 0
+    if !reference t expected && contains t tree expected Roots then stored_in t expected (held_loan t tree value expected access) decl.token 0 0 0
     if reference t expected then {
       let _ = close_loan t expected (stored_loan t tree value access) 0 false 0
     }
@@ -4908,9 +5081,10 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
       }
       if access.temporary then frame.access.temporary = true
     } else if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.expires = true
+    if t.recording_body then frame.access.linked = join_link t value frame.access.linked access.linked
     let root = result_root t tree value (copy access)
-    if access.loan == 0 && access.expires && (borrows t value || borrows t target) then access.loan = stored_loan t tree value (copy access)
-    if access.loan != 0 && (borrows t value || borrows t target || contains t tree target Roots) || t.recording_body && root == STATIC then {
+    if access.loan == 0 && access.expires && (borrows t value || borrows t target) then access.loan = stored_loan t tree value (copy access) else if contains t tree value Roots then access.loan = held_loan t tree value target (copy access)
+    if access.loan != 0 && (borrows t value || borrows t target || contains t tree value Roots) || t.recording_body && root == STATIC then {
       frame.access.loan = loan t { prior = frame.access.loan, source = access.loan, static_data = root == STATIC }
       if access.loan != 0 then frame.held = loan t { live = frame.held, source = access.loan }
     }
@@ -4930,7 +5104,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     item = awaited t tree frame.arg single value
     if single then {
       frame.arg = 0
-      access = Access { }
+      access = call_access t tree item 0
       return used, item
     }
   }
@@ -5131,6 +5305,7 @@ fn shrink t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if !passed && !binding.parameter && (outer t binding.ty).kind == types.View && binding.loan != 0 then {
     var base = holds.root t binding.loan
     if base == 0 then base = parameter_root t.loans[int binding.loan - 1]
+    if base > locals.len then return
     let owner = if base == 0 then types.Type { } else pointee t locals[base - 1].ty
     if part == 0 then part = t.loans[int binding.loan - 1].field
     let inside = part == 0 && !(sized owner.kind && owner.a == (outer t binding.ty).a)
@@ -5221,7 +5396,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   }
   let slot = local_slot tree locals n
   if slot < 0 then {
-    types.reject t 7 "expected a local"
+    types.detail t 7 "expected a local" n.token 0 0
     return 0, Temporary
   }
   if locals[slot].moved_with_owner != 0 then {
@@ -5229,7 +5404,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     return 0, Temporary
   }
   moves.use_handle t tree stack locals[slot] slot frame.node
-  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || types.recovering t && contains t tree locals[slot].ty Mapping && invalidates tree stack) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
+  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || types.recovering t && contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
   if types.recovering t && locals[slot].effect.moved && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
@@ -5301,20 +5476,86 @@ fn temporary_stack t ref types.Table, value u32, first int = {
 -- A borrowed handle needs a binding for the duration of the operation.
 -- A choice of existing record places can lend the selected address.
 -- A sendraw gift is cloned by the runtime, so sending one does
--- not invalidate a live mapping of the original handle.
-fn invalidates tree ref types.Source, stack slice Frame -> bool = {
+-- not invalidate a live mapping of the original handle. Neither does
+-- a function's result, which keeps what is mapped from it.
+fn invalidates tree ref types.Source, stack slice Frame, node u32 -> bool = {
   var depth = stack.len
+  var child = node
   while depth != 0 {
     depth = depth - 1
     let n = tree.nodes[int stack[depth].node]
-    if n.kind != parse.Call then return n.kind != parse.Return && n.kind != parse.Block
-    let name = types.spelling tree tree.nodes[int n.a]
-    if !lex.same name "Some" then return !lex.same name "sendraw"
+    match n.kind {
+      parse.Return => return false
+      parse.Block | parse.Construct | parse.Multi => { }
+      parse.If | parse.IfLet | parse.Match => if child == n.a then return true
+      parse.Select => if tree.nodes[int stack[depth].arg].c != child then return true
+      parse.Prefix => if tree.input.tokens[int n.token].kind != lex.Try then return true
+      parse.Call => {
+        if stack[depth].callbacks then return true
+        let name = types.spelling tree tree.nodes[int n.a]
+        if !lex.same name "Some" then return !lex.same name "sendraw"
+      }
+      _ => return true
+    }
+    child = stack[depth].node
   }
   false
 }
 
-fn inplace t ref types.Table, tree ref types.Source, frames slice Frame, node u32, value u32, access Access, result_type u32 = {
+-- Whether every way through a choice or a block ends in a place that was
+-- there before it. A name keeps the number of its binding, so one bound
+-- inside is not among those still open.
+fn yields_place tree ref types.Source, locals view Local, node u32 -> bool = {
+  var todo = arr 256 u32
+  var count = 1
+  todo[0] = node
+  while count != 0 {
+    count = count - 1
+    let n = types.operand tree todo[count]
+    var next = u32 0
+    match n.kind {
+      parse.Name => {
+        let slot = tree.refs[int n.token]
+        if slot == 0 || slot > 0x80000000 && int (slot - 0x80000000) > locals.len then return false
+      }
+      parse.Field | parse.Index => next = n.a
+      parse.Prefix => {
+        if tree.input.tokens[int n.token].kind != lex.Try then return false
+        next = n.a
+      }
+      parse.Block => {
+        next = n.b
+        while next != 0 && tree.nodes[int next].next != 0 { next = tree.nodes[int next].next }
+        if next == 0 then return false
+      }
+      parse.If | parse.IfLet => {
+        next = n.b
+        if n.c == 0 || count == todo.len then return false
+        todo[count] = n.c
+        count = count + 1
+      }
+      parse.Match | parse.Select => {
+        var arm = if n.kind == parse.Match then n.b else n.a
+        while arm != 0 {
+          if count == todo.len then return false
+          todo[count] = if n.kind == parse.Match then tree.nodes[int arm].b else tree.nodes[int arm].c
+          count = count + 1
+          arm = tree.nodes[int arm].next
+        }
+      }
+      parse.Return | parse.Panic | parse.Break | parse.Continue => { }
+      _ => return false
+    }
+    if next != 0 then {
+      if count == todo.len then return false
+      todo[count] = next
+      count = count + 1
+    }
+  }
+  true
+}
+
+fn inplace t ref types.Table, tree ref types.Source, frames slice Frame, locals view Local, node u32, value u32, access Access, result_type u32 = {
   if !t.recording_body || frames.len == 0 || access.place || !moves.owner t value then return
   let n = tree.nodes[int node]
   if n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try then return
@@ -5324,10 +5565,7 @@ fn inplace t ref types.Table, tree ref types.Source, frames slice Frame, node u3
   let sink, usage = destination t tree frames node value false result_type
   if sink || usage != Read || !contains t tree value Handles then return
   let choice = n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match || n.kind == parse.Select || n.kind == parse.Block
-  if choice && ((outer t value).kind == types.Named || (outer t value).kind == types.Cap) && !access.temporary then {
-    if n.kind == parse.If && tree.nodes[int n.b].kind == parse.Name && tree.nodes[int n.c].kind == parse.Name then return
-    if n.kind == parse.Block && tree.nodes[int n.b].kind == parse.If then return
-  }
+  if choice && (contains t tree value Mapping || contains t tree value VariableSize) && yields_place tree locals node then return
   push t.uses (use_site t.statement value Inplace)
 }
 
@@ -5415,9 +5653,19 @@ fn place_copies q ref Queue, t ref types.Table, tree ref types.Source, graph vie
   }
 }
 
+-- None or a variant without fields, a new value as a construction is.
+fn bare_variant tree ref types.Source, node u32 -> bool = {
+  let n = types.operand tree node
+  if n.kind != parse.Name || tree.input.tokens[int n.token].kind != lex.Upper then return false
+  let index = fold.declaration tree n
+  index < 0 || tree.nodes[int tree.definitions[index].node].kind != parse.Constant
+}
+
 fn fresh_temporary t ref types.Table, tree ref types.Source, frames ref buffer Frame, depth int, node u32, value u32, global_init bool, result_type u32, n parse.Node -> int = {
   var first = t.uses.len
-  if n.kind == parse.Field || n.kind == parse.Index then {
+  if bare_variant tree node then {
+    if !t.check_only then return 0
+  } else if n.kind == parse.Field || n.kind == parse.Index then {
     var base = n
     while base.kind == parse.Field || base.kind == parse.Index && tree.nodes[int base.b].kind != parse.Range || base.kind == parse.Prefix && tree.input.tokens[int base.token].kind == lex.Try {
       base = tree.nodes[int base.a]
@@ -5427,7 +5675,7 @@ fn fresh_temporary t ref types.Table, tree ref types.Source, frames ref buffer F
     if !t.check_only then return 0
     if n.kind == parse.Call || n.kind == parse.Construct || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy then {
       if depth < frames.len && frames[depth].node == node then first = int frames[depth].use_start
-    } else if n.kind != parse.Await && !(n.kind == parse.Name && lex.same (types.spelling tree n) "None") then return 0
+    } else if n.kind != parse.Await then return 0
   }
   let sink, _ = destination t tree frames[0..depth] node value global_init result_type
   if sink then return 0
@@ -5494,20 +5742,33 @@ fn trim_place t ref types.Table, tree ref types.Source, dst parse.Node, access A
 fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, locals view Local, unchecked ref bool -> u32 = {
   if frame.param != 0 then {
     lend t frame.param value access
-    if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
+    if !fits t frame.param value true then types.mismatch t "incompatible buffer element" frame.param value
     let result = push_result t tree frame value
-    if types.recovering t && frame.access.loan != 0 && access.loan != 0 && contains t tree value Roots then {
-      let site = loan t { source = access.loan, operation = tree.nodes[int frame.node].b, retarget = frame.access.loan, statement = t.statement }
-      push t.uses (use_site site value LoanCheck)
+    if t.recording_body && contains t tree frame.param Roots then {
+      let place = tree.nodes[int frame.node].b
+      let source = held_loan t tree value frame.param access
+      let owner = int (frame.access.storage & PARTIAL - 1)
+      let own = frame.access.loan == 0 && owner != 0 && owner <= locals.len && !reference t locals[owner - 1].ty
+      stored_in t frame.param source 0 place (3 * (if own then locals[owner - 1].scope + 1 else 1)) frame.before_scope
+      if frame.access.loan != 0 && source != 0 then {
+        let site = loan t { source = source, operation = place, retarget = frame.access.loan, statement = t.statement }
+        push t.uses (use_site site value LoanCheck)
+      }
     }
     if (outer t frame.param).kind != types.Slice then {
       keep_loan t tree locals (int (frame.access.storage & PARTIAL - 1)) frame.param access.loan
-      stored_use t tree value frame.param access 0 0 tree.nodes[int tree.nodes[int frame.node].b].next
+      if access.linked != 0 && t.recording_body then {
+        let site = loan t { source = access.linked, stored = true, link_store = true, token = tree.nodes[int frame.node].b, retarget = stored_loan t tree value frame.access, statement = t.statement }
+        push t.uses (use_site site value LoanCheck)
+      }
+      var stored = access
+      stored.linked = 0
+      stored_use t tree value frame.param stored 0 tree.nodes[int frame.node].b tree.nodes[int tree.nodes[int frame.node].b].next 0
     }
     return result
   }
   lend t 0 value access
-  frame.param = buffer_element t value access
+  frame.param = buffer_element t value access pushing
   if !pushing then {
     if access.loan != 0 then {
       let site = loan t { source = access.loan, checked_place = tree.nodes[int frame.node].b, statement = t.statement }
@@ -5557,13 +5818,14 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
 fn option_binding t ref types.Table, tree ref types.Source, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int, before_scope u32 = {
   let condition = outer t value
   if condition.kind != types.Optional then {
-    types.reject t 8 "if let needs an option"
+    types.mismatch t "if let needs an option" 0 value
     return
   }
   let _ = reserve_value t value t.uses.len
   pattern_binding t condition.a n.token
-  locals[count] = declare t tree locals[0..count] narrowed n.token condition.a false
+  locals[count] = branch_local t tree locals[0..count] narrowed n.token condition.a false
   locals[count].origin = bound_origin access
+  if contains t tree condition.a Roots && !reference t condition.a then stored_in t condition.a access.loan n.token 0 0 before_scope
   if reference t condition.a then {
     let _ = close_loan t condition.a access.loan count false before_scope
     locals[count].loan = stored_loan t tree value access
@@ -5599,7 +5861,7 @@ fn loop_binding t ref types.Table, tree ref types.Source, frame ref Frame, n par
   }
   let _ = reserve_value t ty t.uses.len
   pattern_binding t ty n.token
-  locals[count] = declare t tree locals[0..count] narrowed n.token ty mutable
+  locals[count] = branch_local t tree locals[0..count] narrowed n.token ty mutable
   let kind = (outer t value).kind
   let bounded_ref = kind == types.Ref && (through t value).kind == types.Bound
   if t.recording_body then {
@@ -5759,7 +6021,9 @@ fn check_program_argument q ref Queue, t ref types.Table, tree ref types.Source,
     if let _ = inferred then {
       let target = resolve.invocation tree.nodes n
       if !q.check_only && program_head tree target == target.a then {
-        if let out = t.output then validate.spawn_site out tree b n tree.definitions[int t.member]
+        if let out = t.output then {
+          let _ = validate.spawn_site out tree b n tree.definitions[int t.member]
+        }
       }
       if t.error.len != 0 then return 0
     }
@@ -5794,7 +6058,9 @@ fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, 
 
 -- Only an outer statement boundary can discard all the unfinished
 -- expression frames. Never resume a partially checked expression.
-fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local -> bool = {
+-- A mistake in a named type is told at that type, and the walk goes on
+-- in statement number of member.
+fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local, member u32, number u32 -> bool = {
   if stack.len == 0 || tree.nodes[int stack[0].node].kind != parse.Block then return false
   let n = tree.nodes[int stack[0].arg]
   if t.error.len != 0 then {
@@ -5806,6 +6072,8 @@ fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame
       if !types.collect t then return false
     }
   }
+  t.member = member
+  t.statement = number
   let d = tree.definitions[int t.member]
   let _, first, end = unit.locate tree.input d tree.input.tokens.len (int t.statement)
   for token in first..end {
@@ -5842,6 +6110,40 @@ fn builtin_result q ref Queue, t ref types.Table, tree ref types.Source, stack s
   result, 0, 0, consumed
 }
 
+-- A handle leaves a part only where the part can be left empty: an option
+-- of a var, or one that a reference reaches. A binding moves whole.
+fn moves_part t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local, node u32, value u32, access Access, global_init bool, result_type u32 = {
+  if !t.recording_body || t.error.len != 0 || reference t value then return
+  var place = node
+  while tree.nodes[int place].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int place].token].kind == lex.Try {
+    place = tree.nodes[int place].a
+  }
+  let part = tree.nodes[int place]
+  if part.kind != parse.Field && part.kind != parse.Index || !contains t tree value Handles then return
+  let parent = if stack.len != 0 then tree.nodes[int stack[stack.len - 1].node] else parse.Node { }
+  if parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try then return
+  let _, usage = destination t tree stack node value global_init result_type
+  if usage != Move then return
+  var base = part
+  while base.kind == parse.Field || base.kind == parse.Index || base.kind == parse.Prefix {
+    base = tree.nodes[int base.a]
+  }
+  let slot = if base.kind == parse.Name then local_slot tree locals base else -1
+  let taken = (outer t value).kind == types.Optional && !contains t tree value VariableSize && slot >= 0
+  let given = taken && locals[slot].binding == BlockParam && locals[slot].loan != 0 && t.loans[int locals[slot].loan - 1].given
+  if taken && !given && (locals[slot].binding == Var || reference t locals[slot].ty) then {
+    if types.recovering t then {
+      var origin = access
+      origin.token = place
+      let kept = !contains t tree value Mapping || !invalidates tree stack node
+      replaces t tree locals 0 value value origin (if stack.len == 0 then 0 else stack[stack.len - 1].held) true kept
+    }
+    return
+  }
+  types.detail t 27 "move from a part" place (if taken then 1 else 0) 0
+  let _ = types.collect t
+}
+
 fn track_result t ref types.Table, tree ref types.Source, stack ref buffer Frame, depth int, locals view Local, completed u32, value u32, access ref Access, body_result u32, global_init bool, held ref int -> bool = {
   if value == 0 then return true
   if t.objects && !place_operand tree stack[0..depth] completed && contains t tree value Objects then {
@@ -5849,6 +6151,7 @@ fn track_result t ref types.Table, tree ref types.Source, stack ref buffer Frame
     return false
   }
   join_result t tree.nodes[int completed].kind value
+  moves_part t tree stack[0..depth] locals completed value (copy access) global_init body_result
   if types.recovering t then holds.result t tree stack[0..depth] locals completed value (copy access) body_result
   held = hold_temporary t tree stack depth completed value global_init body_result (copy held)
   if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access
@@ -5858,11 +6161,12 @@ fn track_result t ref types.Table, tree ref types.Source, stack ref buffer Frame
 
 -- An unresolved name has already been reported by the binding pass.
 -- Resume at the next outer statement just as for a type error.
+-- One that waits on a refusal in the statement leaves that to be made.
 fn unresolved_statement t ref types.Table, tree ref types.Source, stack slice Frame, id u32 -> bool = {
   if let issues = t.issues then {
     if issues.len == 0 || stack.len != 1 || id == 0 || id != stack[0].arg || tree.nodes[int stack[0].node].kind != parse.Block then return false
     for issue in issues {
-      if issue.code == 0 && issue.member == t.member && issue.statement == t.statement then return true
+      if issue.code == 0 && issue.expected == 0 && issue.member == t.member && issue.statement == t.statement then return true
     }
   }
   false
@@ -5889,6 +6193,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var dropped = byte 0
   var reads = arr 3 int
   t.statement = 1
+  var number = u32 1
   var all_literal = false
   var ranges = buffer FieldUse
   var range_count = 0
@@ -5899,7 +6204,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var facts = buffer Narrowing
   var narrowed = 0
   var place = Temporary
-  if q.check_only && decl.kind == parse.Function && decl.flags == 1 then return
   let global_init = decl.kind == parse.Global || decl.kind == parse.Constant
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
@@ -5917,7 +6221,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       t.written = false
     }
     if t.error.len != 0 || unresolved_statement t tree stack[0..depth] id then {
-      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] then return
+      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] fnc.member number then return
       id = tree.nodes[int stack[0].arg].next
       if id == 0 then return
       depth = 1
@@ -5932,7 +6236,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       heads = 0
       range_count = 0
       t.scope = 1
-      t.statement = t.statement + 1
+      number = number + 1
+      t.statement = number
       reading = false
       context = if tree.nodes[int id].next == 0 then body_result else types.intern t types.Unit 0 0
       continue
@@ -5994,7 +6299,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           continue
         }
         parse.String => {
-          literal_site q t tree n
           access.root = STATIC
           let elem = types.intern t types.Byte 0 0
           value = types.intern t types.Slice elem 0
@@ -6089,7 +6393,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
-            count = block_parameters t tree locals[0..locals.len] count narrowed frame.node stack[depth - 1]
+            count = block_parameters t tree locals[0..locals.len] count narrowed frame.node stack[depth - 1] (u32 depth + 1)
             frame.mark = count
           } else if n.a != 0 then {
             types.reject t 15 "parameterized block outside call"
@@ -6148,11 +6452,15 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           context = 0
           continue
         }
-        parse.At => {
-          if !t.check_only then types.fail t "unsupported expression in specialization"
-          value = types.intern t types.Ref (types.read t tree n.b 0) 0
-          access.writable = true
-          access.root = STATIC
+        parse.At | parse.Assembly => {
+          if !types.recovering t then types.fail t "unsupported expression in specialization"
+          context = if n.kind == parse.At then types.intern t types.Int 0 0 else 0
+          frame.arg = if n.kind == parse.At then n.a else n.b
+          if frame.arg == 0 then value = types.intern t types.Unit 0 0 else {
+            depth = save stack depth frame
+            id = frame.arg
+            continue
+          }
         }
         _ => types.fail t "unsupported expression in specialization"
       }
@@ -6187,7 +6495,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.access.range then {
             let integer = types.intern t types.Int 0 0
             lend t integer value access
-            if !fits t integer value true then types.reject t 8 "index must be an int"
+            if !fits t integer value true then types.mismatch t "index must be an int" integer value
           }
           value_first t frame.use_start frame.use_split
           value = frame.param
@@ -6243,10 +6551,30 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           value = binary_value t tree n frame op value all_literal
         }
       }
+      parse.At => {
+        let integer = types.intern t types.Int 0 0
+        lend t integer value access
+        if !fits t integer value true then types.mismatch t "index must be an int" integer value
+        t.in_body = true
+        value = types.intern t types.Ref (types.read t tree n.b 0) 0
+        t.in_body = false
+        if t.member == fnc.member then t.statement = number
+        access = Access { writable = true, root = STATIC }
+      }
+      parse.Assembly => {
+        lend t 0 value access
+        access = Access { }
+        frame.arg = tree.nodes[int frame.arg].next
+        if frame.arg == 0 then value = types.intern t types.Unit 0 0 else {
+          depth = save stack depth frame
+          id = frame.arg
+          context = 0
+        }
+      }
       parse.Panic => {
         lend t frame.param value access
         access = Access { }
-        if !fits t frame.param value true then types.reject t 8 "expected a panic message"
+        if !fits t frame.param value true then types.mismatch t "expected a panic message" frame.param value
         value = types.intern t types.Never 0 0
       }
       parse.If | parse.IfLet | parse.Assert => {
@@ -6280,7 +6608,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           held = close_scope t tree (frame.mark - 1) locals[0..count] value access held statement
           count = frame.mark - 1
           dropped = close_branch tracking frame locals[0..count] dropped (n.c == 0)
-          if !statement then access = leave_scope t tree value access count frame.before_scope
+          if !statement then {
+            access = leave_scope t tree value access count frame.before_scope false
+            if access.loan != 0 && t.loans[int access.loan - 1].scope_end then t.loans[int access.loan - 1].end_of = 4
+          }
           held = arm_places t frame held (frame.arg == 0)
           if frame.arg != 0 then {
             id = frame.arg
@@ -6298,7 +6629,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             join_arm t tree frame value all_literal access
             let _ = reserve_value t frame.fields (int (frame.use_start + frame.first_arm))
             value = frame.fields
-            access = choice_result t tree value frame.access
+            access = choice_result t tree value frame.access frame.arm_contents
             all_literal = frame.literal
           }
         }
@@ -6328,7 +6659,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             suspend q graph t s
           }
           value = if frame.fields == 0 then types.intern t types.Unit 0 0 else frame.fields
-          access = choice_result t tree value frame.access
+          access = choice_result t tree value frame.access frame.arm_contents
           all_literal = frame.literal
         }
       }
@@ -6356,8 +6687,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.dropped_arm = frame.dropped_arm | dropped
           dropped = frame.dropped_before
           if !statement then {
-            access = leave_scope t tree value access count frame.before_scope
-            if access.loan != 0 && t.loans[int access.loan - 1].scope_end then t.loans[int access.loan - 1].arm_end = true
+            access = leave_scope t tree value access count frame.before_scope false
+            if access.loan != 0 && t.loans[int access.loan - 1].scope_end then t.loans[int access.loan - 1].end_of = 2
             join_arm t tree frame value all_literal access
           }
           held = arm_places t frame held false
@@ -6380,7 +6711,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           heads = frame.heads
           value = if statement then types.intern t types.Unit 0 0 else frame.fields
           let _ = reserve_value t value (int (frame.use_start + frame.first_arm))
-          access = choice_result t tree value frame.access
+          access = choice_result t tree value frame.access frame.arm_contents
           all_literal = !statement && frame.literal
         }
       }
@@ -6405,7 +6736,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = n.b
           context = integer
         } else {
-          if !fits t integer frame.param true || !fits t integer value true then types.reject t 8 "range needs int endpoints"
+          if !fits t integer frame.param true then types.mismatch t "range needs int endpoints" integer frame.param else if !fits t integer value true then types.mismatch t "range needs int endpoints" integer value
           access = Access { }
           value = types.intern t types.Range 0 0
         }
@@ -6460,7 +6791,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
           if frame.mark != 0 && types.recovering t then moves.overwrite t tree stack[0..depth] locals[frame.mark - 1]
-          assign t tree locals[0..count] frame.mark frame.param value access frame.access frame.prior_hold n.b
+          assign t tree locals[0..count] frame.mark frame.param value access frame.access frame.prior_hold n.b frame.before_scope
           dropped = rebind tree n.a locals[0..count] frame.mark peer dropped
           access = Access { }
           value = types.intern t types.Unit 0 0
@@ -6475,7 +6806,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             place_output t tree stack[0..depth] frame value global_init body_result
           }
           held = close_scope t tree frame.mark locals[0..count] value access held (t.items[int frame.param].kind == types.Unit)
-          if (depth != 0 || global_init) && t.items[int frame.param].kind != types.Unit then access = leave_scope t tree value access frame.mark frame.before_scope
+          if (depth != 0 || global_init) && t.items[int frame.param].kind != types.Unit then access = leave_scope t tree value access frame.mark frame.before_scope (depth != 0 && stack[depth - 1].callbacks)
           count = frame.mark
           narrowed = frame.narrowed
           if if depth == 0 then global_init else !stack[depth - 1].callbacks then access = yielded t tree value access
@@ -6486,7 +6817,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           held = end_statement t frame.heads held
           if depth == 0 && !global_init then {
             frame.outer_locals = count
-            t.statement = t.statement + 1
+            number = number + 1
+            t.statement = number
           }
           depth = save stack depth frame
           id = frame.arg
@@ -6590,6 +6922,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !start then place_output t tree stack[0..depth] frame value global_init body_result
           dropped = dropped | finish_device q t tree frame n calls peer stack[0..depth] locals[0..count]
           access = call_access t tree value frame.access.loan
+          if frame.local_call && access.expires then access.token = tree.nodes[int n.a].token
         }
       }
       _ => types.fail t "invalid expression frame"
@@ -6643,13 +6976,15 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     if n.kind == parse.Persist then {
       let _ = field_type t tree n 0
       if t.store_limit == member + 1 then fold.store_error t tree member
+      let _ = types.collect_type t
       continue
     }
     if n.kind == parse.Global then {
-      if !q.check_only && n.c != 0 then types.fail t "placed global requires raw code"
+      if !types.recovering t && n.c != 0 then types.fail t "placed global requires raw code"
       if n.b != 0 then {
         if s.definitions[int member].mark == 0 then return member + 1
       } else global_zero t tree member (field_type t tree n 0)
+      let _ = types.collect_type t
       continue
     }
     if n.kind != parse.Function || n.c == 0 then continue
@@ -6667,7 +7002,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
 
 fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body, inferred opt view u32 = {
   let d = tree.definitions[int member]
-  if !q.check_only && tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
+  if !types.recovering t && tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
   let first = sites.len
   let begin = t.reads.len
   t.read_cursor = u32 begin
@@ -6676,6 +7011,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   let first_use = t.uses.len
   let first_loan = u32 t.loans.len
   body q graph t tree { member = member } b s sites calls pins inferred
+  let _ = types.collect_type t
   let checks = finish_uses t first_use
   t.recording_body = false
   if t.error.len != 0 then return
@@ -7112,6 +7448,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   var code = t.code
   var member = t.member
   var statement = t.statement
+  var subject = t.subject
+  var expected = t.expected
+  var actual = t.actual
   while depth != 0 {
     let item = stack[depth - 1]
     if item.cursor == item.end then {
@@ -7215,6 +7554,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       code = t.code
       member = t.member
       statement = t.statement
+      subject = t.subject
+      expected = t.expected
+      actual = t.actual
       depth = 0
     }
     depth = save stack depth Initializer { index, start, t.reads.len }
@@ -7223,6 +7565,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   t.code = code
   t.member = member
   t.statement = statement
+  t.subject = subject
+  t.expected = expected
+  t.actual = actual
 }
 
 -- A named child may have reached a shared global before its parent.
@@ -7238,7 +7583,7 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- and gets just those this program reaches, in the order it does.
 -- The synthetic edge for a block has no caller or predecessor.
 -- Preserve its suspension flag for the check report.
-fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, inferred opt view u32 = {
+fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, messages ref buffer 256 u32, inferred opt view u32 = {
   var bodies = buffer Body
   var graph = buffer Vertex
   if t.error.len != 0 then {
@@ -7353,8 +7698,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.first_type = u32 t.concrete.len
     let first_loan = u32 t.loans.len
     q.functions[i].first_operand = u32 t.operands.len
+    t.function = u32 i + 1
     body q graph t tree f b s sites calls pins inferred
     let _ = types.collect_type t
+    t.function = 0
     q.functions[i].end_operand = u32 t.operands.len
     let checks = finish_uses t first_use
     t.recording_body = false
@@ -7382,13 +7729,12 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   trim t.variables
   types.normalize t tree start
+  let refused = types.collect_type t
   types.validate t tree
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
+  if t.error.len == 0 && !refused then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if let issues = t.issues then {
     var partial = false
-    for issue in issues {
-      if issue.code != 21 && issue.code != 22 && issue.code != 27 && issue.code != 38 && issue.code != 13 then partial = true
-    }
+    for issue in issues { if types.stage issue < 3 then partial = true }
     if partial then {
       validate.signatures t tree q fields
       return
@@ -7408,7 +7754,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
   }
   let values = t.layouts
-  var messages = buffer 256 u32
   if t.error.len != 0 then return
   select_live q s sites[0..sites.len]
   placement.definitions q t tree fields executable demanded[0..demanded.len] schemas values messages
@@ -7423,6 +7768,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
+  for i in 0..functions.len { q.functions[int functions[i]].rank = u32 i + 1 }
   place_copies q t tree graph[0..graph.len]
   var effects = buffer u64
   if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len] bodies[0..bodies.len] effects
@@ -7480,13 +7826,6 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     return
   }
   shape.finish t
-  if t.error.len == 0 && q.emit_code != 0 then {
-    if let _ = inferred then {
-      t.member = q.emit_member
-      t.statement = q.emit_statement
-      types.reject t q.emit_code (if q.emit_code == 7 then "unresolved prelude printer" else "unknown string escape")
-    }
-  }
 }
 
 fn rebind tree ref types.Source, id u32, locals view Local, slot int, peer bool, dropped byte -> byte = {
@@ -7514,10 +7853,11 @@ fn close_branch tracking ref moves.Trace, frame ref Frame, locals view Local, dr
 fn unary_value t ref types.Table, tree ref types.Source, n parse.Node, value u32, all_literal ref bool -> u32 = {
   let kind = (outer t value).kind
   if tree.input.tokens[int n.token].kind == lex.Bang then {
-    if kind != types.Bool && kind != types.Never then types.reject t 8 "expected a boolean operand"
+    let boolean = types.intern t types.Bool 0 0
+    if kind != types.Bool && kind != types.Never then types.mismatch t "expected a boolean operand" boolean value
     all_literal = false
-    return types.intern t types.Bool 0 0
-  } else if span t value != 0 && !copy all_literal then types.detail t 8 "expected a numeric operand" 0 0 value else if !numeric kind then types.reject t 8 "expected a numeric operand"
+    return boolean
+  } else if span t value != 0 && !copy all_literal then types.detail t 8 "expected a numeric operand" 0 0 value else if !numeric kind then types.detail t 8 "expected numeric operands" n.token 0 value
   value
 }
 

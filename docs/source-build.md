@@ -8,132 +8,101 @@ still builds the image's G programs through C. The [image build plan](native_com
 moves them to the same G compiler in a [minimal Garden VM](#building-outside-garden). A running
 installation already supplies its own execution environment.
 
-## Compiling without a Linux service
+## Verified installations
 
-**Design target.** Compilation is an ordinary computation by a Garden
-program. Its caller decides whether to trust and use the result. I can
-try an edited compiler on Sketch offline, inspect its output, then return
-to the working compiler with my edits intact. A map appliance can keep
-running its approved selection after I omit the compiler altogether.
+Compilation is an ordinary computation by a Garden program. Its caller
+decides whether to trust and use the result. An installation makes that
+decision from the exact bytes it booted, and it can do so without a
+compiler. A map appliance keeps running its approved selection after I
+omit the compiler altogether.
 
-Today the [private endpoint](#the-private-compiler-endpoint) carries
-startup information even for native builds. No image sends compilation
-requests across it. [Retire that service](native_compiler_plan.md#retiring-the-linux-compiler-service)
-by separating three decisions.
+Three decisions stay separate.
 
 1. **What can I run?** Start the exact [prepared program](system.md#prepared-programs)
    with the caller's grants. A staged boot already has its required bytes.
-   An experimental compiler needs inputs, compute and a reply writer.
-   Neither operation requires a trusted cache writer.
-2. **What may I reuse?** The installation owner (currently init) checks
-   the [authenticated binding](#from-clicker-to-an-executable) for program
-   P and toolchain T, then checks the actual executable B on fill.
-   Authentication, collection and approval of installed services must
-   work without a running compiler or job Channel. Keep each role's
-   existing checks, including the exact executable in the selected slot.
-   Without the required proofs, withhold the grant and refuse any sweep
-   that needs unverified edges.
-3. **What may I publish?** Only a checked result from the selected build
-   path can populate that installation's trusted cache. Keep trials
-   separate. A miss without a builder reports the missing input and
-   leaves the working selection intact.
+2. **What may I reuse?** Init checks the [authenticated binding](#from-clicker-to-an-executable)
+   for program P and toolchain T, then the actual executable B on fill.
+   Authentication, collection and the approval of installed services need
+   the installation's key and no compiler. Without the key init withholds
+   the grant and refuses a sweep that needs unverified edges.
+3. **What may I publish?** Only a checked result that the approved Source
+   returns on its private Channel enters the trusted cache. A miss without
+   a compiler names the missing build and leaves the working selection.
+
+**Boot.** `cachekey=` on the kernel's line makes a boot a verified
+installation. `saved` takes the installation's key from the runner, or on
+an installed Pi from the private file beside its store. `new` makes one for
+a store that ends with the boot, as in a browser tab or on a disposable Pi.
+A damaged saved key is never replaced by a new one, which would refuse
+every kept build. On the Mac the boot goes on without the grant. On an
+installed Pi it ends, for a missing key too. On the Mac a missing key means
+a new installation and the runner makes one, so restore a disk together
+with its key. A disposable card built with `PI5_STORE=1` keeps
+its store and still gets a new key, so each boot builds its programs again.
+
+The image carries [`/build-grants`](../cell/sys.h), `struct sys_manifest`:
+the digests of Bedrock, init, Source, the offline first cell and the
+compiler, the G code hashes of the gateway, vault and clipboard, and flags.
+Bedrock checks itself and init against it, then sends init one
+`SYS_BOOT_INSTALLATION` with the manifest and the key. The key stays in
+init's memory, out of the manifest, Source, compiler inputs and cache rows.
+A boot without `cachekey=`, or with another init, has no grant and no
+compiler. A [root on its own](running.md#a-root-on-its-own), such as one
+test or a batch compiler, needs none of this and boots without a manifest.
+
+**An omitted compiler.** The flag `SYS_MANIFEST_COMPILER` says that the
+image carries `/compiler`. With it set, Bedrock ends the boot if the bytes
+are missing or differ from the digest. With it clear, the installation
+omits its compiler on purpose. The digest stays in the manifest either way,
+so T and every kept build stay valid.
 
 ```mermaid
 sequenceDiagram
+  participant R as Runner or SD card
   participant B as Bedrock
-  participant I as Installation owner
+  participant I as Init
   participant S as Approved Source
-  participant C as Selected compiler cell
-  B->>I: Private initial grant to verified bootstrap
-  I->>I: Verify selected inputs and establish T
-  I->>I: Check Sketch binding for P and T
-  alt Verified hit
-    I->>I: Admit retained executable B
-  else Miss with local compiler
-    I->>S: Prepare exact Sketch revision
-    S->>I: Job with frozen input and reply writer
-    I->>C: Start approved Program with that job
-    I-->>S: Cell handle
-    C-->>S: Length and Memory or diagnostic
-    S->>S: Check completion, frozen bytes and requirements
-    Note over S,I: Stop on failure or diagnostic
-    S-->>I: Read access to same Memory, length and direct edges
-    I->>I: Independently verify, authenticate and publish
-  else Miss without compiler
-    I->>I: Report unavailable build
-  end
+  B->>B: Check itself and init against the manifest
+  R-->>B: Installation key
+  B->>I: INSTALLATION: manifest, key, compiler if the image has one
+  I->>I: T from the manifest's Source and compiler
+  I->>I: Check the bytes of the Source it starts
+  I->>S: BUILD: T and the job Channel
+  Note over I,S: Another Source gets no job Channel
 ```
 
-**Boot.** Deliver the installation's private cache key once through
-the existing initial grants. Use a bounded, typed payload. Keep the key
-out of public manifests, Source, compiler inputs and persistent cache
-records. Verify the boot chain and selected bootstrap before delivery,
-including on restart and fallback. Recheck the exact Source and compiler
-before authorizing publication. The Mac keeps verified image copies,
-option checks and profile key provisioning. On installed Pi, consume
-the checked private SD key directly. Disposable Pi and browser stores
-use ephemeral keys. Preserve boots with no grant and no compiler.
+On the Mac the runner boots private copies of the kernel and initramfs
+that it has checked against the bundle's manifest, admits only known boot
+options and gives the 32-byte key on console port 8. An altered image boots
+without the key. While a boot is a verified installation it executes only
+the Bedrock of its manifest, including on a boot-slot restart. A root that
+requires another Bedrock needs a fresh VM without `cachekey=`.
 
-**Identity.** Derive T from the exact approved Source executable and
-the [selected compiler](#selecting-the-compiler), including its direct
-requirements. Cover target, ordered objects, runtime, options and
-output-affecting preparation inputs once. Embedded inputs are already
-covered by the enclosing digest. Bind any that move out. Preserve the
-[selected runtime](#selecting-a-runtime) rule. Init and Source must
-agree on the actual selection. Exclude transport, empty object lists,
-profile secrets and incidental packaging. Keep T available with the
-approved installation even when it deliberately omits the compiler.
-If the boot selection requires a compiler, reject missing or mismatched
-bytes. A change of recipe can cause a cold miss. Never relabel old rows
-or invalidate an independently retained boot selection.
+Init checks the private executable object of the selected source role
+against the manifest and starts the source cell from those same bytes. This
+applies to the binary selected by `source=` on a direct boot and to the
+Source object loaded from current, good or trial, including the content
+leaf of a G desktop. A Source that differs gets no job Channel. Init says so
+on the console, and an attempted build names it among the possible causes.
+Restart and fallback repeat the checks.
 
-**Result.** Source and init read the compiler's one Memory
-[in place](#the-private-compiler-endpoint). Init verifies the bytes it
-admits and commits its own copy.
+For a source slot init looks up the manifest's gateway, vault and clipboard
+with the active toolchain and authenticates the cached build. Only a match
+with the slot's exact executable object qualifies for the application
+management channel, vault unlock port or native clipboard device. This
+lookup never invokes the compiler. Collection retains those build records
+while a slot names the corresponding services. Across VM launches this
+requires the same persistent profile key.
+[Boot-slot selection](../bedrock/boot.c)
+· [Root binaries and role wiring](../apps/init.c)
 
-**First launch.** Init reads the binary back from the store. Copying it from
-init's checked draft would save 4 ms for Home. Keeping the compiler's output
-would hold 4 MiB for every small program.
-[Measured on Dec 29](measurements/first-launch-object.md)
-
-## The private compiler endpoint
+## A build
 
 The normal and packaged images carry the G compiler as a
 [program of its own](#selecting-the-compiler). Source embeds the ordered
-support objects, bootstrap page and target descriptor. The images also
-carry the Linux service for startup authentication. The runner
-verifies private copies of the kernel and initramfs against the bundle
-manifest, checks the boot options and provisions a cache key on console
-port 8. Only the 32-byte profile key travels on that device. Inside the
-guest, Bedrock starts the service with anonymous request and reply
-pipes and exposes those pipes as a single private Garden endpoint.
-
-The optional [browser compiler image](web.md#compiling-in-the-browser)
-uses the web target's instruction set and generates its own cache key
-for the ephemeral store. It uses the same private endpoint and compiler protocol.
-
-While the port is attached, the bootstrap permits only a vouched-for
-Bedrock binary to execute, including on a boot-slot restart. A root that
-requires another Bedrock binary needs a fresh VM without the device.
-Bedrock grants the Channel only to init whose executable bytes match the
-manifest. Init checks the private executable object for the selected
-source role against the manifest and starts the source cell from those
-same bytes before transferring the endpoint to it alone. This check
-applies to the binary selected by `source=` on a direct boot and to
-the Source object loaded from current, good or trial, including the
-content leaf of a G desktop. A Source mismatch withholds the compiler
-grant and an attempted build reports why. Restart and fallback end the
-old port session and repeat the checks before granting a fresh one.
-
-For a source slot the image also names the G code hashes of the gateway,
-vault and clipboard. Init looks up each local code hash with the active toolchain
-and authenticates the cached build. Only a match with the slot's exact
-executable object qualifies for the application management channel,
-vault unlock port or native clipboard device. This lookup never invokes the compiler. Collection
-retains those build records while a slot names the corresponding services.
-Across VM launches this requires the same persistent profile key.
-[Boot-slot selection](../bedrock/boot.c)
-· [Root binaries and role wiring](../apps/init.c)
+support objects, bootstrap page and target descriptor. The optional
+[browser compiler image](web.md#compiling-in-the-browser) uses the web
+target's instruction set.
 
 Apps and the gateway may ask for a program by identity. After checking
 the root and its direct start requirements, [Source](../apps/source_native.h)
@@ -142,7 +111,7 @@ header describes the target, request kind, input lengths and any selected
 runtime. The payload contains the root and its length-prefixed immutable
 records, followed by the default page when needed and the link objects.
 A standalone runtime uses three roots and the union of their records.
-The compiler receives no handle for the source graph, compiler service or cache.
+The compiler receives no handle for the source graph or cache.
 
 Source waits for both the reply and successful child exit. A successful
 reply carries the length and a Memory object that Source can read and
@@ -164,6 +133,11 @@ Space and hashes that copy, which has to match Source's result. It then
 drops its handle. A new runtime goes to init the same way.
 [The exchange](../cell/build_cache.h)
 
+For the first launch init reads the binary back from the store. Copying it
+from init's checked draft would save 4 ms for Home. Keeping the compiler's
+output would hold 4 MiB for every small program.
+[Measured on Dec 29](measurements/first-launch-object.md)
+
 The Memory stays charged to the share the compiler ran in until both
 have dropped it, and Bedrock starts no new root in that slot before then.
 Source serves one request at a time, so a slow client keeps one such
@@ -175,12 +149,8 @@ Source's window addresses, of which a cell has 256 GiB for its life.
 sequenceDiagram
   participant I as Init
   participant S as Source cell
-  participant H as Linux startup service
   participant G as G compiler
-  H-->>I: Private boot preface with instance key and SDK fingerprint
-  I-->>H: Acknowledge complete preface
-  I->>S: Grant build endpoint and checked front-end identity
-  H-->>S: INFO with the public SDK fingerprint
+  I->>S: Grant the job Channel and T
   I->>I: Lookup code hash and active toolchain
   alt Cache miss
     I->>S: Build this code hash
@@ -200,80 +170,13 @@ sequenceDiagram
   end
 ```
 
-### Linux service and LLVM control
-
-The image stops after INFO. Only a Source built with `LLVM_CONTROL`,
-with Clang, LLD, headers and link inputs beside it, uses BUILD, BINARY
-and ERROR on the service connection. No image carries that Source.
-
-**Wire format.** One in-flight build per instance. Each record starts
-with 16 bytes: literal `GBD1`, then little-endian u32 kind, request ID
-and body length. IDs count from 1 without reuse on a connection. Init's
-caller receives busy if the build slot is occupied. One complete reply
-ends the request.
-
-| Kind | Sender | Body and bounds |
-|---|---|---|
-| 1 · INFO | Guest worker, once on a fresh port | ID 0, exactly 32 bytes of guest SDK fingerprint. |
-| 2 · BUILD | Source | One translation unit, 1 to 16 MiB of emitted C, sized in bytes. |
-| 3 · BINARY | Guest worker | SHA-256 (32 bytes), then 1 to `BUILD_BINARY_MAX` flat binary bytes, 16,777,184: with the digest a reply fills the source cell's 16 MiB buffer. ID echoes BUILD. |
-| 4 · ERROR | Guest worker | Three LE u32 fields in order (`stage`, `status`, `truncated`), then 0–8,192 diagnostic bytes. ID echoes BUILD. Set `truncated` to 1 if bytes were discarded, otherwise 0. |
-
-| ERROR stage | Wire value | Meaning of status |
-|---|---:|---|
-| Service | 0 | 1 = setup or tool launch failed, 2 = job I/O failed, 3 = deadline expired, 4 = invalid output (including a wrong entry address or an oversized binary). |
-| Compile | 1 | C compiler termination. |
-| Link | 2 | Linker or entry-point checker termination. The LLVM control's combined flat-link helper uses this stage. |
-| Flatten | 3 | Separate objcopy termination. |
-
-For stages 1–3, a normal nonzero tool exit is its exit code (1–255).
-A signal is `0x80000000 | signo`, with the Linux signal number in the
-low byte (1–255). Read the child's termination reason directly so an
-exit of 137 is distinct from signal 9 (`0x80000009`). All other
-stage/status combinations and truncation flags are protocol errors.
-
-Both ends validate the header, direction, ID and length before allocating
-or invoking a tool. They read exact lengths across splits and coalesced
-records. Source sends slices of at most `SYS_MSG_MAX` with `NOW | ROOM`.
-On `SYS_E_AGAIN` it keeps the unsent bytes in place and waits for ROOM
-on the compiler handle or for the cell-wide retry when a pending slot
-frees. Either notice lets it try the same slice again. Only acceptance
-advances the offset. The [compiler wait](measurements/build-room.md)
-still answers competing requests with BUSY and leaves unrelated events
-queued. A premature reply cannot overwrite the unit during upload.
-
-A translation unit can span many fills of the 4 KiB output ring.
-The first header byte starts a single monotonic deadline for input,
-compilation and linking. The budget is 120 seconds. The
-[editable Pi desktop](running.md#edit-and-restart-the-pi-desktop-locally)
-uses the image's G compiler and only uses the service
-for its startup grant. Garden's Linux
-kernel omits `setitimer`, so the service polls the pipes and each child's
-pidfd with the remaining time. It kills and reaps an overdue child and
-discards the job's scratch files. The reply pipe has one extra second
-to deliver a terminal record. [Cold Home measurements](measurements/cold-home-builds.md)
-
-On timeout, the service returns a deadline error if the request is framed
-and the reply can still be written. A timeout, truncated record, disconnect or
-protocol error fails the outstanding request and retires the stream.
-A new session requires a fresh stream and INFO so remaining bytes
-cannot satisfy a later build.
-
 Once the tree is resolved, the source cell reuses 16 MiB of its graph
-workspace for canonical source, emitted C and then the backend reply.
-The unit, checker and compiler passes stay live beside it. Each send
-reads directly from cell RAM. Init and Source use `SYS_OP_CLOCK` for
-build deadlines and [wait for new arrivals](m3.md#2-waiting-and-waking)
-while leaving unrelated events queued for their normal handlers.
-
-**Compiler filesystem.** The service enters a read-only SDK root in a private mount namespace. Each
-request gets a fresh size-limited tmpfs for its inputs, outputs and
-diagnostics. The compiler children use fixed arguments and an empty
-environment, inherit only their diagnostic output and run with a Linux
-syscall filter, a 1 GiB address-space limit and the job deadline. Garden’s
-single-user kernel has no UID transition. The filter therefore denies changes
-to process limits after setup, including changes targeting another process.
-[Service](../linux/compiler/service.c) · [Filter](../linux/compiler/confine.c)
+workspace for canonical source, the compiler's input. The checker
+and compiler passes stay live beside it. Init and Source use `SYS_OP_CLOCK`
+for build deadlines and [wait for new arrivals](m3.md#2-waiting-and-waking)
+while leaving unrelated events queued for their normal handlers. Requests
+that arrive during a build are answered BUSY.
+[Cold Home measurements](measurements/cold-home-builds.md)
 
 A program that reaches [raw code](lang.md#raw-code) fails its check.
 If a future language change admits inline assembly, the checker must
@@ -281,8 +184,7 @@ parse it against an explicit allow-list of instructions, operands and directives
 The emitter serializes the checked forms and writes only its fixed C
 includes. File-reading directives such as `.incbin` and `.include`,
 unknown directives, and text that could introduce another statement
-must fail the check before C emission. The guest SDK filesystem boundary
-also applies to the integrated assembler.
+must fail the check before C emission.
 
 ## Building outside Garden
 
@@ -497,14 +399,14 @@ The installed compiler is the ordinary program
 `sys.compiler.guest.compile_job`. The [build](../lang/native/native.mk)
 compiles it in the [minimal VM](#building-outside-garden) from the
 compiler's own sources, so it depends on no application and not on the
-generated `sys.platform`. Every image with a build port carries the
-binary as `/compiler` beside `/build-grants`. It starts without a build,
+generated `sys.platform`. An image carries the binary as `/compiler`
+beside `/build-grants`, unless its manifest omits it. It starts without a build,
 so an evicted program compiles again offline.
 
 ```mermaid
 flowchart LR
   F["/compiler"] -->|"bytes match the manifest"| B[Bedrock]
-  B -->|"SYS_BOOT_BUILD: frozen bytes"| I[Init]
+  B -->|"SYS_BOOT_INSTALLATION: frozen bytes"| I[Init]
   I -->|"IMAGE and SELECT, once a boot"| P[Program]
   S[Source] -->|"Job: read-only request, reply writer"| I
   P --> C["#compiler"]
@@ -513,9 +415,11 @@ flowchart LR
   C -->|"read-only binary or diagnostic"| S
 ```
 
-Bedrock refuses to boot if the file is missing or differs from its digest
-in the manifest. Init copies the bytes once into Memory of its own that
-nobody can write, hashes them and [prepares a Program](system.md#prepared-programs).
+If the manifest says that the image has a compiler, Bedrock refuses to boot
+when the file is missing or differs from its digest. Init copies the bytes
+once into Memory of its own that nobody can write and [prepares a
+Program](system.md#prepared-programs) under the manifest's digest, which
+Bedrock checks against that Memory.
 The digest enters the [toolchain identity](#from-clicker-to-an-executable), so another
 compiler never answers from this one's cache rows. An older image brings
 its own compiler, and the rows built with it count again.
@@ -596,19 +500,14 @@ The ref-qualified SDK build produced 75,288 bytes with plain SHA-256
 a compositor client drew Clicker's first frame and exited 0.
 [Finding programs](source.md#11-finding-programs) · [Init cache](../apps/init.c)
 
-1. **Select the toolchain.** The [image builder](../linux/compiler/grant.py)
-   hashes the NUL-terminated tag `garden-native-v1` followed by five SHA-256
-   digests in order. These cover the service, its empty object list,
-   the native object bundle, target descriptor and bootstrap runtime.
-   This gives H. The LLVM control has a separate identity covering its
-   [worker manifest](../linux/compiler/image.py).
-   Init hashes the actual source-cell binary (S) and compiler (C) it
-   launches and takes H from the trusted port's private preface. Source
-   computes T independently from S and C, which init gives it, and its
-   public INFO. The active ID is
-   `T = SHA256("garden-g2-v2" || S || C || H)` (ASCII tag, no NUL, three
-   32-byte digests). A different front end, compiler, SDK or recipe
-   selects another cache key. A code start requires an established T.
+1. **Select the toolchain.** The active ID is
+   `T = SHA256("garden-g2-v3" || S || C)` (ASCII tag, no NUL, two 32-byte
+   digests of the manifest's Source binary and compiler). S embeds the
+   native object bundle, target descriptor and bootstrap runtime, so it
+   covers every input that Source gives a job. A different front end,
+   compiler, support object or target selects another cache key. Init
+   computes T and gives it to Source once the bytes of both are checked.
+   A code start requires an established T.
 2. **Hit.** Init looks up `i || P || T` in its private cache. A new,
    versioned entry holds B, the required Bedrock digest (or zero),
    direct statically known start edges, the binary length and an
@@ -648,7 +547,7 @@ a compositor client drew Clicker's first frame and exited 0.
    serves the pending label. Derive code edges from the compiler and
    resolve them at the parent's T for collection. Keep content-hash
    edges as such.
-4. **Failure.** Missing source, unavailable SDK or build port, a checker
+4. **Failure.** Missing source, an omitted compiler, a checker
    diagnostic, compiler failure, oversize output, bad digest or full
    cache returns P and the reason to the waiting starter. A backend
    error after successful checking is reported as a compiler/toolchain
@@ -677,11 +576,9 @@ The trusted runner generates 32 random bytes. For a persistent profile's
 `disk.img`, it syncs an owner-only temporary file and links it into place
 as `build-cache.key`. Concurrent first boots read the same complete key. Incognito,
 other disks and profiles exposed by the guest share get a volatile key.
-An unverified boot never receives this port. The guest service takes the key from port 8, then sends init eight bytes
-`GRNG2K1\0`, the secret and H, and waits for a one-byte acknowledgement
-before sending GBD1 INFO. Init reads the entire preface before moving the
-endpoint to the vouched-for Source. The key stays in init's transient RAM.
-It is independent of the account credentials. A changed profile key makes
+An unverified boot never receives this port. Bedrock reads the key and
+grants it to the [verified init](#verified-installations). The key stays in
+init's transient RAM. It is independent of the account credentials. A changed profile key makes
 earlier bindings miss.
 This permits a warm or persistent hit without trusting a claim of B
 read from the same mutable cache value.
@@ -793,7 +690,7 @@ even when the parent decoded its identity from bytes. A display client
 keeps the same selection across a desktop restart. Starting raw bytes by
 their digest does not authorize a search for other programs.
 
-**Explicit preparation.** With a trusted Source build port, init
+**Explicit preparation.** In a verified installation, init
 offers the gateway a separate send-only Channel in the optional
 `tx` slot of its Source grant. The gateway can give this writer to
 a launcher without giving it any of the management or Source ports.
@@ -891,9 +788,9 @@ Memory path still accepts explicit binary and asset inputs.
 contributes a BUILD_CONTENT edge at the same point as a `prog` reference
 contributes BUILD_CODE. Both enter the authenticated row. Init admits
 the local Source digest, using the private image it verified before
-granting the compiler. A pushed artifact alone cannot qualify. The slot
+granting the installation. A pushed artifact alone cannot qualify. The slot
 pins the content hash directly. The G root can [request that service](source.md#8-init-and-the-root-function)
-on a later boot. The compiler grant requires fresh verification on that
+on a later boot. That grant requires fresh verification on that
 boot. A content Image in the managed selection carries no startup
 interface. Only a G entry with a verified trailer can start a child.
 
@@ -958,7 +855,7 @@ The executable records no length and no path. The section immediately
 precedes the optional named-program trailer. Bit 1 in the binary flags,
 `SYS_BINARY_ASSETS`, requires the section.
 
-For GBD1, source checks the hash B of the complete compiler reply and
+Source checks the hash B of the complete compiler reply and
 verifies its manifest against the live checker before returning the binary.
 Building by source hash checks the exact local program closure pinned by Add or an on-demand run.
 For a local installation, Source checks each reachable blob in the

@@ -12,13 +12,6 @@ import linker
 import suite
 import test
 
-# What lang/program.c and the C stack report say and G does not yet. Remove a
-# name with the change that makes G agree: a case here that agrees fails too.
-GAPS = {"check.build_await_place", "tree.tree_print_plain.check", "tree.tree_print_plain.assets.a.main"}
-GAPS |= {"lang.build_" + name for name in (
-    "await_place", "behind_handle", "carried", "dropped_binding", "dropped_layout", "escape",
-    "fixed_bytes", "link_place", "place_opt", "select_many", "try_place", "view_layout")}
-
 
 def files(directory):
     # Match dir.c's breadth-first, byte-ordered directory reads.
@@ -114,9 +107,35 @@ def regressions():
                          "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
         ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
                            "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
+        # A bare variant is a new value, with a stack as a construction has.
+        ("bare_variant", "type Text = enum Words s arr byte | Blank\nfn empty -> Text = { yield (); Blank }\n"
+                         "fn now -> Text = Blank\nfn main = { let w, r = channel Text 1; let _ = send w Blank; let _ = r; "
+                         "let t = spawn coro empty; let _ = await t; let _ = now () }", None, False),
+        # The default store has one writer.
+        ("two_stores", "persist p int\nfn main = { print p (recordstage 1) }", "app.main", True),
+        ("two_stores_initializer", "persist p int\nglobal g int = recordstage 1\nfn main = print p g", "app.main", True),
         ("unit_and_space", "const app u64 = 5\nfn main = app.f ()", "", False),
         ("used_for", "fn main = { use app; for app in 0..2 { print app } }", "", False),
         ("used_if", "fn o -> opt int = Some 1\nfn main = { use app; if let app = o () then print app }", "app.main", True),
+        # A capital ends the name of a type, in a function that nothing calls too.
+        ("dotted_type", "fn f x T = app.Box.a\nfn g x T = app.K 1\nconst K int = 1\nfn h x (fn) = x ()\n"
+                        "fn i x T = h app.nope\nfn main = { }", "", False),
+        # Nor does what stands before it: a definition, a name over two lines, or no argument.
+        ("dotted_owner", "global g int\nfn f x T = g.Box.a\nfn h x int = nope. -- why\n  Box.a\nfn i x T = 1f\n"
+                         "fn main = { print it.Box.a }", "", False),
+        ("no_argument", "fn f b (fn) = b ()\nfn main = f { let y = it; print y }", "", False),
+        # A type letter behind at is the caller's. Only what a program reaches has to be free of raw code.
+        ("raw_letter", "fn main = peek 4096 1\nfn peek a int, x T = { let r = at a T; let _ = copy r; let _ = x }", "", False),
+        ("raw_letter_build", "fn main = peek 4096 1\nfn peek a int, x T = { let r = at a T; let _ = copy r; let _ = x }", "app.main", True),
+        ("raw_unreached", "raw fn flush = asm \"dsb ishst\"\nfn unused = flush ()\nfn main = { let _ = at 4096 int }", "app.main", True),
+        # A mistake in a named type is told there, and what follows it where it stands.
+        ("named_buffer", "type Q = arr 0 int\nfn main = { let c = 1; let b = buffer Q; let d = 1 }", "", False),
+        ("named_raw", "type Q = arr 0 int\nfn main = { let c = 1; let b = at 4096 Q; let d = 1 }", "", False),
+        # A name defined twice is not followed by what is wrong with the program.
+        ("twice_no_main", "fn a = { }\nfn a = { }", None, True),
+        ("twice_bad_main", "fn a = { }\nfn a = { }\nfn main -> int = 1", None, True),
+        # A loop variable's printer is chosen again for each root.
+        ("printed_loop", "fn main = { var b = buffer int; push b 1; f b }\nfn f x T = { for i in x { print i } }", "", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
@@ -189,12 +208,7 @@ def check(peer, inputs):
     for name, kind, data, expected in inputs:
         reply = test.exchange(peer, data, 1 << 20)
         got = reply[0], reply[1:].decode()
-        if name in GAPS and got != expected:
-            counts["gap"] += 1
-        elif name in GAPS:
-            counts["different"] += 1
-            print(name, "agrees: remove it from GAPS", flush=True)
-        elif got != expected:
+        if got != expected:
             counts["different"] += 1
             print(name, "got", got, "expected", expected, flush=True)
         else:

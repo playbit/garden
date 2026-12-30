@@ -166,7 +166,7 @@ arbitrary capabilities between revisions.
 
 **G bootstrap, v4.** A successful stage leaves everything needed for
 offline startup on the instance. Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
-disconnect the build port and network, then cold boot. The selected root
+boot without the installation key and network from cold. The selected root
 starts a [child](../tests/fixtures/bootstrap/offline/child.g) and checks that it replies
 with 7. The root sends readiness and exits immediately.
 
@@ -201,7 +201,7 @@ sequenceDiagram
 compiler and network are available. At boot use exactly the selected
 [slot](store.md#the-boot-space) and local bytes. Fail on a missing or
 corrupt required image. Calling the build resolver here would make
-even a hit depend on a running compiler service.
+even a hit depend on a running compiler.
 
 ### Managed boot, v4
 
@@ -227,7 +227,7 @@ flowchart LR
 Each service gets only its subgraph. Its Images must already be held
 by the running selection. Init keeps restart handles for the display
 and filesystem. The native Source leaf remains separate. Its measured
-identity and the installation's compiler grant still control the build
+identity and the installation's manifest still control the build
 port. An authenticated local row for the exact service P, B and size
 is additionally required for privileged gateway, clipboard and vault
 grants. An ordinary child consults only its selection.
@@ -493,22 +493,25 @@ changed child, role or resource request cannot inherit approval just
 because the root executable stayed the same. A shared result carries
 no local capabilities.
 
-**Open question.** What trusted state lets the boot owner recognize
-that decision after restart? The [slot digest](../cell/boot.h) checks
-the table against a digest stored with it. An editable store cannot
-vouch for its own choice. Try an expected identity held by the existing
-trusted boot owner, covering the exact result and allowed use. Specify
-how it survives a power cut, a new foundation, an authorized return and
-a restored backup. If approval is unavailable, withhold the sensitive
-grant and offer recovery. Never silently approve a copied store.
+**What recognizes that decision after restart.** The [slot digest](../cell/boot.h)
+checks the table against a digest stored with it. An editable store cannot
+vouch for its own choice. In [the approval study](measurements/approval-study.md)
+init tagged the whole selection and its three services with the existing
+installation key, once when it prepared them and again when the owner
+chose or activated them, each in the slot's own commit. That is the
+proposed design. It cannot tell an older genuine disk from an authorized
+return. Detecting that needs a record outside the store. If approval is
+unavailable, withhold the sensitive grant and offer recovery. Never
+silently approve a copied store.
 
 Today init authenticates [persistent build rows](store.md#the-binary-cache)
 with a private installation key. Privileged service admission and
-collection still consult them. Keep those checks until the
-[three studies](source_plan.md#making-build-results-disposable) establish
-a replacement. Only the dedicated build-cache secret is in question.
-Device identity, vault protection, membership and foundation approval
-retain their own requirements.
+collection still consult them. Admission checks the gateway, clipboard
+and vault only. It does not notice another changed child or edge. Keep
+those checks until the [three studies](source_plan.md#making-build-results-disposable)
+establish a replacement. Only what the installation key vouches for is in
+question. Device identity, vault protection, membership and foundation
+approval retain their own requirements.
 
 ### Preparing and starting software
 

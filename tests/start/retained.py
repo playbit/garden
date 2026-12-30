@@ -53,7 +53,7 @@ def exercise(tmp, measure):
         p = subprocess.run(cmd, cwd=ROOT, env=env, timeout=60,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         log = p.stdout
-        assert p.returncode == 0 and "cc-service:" not in log and all(m in log for m in markers), log
+        assert p.returncode == 0 and all(m in log for m in markers), log
         print(line or "current", *[s for s in log.splitlines() if re.search(
             r"store pages read|cold open|executing worker|bedrock: store:|bedrock: pool: .*first accesses|boot: the root", s)],
             sep="\n", flush=True)

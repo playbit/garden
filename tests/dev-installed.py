@@ -106,16 +106,16 @@ def exercise(tmp):
         assert not key.exists() and not pid.exists()
         key.write_bytes(os.urandom(32))
         key.chmod(0o600)
-        assert "compiler grants" in launch(ok=False)
+        assert "runner's manifest" in launch(ok=False)
         halt()
         (tmp / "saved").replace(key)
 
-        # A visible Home without the compiler device isn't a managed desktop.
+        # A visible Home without the installation key isn't a managed desktop.
         ramdisk = build / "initramfs.cpio"
         size = ramdisk.stat().st_size
         with ramdisk.open("ab") as f:
             f.write(bytes(512))  # valid cpio padding, mismatched runner manifest
-        assert "compiler grants" in launch(ok=False)
+        assert "runner's manifest" in launch(ok=False)
         assert "image differs from runner manifest" in (build / "dev-installed.console").read_text(errors="replace")
         halt()
         # Restore this runner’s image even if another test rebuilt the checkout.

@@ -129,7 +129,9 @@ type Issue = rec
   token int,
   bare bool,
   dependent bool,
-  required bool
+  required bool,
+  dotted bool,
+  cause u32
 
 type Names = rec
   preparing bool,
@@ -217,12 +219,18 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
   }
   parse.put out collisions[0..collisions.len]
   bind.variants b s input p { i word reserved =>
+    var d = s.definitions[i]
+    let ns = s.spaces[d.ns]
+    var path = buffer byte
+    parse.put path input.source[ns.start..ns.end]
+    parse.put path word
+    let sym = bind.lookup b s input path[0..path.len]
+    if sym.owner != 0 && s.definitions[int sym.owner - 1].token > d.token then d = s.definitions[int sym.owner - 1]
+    site out (if word.len > 64 then "E004" else "E006") input d 0
     if word.len > 64 then {
-      site out "E004" input s.definitions[i] 0
       parse.put out "Limit a name longer than 64 bytes\n"
       return true
     }
-    site out "E006" input s.definitions[i] 0
     parse.put out "Duplicate "
     parse.put out word
     parse.put out (if reserved then " is the opt constructor\n" else " is defined twice\n")
@@ -268,22 +276,27 @@ fn statement input ref parse.Input, d snapshot.Definition, token int -> int = {
   number
 }
 
+fn unknown_type names ref Names, s ref snapshot.Snapshot, input ref parse.Input, member int, token int, name str = {
+  let d = s.definitions[member]
+  let at_type = d.token != 0 && input.tokens[d.token - 1].kind == lex.Type
+  site names.messages "E005" input d (if at_type then 0 else statement input d token)
+  parse.put names.messages "UnknownType \""
+  parse.put names.messages name
+  parse.put names.messages "\" is not a type\n"
+}
+
 fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, name str, pending bool, unknown bool = {
   let member = int r.current - 1
   let d = s.definitions[member]
   let start = names.messages.len
   let at_type = d.token != 0 && input.tokens[d.token - 1].kind == lex.Type
-  site names.messages (if unknown then "E005" else "E007") input d (if at_type then 0 else statement input d token)
-  if unknown then {
-    parse.put names.messages "UnknownType \""
-    parse.put names.messages name
-    parse.put names.messages "\" is not a type\n"
-  } else {
+  if unknown then unknown_type names s input member token name else {
+    site names.messages "E007" input d (if at_type then 0 else statement input d token)
     parse.put names.messages "Unresolved "
     parse.put names.messages name
     parse.put names.messages (if pending then " (pending)\n" else " (final)\n")
   }
-  push names.issues Issue { member, start, names.messages.len, token, false, false, false }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, false, false, 0 }
 }
 
 fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str, required bool = {
@@ -294,7 +307,7 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   parse.put names.messages "Duplicate "
   parse.put names.messages label
   parse.put names.messages " is already bound\n"
-  push names.issues Issue { member, start, names.messages.len, token, false, false, required }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, required, false, 0 }
 }
 
 -- The local a use can collide with, or 0. A nameless block that takes no
@@ -313,6 +326,7 @@ fn named r ref resolve.Scope, p ref parse.Parser, input ref parse.Input, word st
 -- Search outward only for the first component. Once a namespace
 -- has been selected, a missing child cannot fall back to a sibling.
 -- A unit is named after a number. It hides nothing elsewhere.
+-- A capital ends a type's name, which C looks up whole.
 fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op resolve.Op, field bool = {
   let d = s.definitions[int r.current - 1]
   if op == resolve.BindValue || op == resolve.Local then {
@@ -387,7 +401,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         space = namespace s input.source path[0..path.len]
         if bare && space != 0 then {
           space = 0
-          taken = true
+          if base == prefix.len then taken = true
         }
         if (!bare || !s.standalone || d.text != 0 || parse.primitive word || parse.constructor word || resolve.builtin word) && sym.owner != 0 && first == token && !absolute && !(measure && bare) && lex.lower word[0] && p.nodes[int s.definitions[int sym.owner - 1].node].kind == parse.Constant then {
           if passed.owner == 0 && qualifier == 0 && !importing then passed = sym
@@ -404,6 +418,15 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     }
     if sym.owner == 0 && space == 0 && !parse.primitive word && !parse.constructor word && (!resolve.builtin word || lex.same word "sourceof") then sym = passed
     let last = if field then input.tokens[parse.after input token].kind != lex.Dot else token == int n.token
+    var limit = if field then token else int n.token
+    if field then {
+      var step = limit
+      while input.tokens[step].kind == lex.Lower && input.tokens[parse.after input step].kind == lex.Dot {
+        step = parse.after input (parse.after input step)
+      }
+      if input.tokens[step].kind == lex.Upper then limit = step
+    }
+    if sym.owner != 0 && field && limit != token then blocked = true
     if sym.owner != 0 && !blocked then {
       let target = s.definitions[int sym.owner - 1]
       let decl = p.nodes[int target.node]
@@ -445,26 +468,33 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
           parse.put names.messages "Arity "
           parse.put names.messages word
           parse.put names.messages " takes no type arguments\n"
-          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false, false }
+          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false, false, false, 0 }
         }
         return
       }
       let unknown = !absolute && first == token && last && n.kind == parse.NamedType
-      let limit = if field then token else int n.token
-      let end = input.tokens[limit]
-      let start = int input.tokens[first].offset
       var label = buffer byte
       if absolute || alias then push label 64
       if alias then {
         let ns = s.spaces[alias_space]
         parse.put label input.source[ns.start..ns.end - 1]
+      } else parse.put label word
+      var step = first
+      while step != limit {
+        step = parse.after input (parse.after input step)
+        push label 46
+        parse.put label (parse.spelling input step)
       }
-      parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
       let plain = first == token && !absolute && last && !importing
-      let pending = !blocked && !taken && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (plain || s.standalone && absolute && first == token && last || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
+      let within = !s.standalone && (prefix.len == 0 || path.len >= prefix.len && lex.same path[0..prefix.len] prefix)
+      let whole = last || field && limit == token
+      let ends = if absolute then prefix.len == 0 && whole else whole || !s.standalone
+      let no_name = blocked || taken || space != 0 || op == resolve.Kind || lex.same word "it" && limit == first && !importing && !absolute || importing && s.standalone
+      let pending = !no_name && (first == token && ends || within)
       missing names r s input token label[0..label.len] pending unknown
       names.issues[names.issues.len - 1].bare = plain && !unknown
       names.issues[names.issues.len - 1].required = importing
+      names.issues[names.issues.len - 1].dotted = absolute || label.len != word.len
       if alias && !importing then push names.aliases Import { u32 first, alias_space }
       return
     }
@@ -561,13 +591,25 @@ fn place out ref buffer byte, tree ref types.Source, id u32 = {
     if node.kind != parse.Prefix then depth = depth + 1
     node = tree.nodes[int node.a]
   }
-  if node.kind == parse.Name then parse.put out (types.spelling tree node) else parse.put out "the value"
+  if node.kind == parse.Name || node.kind == parse.Global then parse.put out (types.spelling tree node) else parse.put out "the value"
   while depth > 0 {
     depth = depth - 1
     if path[depth] == 0 then parse.put out "[]" else {
       push out 46
       parse.put out (parse.spelling tree.input (int path[depth]))
     }
+  }
+}
+
+-- Where a value is copied to (instance.copy_use).
+fn copied_place out ref buffer byte, tree ref types.Source, node u32, context u32 = {
+  match context {
+    1 => parse.put out "the result"
+    2 => parse.put out "the message"
+    3 => parse.put out "the program argument"
+    4 => parse.put out "the child initializer"
+    5 => parse.put out "the block's result"
+    _ => place out tree node
   }
 }
 
@@ -637,11 +679,19 @@ fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table
     parse.put out ", not "
     parse.put out (instance.local_name tree t.actual)
   } else if lex.same message "constructed link" then {
+    if t.actual == 1 || t.actual == 5 then {
+      copied_place out tree 0 t.actual
+      parse.put out " holds a link into "
+      parse.put out (instance.local_name tree t.expected)
+      return true
+    }
     parse.put out "a link into "
     parse.put out (instance.local_name tree t.expected)
-    parse.put out (if t.actual != 0 then " in the value built aside for " else " is stored in ")
-    if tree.nodes[int t.subject].kind == parse.Name || tree.nodes[int t.subject].kind == parse.Index || tree.nodes[int t.subject].kind == parse.Field then place out tree t.subject else parse.put out (types.spelling tree tree.nodes[int t.subject])
-    if t.actual != 0 then parse.put out ", which its copy would break"
+    parse.put out (if t.actual == 6 then " in the value built aside for " else " is stored in ")
+    copied_place out tree t.subject t.actual
+    if t.actual == 6 then parse.put out ", which its copy would break"
+  } else if lex.same message "links into two roots" then {
+    parse.put out "links into two roots in one value"
   } else return false
   true
 }
@@ -716,10 +766,10 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
       type_name out t tree t.actual
     }
   } else if lex.same message "block return escapes" then {
-    parse.put out (instance.local_name tree t.subject)
+    parse.put out (if t.subject == 0 then "a temporary" else instance.local_name tree t.subject)
     parse.put out " -> the block's result"
   } else if lex.same message "escape to place" then {
-    parse.put out (instance.local_name tree t.subject)
+    if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
     parse.put out " -> "
     place out tree t.expected
   } else if lex.same message "shrink through place" then {
@@ -740,9 +790,13 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
   } else if lex.same message "expected a transferable type" || lex.same message "missing element type" then parse.put out "expected a type" else if lex.same message "a string constant needs a string literal" then parse.put out "a string constant is a string literal" else if lex.same message "array needs a count" then {
     type_name out t tree t.actual
     parse.put out " has no empty value: an arr without a count is sized where it is made"
-  } else if lex.same message "expected a function parameter" then {
+  } else if lex.same message "a type is not a value" then {
     parse.put out (parse.spelling tree.input (int t.subject))
-    parse.put out " is not a function"
+    parse.put out " is a type, not a value"
+  } else if lex.same message "expected a function parameter" || lex.same message "a variant takes its fields" then {
+    let word = parse.spelling tree.input (int t.subject)
+    parse.put out word
+    parse.put out (if !lex.upper word[0] then " is not a function" else if names_variant tree t.subject then " is constructed with { }" else " is a type, not a function")
   } else if lex.same message "invalid count" || lex.same message "generic count" then {
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out (if lex.same message "generic count" then " is a generic type where a count stands: write it and its arguments in parentheses" else " is not a count from 1 to 4294967295: a literal or a constant")
@@ -893,11 +947,28 @@ fn layout_diagnostic out ref buffer byte, t ref types.Table, tree ref types.Sour
   true
 }
 
+-- The statement of a refusal that has no site: the message table, which
+-- no one definition owns.
+const NOWHERE u32 = 0xffffffff
+
+-- Whether the name at a token is a variant's, not its enum's.
+fn names_variant tree ref types.Source, token u32 -> bool = {
+  let target = tree.refs[int token]
+  if target == 0 || target >= 0x80000000 then return false
+  let decl = tree.nodes[int tree.definitions[types.member tree.definitions (target - 1)].node]
+  if decl.kind != parse.Type || tree.nodes[int decl.a].kind != parse.Enumeration then return false
+  var variant = tree.nodes[int decl.a].a
+  while variant != 0 && tree.nodes[int variant].token + 1 != target {
+    variant = tree.nodes[int variant].next
+  }
+  variant != 0
+}
+
 fn heading out ref buffer byte, tree ref types.Source, t ref types.Table, message str = {
   parse.put out "E0"
   if t.code < 10 then push out 48
   parse.decimal out (int t.code)
-  site out "" tree.input tree.definitions[int t.member] (int t.statement)
+  if t.statement == NOWHERE then parse.put out " ?:0 " else site out "" tree.input tree.definitions[int t.member] (int t.statement)
   parse.put out (if lex.same message "global has no zero value" then "Missing" else category t.code)
   push out 32
 }
@@ -953,7 +1024,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   heading out tree t message
   if transfer out tree t message then return
   if t.code == 25 && lex.same message "type contains itself" then {
-    parse.put out (parse.spelling tree.input d.token)
+    if t.actual != 0 then type_name out t tree t.actual else parse.put out (parse.spelling tree.input d.token)
     parse.put out " contains itself"
     return
   }
@@ -971,7 +1042,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     let root = tree.definitions[int t.subject - 1]
     parse.put out tree.input.source[root.name..root.end]
     parse.put out " -> the coroutine's result"
-  } else if lex.same message "unknown type operand" then {
+  } else if lex.same message "unknown type operand" || lex.same message "unbound type" || lex.same message "unbound type letter" then {
     push out 34
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out "\" is not a type"
@@ -979,7 +1050,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
     parse.put out " -> the coroutine"
   } else if lex.same message "copy holds links" then {
-    if t.expected == 1 then parse.put out "the result" else if t.expected == 2 then parse.put out "the message" else if t.expected == 3 then parse.put out "the program argument" else if t.expected == 4 then parse.put out "the child initializer" else place out tree t.subject
+    copied_place out tree t.subject t.expected
     parse.put out " is a copy of "
     type_name out t tree t.actual
     parse.put out ", which holds links"
@@ -1059,9 +1130,9 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out " bytes, more than an entry holds beside its schema, "
     parse.decimal out (int t.expected)
   } else if lex.same message "layout exceeds 4294967295 bytes" then {
-    parse.put out tree.input.source[d.name..d.end]
+    type_name out t tree t.actual
     parse.put out " has a layout larger than 4294967295 bytes"
-  } else if lex.same message "message holds a reference or owned object" || lex.same message "persistent root holds a reference or handle" then {
+  } else if lex.same message "message holds a reference" || lex.same message "persistent root holds a reference or handle" then {
     type_name out t tree t.subject
     if t.actual == t.subject then parse.put out (if instance.contains t tree t.actual instance.Handles then " is a handle" else " is a reference") else {
       parse.put out " holds "
@@ -1078,13 +1149,14 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out "_ stands for "
     if t.subject == 0 then parse.put out "Some" else parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out ", whose handle no arm takes: give it an arm"
-  } else if lex.same message "move from a field" then {
-    let name = instance.local_name tree t.subject
-    parse.put out name
-    push out 46
-    parse.put out (parse.spelling tree.input (int t.actual))
+  } else if lex.same message "move from a part" then {
+    place out tree t.subject
     parse.put out " is part of "
-    parse.put out name
+    var base = t.subject
+    while tree.nodes[int base].kind == parse.Field || tree.nodes[int base].kind == parse.Index || tree.nodes[int base].kind == parse.Prefix {
+      base = tree.nodes[int base].a
+    }
+    if tree.nodes[int base].kind == parse.Name then parse.put out (types.spelling tree tree.nodes[int base]) else parse.put out "a value"
     if t.expected != 0 then parse.put out ", which is no var"
   } else if t.code == 17 then {
     for member in cycles[int t.subject..int t.actual] {
@@ -1107,7 +1179,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
       parse.put out ", declared "
       type_name out t tree t.actual
     }
-  } else if t.code == 9 && (t.expected != 0 || t.subject != 0 && lex.same message "wrong number of arguments") then {
+  } else if t.code == 9 && (t.expected != 0 || t.subject != 0 && (lex.same message "wrong number of arguments" || lex.same message "wrong number of fields")) then {
     if lex.same message "wrong number of bindings" then {
       parse.decimal out (int t.expected)
       parse.put out (if t.expected == 1 then " value for " else " values for ")
@@ -1123,7 +1195,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     }
     parse.decimal out (int t.expected)
     parse.put out (if fields then " field" else if block then " name" else " argument")
-    if t.expected != 1 || !block && !fields then push out 115
+    if t.expected != 1 || !block then push out 115
     parse.put out ", got "
     parse.decimal out (int t.actual)
   } else if t.code == 12 then {
@@ -1135,8 +1207,8 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out (if lex.same message "decimal needs a floating point type" then " is not " else " does not fit ")
     type_name out t tree t.actual
-  } else if lex.same message "None needs an optional context" then parse.put out "None fits no context" else if lex.same message "expected a boolean condition" || lex.same message "try needs a boolean or option" || lex.same message "expected an array, buffer, view or slice" then {
-    parse.put out (if lex.same message "expected a boolean condition" then "expected bool or opt, got " else if lex.same message "try needs a boolean or option" then "try takes a bool or opt, got " else "cannot index ")
+  } else if lex.same message "None needs an optional context" then parse.put out "None fits no context" else if lex.same message "expected a boolean condition" || lex.same message "try needs a boolean or option" || lex.same message "copy needs a reference, view or slice" || lex.same message "expected an array, buffer, view or slice" then {
+    parse.put out (if lex.same message "expected a boolean condition" then "expected bool or opt, got " else if lex.same message "try needs a boolean or option" then "try takes a bool or opt, got " else if lex.same message "copy needs a reference, view or slice" then "copy takes a reference, got " else "cannot index ")
     type_name out t tree t.actual
   } else value_diagnostic out s tree t message
 }
@@ -1157,6 +1229,30 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "binding has no value" && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " has no value"
+  } else if lex.same message "name already bound" && t.subject != 0 then {
+    parse.put out (instance.local_name tree t.subject)
+    parse.put out " is already bound"
+  } else if lex.same message "cannot print this type" then {
+    parse.put out "cannot print "
+    type_name out t tree t.actual
+  } else if lex.same message "unresolved function" || lex.same message "unresolved name" || lex.same message "expected a local" then {
+    let word = parse.spelling tree.input (int t.subject)
+    parse.put out word
+    parse.put out (if lex.same word "it" then " (final)" else " (pending)")
+  } else if lex.same message "expected one handle argument" || lex.same message "conversion takes one argument" then {
+    parse.put out (parse.spelling tree.input (int t.subject))
+    parse.put out " takes 1 argument, got "
+    parse.decimal out (int t.actual)
+  } else if lex.same message "buffer is not writable" then parse.put out "not writable" else if lex.same message "expected a buffer" then {
+    parse.put out (if t.subject == 1 then "trim" else "push")
+    parse.put out " needs a buffer, got "
+    type_name out t tree t.actual
+  } else if lex.same message "expected a range, collection or receive channel" then {
+    parse.put out "for over "
+    type_name out t tree t.actual
+  } else if lex.same message "if let needs an option" then {
+    parse.put out "if let needs an opt, got "
+    type_name out t tree t.actual
   } else if lex.same message "expected a value argument" then {
     parse.put out "expected "
     type_name out t tree t.actual
@@ -1172,7 +1268,8 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     parse.put out "no field "
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out " in "
-    type_name out t tree t.actual
+    let item = instance.outer t t.actual
+    type_name out t tree (if item.kind == types.Ref then item.a else t.actual)
   } else if t.code == 8 && t.expected != 0 then {
     parse.put out "expected "
     type_name out t tree t.expected
@@ -1229,8 +1326,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     push out 58
     parse.decimal out (int (t.actual & 0x7fffffff))
   } else if lex.same message "expected a string constant" then {
-    parse.put out "a blob is a str, not "
+    parse.put out (if tree.nodes[int tree.nodes[int d.node].b].kind == parse.Blob then "a blob is a str, not " else "expected ")
     type_name out t tree t.actual
+    if tree.nodes[int tree.nodes[int d.node].b].kind != parse.Blob then parse.put out ", got str"
   } else if lex.same message "expected a constructor" then parse.put out "a construction names its type here: only a function's argument at a parameter of a named type leaves it out" else if lex.same message "expected a block argument" then {
     parse.put out "expected a block for "
     type_name out t tree t.actual
@@ -1250,12 +1348,6 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "spawn cell starts a function with no result" then {
     parse.put out message
     parse.put out ", got "
-    type_name out t tree t.actual
-  } else if lex.same message "decode holds a handle" then {
-    type_name out t tree t.actual
-    parse.put out " holds a handle, which bytes cannot carry"
-  } else if lex.same message "decode of a variable-size type" then {
-    parse.put out "decode of a variable-size type, "
     type_name out t tree t.actual
   } else if lex.same message "invalid cell name" then {
     parse.put out "a spawn's name is 1 to 63 letters, digits, - and _, got "
@@ -1281,6 +1373,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if (lex.same message "immutable binding" || lex.same message "element is read-only") && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out (if t.actual != 0 then " is a parameter" else " is a let")
+  } else if lex.same message "static data changes root" || lex.same message "no reference changes root" then {
+    parse.put out (if lex.same message "static data changes root" then "static data -> " else "nothing -> ")
+    parse.put out (instance.local_name tree t.expected)
   } else if lex.same message "stored borrow of a shrinkable global" || lex.same message "reference changes root" then {
     let def = if lex.same message "reference changes root" then t.actual else t.subject
     if def != 0 then {
@@ -1304,7 +1399,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
       parse.put out (instance.local_name tree t.expected)
       return
     }
-    parse.put out (if lex.same message "reference outlives its storage" then " -> the result" else if t.actual == 2 then " -> the arm's value" else if t.actual == 1 then " -> the block's value" else " -> the branch's value")
+    parse.put out (if lex.same message "reference outlives its storage" then " -> the result" else if t.actual == 3 then " -> the case's value" else if t.actual == 2 then " -> the arm's value" else if t.actual == 1 then " -> the block's value" else " -> the branch's value")
   } else if (lex.same message "shrink under argument" || lex.same message "shrink under held reference" || lex.same message "shrink under live reference") && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " under "
@@ -1492,6 +1587,141 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
   }
 }
 
+-- The token past an argument: a group, a name or a literal, and what is
+-- read from it.
+fn past_argument input ref parse.Input, first int -> int = {
+  var i = first
+  while input.tokens[i].kind == lex.Full || !parse.starts input.tokens[i].kind && input.tokens[i].kind != lex.Lbrace && parse.starts_expression input i parse.Normal {
+    i = parse.after input i
+  }
+  loop {
+    var depth = 0
+    loop {
+      match input.tokens[i].kind {
+        lex.Lparen | lex.Lbrace | lex.Lbracket => depth = depth + 1
+        lex.Rparen | lex.Rbrace | lex.Rbracket => depth = depth - 1
+        lex.End => return i
+        _ => { }
+      }
+      i = parse.after input i
+      if depth <= 0 then break
+    }
+    if input.tokens[i].kind == lex.Dot then i = parse.after input i else if input.tokens[i].kind != lex.Lbracket then return i
+  }
+}
+
+fn arity p ref parse.Parser, first u32 -> int = {
+  var n = 0
+  var id = first
+  while id != 0 {
+    n = n + 1
+    id = p.nodes[int id].next
+  }
+  n
+}
+
+-- The checker reads no argument of a call with too few or too many, nor
+-- one that stands where a block belongs. Their names stay unreported.
+fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse.Node, first_param u32, caller int = {
+  let params = arity p first_param
+  let args = arity p call.b
+  var at_token = past_name input (int p.nodes[int call.a].token)
+  var param = first_param
+  var id = call.b
+  while id != 0 {
+    let next = past_argument input at_token
+    let blocks = param != 0 && p.nodes[int p.nodes[int param].a].kind == parse.FunctionType
+    if params != args || blocks && p.nodes[int id].kind != parse.Block then {
+      for j in 0..names.issues.len {
+        let issue = names.issues[j]
+        if issue.member == caller && issue.token >= at_token && issue.token < next && !issue.dependent && !issue.required && !issue.dotted then names.issues[j].end = issue.start
+      }
+    }
+    at_token = next
+    id = p.nodes[int id].next
+    if param != 0 then param = p.nodes[int param].next
+  }
+}
+
+-- Names in the count arguments from token first are not read where the
+-- checker refuses what is at token cause. Only that refusal drops them, and
+-- never a dotted or full name or the path of a use, which are looked up
+-- before. The outermost refusal comes last and is the one that counts.
+fn unread_arguments names ref Names, input ref parse.Input, first int, count int, cause u32 = {
+  var end = first
+  for _ in 0..count { end = past_argument input end }
+  for j in 0..names.issues.len {
+    let issue = names.issues[j]
+    if issue.token < first || issue.token >= end || issue.dependent || issue.required || issue.dotted then continue
+    names.issues[j].cause = cause
+  }
+}
+
+-- The token past a dotted name.
+fn past_name input ref parse.Input, token int -> int = {
+  var i = parse.after input token
+  while input.tokens[i].kind == lex.Dot { i = parse.after input (parse.after input i) }
+  i
+}
+
+-- A count is a literal or a constant, and the type that has it says so.
+-- The first operand of a typed builtin is a type, also behind type words.
+-- The walk saw both as values. The head of a call that is a field, and what
+-- a spawn starts when it is no function, are refused for what they are, and
+-- nothing after them is read. A full name is a name in every place.
+fn type_words names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first int, end int = {
+  for i in first..end {
+    let n = p.nodes[i]
+    var id = n.a
+    var refused = n.kind == parse.Fixed
+    var args = if refused then 1 else 0
+    if n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2) then {
+      refused = true
+      if p.nodes[int id].kind == parse.Call then {
+        args = arity p p.nodes[int id].b
+        id = p.nodes[int id].a
+      }
+      let owner = resolve.declaration b s p input p.nodes[int id]
+      if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Function then continue
+    } else if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Field && resolve.declaration b s p input p.nodes[int n.a] == 0 then {
+      refused = true
+      args = arity p n.b
+    }
+    if refused then { while p.nodes[int id].kind == parse.Field { id = p.nodes[int id].a } }
+    if !refused then {
+      if n.kind != parse.Call || n.b == 0 then continue
+      let head = p.nodes[int n.a]
+      if head.kind != parse.Name || head.a != 0 then continue
+      let name = parse.spelling input (int head.token)
+      if !lex.same name "buffer" && !resolve.typed name p.nodes[int n.b].next then continue
+      id = n.b
+      while id != 0 && p.nodes[int id].kind == parse.Name && parse.constructor (parse.spelling input (int p.nodes[int id].token)) {
+        id = p.nodes[int id].next
+      }
+    }
+    if id == 0 then continue
+    let operand = p.nodes[int id]
+    if operand.kind != parse.Name || operand.a != 0 then continue
+    let full = operand.token != 0 && input.tokens[int operand.token - 1].kind == lex.Full
+    let word = parse.spelling input (int operand.token)
+    if !refused && (full || !lex.upper word[0]) then continue
+    if refused then {
+      let start = if n.kind == parse.Call then parse.after input (int p.nodes[int n.a].token) else past_name input (int operand.token)
+      unread_arguments names input (int operand.token) 1 operand.token
+      unread_arguments names input start args operand.token
+      continue
+    }
+    for j in 0..names.issues.len {
+      let issue = names.issues[j]
+      if issue.token != int operand.token || issue.start == issue.end then continue
+      let start = names.messages.len
+      unknown_type names s input issue.member issue.token word
+      names.issues[j].start = start
+      names.issues[j].end = names.messages.len
+    }
+  }
+}
+
 -- In argument position an empty block or one assignment can denote
 -- a record. Resolve the nominal type in the callee's namespace. A use
 -- of the field name as the left side was provisional during the walk.
@@ -1515,6 +1745,7 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
       push names.issues Issue { member = caller, token = int call.token, dependent = true }
       break
     }
+    if names.issues.len != 0 then unread names p input call fnc.a (types.member s.definitions[0..s.definitions.len] call.token)
     var param = fnc.a
     var arg = call.b
     while param != 0 && arg != 0 {
@@ -1586,7 +1817,10 @@ fn resolve_names names ref Names, t ref types.Table, scope ref resolve.Scope, b 
     reference names scope b s p tree.input n op field
     true
   }
-  if issue.len == 0 then constructors names b s p tree.input scope 1 p.nodes.len
+  if issue.len == 0 then {
+    constructors names b s p tree.input scope 1 p.nodes.len
+    if names.issues.len != 0 then type_words names b s p tree.input 1 p.nodes.len
+  }
   issue
 }
 
@@ -1651,40 +1885,6 @@ fn prelude_signatures out ref buffer byte, names ref Names, b ref bind.Bindings,
 
 type Mode = enum#byte Declarations#0 | Program#1 | Definition#2 | Named#3 | Text#4 | Whole#5
 
--- Each program needs a fresh stack budget and an independent set
--- of persistence keys. Declarations are checked together first.
-fn raw_sites tree ref types.Source, out ref buffer byte = {
-  for member in tree.program {
-    let d = tree.definitions[int member]
-    let decl = tree.nodes[int d.node]
-    if decl.kind == parse.Global && decl.c != 0 then {
-      site out "E031" tree.input d 0
-      parse.put out (if tree.nodes[int decl.c].kind == parse.Align then "Raw align on a global (A9)\n" else "Raw section on a global (A9)\n")
-    }
-    if decl.kind != parse.Function || decl.flags == 1 then continue
-    var token = d.token
-    while token < tree.input.tokens.len && tree.input.tokens[token].kind != lex.End {
-      if int member + 1 < tree.definitions.len && token >= tree.definitions[int member + 1].token then break
-      let target = tree.refs[token]
-      if target != 0 && target < 0x80000000 then {
-        let owner = types.member tree.definitions (target - 1)
-        let callee = tree.nodes[int tree.definitions[owner].node]
-        if callee.kind == parse.Function && callee.flags == 1 then {
-          site out "E031" tree.input d (statement tree.input d token)
-          parse.put out "Raw raw fn "
-          parse.put out (types.spelling tree callee)
-          parse.put out " (A9)\n"
-        }
-      }
-      if tree.input.tokens[token].kind == lex.At then {
-        site out "E031" tree.input d (statement tree.input d token)
-        parse.put out "Raw at (A9)\n"
-      }
-      token = token + 1
-    }
-  }
-}
-
 fn duplicate_parameters out ref buffer byte, tree ref types.Source, d snapshot.Definition, first u32, kind str = {
   var id = first
   while id != 0 {
@@ -1726,69 +1926,167 @@ fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
   false
 }
 
+-- References are checked in each function after those it calls, and in
+-- the globals after every function.
+fn rank q ref instance.Queue, item types.Issue -> u32 = if item.function != 0 then q.functions[int item.function - 1].rank else 0x100000 + item.member
+
 -- Limits from expanding concrete instances follow declaration checks.
-fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> bool = {
+fn issue_after tree ref types.Source, q ref instance.Queue, prior types.Issue, item types.Issue -> bool = {
   if prior.code == 4 || item.code == 4 then return prior.code == 4 && item.code != 4
   if layout_issue tree prior != layout_issue tree item then {
     if prior.code == 8 || item.code == 8 then return prior.member > item.member
     return layout_issue tree item
   }
-  if prior.code >= 21 && prior.code <= 22 && item.code >= 21 && item.code <= 22 then {
-    let p = tree.nodes[int tree.definitions[int prior.member].node].kind
-    let n = tree.nodes[int tree.definitions[int item.member].node].kind
-    if p != n then return p == parse.Global
-  }
-  let a = if prior.order != 0 then prior.order else prior.member
-  let b = if item.order != 0 then item.order else item.member
+  let placed = types.stage prior == 3 && types.stage item == 3
+  let a = if placed then rank q prior else prior.member
+  let b = if placed then rank q item else item.member
   if a == b && prior.code == 38 && item.code != 38 && outer_binding tree prior then return true
   if a == b && prior.code != 38 && item.code == 38 && outer_binding tree item then return false
   if a == b then return prior.statement > item.statement
   a > b
 }
 
+-- Whether a report about a reference follows from an earlier one of its
+-- statement. A clash of roots says nothing of the reports after it. Two
+-- values that outlive a block or copy links are two reports.
+fn repeats prior types.Issue, item types.Issue -> bool = {
+  if prior.function != item.function || prior.member != item.member || prior.statement != item.statement || prior.code != item.code then return false
+  let before = prior.message[0..prior.message.len]
+  let message = item.message[0..item.message.len]
+  let same = lex.same before message
+  if item.code == 23 then return same && prior.subject == item.subject && prior.expected == item.expected
+  if !same && lex.same before "a shrinkable global needs a single root" then return false
+  let outlives = "reference outlives its block"
+  if same && lex.same message outlives && item.subject != 0 && prior.subject != item.subject then return false
+  prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same before outlives
+}
+
+-- A written type that is refused, where the subject is its token, belongs to
+-- the declaration it is written in, whatever asked for that type.
+fn written_type message str -> bool = lex.same message "unbound type" || lex.same message "unbound type letter" || lex.same message "wrong number of type arguments" || lex.same message "unknown capability kind" || lex.same message "packed needs an enum"
+
+fn place_type tree ref types.Source, item ref types.Issue = {
+  if item.subject == 0 || !written_type item.message[0..item.message.len] then return
+  let member = types.member tree.definitions item.subject
+  let decl = tree.nodes[int tree.definitions[member].node]
+  if decl.kind == parse.Function && !lex.same item.message[0..item.message.len] "unbound type" then return
+  var i = int decl.token
+  while decl.kind != parse.Type && i < int item.subject {
+    if tree.input.tokens[i].kind == lex.Equal then return
+    i = i + 1
+  }
+  item.member = u32 member
+  item.statement = 0
+}
+
+-- Make item the report that diagnostic writes.
+fn say t ref types.Table, item types.Issue = {
+  t.code = item.code
+  t.member = item.member
+  t.statement = item.statement
+  t.subject = item.subject
+  t.expected = item.expected
+  t.actual = item.actual
+  t.variables = item.variables
+  t.error = item.message
+}
+
+-- A local is declared, but what it is bound to was refused.
+fn follows tree ref types.Source, item types.Issue -> bool = item.code == 7 && item.subject != 0 && tree.refs[int item.subject] > 0x80000000 && lex.same item.message[0..item.message.len] "expected a local"
+
+-- Whether a report of the name at this token stands.
+fn named_issue names ref Names, token u32 -> bool = {
+  for issue in names.issues {
+    if issue.token == int token && issue.start != issue.end && issue.cause == 0 then return true
+  }
+  false
+}
+
+-- Whether the refusal that a report of a name waits on was made.
+fn caused diagnostics slice types.Issue, item types.Issue -> bool = {
+  if item.code != 0 || item.expected == 0 then return false
+  for other in diagnostics {
+    if other.code == 0 || other.subject != item.expected then continue
+    let message = other.message[0..other.message.len]
+    if other.code == 10 || lex.same message "the head of a call is a name" || message.len > 6 && lex.same message[0..6] "spawn " then return true
+  }
+  false
+}
+
 -- The body and placement passes run in dependency order. A
--- standalone check presents errors in declaration order.
-fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
+-- standalone check presents errors in declaration order. The binding
+-- pass has named what an initializer, one statement, does not find.
+-- Every refusal says why, also one that only repeats a report which was
+-- itself left out.
+-- The names were found before. This one's binding was refused.
+fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue = {
   var merge = false
+  var last = 3
+  for i in 0..diagnostics.len {
+    place_type tree diagnostics[i]
+    if written_type diagnostics[i].message[0..diagnostics[i].message.len] then merge = true
+  }
+  let empty = out.len
   for diagnostic in diagnostics {
-    if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || diagnostic.code == 21 || diagnostic.code == 22 || diagnostic.code == 27 then merge = true
+    let stage = types.stage diagnostic
+    if follows tree diagnostic then continue
+    if stage != 0 && stage < last then last = stage
+    if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || stage == 3 then merge = true
   }
   if merge then {
     for i in 1..diagnostics.len {
       let issue_data = diagnostics[i]
       var j = i
-      while j > 0 && issue_after tree diagnostics[j - 1] issue_data {
+      while j > 0 && issue_after tree q diagnostics[j - 1] issue_data {
         diagnostics[j] = diagnostics[j - 1]
         j = j - 1
       }
       diagnostics[j] = issue_data
     }
   }
+  var cycle = buffer byte
   for i in 0..diagnostics.len {
     let item = diagnostics[i]
+    if caused diagnostics[0..diagnostics.len] item then continue
     if item.code == 0 then {
       parse.put out names.messages[int item.subject..int item.actual]
       continue
     }
+    if types.stage item > last then continue
     if i > 0 && (item.code == 8 && lex.same item.message[0..item.message.len] "duplicate enum tag" || item.code == 10 && item.statement == 0) then {
       var repeated_tag = false
       for j in 0..i {
-        if diagnostics[j].member == item.member && diagnostics[j].subject == item.subject then repeated_tag = true
+        if diagnostics[j].code != 0 && diagnostics[j].member == item.member && diagnostics[j].subject == item.subject then repeated_tag = true
       }
       if repeated_tag then continue
     }
-    if item.code == 7 && lex.same item.message[0..item.message.len] "expected a local" && i > 0 && diagnostics[i - 1].member == item.member then continue
-    if item.code == 21 || item.code == 23 then {
-      var duplicate = false
-      for j in 0..i {
-        let prior = diagnostics[j]
-        if prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
+    if item.code == 7 && lex.same item.message[0..item.message.len] "unresolved name" then {
+      var named = false
+      for prior in diagnostics {
+        if prior.code == 0 && prior.member == item.member && !caused diagnostics[0..diagnostics.len] prior then named = true
       }
+      if named then continue
+    }
+    let message = item.message[0..item.message.len]
+    if written_type message || lex.same message "unknown type operand" then {
+      var repeated = false
+      for prior in diagnostics[0..i] {
+        if prior.subject == item.subject && lex.same prior.message[0..prior.message.len] message then repeated = true
+      }
+      if repeated then continue
+    }
+    if item.code == 10 && lex.same message "invalid count" && named_issue names item.subject then continue
+    if item.code == 5 && lex.same message "unbound type" && named_issue names item.subject then continue
+    if follows tree item || item.code == 7 && lex.same message "expected a local" && named_issue names item.subject then continue
+    let joined = item.code == 21 && item.actual == 1 && lex.same item.message[0..item.message.len] "a shrinkable global needs a single root"
+    if (item.code == 21 || item.code == 23) && !joined then {
+      var duplicate = false
+      for prior in diagnostics[0..i] { if repeats prior item then duplicate = true }
       if duplicate then continue
     }
     if item.code == 22 && i != 0 then {
       let previous = diagnostics[i - 1]
-      if item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
+      if item.function == previous.function && item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
     }
     if item.code == 38 then {
       var repeated = false
@@ -1798,14 +2096,18 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       }
       if repeated then continue
     }
-    t.code = item.code
-    t.member = item.member
-    t.statement = item.statement
-    t.subject = item.subject
-    t.expected = item.expected
-    t.actual = item.actual
-    t.variables = item.variables
-    t.error = item.message
+    say t item
+    if lex.same message "type contains itself" then {
+      var line = buffer byte
+      diagnostic line cycles s tree t
+      if lex.same line[0..line.len] cycle[0..cycle.len] then continue
+      cycle = line
+    }
+    diagnostic out cycles s tree t
+    push out 10
+  }
+  if out.len == empty && diagnostics.len != 0 then {
+    say t diagnostics[0]
     diagnostic out cycles s tree t
     push out 10
   }
@@ -1920,7 +2222,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       let node = p.nodes[int d.node]
       if !s.standalone && d.ns == 1 && node.kind == parse.Function && node.c == 0 then continue
       if d.roles & resolve.LIVE == 0 then continue
-      if d.deferred && d.roles & resolve.CALLED == 0 && decl.kind == parse.Function && item.bare then continue
+      if d.deferred && d.roles & resolve.CALLED == 0 && decl.kind == parse.Function && !item.dotted && !item.required && (item.bare || item.cause != 0 || statement input d item.token != 0) then continue
       if item.start == item.end && !item.dependent then continue
       if mode == Whole && decl.kind == parse.Type && item.token != 0 && (input.tokens[item.token - 1].kind == lex.Lower && (lex.same (parse.spelling input (item.token - 1)) "arr" || lex.same (parse.spelling input (item.token - 1)) "buffer")) && input.tokens[parse.after input item.token].kind == lex.Lower then {
         let next = parse.spelling input (parse.after input item.token)
@@ -1929,10 +2231,12 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       let number = statement input d item.token
       if recover && (standalone || number != 0 && decl.kind == parse.Function && p.nodes[int decl.c].kind == parse.Block) && (out.len == previous_errors || previous_errors == 0) then {
         if number == 0 || decl.kind != parse.Function || p.nodes[int decl.c].kind != parse.Block then {
-          if covered[i] then unused_arms tree t i d
-          covered[i] = false
+          if item.cause == 0 then {
+            if covered[i] then unused_arms tree t i d
+            covered[i] = false
+          }
         }
-        push diagnostics types.Issue { member = u32 i, statement = u32 number, subject = u32 item.start, actual = u32 item.end }
+        push diagnostics types.Issue { member = u32 i, statement = u32 number, subject = u32 item.start, expected = item.cause, actual = u32 item.end }
       } else parse.put out names.messages[item.start..item.end]
     }
   }
@@ -1942,10 +2246,6 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     tree.program = valid[0..valid.len]
   }
   if out.len != previous_errors && (mode != Whole || previous_errors != 0) || !s.standalone && previous_errors != 0 then return 1
-  if mode == Text || mode == Program then {
-    raw_sites tree out
-    if out.len != 0 then return 1
-  }
   for member in tree.program {
     let decl = tree.nodes[int tree.definitions[int member].node]
     if decl.kind != parse.Type then continue
@@ -1971,6 +2271,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   if entry && diagnostics.len == 0 && t.error.len == 0 then {
     let d = s.definitions[s.root]
     if !instance.checked_program_target t tree d then {
+      if out.len != 0 then return 1
       site out "E008" tree.input d 0
       parse.put out "Type a program needs a body, no result and at most one transferable argument\n"
       return 1
@@ -1985,39 +2286,28 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var fields = buffer u32
   var edges = buffer instance.Call
   var inferred = buffer u32
-  let late = mode == Text || mode == Program || mode == Whole
-  if late then {
+  var messages = buffer 256 u32
+  let typed = mode == Text || mode == Program || mode == Whole
+  if typed then {
     for _ in tree.nodes {
       push calls 0
       push inferred 0
     }
   }
-  if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder (if late then Some inferred[0..inferred.len] else None)
+  if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder messages (if typed then Some inferred[0..inferred.len] else None)
   if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
-  if t.error.len == 0 && diagnostics.len == 0 && late then {
-    if entry then {
-      let sig = types.declared t tree p.nodes[int s.definitions[s.root].node]
-      let first = t.items[int sig].a
-      if first != 0 then {
-        t.member = u32 s.root
-        t.statement = 0
-        var seen = buffer 256 u32
-        let argument = t.items[int t.items[int first].a].plain
-        placement.check_message t tree fields t.layouts seen argument
-        if t.error.len == 0 then placement.mailbox_message t tree fields t.layouts argument
-        if t.error.len != 0 then {
-          diagnostic out cycles[0..cycles.len] s tree t
-          push out 10
-          return 1
-        }
-      }
-    }
-    if mode != Whole then validate.program out tree b t q
-    validate.late_checks out tree t q fields edges[0..edges.len] inferred[0..inferred.len] (mode != Whole)
+  if t.error.len == 0 && diagnostics.len == 0 && out.len == 0 && entry then {
+    validate.spawned_programs out tree b q
+    if out.len != 0 then return 1
+    if executable.len != 0 then tree.program = executable[0..executable.len]
+    let refused = late.whole out t tree
+    if refused != 0 then return refused
+    late.check out t tree s b q fields messages edges[0..edges.len] inferred[0..inferred.len] calls[0..calls.len]
+    if out.len != 0 then return 1
   }
-  if diagnostics.len != 0 then {
+  if diagnostics.len != 0 || t.code != 0 && types.recovering t then {
     let _ = types.collect_type t
-    emit out diagnostics names cycles[0..cycles.len] s tree t
+    emit out diagnostics names cycles[0..cycles.len] s tree t q
     return 1
   }
   if t.error.len != 0 then {
@@ -2025,7 +2315,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     push out 10
     return 1
   }
-  if mode == Text && (bind.lookup b s tree.input "main").owner == 0 then {
+  if mode == Text && out.len == 0 && (bind.lookup b s tree.input "main").owner == 0 then {
     parse.put out "E007 ?:0 Unresolved fn main (pending)\n"
     return 1
   }
