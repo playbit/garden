@@ -863,9 +863,9 @@ from an outer option or variant. Use the record inside the arm, unwrap with
 bound by the pattern retains its original root. [Scope examples](../lang/test/err_scope_value.g)
 
 A block's parameter of a type variable, as in `body (fn T)`, may hold
-references that its caller was given. The block may use or return it, but
-cannot store it outside the block, since what it refers to may end before that
-place does. Store an index or a field without references instead.
+references that its caller was given. When it does, the block may use it or
+return it whole, but cannot store it outside the block, since what it refers
+to may end before that place does. Store an index or a field without references instead.
 [Generic block examples](../lang/test/err_given.g)
 
 **Mapped records.** In `type Mapped = rec mem cap Memory, bytes view byte in mem`,
