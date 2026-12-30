@@ -79,6 +79,7 @@ type Table = rec
   pattern bool,
   objects bool,
   letters arr 26 u32,
+  in_body bool,
   pending ref buffer u32,
   checked int,
   refused_holder bool,
@@ -472,7 +473,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads
         parse.NamedType => {
           let slot = s.refs[int n.token]
           if slot == 0 && n.b == 0 && word.len == 1 && lex.upper word[0] then {
-            if t.pattern && aliases == 0 then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
+            if t.pattern && aliases == 0 then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name || t.in_body && aliases == 0 && bindings == 0 then {
               result = t.letters[int word[0] - 65]
               if result == 0 then detail t 5 "unbound type letter" n.token 0 0
             } else detail t 5 "unbound type letter" n.token 0 0

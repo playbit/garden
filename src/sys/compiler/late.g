@@ -6,7 +6,7 @@
 -- instance the program reaches, once whatever the number of its call
 -- sites. Nothing here changes what the earlier passes found.
 
-type Op = enum#byte Value#0 | Convert#1 | Place#2 | Statement#3 | Line#4 | Close#5 | Drop#6 | Lay#7 | Release#8 | Hold#9 | Bind#10 | Arguments#11 | Leave#12 | Awaited#13 | Lend#14 | Sent#15 | Printed#16 | Message#17 | Spawned#18 | Started#19 | Arms#20 | Case#21 | Received#22 | Enqueue#23 | Global#24 | Body#25 | Done#26 | Carry#27
+type Op = enum#byte Value#0 | Convert#1 | Place#2 | Statement#3 | Line#4 | Close#5 | Drop#6 | Lay#7 | Release#8 | Hold#9 | Bind#10 | Arguments#11 | Leave#12 | Awaited#13 | Lend#14 | Sent#15 | Printed#16 | Message#17 | Spawned#18 | Started#19 | Arms#20 | Case#21 | Received#22 | Enqueue#23 | Global#24 | Body#25 | Done#26 | Carry#27 | Raw#28
 
 -- A step's children are added in the order they run and then reversed, so
 -- the walk needs no recursion and reads as the program does. sunk says that
@@ -680,6 +680,11 @@ fn call out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sna
     add w { op = Arguments, node = n.b, want = t.items[int f].a }
     return
   }
+  let callee = tree.nodes[int tree.definitions[int q.functions[int target - 1].member].node]
+  if callee.flags == 1 then {
+    refuse_raw out t tree "raw fn " (types.spelling tree callee)
+    return
+  }
   let signature = plain t tree q.functions[int target - 1].signature
   add w { op = Arguments, node = n.b, want = t.items[int signature].a }
   on_type w Enqueue target
@@ -818,6 +823,8 @@ fn expression out ref buffer byte, t ref types.Table, tree ref types.Source, s r
       }
       value w n.a 0 passes
     }
+    parse.At => refuse_raw out t tree "at" ""
+    parse.Assembly => refuse_raw out t tree "asm" ""
     parse.Await => {
       let many = tree.nodes[int n.a].next != 0
       var task = n.a
@@ -1120,6 +1127,7 @@ fn act out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snap
   Body => body t tree q edges inferred targets w step.node
   Done => program.swap_operands t q.functions[int step.node - 1] inferred
   Carry => carry out t tree s fields messages w step.node
+  Raw => refuse_raw out t tree (if tree.nodes[int step.node].kind == parse.Align then "align" else "section") " on a global"
 }
 
 -- Take the first step, then what it adds.
@@ -1143,9 +1151,19 @@ fn global_value out ref buffer byte, t ref types.Table, tree ref types.Source, s
   let written = instance.field_type t tree n 0
   let id = plain t tree written
   on_type w Lay id
-  if n.b == 0 then return
+  if n.c != 0 then on_type w Raw n.c
+  if n.b == 0 || n.c != 0 then return
   add w { op = Line, count = 1 }
   into out t tree s fields w n.b id
+}
+
+-- Raw code reads or writes what no cell may (A9).
+fn refuse_raw out ref buffer byte, t ref types.Table, tree ref types.Source, what str, name str = {
+  var line = begin t tree 31
+  parse.put line what
+  parse.put line name
+  parse.put line " (A9)"
+  finish out line true
 }
 
 -- The body of an instance. The types that differ from the shared ones are
@@ -1262,6 +1280,12 @@ fn check out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
     let f = q.functions[int id - 1]
     if w.inlined != 0 then w.inlined = f.follows else w.called = f.follows
     t.member = f.member
+    let decl = tree.nodes[int tree.definitions[int f.member].node]
+    if decl.flags == 1 then {
+      t.statement = 0
+      refuse_raw out t tree "raw fn " (types.spelling tree decl)
+      continue
+    }
     t.statement = 1
     run out t tree s b q fields messages edges inferred targets w { op = Body, node = id }
   }
