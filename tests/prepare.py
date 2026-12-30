@@ -1,4 +1,4 @@
-"""After gmake, run python3 tests/prepare.py. No compiler or launcher changes between editors."""
+"""After gmake full, run python3 tests/prepare.py. No compiler or launcher changes between editors."""
 import os
 from pathlib import Path
 import shutil
@@ -63,7 +63,7 @@ def launch(tmp, disk, env, choices, collect, launcher, build):
     path = tmp / "agent"
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
             f"gateway=0 source=1 first=2 -- /garden/{launcher} "
-            "/apps/source.bin /apps/init.bin")
+            f"/garden/{os.path.relpath(build)}/apps/source.bin /garden/_build/apps/init.bin")
     with tempfile.TemporaryFile() as log, socket.socket(socket.AF_UNIX) as port:
         vm = subprocess.Popen([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                                line, "2048", "4", f"share={Path.cwd()}", f"disk={disk}",

@@ -5,7 +5,7 @@ Virtualization.framework's helper holds the disk until it ends, after the
 killed vzrun. Here it is paused, as a busy Mac would delay it, until the next
 vzrun waits for it. A disk whose VM still runs is refused by name, and the
 wait for it ends with the garden boot that asked. The private copy of the boot
-files that a build port takes is gone once the VM runs, so no kill leaves it.
+files that a verified installation takes is gone once the VM runs, so no kill leaves it.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,12 +21,12 @@ WAITING = "vzrun: waiting for another VM to let go of "
 
 
 class Run:
-    def __init__(self, tmp, name, disk, line="first=1 -- /apps/gateway.g.bin /apps/init.bin", **env):
+    def __init__(self, tmp, name, disk, line="first=1 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/init.bin", **env):
         self.log = tmp / f"{name}.log"
         with self.log.open("wb") as out:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                        f"console=hvc0 gateway=0 {line}",
-                                        "2048", "2", f"disk={disk}", f"agent={tmp / name}.a"],
+                                        f"console=hvc0 share=garden gateway=0 {line}",
+                                        "2048", "2", f"share={BUILD.parent}", f"disk={disk}", f"agent={tmp / name}.a"],
                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                        env={**os.environ, **env})
 
@@ -103,9 +103,9 @@ def in_use(tmp):
 
 def boot_files(tmp):
     temp = Path(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip())
-    # The build port needs a source cell, or a boot with no binaries named.
+    # A verified installation needs a source cell, or a boot with no binaries named.
     run = Run(tmp, "files", new_disk(tmp, "files"),
-              "source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
+              "source=1 first=2 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
     copies = f"vzrun-{run.vm.pid}-*"
     try:
         run.until(lambda: list(temp.glob(copies + "/Image")))

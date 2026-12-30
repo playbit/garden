@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise G2 on a disposable profile and disk. Run after gmake on macOS."""
+"""Exercise G2 on a disposable profile and disk. Run after gmake full on macOS."""
 import argparse
 import hashlib
 import os
@@ -12,6 +12,7 @@ import time
 import uuid
 
 from compiler_checks import app_jobs, check_program
+from desktop.recovery import program_output, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -45,14 +46,11 @@ def main(measure):
             return re.findall(HEX, garden("src", "hash", where, program))[1]
 
         def start(p, label):
+            begin = console.stat().st_size
             out = garden("start", "-w", "100", p, label)
             assert "exited with 0" in out, out
+            program_output(console, begin, label)
             print(label, out.splitlines()[0], flush=True)
-
-        def port_bytes():
-            matches = re.findall(r"bedrock: port: build: (\d+) bytes in, (\d+) out", console.read_text(errors="replace"))
-            assert matches, console.read_text(errors="replace")[-4000:]
-            return tuple(map(int, matches[-1]))
 
         def bench():
             for app in ["hello", "clicker"]:
@@ -130,7 +128,7 @@ def main(measure):
             before = jobs()
             exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
             check_program(exported.read_bytes(), (BUILD / "tests/hello.g.bin").read_bytes())
-            assert jobs() == before + 1
+            wait(lambda: jobs() == before + 1, "the build's job on the console")
             start(hello, "after-explicit-build")
             assert jobs() == before + 1
             garden("pin", "g2-corrupt-bytes", hello)
@@ -202,11 +200,20 @@ def main(measure):
             garden("src", "put", "draft", "broken", stdin='fn broken -> bool = 1234\n')
             start(draft, "valid-draft")
             garden("src", "abort", "draft")
+            # A program can have a code hash and still fail a later check. The
+            # lookup ends at it, in a search and once Source remembers it.
+            garden("src", "open", "main", "refused")
+            garden("src", "put", "refused", "refused", stdin=(
+                'fn take c cap Memory = drop c\n'
+                'fn main c cap Memory = {\n  take c\n  take c\n}\n'))
+            twice = code("refused.main", "refused")
+            for _ in range(2):
+                refusal = garden("start", twice, "moved-twice", ok=False)
+                assert refusal.count("E027") == 1 and "no checked local program" not in refusal, refusal
+            garden("src", "abort", "refused")
             if measure:
                 bench()
             garden("halt")
-            # Native jobs stay inside Garden. Only startup crosses the build port.
-            assert port_bytes() == (120, 1)
             boot()
             assert not jobs()
             start(hello, "persistent")
@@ -215,9 +222,6 @@ def main(measure):
             listing = garden("binaries")
             assert child in listing and new not in listing, listing
             garden("halt")
-            counts = port_bytes()
-            assert counts == (120, 1), counts  # private preface and INFO, one acknowledgement
-            print("persistent boot build port", counts, flush=True)
 
             # A bare test cell uses an isolated share with the same logical
             # store name. Its disk holds only this test's profile and pins.
@@ -248,7 +252,7 @@ def main(measure):
             garden("halt")
             boot("buildport=0")
             refusal = garden("start", new, "unavailable", ok=False)
-            assert new in refusal and "compiler unavailable" in refusal, refusal
+            assert new in refusal and "not a verified installation" in refusal, refusal
             print(refusal, flush=True)
             # A valid flat binary with only its pinned runtime changed
             # must fail before entry, even without the compiler.
@@ -267,7 +271,6 @@ def main(measure):
             assert jobs() == 0
             assert child in garden("binaries")
             garden("halt")
-            assert port_bytes() == (120, 1)
         finally:
             garden_halt = [BUILD / "garden", "halt", "-n", name]
             subprocess.run(garden_halt, cwd=ROOT, env=env, capture_output=True, timeout=30)

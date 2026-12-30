@@ -10,15 +10,15 @@ from pathlib import Path
 def exercise(directory, case):
     name = f"g2test{os.getpid()}"
     socket = Path("_build", name + ".sock").resolve()
-    line = "console=hvc0 driver_async_probe=virtio-pci "
+    line = "console=hvc0 share=garden driver_async_probe=virtio-pci "
     if case == "unavailable":
         line += "loglevel=4 "  # outside the runner's trusted boot profile
-    line += "gateway=0 source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
+    line += "gateway=0 source=1 first=2 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin"
     with tempfile.TemporaryFile() as log:
         # The VM size every boot uses (run.sh, the CLI, Garden.app): an explicit build must fit
         # the source cell's share at that size.
         vm = subprocess.Popen(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", line,
-                               "2048", "4", "disk=" + str(directory / "disk"), "agent=" + str(socket)],
+                               "2048", "4", "share=.", "disk=" + str(directory / "disk"), "agent=" + str(socket)],
                               stdout=log, stderr=subprocess.STDOUT)
 
         def cli(op, *args):
@@ -48,12 +48,11 @@ def exercise(directory, case):
                 hello.check_returncode()
             else:
                 assert hello.returncode == 2 and not hello.stdout, hello
-                assert "build port unavailable" in hello.stderr, hello.stderr
+                assert "builds need a verified installation" in hello.stderr, hello.stderr
             cli("halt").check_returncode()
             assert vm.wait(timeout=10) == 0
             log.seek(0)
             output = log.read()
-            assert b"cc-service: build " not in output
             assert output.count(b"native: build ") == int(case == "native")
             assert output.count(b"native: runtime") == (2 if case == "native" else 0)
         except Exception:

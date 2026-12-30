@@ -18,7 +18,7 @@ private func privateDir(_ parent: URL) throws -> URL {
     return url
 }
 
-// The runner adds buildworker=1 itself. Only these kernel options and bare
+// The runner adds cachekey=saved itself. Only these kernel options and bare
 // absolute binary arguments can accompany it. Arbitrary Linux command lines
 // remain available to test images without the device.
 private func buildLine(_ line: String) -> Bool {
@@ -105,8 +105,8 @@ private func buildCacheKey() throws -> Data {
     return Data(random)
 }
 
-// Port 8 provisions the cache authenticator on each guest open. No build
-// requests cross this device. The SDK and its digest belong to the image.
+// Port 8 gives Bedrock the installation key on each guest open. Nothing else
+// crosses this device. The compiler and its digest belong to the image.
 final class CompilerBoot {
     let root, kernel, initrd: URL
     private let cacheKey: Data
@@ -132,7 +132,7 @@ final class CompilerBoot {
         let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
         do { return try CompilerBoot(contents, kernel, initrd) }
         catch {
-            FileHandle.standardError.write(Data("vzrun: guest compiler unavailable: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("vzrun: not booted as a verified installation: \(error)\n".utf8))
             return nil
         }
     }

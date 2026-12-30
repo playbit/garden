@@ -107,7 +107,7 @@ def boot(disk, mode, programs=None):
 def check(boots):
     install, trial, failed, rejected, recovery = boots
     for log in boots:
-        assert "cc-service:" not in log and ": fault:" not in log
+        assert ": fault:" not in log
     assert "trial failure before first cell" in failed and "bedrock: cell " not in failed
     assert "local compiler failed before returning bytes" in rejected and "local ready" not in rejected
     assert "exit 42:" in rejected

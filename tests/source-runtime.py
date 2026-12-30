@@ -68,7 +68,6 @@ def instance(profile, build):
 def exercise(profile, build=BUILD, *, checked=False):
     def jobs():
         log = console.read_bytes()
-        assert b"cc-service: build " not in log
         return log.count(b"native: build ") + log.count(b"native: runtime")
 
     def observe(visit, byte, witness=True):
@@ -96,9 +95,9 @@ def exercise(profile, build=BUILD, *, checked=False):
         code = re.findall(HASH, garden("src", "hash", "main", app))[1]
         original = garden("src", "runtime")
         assert re.fullmatch(HASH, original), original
-        assert jobs() == 1
+        wait(lambda: jobs() == 1, "the runtime's job on the console")
         first = garden("start", app, "edit", "runtime=" + original)
-        assert jobs() == 2
+        wait(lambda: jobs() == 2, "the program's job on the console")
         rollback = re.search("linked (" + HASH + ")", first)[1]
         # Only edit can satisfy the first output check.
         first_edit = observe(1, 103, witness=False)["edit"]
@@ -107,7 +106,9 @@ def exercise(profile, build=BUILD, *, checked=False):
         assert before["edit"] == first_edit and "witness" in before
         garden("pin", "rollback", rollback)
         garden("src", "put", "trial", "sys.runtime", stdin=EDIT)
+        before_runtime = jobs()
         changed = garden("src", "runtime", "trial")
+        wait(lambda: jobs() == before_runtime + 1, "the changed runtime's job on the console")
         assert re.fullmatch(HASH, changed) and original != changed, changed
         assert re.findall(HASH, garden("src", "hash", "trial", app))[1] == code
         selected = "runtime=" + changed

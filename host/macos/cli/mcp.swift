@@ -138,7 +138,7 @@ let tools: [Tool] = [
                  ? "This Garden.app opens on its profile disk. Its only boot option is buildport, which defaults to true. The following binary and display options apply to a repository. "
                  : "")
              + "Boot an instance of Garden through vzrun and wait for its gateway's first pong. binaries are the cells, "
-             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
+             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make, or by garden_build for a test in G); gateway is "
              + "the index of the cell that serves this port. Home holds the Display when home is set and compositor is omitted. The gpu is the "
              + "index of the GPU cell. For the standalone compositor, use binaries "
              + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.g.bin\",\"_build/apps/gpu.g.bin\"], compositor 0, gateway 1, "
@@ -152,7 +152,7 @@ let tools: [Tool] = [
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
              + "system names; without gateway, compositor, gpu and home, which then come from the root.",
          properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
+                      "buildport": prop("boolean", "false boots without the installation key and compiler, as a root using another Bedrock needs"),
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
@@ -200,16 +200,16 @@ let tools: [Tool] = [
              + "The result text names the binary; a build that failed is an error result with the compiler's and "
              + "the linker's lines. Then garden_load that binary: no reboot. Commit a change with garden_src first: the build "
              + "reads main's head."
-             : "Build one app and nothing else: tools/build-app.sh, which writes _build/apps/<name>.bin from "
+             : "Build one app and the programs it can start: tools/build-app.sh, which writes _build/apps/<name>.bin from "
              + "apps/<name>.c, or _build/programs/rsms/pong.g.bin from the program rsms.pong.main in the app language, which is the function "
              + "main of src/rsms/pong.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
              + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
              + "to a third of a second, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
              + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
-             + "the Mac: no reboot. It builds nothing but the binary: not the compiler, not the cell runtime. When the "
+             + "the Mac: no reboot. It builds neither the compiler nor the cell runtime. When the "
              + "Makefile or a source under cell/, lib/ or lang/ changed since the whole build, make, it refuses and says "
-             + "to run make, which is for work on Garden itself and builds every binary.")
+             + "to run make, which is for work on Garden itself.")
              + " With where, a ref or a session of the instance's source graph (a thread's, thread-2 or thread-2-work), the "
              + "program is built from the tree there, its work not committed included, written to a directory of garden's own, "
              + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "
@@ -434,7 +434,7 @@ let tools: [Tool] = [
              + "clone of the instance's store image, booted from the boot space with system set to the root. End it with "
              + "garden_halt of <instance>-try.",
          properties: ["root": prop("string", "the root's hash"), "offscreen": prop("boolean", "no window; false by default"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
+                      "buildport": prop("boolean", "false boots without the installation key and compiler, as a root using another Bedrock needs"),
                       "background": prop("boolean", "the window without the keyboard; false by default")],
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
@@ -766,13 +766,13 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
         var hash: [UInt8] = []
         let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: point),
                                        out: { hash += $0 }, err: { wrong += $0 })
-        guard status == 0 else { throw Failure(String(decoding: wrong, as: UTF8.self)) }
+        guard status == 0 else { throw Failure("\(app) at \(point): " + sourceReason(c, status, wrong)) }
         root = try parseHash(String(decoding: hash, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
     let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource, root: root,
                                   out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
-        throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
+        throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + sourceReason(c, status, wrong))
     }
     try? FileManager.default.removeItem(atPath: src)
     do { try FileManager.default.moveItem(atPath: part, toPath: src) } catch {
@@ -791,9 +791,8 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
         if part.count > BINARY_MAX - contents.count { overflow = true }
         else { contents += part }
     }, err: { wrong += $0 })
-    guard built == 0 && !overflow && !contents.isEmpty else {
-        throw Failure("guest build failed (status \(built)): " + String(decoding: wrong, as: UTF8.self))
-    }
+    guard built == 0 else { throw Failure("guest build failed (status \(built)): " + sourceReason(c, built, wrong)) }
+    guard !overflow && !contents.isEmpty else { throw Failure("invalid source build size") }
     try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(contents).write(to: path, options: .atomic)
     // the export's line names the directory it wrote, which is src now
@@ -1010,7 +1009,7 @@ func graphSystemMain(_ c: Connection, at: String, root: [UInt8], leaf: String) t
     var bytes: [UInt8] = [], error: [UInt8] = []
     let status = try sourceRequest(c, request, out: { bytes += $0 }, err: { error += $0 })
     if status == 2 { return false } // no definition at this name
-    guard status == 0 else { throw Failure(String(decoding: error, as: UTF8.self)) }
+    guard status == 0 else { throw Failure(sourceReason(c, status, error)) }
     let lines = String(decoding: bytes, as: UTF8.self).split(separator: "\n")
     return lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
 }

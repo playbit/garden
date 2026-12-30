@@ -55,6 +55,11 @@ int run_runtime(struct checker* ck, char* passes, struct out* out);
  * (memcmp, memcpy, memset in that order) before emitting the C control. */
 int check_runtime(struct checker* ck, char* passes, uint32_t exports[3]);
 int emit_checked_runtime(char* passes, const uint32_t exports[3], struct out* out);
+/* Finds the function of the unit whose code hash is want and gives its full
+ * name: every main first, then the others up to a match. 1 when found.
+ * program_hash then holds the code hash of each function tried and zero for
+ * the rest. In a tree that checks, that is every main in it, so that the
+ * caller can keep them. The search also ends when expired says so. */
 int run_find_program(
     struct checker* ck,
     char*           after,

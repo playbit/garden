@@ -48,7 +48,7 @@ DIRECT = ("gpu_show", "scene_modes.in_program", "scene_backdrop", "scene_fx", "s
           "scene_pixels.precision", "scene_release", "scene_scopes", "wgpu_bench", "wgpu_limits", "wgpu_test")
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
           "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask", "scene_modes.worker",
-          "gpu_share", "ui_assets", "ui_demo", "embed", *DIRECT)
+          "gpu_share", "ui_assets", "ui_demo", "embed", "own_window", *DIRECT)
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main",
          "src.tests.entry_note.main", "src.tests.entry_empty.main")
@@ -145,7 +145,7 @@ def starts(directory, versions):
             log = subprocess.check_output(
                 ["./run.sh", "incognito=1", selection(*paths), paths[0]],
                 text=True, stderr=subprocess.STDOUT, timeout=90)
-            assert ": fault:" not in log and "cc-service:" not in log, log[-1600:]
+            assert ": fault:" not in log, log[-1600:]
             start = re.search(r"^bedrock: cell 0: /garden/.* shared\n", log, re.M)
             assert start, log[-1600:]
             text, sep, rest = log[start.end():].partition("bedrock: cell 0: ")
@@ -539,6 +539,9 @@ def scenes(directory, versions, names=SCENES):
                         "_build/apps/compositor.g.bin", client, "_build/tests/clicker.bin",
                         directory / f"src.tests.clicker.main{version}.bin",
                         directory / f"src.tests.not_home.main{version}.bin", gpu]
+            elif name == "own_window":
+                # It runs the compositor itself.
+                args = ["compositor=0", "gpu=1", *options, client, gpu]
             else:
                 host = directory / f"{COMPOSITOR}{version}.bin" if name == "gpu_ask" else "_build/apps/compositor.g.bin"
                 args = ["compositor=0", "gpu=2", *options, host, client, gpu]

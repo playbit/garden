@@ -1,4 +1,4 @@
-"""Native compiler acceptance tests. Run from the repository root after gmake."""
+"""Native compiler acceptance tests. Run from the repository root after gmake full."""
 import hashlib
 import re
 import app
@@ -195,7 +195,7 @@ def check(peer, bodies):
 
 def session(action, *, batch=False, parent="_build/tests/compiler.g.bin", selection="",
             image="_build/initramfs.cpio", memory_mib=2048, diagnostics=None):
-    # Only the parent test cell and init. No Source, build port or persistent disk.
+    # Only the parent test cell and init. No Source or persistent disk.
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp, tempfile.TemporaryFile() as log:
         path = tmp + "/peer"
         cmd = ["_build/vzrun", "_build/linux/Image", image,
@@ -226,7 +226,7 @@ def session(action, *, batch=False, parent="_build/tests/compiler.g.bin", select
             assert vm.wait(timeout=15) == 0
             log.seek(0)
             output = log.read()
-            assert b"compiler: done" in output and b"cc-service:" not in output
+            assert b"compiler: done" in output
             assert b": fault:" not in output
             assert b"store: 0 commits: 0 blocks written" in output
             return output

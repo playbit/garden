@@ -165,7 +165,10 @@ def exercise(rows, directory):
     linked = {name for name, row in rows.items() if row["status"] == "linked"}
     if suite.MIGRATIONS.keys() <= linked:
         suite.upgrade({name: [directory / (name + ".bin")] for name in suite.MIGRATIONS}, rows)
-    if catalog.CASES <= linked:
+    missing = catalog.CASES & rows.keys() - linked
+    if missing:
+        print("CATALOG NOT RUN: it needs", *sorted(missing), flush=True)
+    elif catalog.CASES <= linked:
         for name, observation in catalog.run(directory).items():
             rows[name]["observation"] = observation
         for name in catalog.CASES:
@@ -191,7 +194,7 @@ def run(names, stages, edited=()):
     if catalog.CASES <= frozen.keys():
         catalog.prepare()
         # The catalog checks program dependencies against the C control.
-        subprocess.run([*source.MAKE, test.BUILD / "export"], check=True)
+        subprocess.run([*source.MAKE, "_build/lang"], check=True)
     if not names:
         assert suite.MIGRATIONS.keys() <= frozen.keys()
         assert catalog.CASES <= frozen.keys()

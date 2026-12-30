@@ -1129,7 +1129,7 @@ A successful PUT returns the tree hash for the next request.
   new words, and `garden src import src` with the new build takes the
   tree. Its commits from before the change stay readable only by a
   build that reads their words.
-- **The round trip is tested on every build.** `make` imports
+- **The round trip is a host test.** `make test-host` imports
   `src/` into an empty graph, exports it, compares every `.g` file's
   bytes with `src/`'s and the two lists of them, and imports the
   export into a second empty graph for the same root hash. The compiler and
@@ -1237,7 +1237,7 @@ Init delivers restricted grants directly to the recipient.
   for Home. Init names that gateway to Home while withholding a management
   identity from Home on the other end.
 - On the source desktop, application management requires the
-  [verified compiler grant](source-build.md#the-private-compiler-endpoint)
+  [verified installation](source-build.md#verified-installations)
   and an authenticated build of the image's gateway. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
   verified operator can inspect slots, [stage a Source root and choose
@@ -1248,7 +1248,7 @@ Init delivers restricted grants directly to the recipient.
   [label and retirement protocol](vault.md#retiring-a-programs-stored-data).
   The managed desktop and native device require the image's verified
   [clipboard](clipboard.md). Local copy and paste still work without
-  the compiler grant. Init keeps clipboard administration and gives
+  a verified installation. Init keeps clipboard administration and gives
   each Home a fresh private port. The root cannot register clients or
   unlock the vault.
 
@@ -1624,7 +1624,7 @@ local head and the received history available for recovery.
 
 Source uses the [shared front end](../lang/) for admission. It gives
 the [native G compiler](../src/sys/compiler/guest.g) an immutable closure
-and link inputs. Only verified Source gets the [private endpoint](source-build.md#the-private-compiler-endpoint).
+and link inputs. Only verified Source gets the [private build Channel](source-build.md#verified-installations).
 The [build protocol](source-build.md#from-clicker-to-an-executable)
 defines T, authentication and failure handling. A missing build with no
 compiler or a failed build returns the requested hash and reason.
@@ -1677,7 +1677,7 @@ flowchart LR
 Keep these Mac acceptance checks when changing the system. The numbers
 are cited by the build and tests. [Remaining work](source_plan.md)
 
-1. [Round-trip](../lang/roundtrip.sh) `src/` on every build. Import,
+1. [Round-trip](../lang/roundtrip.sh) `src/` in the host tests. Import,
    export byte for byte and reimport for the same root.
    [L3c](measurements/l3c-source-graph.md)
 2. Rename a type across the tree. Text hashes change and code hashes
@@ -1834,7 +1834,7 @@ Decisions 11–53 can be revisited.
 15. **C init owns the binary cache.** [Offline G boot](system.md#use-the-existing-storage) only reads it.
 16. **The source cell is the compiler.** A put must parse and resolve names, so
     the graph's holder needs the front end; one cell then holds the
-    build port.
+    build Channel.
 17. **Separate the installed first cell from the selected root.**
     [Boot interfaces](#8-init-and-the-root-function)
 18. **A function's own name is in its code hash** while the emitted code
@@ -1848,10 +1848,10 @@ Decisions 11–53 can be revisited.
     [desktop in a window](scene.md#a-desktop-in-a-window), ordinary
     cells can use explicitly supplied test resources in one instance.
 22. **Keep raw code disabled.** Any future support for inline assembly
-    requires an explicit [allow-list](source-build.md#the-private-compiler-endpoint).
+    requires an explicit [allow-list](source-build.md#a-build).
 23. **The source tree's root is `src/`**, and `.base` is not in git, so
     that two branches never conflict over it.
-24. **Commit each binary with its entry.** The [build reply](source-build.md#the-private-compiler-endpoint)
+24. **Commit each binary with its entry.** The [build reply](source-build.md#a-build)
     and [cache](store.md#the-binary-cache) have separate size limits.
 25. **Route events by capability.** Keep the replicator exception until
     [writer exclusion](source_plan.md#g4-the-root-function-in-the-language)
@@ -1886,7 +1886,7 @@ Decisions 11–53 can be revisited.
     by one placeholder hash, which is no function of structure.
 36. **A write is an import of the tree in memory**, over operations
     that each edit the stored objects in their own way. One path
-    writes definitions, the one `make` tests on every build, and what
+    writes definitions, the one `make test-host` tests, and what
     a put means is what the same edit of a file means. It costs a read
     of the whole tree for every write, and for every other operation
     that reads a tree but a `show`, `find`, `list` or `hash` of a root

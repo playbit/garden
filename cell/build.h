@@ -1,24 +1,9 @@
-/* Source-only SDK stream. Both machines are little-endian. BUILD_BINARY
- * covers the complete flat image, including any ordered resource manifest.
- * Neither direction carries resource payloads. */
+/* Bounds on a build inside Garden, for Source and init. */
 #ifndef GARDEN_BUILD_H
 #define GARDEN_BUILD_H
 #include <stdint.h>
-#define BUILD_MAGIC 0x31444247u /* GBD1 */
-enum build_kind { BUILD_INFO = 1, BUILD_C, BUILD_BINARY, BUILD_ERROR };
-enum build_stage { BUILD_SERVICE, BUILD_COMPILE, BUILD_LINK, BUILD_FLATTEN };
-enum build_failure { BUILD_SETUP = 1, BUILD_IO, BUILD_TIMEOUT, BUILD_OUTPUT };
-#define BUILD_C_MAX      (16u << 20)
-#define BUILD_BINARY_MAX 16777184u /* a reply's body less its digest */
-#define BUILD_DIAG_MAX   8192u
-#define BUILD_SECONDS    120 /* cold Home can take over a minute on the guest CPU */
-struct build_header {
-    uint32_t magic, kind, id, size;
-};
-struct build_error {
-    uint32_t stage, status, truncated;
-};
-_Static_assert(sizeof(struct build_header) == 16, "GBD1 header");
-_Static_assert(sizeof(struct build_error) == 12, "GBD1 diagnostic header");
-_Static_assert(32 + BUILD_BINARY_MAX == BUILD_C_MAX, "a reply fits the source cell's buffer");
+/* The compiler's own binaries stop at SYS_PROGRAM_SIZE_MAX. */
+#define BUILD_C_MAX      (16u << 20) /* Source's buffer for the compiler's input */
+#define BUILD_BINARY_MAX 16777184u   /* what a build's result may carry */
+#define BUILD_SECONDS    120         /* cold Home can take over a minute on the guest CPU */
 #endif
