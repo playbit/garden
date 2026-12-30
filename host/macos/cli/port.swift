@@ -47,7 +47,7 @@ func portNow() -> UInt64 { DispatchTime.now().uptimeNanoseconds - portWaitedNs }
 let BOOT_PATH_MAX = 232 // SYS_BOOT_PATH_MAX: a name with its NUL
 let INSPECT_NAME_MAX = 192 // struct sys_inspect_cell's name with its NUL: what the inspector shows of a name
 let BOOT_LINE_MAX = 1024 // SYS_BOOT_LINE_MAX: a root's line with its NUL
-let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the largest binary a build gives
+let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): what a build's result may carry
 let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
@@ -1930,8 +1930,7 @@ func entryHashes(_ c: Connection, _ program: String, at revision: String) throws
     let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: revision, name: program),
                                    out: { out += $0 }, err: { err += $0 })
     if status != 0 {
-        let reason = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw Failure("\(program) at \(revision): " + (reason.isEmpty ? sourceRefusal(c, status) : reason))
+        throw Failure("\(program) at \(revision): " + sourceReason(c, status, err))
     }
     let fields = String(decoding: out, as: UTF8.self).split(whereSeparator: { $0.isWhitespace })
     guard fields.count == 3, fields[2] == program, let hash = try? parseHash(String(fields[1])) else {
@@ -1979,7 +1978,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     case -38: throw Failure("retirement pending (-38), unlock the vault and retry")
     case _ where selection != nil && linked == nil && (result == SYS_E_INVALID || result == -8):
         throw Failure(sourceRefusal(c, result))
-    case -36: throw Failure("\(hash): compiler unavailable on this boot")
+    case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, its Source is not the one its image names, or its installation has no compiler")
     case -37: throw Failure("\(hash): checked build failed verification")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
@@ -2030,7 +2029,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     if result == SYS_E_INVALID {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
-    if result == -36 { throw Failure("collection needs the trusted compiler grant to authenticate cached dependencies") }
+    if result == -36 { throw Failure("collection needs a verified installation to authenticate cached dependencies") }
     if result == SYS_E_FULL { throw Failure("the collection was refused (-5), and deleted no binary: the store's device is too full to retire a binary or to write the cache's map, or the cache's compiled rows reach more than 4,096 keys. For a full device, garden collect again once the store has reclaimed what earlier collections retired; refused still, the room has to come from something else on the device") }
     if result < 0 { throw Failure("the collection was refused: \(result)") }
     return (result, (DispatchTime.now().uptimeNanoseconds - start) / 1000)
@@ -2385,16 +2384,24 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
     }
 }
 
-// What a status below 0 means, said by garden src and garden_src.
+// What a status below 0 means.
 func sourceRefusal(_ c: Connection, _ status: Int64) -> String {
     if status == SYS_E_INVALID {
         return "the source operation was refused (-1): \(c.instance.name) has no source cell (a line of binaries names one with "
-            + "source=<cell>, a root with garden stage source=), or the cell refused the request"
+            + "source=<cell>, a root with garden stage source=), or the cell refused the request. "
+            + "Without a source cell, garden push <binary> and garden start <the hash it prints> <label> still run a built program"
     }
     if status == -8 { // SYS_E_CLOSED
         return "the gateway or source cell of \(c.instance.name) is unavailable (-8)"
     }
     return "the source operation was refused: \(status)"
+}
+
+// Why a source request failed: the cell's diagnostics, or what the status
+// means where it said nothing, as a gateway with no source cell does.
+func sourceReason(_ c: Connection, _ status: Int64, _ diagnostics: [UInt8]) -> String {
+    let said = String(decoding: diagnostics, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    return said.isEmpty ? sourceRefusal(c, status) : said
 }
 
 // The port's error paths (docs/m6.md 8, acceptance 1): a record of a type

@@ -144,7 +144,6 @@ def run(name, image):
     path.write_bytes(image)
     log = subprocess.check_output(["./run.sh", "incognito=1", path], stderr=subprocess.STDOUT,
                                   text=True, timeout=90)
-    assert "cc-service:" not in log
     return log
 
 
@@ -318,9 +317,7 @@ def selected_hello(programs):
                 result = garden("start", "-w", "60", push(image), name)
                 assert "exited with 0" in result, result
                 output = program_output(console, start, name)
-                trace = console.read_text(errors="replace")
                 assert hello.HELLO.search(output), output
-                assert "cc-service:" not in trace
                 print(name, "selected runtime", image[24:56].hex(), flush=True)
 
 

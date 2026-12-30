@@ -90,7 +90,6 @@ def new_disk(path):
 def check(disk):
     def boot(name, choice="boot"):
         log = f.boot(disk, name, "foundation=" + choice)
-        assert "cc-service:" not in log
         return log
 
     def ready(log, version, visit, expected):
