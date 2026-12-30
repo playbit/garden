@@ -82,7 +82,7 @@ program_paths() {
 # Build those that are missing, are another version's or were linked before
 # the compiler or runtime there is now, which their code hash does not say.
 build_children() {
-  PATHS=$paths python3 - "$b" "$binary" "$APP_BACKEND" "$APP_LANG" $APP_OBJS <<'PYTHON'
+  PATHS=$paths python3 - "$b" "$binary" "$APP_BACKEND" "$APP_LANG" $APP_OBJS cell/cell.ld <<'PYTHON'
 from pathlib import Path
 import os
 import subprocess

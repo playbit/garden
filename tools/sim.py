@@ -4,7 +4,7 @@
     tools/sim.py run <scenario> [--seed N] [--repeat N] [--stop event:N|time:T [--then "step; state"]]
     tools/sim.py replay <trace> [--stop ...]
 
-From the repository root after gmake. docs/sim.md has the scenario and trace
+From the repository root after gmake full. docs/sim.md has the scenario and trace
 formats, the order of events at one time and what is not deterministic. A
 scenario passes with status 0, fails with 1 and cannot run with 2. A replay
 returns 0 when every event and observation is the recorded one and 3 at the
