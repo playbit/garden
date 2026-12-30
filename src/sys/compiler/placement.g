@@ -1000,12 +1000,12 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         if loan.arm_join then {
           let join = t.loans[int loan.source - 1]
           if loan.unrooted then {
-            if join.shrinking then types.detail t 21 "a shrinkable global needs a single root" (name_after join) 0 1
+            if join.shrinking then types.detail t 21 "a shrinkable global needs a single root" (joined_name t tree join) 0 1
           } else if join.clash then {
             let arm = t.loans[int join.source - 1]
             let prior = t.loans[int join.prior - 1]
             let global_last = arm.shrinking && !prior.shrinking
-            types.detail t 21 "a shrinkable global needs a single root" (name_after (if global_last then arm else prior)) (name_after (if global_last then prior else arm)) 1
+            types.detail t 21 "a shrinkable global needs a single root" (joined_name t tree (if global_last then arm else prior)) (joined_name t tree (if global_last then prior else arm)) 1
           }
         } else if loan.to_coroutine then {
           if loan.local != 0 || loan.sources != 0 || loan.last_temp != 0 || loan.shrinking then types.detail t 21 "borrowed coroutine argument" (if loan.local == instance.PARTIAL then 0 else loan.root_name) 0 0
@@ -1050,9 +1050,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
             } else types.detail t 22 "shrink under live reference" token loan.caller_name t.loans[int live - 1].token
           }
         } else if loan.first_closed != 0 then {
-          let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
+          let last = closed_last loan
           let deeper = loan.limit != 0 && loan.local != 0 && loan.local != instance.PARTIAL && loan.rank >= loan.limit
-          if last < loan.first_closed && loan.last_temp <= loan.before_scope && !deeper then { } else if loan.operation != 0 then types.detail t 21 "escape to place" (if deeper then loan.root_name else 0) loan.operation 0 else types.detail t 21 "reference outlives its block" (if !loan.scope_end then 0 else loan.root_name) loan.token (if loan.arm_end && loan.root_name != 0 then 2 else if loan.scope_end && loan.root_name != 0 then 1 else 0)
+          if last < loan.first_closed && loan.last_temp <= loan.before_scope && !deeper && !(loan.unheld && loan.scope_end) then { } else if loan.operation == 0 && loan.limit != 0 then {
+            types.detail t 21 "block return escapes" loan.root_name 0 0
+          } else if loan.operation != 0 then types.detail t 21 "escape to place" (if deeper then loan.root_name else 0) loan.operation 0 else types.detail t 21 "reference outlives its block" (if !loan.scope_end then 0 else loan.root_name) loan.token (if !loan.scope_end then 0 else if loan.end_of != 0 then u32 loan.end_of else 1)
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           let local = loan.local != 0 || loan.sources != 0
@@ -1113,6 +1115,17 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
 
 -- Past its scope a binding is what the statement holds of it, a temporary.
 fn name_after item instance.Loan -> u32 = if item.scope_end && item.local == instance.PARTIAL then u32 0 else item.root_name
+
+-- What is in a global that can shrink is named by the global, also where a
+-- call gave it.
+fn joined_name t ref types.Table, tree ref types.Source, item instance.Loan -> u32 = {
+  if !item.shrinking || item.definition == 0 then return name_after item
+  tree.nodes[int tree.definitions[int item.definition - 1].node].token
+}
+
+-- The last slot a value leaves its scope with. What it reaches on a data
+-- stack is held for the statement, but the fields of a record are copied.
+fn closed_last item instance.Loan -> u16 = if item.scope_end && (!item.far && !item.of_record || item.local == instance.PARTIAL) then item.last_fixed else item.last_local
 
 fn same_root a instance.Loan, b instance.Loan -> bool = a.local == b.local && a.sources == b.sources && a.definition == b.definition && a.static_data == b.static_data
 
@@ -1302,6 +1315,8 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         item.source = 0
       }
     }
+    if item.source != 0 && t.loans[int item.source - 1].escaped then item.source = 0
+    if item.prior != 0 && t.loans[int item.prior - 1].escaped then item.prior = 0
     item.last_local = if item.last_temp == 0 then item.local else u16 0
     if item.source != 0 then {
       let source = t.loans[int item.source - 1]
@@ -1311,13 +1326,14 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
         item.last_temp = source.last_temp
-        if item.scope_end && source.last_local >= item.first_closed && source.last_fixed < item.first_closed && !source.far then {
+        if item.scope_end && !item.of_record && source.last_local >= item.first_closed && source.last_fixed < item.first_closed && !source.far then {
           item.local = instance.PARTIAL
           item.last_local = instance.PARTIAL
         } else item.rank = source.rank
       }
       if name_after source != 0 then item.root_name = source.root_name
       item.temporary_base = item.temporary_base || source.temporary_base
+      item.unheld = item.unheld || source.unheld
       if source.block_result != 0 then item.block_result = source.block_result
       item.far = item.far || source.far
       item.sources = source.sources
@@ -1325,7 +1341,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict
-      item.told = item.told || source.told
+      item.told = item.told || source.told && source.conflict
       item.other_name = source.other_name
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
@@ -1333,7 +1349,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     if item.through_parameter && item.source != 0 && item.sources != 0 && t.loans[int item.source - 1].local == 0 then item.last_local = 0
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
-      item.told = item.told || prior.told
+      item.told = item.told || prior.told && prior.conflict
       item.clash = prior.shrinking && (if item.shrinking then prior.definition != item.definition else item.local != 0 || item.sources != 0) || item.shrinking && !prior.shrinking && (prior.local != 0 || prior.sources != 0)
       if item.told && item.clash then {
         item.conflict = true
@@ -1346,9 +1362,12 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           item.rank = prior.rank
         }
       } else if prior.shrinking && (item.shrinking && prior.definition != item.definition || item.local != 0 || item.sources != 0) then {
-        item.other_name = item.root_name
-        item.root_name = prior.root_name
-      } else if item.shrinking && (prior.local != 0 || prior.sources != 0) then item.other_name = prior.root_name
+        item.other_name = joined_name t tree item
+        item.root_name = joined_name t tree prior
+      } else if item.shrinking && (prior.local != 0 || prior.sources != 0) then {
+        item.root_name = joined_name t tree item
+        item.other_name = prior.root_name
+      }
       if prior.field != item.field then item.field = 0
       if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
       if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
@@ -1431,6 +1450,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       let inputs = if item.wide && mask != 0 then u32 0xffffffff else mask
       q.functions[index].sources = q.functions[index].sources | inputs
     }
+    if item.scope_end && item.operation == 0 then item.escaped = item.unheld || closed_last item >= item.first_closed || item.last_temp > item.before_scope
     t.loans[i] = item
   }
 }
