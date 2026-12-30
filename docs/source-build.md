@@ -369,7 +369,7 @@ flowchart TD
     S["Copy of the G files,<br/>lang sources: one source hash per program"] --> K["Key: source hash, compiler, target,<br/>objects, runtime page, driver"]
     K --> L{"Receipt beside<br/>the binary?"}
     L -->|same| Done["Left alone"]
-    L -->|other| C["lang check: identity, requirements"]
+    L -->|other| C["lang check, all from one reading:<br/>identity, requirements"]
     C --> H{"Entry in<br/>the cache?"}
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
     H -->|no| T["Wait for a build turn, look again"]

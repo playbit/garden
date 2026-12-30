@@ -87,19 +87,31 @@ def sources(tree, roots):
     return [None if row == "-" else row for row in rows]
 
 
+def check(programs, tree, directory):
+    """Set what lang says of each program, None for one it refused, and return
+    the diagnostics of those."""
+    if not programs:
+        return []
+    run = subprocess.run([LANG, "check", tree, f"{directory}/", *(p.root for p in programs)], capture_output=True, text=True)
+    rows = run.stdout.split()
+    if len(rows) != len(programs):  # the tree itself is refused, or lang failed
+        for program in programs:
+            program.want = None
+        return [run.stderr or f"lang ended with status {run.returncode}"]
+    reports = []
+    for program, status in zip(programs, rows):
+        program.want = (directory / (program.root + ".deps")).read_bytes() if status == "0" else None
+        if program.want is None:
+            reports.append((directory / (program.root + ".err")).read_text() or f"{program.root}: lang ended with status {status}")
+    return reports
+
+
 class Program:
     def __init__(self, build, root, path):
         self.root = root
         self.binary = build / path
         self.deps = self.binary.with_suffix(".deps")
         self.record = (build / "obj" / path).with_suffix(".native")
-
-    def check(self, tree, directory):
-        """What lang says of the program, or None and its diagnostic."""
-        out = directory / (self.root + ".deps")
-        run = subprocess.run([LANG, "check", tree, self.root, out], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        self.want = out.read_bytes() if run.returncode == 0 else None
-        return run.stderr or f"{self.root}: lang ended with status {run.returncode}"
 
     def current(self, checker, origins):
         """Whether this lang passed this source and the pair is what it gave."""
@@ -222,9 +234,8 @@ def run():
             program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             stale = [p for p, ok in zip(programs, pool.map(lambda p: p.current(checker, origins), programs)) if not ok]
-            reports = list(pool.map(lambda p: p.check(tree, directory), stale))
         # An error in a file that many programs reach is one error.
-        for report in dict.fromkeys(r for p, r in zip(stale, reports) if p.want is None):
+        for report in dict.fromkeys(check(stale, tree, directory)):
             print(report.rstrip().replace(str(tree), str(args.tree)), file=sys.stderr)
         checked = [p for p in stale if p.want is not None]
         failed = len(stale) - len(checked)

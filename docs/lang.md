@@ -2455,6 +2455,7 @@ the leading `@`.
 | `lang check src name` | Type, memory and suspension checks on one definition and its dependencies. Print reports on success. |
 | `lang build src name` | Check the named function as an entry and emit its reachable program as C on stdout. |
 | `lang check src name file` | Make every check of the named program and write its requirements to the file: its code hash, the digest of its argument's type and `1` if it writes its one store or `0`, then a line for each program or binary it names. Generates no code. |
+| `lang check src out/ name...` | That check of each program named, from one reading of the tree and in a process each, one a CPU at a time. Write its requirements to `out/name.deps`, its diagnostics to `out/name.err`, and its status in a line, in the order named. A tree that does not read has no such lines. |
 | `lang check src` | Check the whole tree, including unused definitions and every check of each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips the checks of stacks, coroutines and programs. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |

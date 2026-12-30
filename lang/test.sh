@@ -611,6 +611,40 @@ else
   passed=$((passed + 1))
 fi
 
+# Many programs checked from one reading: each has the status, the
+# requirements and the diagnostics of a check of its own, whatever the one
+# before it was. A tree that does not read is said once, with no status.
+mkdir -p "$OUT/each/tree" "$OUT/each/alone" "$OUT/each/out"
+cp src/prelude.g "$OUT/each/tree/"
+cat > "$OUT/each/tree/util.g" <<'END'
+const WORD str = "x"
+fn wrong n int -> str = n
+fn twice n int -> int = n + n
+END
+printf '%s\n' 'fn main = print util.WORD (util.twice 2)' > "$OUT/each/tree/good.g"
+printf '%s\n' 'fn main = print util.WORD (util.wrong 2)' > "$OUT/each/tree/bad.g"
+printf '%s\n' 'fn main = print (util.twice util.WORD)' > "$OUT/each/tree/worse.g"
+each_names="bad.main good.main gone.main worse.main util.twice"
+each_same=1
+: > "$OUT/each/want"
+for name in $each_names; do
+  status=0
+  "$lang" check "$OUT/each/tree" $name "$OUT/each/alone/$name.deps" 2> "$OUT/each/alone/$name.err" || status=$?
+  echo $status >> "$OUT/each/want"
+done
+"$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names > "$OUT/each/got" && each_same=0
+cmp -s "$OUT/each/want" "$OUT/each/got" || each_same=0
+diff -r "$OUT/each/alone" "$OUT/each/out" > "$OUT/each/diff" || each_same=0
+[ "$(tr '\n' ' ' < "$OUT/each/got")" = "1 0 2 1 1 " ] || each_same=0
+printf '%s\n' 'fn main = print (' > "$OUT/each/tree/bad.g"
+"$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names > "$OUT/each/broken" 2> "$OUT/each/broken.err" && each_same=0
+if [ $each_same = 0 ] || [ -s "$OUT/each/broken" ] || [ "$(grep -c . "$OUT/each/broken.err")" != 1 ]; then
+  cat "$OUT/each/want" "$OUT/each/got" "$OUT/each/diff" "$OUT/each/broken.err" >&2
+  fail each "expected of many programs what a check of each says"
+else
+  passed=$((passed + 1))
+fi
+
 # The trees: each block of an expect file is a command, its status and its
 # output.
 tree_block() { # <test> <dir> <n> <command line> <status> <expected file>
