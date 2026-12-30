@@ -15,6 +15,7 @@ import select
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -33,15 +34,28 @@ MOUNT = re.compile(r"fspeer: this mount writes as ([0-9a-f]{32})\r?\n")
 STEP = re.compile(r"fspeer: in step, (\d+) waiting, (\d+) refused\r?\n")
 
 
-def compile_program(tmp, tree, name, program):
-    """Build one program of a copied source tree, as tests/fs-peer.py does its fault owner."""
-    out = tmp / name
+def compile_programs(tmp, tree, *roots):
+    """Build programs of a copied source tree, as tests/fs-peer.py does its fault owner."""
+    out = tmp / (tree.name + "-bin")
     out.mkdir()
-    source = out / "app.c"
-    with source.open("wb") as file:
-        subprocess.run([BUILD / "lang", "build", tree, program], stdout=file, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out], cwd=ROOT, check=True)
-    return "/garden/" + (out / "app.bin").relative_to(ROOT).as_posix()
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", out, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"{root}={root}.bin" for root in roots)], cwd=ROOT, check=True)
+    return ["/garden/" + (out / (root + ".bin")).relative_to(ROOT).as_posix() for root in roots]
+
+
+def parts(tree, program, count):
+    """The roots of a program that is built once per PART, each part a namespace of its own."""
+    # The whole source and all parts have more tokens than a tree may hold.
+    # Leave out the tests that no part uses.
+    for path in (tree / "tests").iterdir():
+        if not path.name.startswith(("blobs", "fs_", "replica_")):
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+    source = (tree / f"tests/{program}.g").read_text()
+    anchor = "const PART int = 0"
+    assert source.count(anchor) == 1
+    for n in range(count):
+        (tree / f"tests/{program}_{n}.g").write_text(source.replace(anchor, f"const PART int = {n}"))
+    return [f"tests.{program}_{n}.main" for n in range(count)]
 
 
 def copy_source(tmp, name, edits):
@@ -124,8 +138,8 @@ def link(a, b, part_a, part_b, *, transport=None, owner=None, cuts=(), stops=Non
             client = "fsclient=2 " if parts[i] else ""
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}first={3 if parts[i] else 2} "
                     f"fsids={PROJECT}:{me.take()} fspeer={grants(me, peer, only[i], running, again[i], again[1 - i])} -- "
-                    f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/apps/fspeer.g.bin'} {transport or '/apps/fstransport.g.bin'} "
-                    f"{(parts[i] or '') + ' '}/apps/init.bin")
+                    f"{owner or (stops if i == 1 and boots[1] == 0 else None) or '/garden/_build/apps/fspeer.g.bin'} {transport or '/garden/_build/apps/fstransport.g.bin'} "
+                    f"{(parts[i] or '') + ' '}/garden/_build/apps/init.bin")
             boots[i] += 1
             return fs_peer.start_peer(stack, Path(sockets) / f"{i}-{boots[i]}", me.disk, line)
 
@@ -190,7 +204,7 @@ def forward(peers, people):
 def snapshot(person, programs, part=10):
     """What the reopened project shows, and the digest of every record it holds."""
     log = fs_peer.fs_local.boot(person.disk, f"fsids={PROJECT}", program=programs[part],
-                   service="/tests/fs_peer_inspect.g.bin")
+                   service="/garden/_build/tests/fs_peer_inspect.g.bin")
     count = re.search(r"fspeer: verified archive (\d+) groups (\d+)\r?\n", log)
     assert count, log[-4000:]
     subprocess.run([BUILD / "storeverify", person.disk], check=True, stdout=subprocess.DEVNULL)
@@ -440,19 +454,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="fsreplicas-") as path:
         tmp = Path(path)
 
-        def part(n, program="replica_weather"):
-            tree = copy_source(tmp, f"src-{program}-{n}", [(f"tests/{program}.g", "const PART int = 0", f"const PART int = {n}")])
-            return compile_program(tmp, tree, f"{program}-{n}", f"tests.{program}.main")
-
-        shuffled = copy_source(tmp, "src-shuffled", SHUFFLE)
-        stopping = copy_source(tmp, "src-stopping", STOP)
-        *programs, unclosed, wrong, transport, owner, stops = together(*[(part, n) for n in range(12)],
-                                        *[(part, n, "replica_collected") for n in range(13)],
-                                        *[(compile_program, tmp, copy_source(tmp, f"src-{name}", edits), name, "sys.fs.peer.main")
-                                          for name, edits in (("unclosed", UNCLOSED), ("wrong", WRONG))],
-                                        (compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
-                                        (compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"),
-                                        (compile_program, tmp, stopping, "stopping", "sys.fs.peer.main"))
+        tree = copy_source(tmp, "src", [])
+        roots = parts(tree, "replica_weather", 12) + parts(tree, "replica_collected", 13)
+        programs, (transport, owner), (unclosed,), (wrong,), (stops,) = together(
+            (compile_programs, tmp, tree, *roots),
+            (compile_programs, tmp, copy_source(tmp, "src-shuffled", SHUFFLE), "sys.fs.transport.main", "sys.fs.peer.main"),
+            *[(compile_programs, tmp, copy_source(tmp, f"src-{name}", edits), "sys.fs.peer.main")
+              for name, edits in (("unclosed", UNCLOSED), ("wrong", WRONG), ("stopping", STOP))])
         print(f"replicas: built after {time.monotonic() - began:.0f} s")
         programs, collecting = programs[:12], programs[12:]
         plain, cut, shuffle, _ = together(

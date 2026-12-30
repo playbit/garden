@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import time
 
+from desktop.recovery import program_output
+
 root = Path(__file__).resolve().parents[1]
 build = root / "_build"
 full = "Alexandra Richardson de Oliveira, email alexandra@example.org, scores 6"
@@ -88,11 +90,13 @@ def replicate():
         recipient, sender = instances
         garden("load", "-n", sender, "-w", "5", app)
         print(garden("link", "-w", "3", sender, recipient).strip(), flush=True)
+        console = build / (recipient + ".console")
+        start = console.stat().st_size
         garden("load", "-n", recipient, "-w", "5", app)
-        log = garden("console", "-n", recipient, "-l", "90")
+        log = program_output(console, start, "/garden/" + app)
         expected = "user 2: " + full
-        if expected not in log or ": fault:" in log:
-            raise RuntimeError(log)
+        if expected not in log or ": fault:" in console.read_text(errors="replace"):
+            raise RuntimeError(console.read_text(errors="replace")[-8000:])
         print("recipient:", expected, flush=True)
 
 

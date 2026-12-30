@@ -5,6 +5,7 @@ import shutil
 import signal
 import time
 import subprocess
+import sys
 import tempfile
 
 
@@ -12,10 +13,8 @@ def exercise(work):
     tree = work / "src"
     shutil.copytree("src", tree)
     shutil.copyfile(Path(__file__).with_suffix(".g"), tree / "tests/ordinary.g")
-    source = work / "app.c"
-    with source.open("wb") as out:
-        subprocess.run(["_build/lang", "build", tree, "tests.ordinary.main"], stdout=out, check=True)
-    subprocess.run(["_build/app-backend", "--direct", "_build/app.env", source, work], check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", work, "--inputs", "_build/native",
+                    "--tree", tree, "tests.ordinary.main=app.bin"], check=True)
     disk = work / "disk.img"
     with disk.open("wb") as f:
         f.truncate(256 << 20)
@@ -24,7 +23,7 @@ def exercise(work):
         command = [
             "_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
             "console=hvc0 share=garden driver_async_probe=virtio-pci fs=0 fsclient=1 "
-            f"fsids={ids} first=2 -- /apps/fs.g.bin /garden/{work}/app.bin /apps/init.bin",
+            f"fsids={ids} first=2 -- /garden/_build/apps/fs.g.bin /garden/{work}/app.bin /garden/_build/apps/init.bin",
             "2048", "4", f"share={Path.cwd()}", f"disk={disk}",
         ]
         marker = f"ordinary {step} passed"

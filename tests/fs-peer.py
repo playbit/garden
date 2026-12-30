@@ -10,6 +10,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import ExitStack
@@ -27,7 +28,7 @@ def copy_disk(src, dst):
 
 
 def inspect(disk, without_effect=0, made=None):
-    log = fs_local.boot(disk, "", program="fs_peer_read", service="/tests/fs_peer_inspect.g.bin")
+    log = fs_local.boot(disk, "", program="fs_peer_read", service="/garden/_build/tests/fs_peer_inspect.g.bin")
     assert "fspeer: inspected" in log and "bedrock: cell 1: exit 0:" in log, log[-5000:]
     summary = re.search(r"fspeer: verified archive (\d+) groups (\d+)", log)
     assert summary, log[-5000:]
@@ -66,7 +67,7 @@ def start_peer(stack, path, disk, line):
             time.sleep(.02)
 
 
-def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin", cut=None,
+def pair(sender, receiver, epoch, ids, *, back=None, service="/garden/_build/apps/fspeer.g.bin", cut=None,
          cut_side=1, deny=False, scope=100, allocations=("", ""), observer=None, wire=None, pull_ids=None, withheld=0):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets, ExitStack() as stack:
         disks = (sender, receiver)
@@ -79,7 +80,7 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
         def start(i, restarting=False):
             role = "pull" if i else "send"
             grant = pull_ids if i and pull_ids else ids
-            owner = "/apps/fspeer.g.bin"
+            owner = "/garden/_build/apps/fspeer.g.bin"
             allocation = allocations[i]
             if cut is not None and not inventory_cut and i == cut_side and not restarting:
                 owner = service
@@ -90,9 +91,9 @@ def pair(sender, receiver, epoch, ids, *, back=None, service="/apps/fspeer.g.bin
                 pairing += f"+{reverse},{scope},{back[1]},{back[0]}"
             client, first, program = "", 2, ""
             if observer and i:
-                client, first, program = "fsclient=2 ", 3, f"/tests/{observer}.g.bin "
+                client, first, program = "fsclient=2 ", 3, f"/garden/_build/tests/{observer}.g.bin "
             line = (f"console=hvc0 share=garden fs=0 peer=1 {client}fspeer={pairing} {allocation} first={first} "
-                    f"-- {owner} /apps/fstransport.g.bin {program}/apps/init.bin")
+                    f"-- {owner} /garden/_build/apps/fstransport.g.bin {program}/garden/_build/apps/init.bin")
             return start_peer(stack, Path(sockets) / (f"reboot-{i}" if restarting else str(i)), disks[i], line)
 
         peers = [start(0), start(1)]
@@ -193,15 +194,15 @@ def check_projects(tmp):
         pair(owner, disk, epoch, ids, scope=1, allocations=(project, project), wire=wire, **options)
 
     # The project is from before every project had Main.
-    seed = fs_local.boot(owner, project + ":100-199", program="fs_project", service="/tests/fs_older_project.g.bin")
+    seed = fs_local.boot(owner, project + ":100-199", program="fs_project", service="/garden/_build/tests/fs_older_project.g.bin")
     assert "fspeer: filesystem " + filesystem.hex() in seed, seed[-3200:]
     transfer(seeded, author(seed), "100-199")
     # Both sides of an older Garden's fork replace the same file with the same
     # request. Each must retain its own assignment and the shared original.
     branch = "11223344556677889900aabbccddeeff"
-    program = "/apps/fsbranch.g.bin"
+    program = "/garden/_build/apps/fsbranch.g.bin"
     forked = author(fs_local.boot(owner, project + ":branch:" + branch, program="fs_project",
-                                  service="/tests/fs_prefix_fork.g.bin"))
+                                  service="/garden/_build/tests/fs_prefix_fork.g.bin"))
     # Same disk, File ID and request ID. The private mount owns an independent history.
     private = author(fs_local.boot(owner, "fsids=100-199", program="fs_project_clock"))
     edit = author(fs_local.boot(owner, project + ":200-299", program="fs_project"))
@@ -251,16 +252,16 @@ def check_boot_options(tmp, disk, epochs, filesystem):
     def boot(words, apps):
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="fsp-") as sockets:
             return subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                   f"console=hvc0 {words} fspeer=send,100,1000-1099,{epochs[0]} -- {apps} /apps/init.bin",
-                                   "2048", "4", f"disk={other}", f"peer={sockets}/peer"], cwd=ROOT,
+                                   f"console=hvc0 share=garden {words} fspeer=send,100,1000-1099,{epochs[0]} -- {apps} /garden/_build/apps/init.bin",
+                                   "2048", "4", f"share={ROOT}", f"disk={other}", f"peer={sockets}/peer"], cwd=ROOT,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30,
                                   check=True).stdout
 
-    log = boot("peer=0 first=1", "/apps/fstransport.g.bin")
+    log = boot("peer=0 first=1", "/garden/_build/apps/fstransport.g.bin")
     assert "fspeer= needs a peer, a filesystem and disjoint writer intervals" in log, log[-4000:]
     assert "holds the peer Channel" not in log and "bedrock: cell 11: exit 1:" in log, log[-4000:]
     for value in ("project:abc", "project:" + "0" * 32, "project:" + "f" * 32 + ":"):
-        log = boot(f"fs=0 peer=1 first=2 fsids={value}", "/apps/fspeer.g.bin /apps/fstransport.g.bin")
+        log = boot(f"fs=0 peer=1 first=2 fsids={value}", "/garden/_build/apps/fspeer.g.bin /garden/_build/apps/fstransport.g.bin")
         assert "fsids=:" in log and "holds the peer Channel" not in log, log[-4000:]
     # The cross-mount fixture used request (17, 1) in both filesystems.
     # Damage the seeded filesystem's record, including any older disk copies.
@@ -271,7 +272,7 @@ def check_boot_options(tmp, disk, epochs, filesystem):
         while offset >= 0:
             pages[offset] ^= 1
             offset = pages.find(record, offset + len(record))
-    log = boot("fs=0 peer=1 fsclient=2 first=3", "/apps/fspeer.g.bin /apps/fstransport.g.bin /tests/fs_client.g.bin")
+    log = boot("fs=0 peer=1 fsclient=2 first=3", "/garden/_build/apps/fspeer.g.bin /garden/_build/apps/fstransport.g.bin /garden/_build/tests/fs_client.g.bin")
     assert "fs: damaged archive refused admission" in log and "bedrock: cell 2: exit 0:" in log, log[-4000:]
     assert "fspeer: refused" in log and "bedrock: cell 1: exit 1:" in log, log[-4000:]
     assert not re.search(r"assert failed|bedrock: cell \d+: fault:|panic:", log), log[-4000:]
@@ -291,8 +292,8 @@ def partition(tmp):
     epochs = []
     external = None
     for image, side, ids, service in (
-        (disk, "left", "1000-1099", "/tests/fs_copy_mounts.g.bin"),
-        (right, "right", "2000-2099", "/apps/fs.g.bin"),
+        (disk, "left", "1000-1099", "/garden/_build/tests/fs_copy_mounts.g.bin"),
+        (right, "right", "2000-2099", "/garden/_build/apps/fs.g.bin"),
     ):
         log = fs_local.boot(image, "fsids=" + ids, program=f"fs_peer_{side}", service=service)
         assert f"fspeer: {side} committed" in log, log[-5000:]
@@ -398,8 +399,8 @@ def take_turns(disks):
         peers = []
         for i, (mine, theirs) in enumerate((("1100-1199", "2100-2199"), ("2100-2199", "1100-1199"))):
             line = (f"console=hvc0 share=garden fs=0 peer=1 fsclient=2 first=3 fsids={mine} "
-                    f"fspeer=send,1,{mine},self+pull,1,{theirs},peer -- /apps/fspeer.g.bin "
-                    f"/apps/fstransport.g.bin /tests/fs_peer_live.g.bin /apps/init.bin")
+                    f"fspeer=send,1,{mine},self+pull,1,{theirs},peer -- /garden/_build/apps/fspeer.g.bin "
+                    f"/garden/_build/apps/fstransport.g.bin /garden/_build/tests/fs_peer_live.g.bin /garden/_build/apps/init.bin")
             peers.append(start_peer(stack, Path(sockets) / str(i), disks[i], line))
         ports = [sock for _, sock, _ in peers]
         until = time.monotonic() + 45
@@ -447,11 +448,8 @@ def fault_service(tmp):
     # The contents are here, and the record that names them is not.
     insert(peer, "  if received != size then return false",
            "  if tests.fspeerfault.selected == 3004 then { assert seal size (load int d 16) (load int d 24); tests.fspeerfault.stop 4 }")
-    source = tmp / "cut.c"
-    with source.open("wb") as out:
-        subprocess.run([BUILD / "lang", "build", tree, "sys.fs.peer.main"], stdout=out, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, tmp],
-                   cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", BUILD / "native",
+                    "--tree", tree, "sys.fs.peer.main=app.bin"], cwd=ROOT, check=True)
     return "/garden/" + (tmp / "app.bin").relative_to(ROOT).as_posix()
 
 

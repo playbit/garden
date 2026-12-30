@@ -48,12 +48,11 @@ def fixture(directory, source):
 def large_gateway(directory):
     # Grow the real G gateway at link time. This relocates its writable
     # data and BSS and keeps its asset manifest and program trailer last.
-    (directory / "pad.ld").write_text(
-        "SECTIONS { .gateway_padding : { BYTE(1) . += 2M; } } INSERT AFTER .rodata;\n")
     subprocess.run(["/bin/sh", "-ec", """
         . _build/app.env
-        $APP_LD $APP_OBJS _build/obj/apps/gateway.g.o -Wl,-T,"$1/pad.ld" -o "$1/gateway.elf"
-        $APP_OBJCOPY -O binary "$1/gateway.elf" "$1/gateway.bin"
+        $APP_CC -c tests/fixtures/binary-cache-pad.c -o "$1/pad.o"
+        python3 -B tools/native-sdk.py --wrap cell_event_next _build/native "$1/native" "$1/pad.o"
+        python3 -B tools/programs.py --build "$1" --inputs "$1/native" sys.gateway.main=gateway.bin
     """, "large-gateway", directory], cwd=root, check=True)
     return directory / "gateway.bin"
 
