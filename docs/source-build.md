@@ -316,7 +316,7 @@ flowchart TD
     S["Copy of the G files,<br/>lang sources: one source hash per program"] --> K["Key: source hash, compiler, target,<br/>objects, runtime page, driver"]
     K --> L{"Receipt beside<br/>the binary?"}
     L -->|same| Done["Left alone"]
-    L -->|other| C["lang check: identity, requirements"]
+    L -->|other| C["lang check, all from one reading:<br/>identity, requirements"]
     C --> H{"Entry in<br/>the cache?"}
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
     H -->|no| T["Wait for a build turn, look again"]
@@ -604,12 +604,13 @@ a compositor client drew Clicker's first frame and exited 0.
    fault. Release the build slot and partial state. Only successful
    results can publish or launch. A retry checks the cache afresh.
 
-**Scope of the installation key.** Today a persistent hit must establish
-which compiler result was accepted. The [G4 proposal](system.md#keeping-software-independently-of-the-compiler-cache)
-would keep that lookup private to a boot and reopen saved software
-from an approved selection. Keep the checks below for every current
-reader, including collection and service admission, until the
-[replacement is proven](source_plan.md#making-build-results-disposable).
+**Scope of the installation key.** Keep authenticated persistent hits.
+A build row records which compiler result was accepted. Today collection
+and privileged service admission also read these rows. [G4](source_plan.md#making-build-results-disposable)
+moves service admission to a [separate statement](system.md#approving-a-system-on-one-instance)
+under the same key. Distinguish a build, a prepared candidate and an
+owner's choice even when they name identical bytes. Keep every row
+check below for as long as its reader remains.
 
 **Verifying a persisted build.** A writer that moves a whole value
 from (P, old T) to (P, current T) preserves both its B and its program

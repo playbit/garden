@@ -17,6 +17,7 @@ LEAVES = [
     ("endpoint_teardown.g", "endpoint_teardown x"),
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
+    ("mailbox_close.g", "mailbox_close 2 0 0 0 0 0"),
     ("mailbox_discard.g", "mailbox_discard x 0 0 0 0"),
     ("mailbox_finish.g", "mailbox_finish 1 0 0 0 0 0 1"),
     ("mailbox_reach.g", "mailbox_reach x"),
@@ -85,6 +86,9 @@ def compile_leaves(peer):
     wrong = checked("type Teardown = rec a u64, b int, c u32, d u32, e u32, f u32, g u32, "
                     "h u32, i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
                     "fn endpoint_teardown x ref Teardown = { x.a = 1 }", "endpoint_teardown x")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("fn mailbox_close a u32, b u32, c u32, d u32, e u32, f u64 -> int = 0",
+                    "mailbox_close 2 0 0 0 0 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     wrong = checked("fn mailbox_finish a u32, b u32, c u32, d u32, e u32, f u32, g u64 -> int = 0",
                     "mailbox_finish 1 0 0 0 0 0 1")
@@ -165,18 +169,21 @@ def inspect_record(ops, name, start, restore):
 
 def inspect(elf, name):
     # Recheck the linked functions independently of the encoder's frame
-    # estimate. Discard and finish also save x19 and x20.
+    # estimate. Close saves x19. Discard and finish save x19 and x20.
     ops = instructions(elf, name)
     assert not any(op.split()[0] in ("bl", "blr", "br", "brk", "svc", "udf") for op in ops), ops
     frame = [op for op in ops if "sp" in op or "[" in op or op == "ret"]
     size = 0
     save, restore = [], ["ret"]
-    if name in ("g_mailbox_discard", "g_mailbox_finish"):
+    if name in ("g_mailbox_close", "g_mailbox_discard", "g_mailbox_finish"):
         size = 32
-        save = ["sub sp, sp, #32", "str x19, [sp]", "str x20, [sp, #8]",
-                "str x29, [sp, #16]", "str x30, [sp, #24]", "add x29, sp, #16"]
-        restore = ["ldr x19, [sp]", "ldr x20, [sp, #8]", "ldr x29, [sp, #16]",
-                   "ldr x30, [sp, #24]", "add sp, sp, #32", "ret"]
+        save = ["sub sp, sp, #32", "str x19, [sp]"]
+        restore = ["ldr x19, [sp]"]
+        if name != "g_mailbox_close":
+            save.append("str x20, [sp, #8]")
+            restore.append("ldr x20, [sp, #8]")
+        save += ["str x29, [sp, #16]", "str x30, [sp, #24]", "add x29, sp, #16"]
+        restore += ["ldr x29, [sp, #16]", "ldr x30, [sp, #24]", "add sp, sp, #32", "ret"]
     elif frame[0] != "ret":
         size = 16
         save = ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"]
@@ -249,11 +256,8 @@ def inspect_reserve(elf):
     # Drop can go through drop_detach and endpoint_leave on both paths.
     inspect_frame(elf, "c_drop", 64, ["drop_detach", "share_sub", "cap_drop", "object_release"])
     inspect_frame(elf, "shell_drop", 128, leaves[:2] + ["g_cap_drop", "drop_detach"])
-    inspect_frame(elf, "drop_detach", 32, ["endpoint_leave"])
-    inspect_frame(elf, "endpoint_leave", 32, ["memset"])
-    for name in ("share_sub", "cap_drop", "object_release"):
+    for name in ("share_sub", "object_release"):
         inspect_frame(elf, name, 16, [])
-    inspect(elf, "g_cap_drop")
     inspect_frame(elf, "share_own_fits", 48, [])
     for name in ("share_chain_left", "chain_add"):
         inspect_frame(elf, name, 16, [])
@@ -272,7 +276,19 @@ def compare(name):
         inspect_frame(elf, "shell_reach", 176, ["memset", "g_mailbox_reach"])
         inspect_frame(elf, "memset", 0, [])
         inspect(elf, "g_mailbox_reach")
+    if name in ("discard", "reserve"):
+        inspect_frame(elf, "drop_detach", 32, ["endpoint_leave"])
+        inspect_frame(elf, "endpoint_leave", 32, ["memset"])
+        inspect_frame(elf, "cap_drop", 16, [])
+        inspect(elf, "g_cap_drop")
     if name == "discard":
+        inspect_frame(elf, "c_close", 64,
+                      ["drop_detach", "share_sub", "cap_drop", "object_release", "c_released", "c_finish"])
+        inspect_frame(elf, "shell_close", 144,
+                      ["g_lookup_index", "g_lookup_match", "g_cap_drop", "drop_detach",
+                       "g_mailbox_close", "shell_released", "shell_finish"])
+        for leaf in ("g_lookup_index", "g_lookup_match", "g_mailbox_close"):
+            inspect(elf, leaf)
         inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_finish", "c_discard"])
         inspect_frame(elf, "shell_collect", 16, ["shell_reach", "shell_handoff"])
         inspect_frame(elf, "shell_handoff", 160,
@@ -349,7 +365,7 @@ def compare(name):
         labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
         labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain ",
-                  "sweep ", "mixed "]
+                  "sweep ", "mixed ", "drop_chain ", "drop_mixed "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
     if name == "unbind":
