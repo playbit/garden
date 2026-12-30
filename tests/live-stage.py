@@ -521,6 +521,7 @@ def exercise(profile):
         assert unapproved(headers()[2]) == unapproved(trial) and headers()[:2] == [current, good]
         garden("halt")
         # The boot line may name what init prepared, and only that.
+        fresh_copy()
         boot_edited("the prepared trial", "system=" + c)
         assert "revision 3 Iris Studio" in log()
         garden("binaries")
@@ -557,7 +558,7 @@ def exercise(profile):
         garden("src", "open", "main", "plain")
         garden("src", "put", "plain", "plain", stdin="""fn main ready wchan int = {
   bedrock sys.platform.BEDROCK
-  sendraw ready 1
+  try send ready 1
   loop { select { until (monotime () + 1000000000) => { } } }
 }
 """)
