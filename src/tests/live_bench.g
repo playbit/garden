@@ -6,8 +6,8 @@ type Note = rec name str, marks slice int
 const ROUNDS int = 15
 
 fn main = {
-  var least = arr 9 int
-  for i in 0..9 { least[i] = 1000000000000 }
+  var least = arr 10 int
+  for i in 0..10 { least[i] = 1000000000000 }
   for _ in 0..ROUNDS {
     var sum = 0
     let a = monotime ()
@@ -33,6 +33,11 @@ fn main = {
     let j = monotime ()
     for _ in 0..50 { sum = sum + rows 4096 }
     let k = monotime ()
+    for i in 0..200000 {
+      let passed = fourth i
+      sum = sum + passed[0]
+    }
+    let l = monotime ()
     assert sum != 0
     keep least 0 (b - a) 200000
     keep least 1 (c - b) 200000
@@ -43,6 +48,7 @@ fn main = {
     keep least 6 (h - g) 200
     keep least 7 (j - h) 20000
     keep least 8 (k - j) 50
+    keep least 9 (l - k) 200000
   }
   print "call without a stack " least[0] "\n"
   print "buffer local " least[1] "\n"
@@ -53,9 +59,10 @@ fn main = {
   print "64 KiB buffer, then a small one " least[6] "\n"
   print "buffer of a record with slices " least[7] "\n"
   print "buffer of 4096 records with slices " least[8] "\n"
+  print "buffer result through four functions " least[9] "\n"
 }
 
-fn keep least ref arr 9 int, i int, t Duration, n int = {
+fn keep least ref arr 10 int, i int, t Duration, n int = {
   let ps = t / 1ns * 1000 / n
   if ps < least[i] then least[i] = ps
 }
@@ -79,6 +86,18 @@ fn make n int -> buffer int = {
 fn result n int -> int = {
   let b = make n
   b[0] + b.len
+}
+
+fn second n int -> buffer int = {
+  let b = make n
+  b
+}
+
+fn third n int -> buffer int = if n % 2 == 0 then second n else second (n + 1)
+
+fn fourth n int -> buffer int = {
+  let b = third n
+  b
 }
 
 fn note n int -> Note = {
