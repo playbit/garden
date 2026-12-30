@@ -2284,7 +2284,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `result_stacks` (values that functions return), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `tests/compiler/entry.py` runs `one_stack.g`, native G's helpers with one free stack, and `source_stacks.g`, results the checked exporter cannot describe. `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2402,8 +2402,8 @@ python3 -Bu tests/source-runtime.py
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
-   `jobs.py` has compiler jobs succeed, fail, hang and answer wrongly and checks
-   that no cell, Space or result stays. It also boots images whose compiler is missing or
+   `jobs.py` has compiler jobs succeed, fail, hang, answer wrongly and lose
+   their client and checks that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    The tests use disposable profiles.
 
@@ -2645,7 +2645,9 @@ with a record, byte array or mailbox argument. Build a caller and children
 for every scalar argument type for Mac and web. On the Mac, check the value
 each child receives in its first message. Where the checked-stream control
 supports the program, compare complete flat images including program identity
-for Mac and web. Run both profiles in a disposable Mac instance with their matching
+for Mac and web. The control has the C compiler's stack releases, so the
+programs named in `RELEASES` must differ from it and are checked by running
+the Mac image. The image of `tests.compiler.guest.main` is not run. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed
@@ -2679,9 +2681,10 @@ record containing a Memory and its mapped view, read the view and check
 replacement of a live owner before passing its successor to a helper.
 Start the source-built compiler job worker with Memory and a reply
 channel in its first message. Check the mapping, reply and both exits.
-Compare the complete `tests.compiler.guest.main` executable on both
-profiles. Exercise a mailbox reply with a short record string and a
-read-only Memory clone against the packet receiver on Mac.
+Give the source-built compiler cell, `tests.compiler.rebuild.main`, a whole
+program and compare the images it returns for both profiles. Exercise a mailbox reply with a short
+record string and a read-only Memory clone against the packet receiver on
+Mac.
 In `tests.entry.worker`, receive a record with two endpoints. Drop
 the input in a helper, then reply and wait on the transferred endpoints.
 Construct nested records containing strings in their enclosing storage,

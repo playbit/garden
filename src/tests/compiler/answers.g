@@ -32,7 +32,7 @@ fn main job Job = {
   let size = if asked input "job zero" then 0 else if past then 0x400001 else if asked input "job long" then 4097 else 64
   store header 0 (u32 size)
   let n = if asked input "job header" then 8 else 4
-  assert std.mailbox.share reply header[0..n] output >= 0
+  if asked input "job shared" then assert std.mailbox.share reply header[0..n] output >= 0 else assert sendraw reply header[0..n] (Some (clone output))
   if asked input "job stuck" then { loop { std.time.sleep 1000ms } }
   if asked input "job writer" then try send reply Handle { output }
 }

@@ -250,7 +250,6 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
  * open across the job. The gateway owns the request slot until DONE. */
 static int64_t             compiler, build_jobs;
 static uint8_t             sdk_digest[32], frontend[32], backend[32]; /* Source and compiler */
-static uint8_t*            job_bytes;
 static const uint8_t*      job_binary; /* a build's binary, until its request is answered */
 static int64_t             job_memory; /* the compiler's Memory, which holds job_binary */
 static struct build_result job;
@@ -367,6 +366,15 @@ static int compiler_event(const struct sys_event* e) {
     return 1;
 }
 
+/* A boot message's kind, or 0 for any other message. */
+static uint32_t boot_kind(const struct sys_event* e) {
+    struct sys_boot_message m;
+    if (e->size != sizeof m)
+        return 0;
+    memcpy(&m, e->payload, sizeof m);
+    return m.kind;
+}
+
 static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
@@ -446,56 +454,24 @@ static void cancel_reply(int64_t reply) {
     }
 }
 
-/* A private build's result to init on reply, and then its binary through
- * the object the two share, a piece for each offset init asks for
- * (cell/build_cache.h), until the last piece, init's end of the Channel
- * or the deadline. What the result's send gave. A credit stands while a
- * request is awaited, so that init's drop of its end is heard, and
- * nothing of reply is left on the queue for the loop that follows. */
-static int64_t job_answer(int64_t reply, uint64_t deadline) {
-    cell_msg_recv(reply, 1);
-    int64_t  sent = cell_msg_send(reply, &job, sizeof job, NULL, 0, 0);
-    uint64_t at = 0;
-    int      open = sent == 0;
-    while (open && at < job.meta.size && build_now() < deadline) {
-        uint32_t head = cell_event_head();
-        bool     handled = false;
-        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
-            const struct sys_event* e = cell_event_peek(i);
-            if (!e)
-                break;
-            if (e->endpoint != (uint64_t)reply)
-                continue;
-            handled = true;
-            uint64_t asked = UINT64_MAX; /* a CLOSED, or what is no request: the end */
-            if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof asked && !e->ncaps)
-                memcpy(&asked, e->payload, sizeof asked);
-            open = asked == at;
-            if (!open)
-                sent = (int64_t)asked < 0 && e->kind == SYS_EVENT_MESSAGE
-                         ? (int64_t)asked
-                         : SYS_E_CLOSED;
-            cell_event_remove(i);
-            if (!open)
-                break;
-            uint64_t n = job.meta.size - at;
-            if (n > INIT_TRANSFER_SIZE)
-                n = INIT_TRANSFER_SIZE;
-            memcpy(job_bytes, job_binary + at, n);
-            at += n;
-            if (at < job.meta.size)
-                cell_msg_recv(reply, 1);
-            sent = cell_msg_send(reply, &asked, sizeof asked, NULL, 0, 0);
-            open = sent == 0;
-            break;
-        }
-        if (!handled && cell_wait_after(head, deadline) == SYS_E_FULL) {
-            sent = SYS_E_FULL;
-            break;
-        }
-    }
-    cancel_reply(reply);
-    return at == job.meta.size || sent < 0 ? sent : SYS_E_CLOSED;
+/* The build's Memory to init with a message. Source keeps its own handle,
+ * because an explicit build still has to answer with the bytes. */
+static int64_t send_result(
+    int64_t channel, const void* data, uint32_t size, struct sys_attachment* caps, uint32_t count) {
+    int64_t clone = cell_cap_clone(job_memory, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+    if (clone < 0)
+        return clone;
+    caps[count++] = (struct sys_attachment){ (uint64_t)clone, SYS_RIGHT_READ, SYS_CAP_MOVE };
+    int64_t sent = cell_msg_send_attached(channel, data, size, caps, count, SYS_MSG_NOW);
+    if (sent < 0)
+        cell_cap_drop(clone);
+    return sent;
+}
+
+/* A build's result to init on reply (cell/build_cache.h). */
+static int64_t job_answer(int64_t reply) {
+    struct sys_attachment cap;
+    return send_result(reply, &job, sizeof job, &cap, 0);
 }
 
 /* The request is over: its result goes, and the mapping with it. */
@@ -507,6 +483,22 @@ static void job_release(void) {
 }
 
 #ifdef LLVM_CONTROL
+/* The service's binary in a Memory of its own, as the G compiler's comes. */
+static bool service_memory(void) {
+    int64_t writer = cell_mem_create((job.meta.size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+    void*   to = writer < 0 ? NULL : cell_mem_map(writer, NULL);
+    if (to) {
+        memcpy(to, job_binary, job.meta.size);
+        job_memory = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+        if (job_memory < 0)
+            job_memory = 0;
+    }
+    if (writer > 0)
+        cell_cap_drop(writer);
+    job_binary = job_memory ? cell_mem_frozen(job_memory, NULL) : NULL;
+    return job_binary;
+}
+
 /* The service's framed reply: a binary with its digest, or a diagnostic. */
 static int service_result(void) {
     if (build_reply.kind == BUILD_BINARY) {
@@ -514,7 +506,7 @@ static int service_result(void) {
         job_binary = build_buffer + sizeof digest;
         job.meta.size = build_reply.size - sizeof digest;
         sha256(job_binary, job.meta.size, digest);
-        if (!memcmp(digest, build_buffer, sizeof digest))
+        if (!memcmp(digest, build_buffer, sizeof digest) && service_memory())
             return 0;
         out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
     } else {
@@ -948,6 +940,14 @@ static void answer_hash(const uint8_t digest[32]) {
     out_printf(&sink_out, "%s\n", hex);
 }
 
+/* A new runtime goes with its request. */
+static int64_t ask_cache(const struct build_export* x, int64_t peer) {
+    struct sys_attachment caps[2] = { { (uint64_t)peer, SYS_RIGHT_SAME, SYS_CAP_MOVE } };
+    return x->kind == EXPORT_RUNTIME
+             ? send_result(build_jobs, x, sizeof *x, caps, 1)
+             : cell_msg_send_attached(build_jobs, x, sizeof *x, caps, 1, SYS_MSG_NOW);
+}
+
 static int export_cached(
     struct graph*              g,
     int64_t*                   channel,
@@ -964,7 +964,7 @@ static int export_cached(
     int64_t r = *channel;
     if (r >= 0) {
         cell_msg_recv(*channel, 1);
-        r = cell_msg_send(build_jobs, x, sizeof *x, &peer, 1, SYS_MSG_NOW);
+        r = ask_cache(x, peer);
         if (r < 0)
             cell_cap_drop(peer);
         else
@@ -1061,7 +1061,6 @@ static int source_build(
             return graph_end(g, status);
         x.size = job.meta.size;
         memcpy(x.runtime, job.meta.binary, 32);
-        memcpy(job_bytes, job_binary, x.size);
     } else if (pinned)
         memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
@@ -1093,11 +1092,10 @@ static int source_build(
         if (!status)
             status = compile_program(g, name, &x, x.kind == EXPORT_LINK ? link : NULL);
         if (!status) {
-            int64_t r = job_answer(channel, deadline);
-            if (!r) {
-                cell_msg_recv(channel, 1);
+            cell_msg_recv(channel, 1);
+            int64_t r = job_answer(channel);
+            if (!r)
                 r = cache_reply(channel, deadline, NULL, NULL);
-            }
             if (link && r == SYS_E_UNSUPPORTED) {
                 out_put(g->err, "source: the program requires a different Bedrock binary\n");
                 status = 2;
@@ -2667,20 +2665,14 @@ void cell_main(const struct sys_boot_info* boot) {
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway)
             cell_msg_recv(gateway, 1);
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
-            && e->size == sizeof(struct sys_boot_message) && e->ncaps == 3 && !build_jobs)
+            && boot_kind(e) == SYS_BOOT_BUILD && e->ncaps == 2 && !build_jobs)
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            if (m.kind != SYS_BOOT_BUILD)
-                fail("unexpected compiler grant");
             compiler = (int64_t)e->caps[0];
             build_jobs = (int64_t)e->caps[1];
             cell_msg_recv(build_jobs, 1);
             cell_msg_recv(compiler, SYS_CQ_ENTRIES);
-            struct sys_mem_info info;
-            job_bytes = cell_mem_map((int64_t)e->caps[2], &info);
-            if (!job_bytes || info.size < INIT_TRANSFER_SIZE)
-                fail("build result memory");
             memcpy(frontend, m.path, 32);
             memcpy(backend, m.path + 32, 32);
             cell_event_done();
@@ -2746,7 +2738,7 @@ void cell_main(const struct sys_boot_info* boot) {
             int64_t sent =
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
-                       : job_answer(reply, q.deadline);
+                       : job_answer(reply);
             job_release();
             if ((sent < 0 && sent != SYS_E_CLOSED && sent != SYS_E_FULL)
                 || cell_cap_drop(reply) < 0)
