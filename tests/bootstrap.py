@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -16,6 +17,16 @@ BUILD = Path("_build")
 FIXTURE = Path("tests/fixtures/bootstrap")
 
 
+def wrapped(tmp, probe, symbols):
+    """The target inputs with a fixture's probe in front of the runtime's symbols."""
+    subprocess.run(["sh", "-ec", """
+        . ./_build/app.env
+        $APP_CC -c "$2" -o "$1.o"
+        python3 -B tools/native-sdk.py --wrap "$3" _build/native "$1" "$1.o"
+    """, "wrapped", tmp / probe, FIXTURE / (probe + ".c"), symbols], check=True)
+    return tmp / probe
+
+
 def build(tmp):
     tree = tmp / "src"
     shutil.copytree("src", tree)
@@ -23,25 +34,11 @@ def build(tmp):
     for path in FIXTURE.glob("*.g"):
         shutil.copy(path, tree)
 
-    def program(name):
-        source = tmp / (name + ".c")
-        with source.open("wb") as out:
-            subprocess.run([BUILD / "lang", "build", tree, name + ".main"], stdout=out, check=True)
-        dest = tmp / name
-        dest.mkdir()
-        if name in ("known", "first"):
-            subprocess.run(["sh", "-ec", """
-                . ./_build/app.env
-                $APP_CC -c "$3" -o "$1/probe.o"
-                $APP_CC -c "$2" -o "$1/main.o"
-                $APP_LD -Wl,--wrap="$4" $APP_OBJS "$1/probe.o" "$1/main.o" -o "$1/app.elf"
-                $APP_OBJCOPY -O binary "$1/app.elf" "$1/app.bin"
-            """, name, dest, source,
-                FIXTURE / ("refuse.c" if name == "known" else "copies.c"),
-                "cell_kv_get_inline_snapshot" if name == "known" else "cell_mem_copy"], check=True)
-        else:
-            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, dest], check=True)
-        image = dest / "app.bin"
+    def program(name, *wrap):
+        inputs = wrapped(tmp, *wrap) if wrap else BUILD / "native"
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", inputs,
+                        "--tree", tree, f"{name}.main={name}.bin"], check=True)
+        image = tmp / (name + ".bin")
         assert image.stat().st_size <= 1 << 20 and image.read_bytes()[4:8] == bytes(4)
         return image
 
@@ -54,7 +51,9 @@ def build(tmp):
         print("fn digest -> arr 32 byte = try decode arr 32 byte (encode (binary DIGEST))", file=f)
     subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
                     FIXTURE / "install.c", tmp], check=True)
-    return child, program("pair"), program("known"), program("first"), tmp / "app.bin"
+    known = program("known", "refuse", "cell_kv_get_inline_snapshot")
+    first = program("first", "copies", "cell_mem_copy")
+    return child, program("pair"), known, first, tmp / "app.bin"
 
 
 def exercise(tmp):
@@ -274,13 +273,8 @@ def exercise(tmp):
 
         # Same source and programs, a different inline first cell. Only
         # the disposable trial gets this relink. The real commit is refused.
-        subprocess.run(["sh", "-ec", """
-            . ./_build/app.env
-            $APP_CC -c "$2/confirm.c" -o "$1/confirm.o"
-            $APP_LD -Wl,--wrap=hcall_flags,--wrap=cell_space_read $APP_OBJS "$1/confirm.o" \
-                _build/obj/apps/bootstrap.g.o -o "$1/refused.elf"
-            $APP_OBJCOPY -O binary "$1/refused.elf" "$1/refused.bin"
-        """, "refused", tmp, FIXTURE], check=True)
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs",
+                        wrapped(tmp, "confirm", "hcall_flags,cell_space_read"), "sys.bootstrap.main=refused.bin"], check=True)
         refused = tmp / "refused.bin"
         rebuilt = sha256(refused.read_bytes()).hexdigest()
         assert rebuilt != first_hash

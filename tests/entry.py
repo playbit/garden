@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -14,17 +15,10 @@ def run(*cmd):
     return log
 
 
-def build(directory, source, tree="src"):
-    directory.mkdir()
-    main = directory / "main.c"
-    if isinstance(source, Path):
-        shutil.copyfile(source, main)
-        shutil.copyfile(directory.parent / "target.h", directory / "target.h")
-    else:
-        with main.open("wb") as out:
-            subprocess.run(["_build/lang", "build", tree, source, directory / "app.deps"], stdout=out, check=True)
-    run("_build/app-backend", "--direct", "_build/app.env", main, directory)
-    return directory / "app.bin"
+def build(directory, *roots, tree="src"):
+    run(sys.executable, "-B", "tools/programs.py", "--build", directory, "--inputs", "_build/native",
+        "--tree", tree, *(f"{root}={root}.bin" for root in roots))
+    return [directory / (root + ".bin") for root in roots]
 
 
 def guest(caller, marker, *choices):
@@ -120,9 +114,9 @@ fn main = {
   print "entry: empty payload and scalar passed\n"
 }
 """)
-    sender, *targets = [build(tmp / name, name + ".main", tree)
-                        for name in ("sender", "empty", "number", "optional", "linked", "again")]
-    bindings = [arg for target in targets for arg in ("--bind", f"{target.parent.name}.main={target}")]
+    sender, *targets = build(tmp, *(name + ".main" for name in ("sender", "empty", "number", "optional", "linked", "again")),
+                             tree=tree)
+    bindings = [arg for target in targets for arg in ("--bind", f"{target.stem}={target}")]
     guest(sender, "entry: empty payload and scalar passed", *bindings)
 
     # This root needs both init's public blob and its own checked workers.
@@ -133,10 +127,16 @@ fn main = {
   print "entry: root blob and workers passed\n"
 }
 """)
-    assets = build(tmp / "assets", "assets.main", tree)
+    (tree / "port.g").write_text("""fn finish port cap Mailbox = { drop port }
+fn main port cap Mailbox = {
+  let child = try spawn cell finish port
+  assert try await child == 0
+}
+""")
+    assets, port = build(tmp, "assets.main", "port.main", tree=tree)
     guest(assets, "entry: root blob and workers passed", *bindings)
 
-    worker = build(tmp / "worker", "tests.entry.worker")
+    worker, = build(tmp, "tests.entry.worker")
     note = tests / "entry_note.g.bin"
     guest(tests / "entry.g.bin", "entry: three workers and empty entry passed",
           "--bind", f"tests.entry.worker={worker}")
@@ -150,14 +150,6 @@ fn main = {
     grant = tests / "proggrant.bin"
     guest(grant, "proggrant: SEND alone", "--fixture", grant)
 
-    (tree / "port.g").write_text("""fn finish port cap Mailbox = { drop port }
-fn main port cap Mailbox = {
-  let child = try spawn cell finish port
-  assert try await child == 0
-}
-""")
-    port = build(tmp / "port", "port.main", tree)
-
     def key(name, image):
         trailer = image[-140:]
         assert trailer[:8] == b"GRNPRG4\0"
@@ -167,7 +159,10 @@ fn main port cap Mailbox = {
     image = note.read_bytes()
     trailer = image[-140:]
     (tmp / "target.h").write_text(key("target", image) + key("port", port.read_bytes()))
-    caller = build(tmp / "raw", Path("tests/fixtures/entry.c"))
+    main = tmp / "main.c"
+    shutil.copyfile("tests/fixtures/entry.c", main)
+    run("_build/app-backend", "--direct", "_build/app.env", main, tmp)
+    caller = tmp / "app.bin"
     log = guest(caller, "entry: refusal retained, receiver fault released", "--fixture", note, "--fixture", port)
     assert "entry: attachment kind or direction mismatch" in log, log[-2400:]
 
