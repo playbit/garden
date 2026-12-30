@@ -7,15 +7,22 @@ python3 host/firecracker/parent.py left --profile P --region R
 
 `up` refuses to run while anything tagged by an earlier one exists, so there
 is never a second parent. The machine powers itself off --minutes after its
-launch, across reboots and with this Mac gone, and powering off terminates it
-and deletes its disk. `down` does that now, removes the key and the security
-group and then runs `left`, which exits 0 only when nothing is left.
+first boot, across reboots and with this Mac gone, and powering off terminates
+it and deletes its disk. That holds once the machine has booted far enough to
+arm its timer. Until `up` has seen the timer, `up` is what ends the machine: it
+takes everything down when it fails or is stopped. Killed with SIGKILL, or
+with this Mac cut off, in those first minutes, it cannot: run `down`.
+
+`down` ends the machine now, removes the key and the security group and then
+runs `left`, which exits 0 only when nothing is left in that region of that
+account.
 
 The parent has no IAM role. Only this Mac's address reaches its SSH port.
 """
 import argparse
 import json
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -25,6 +32,7 @@ NAME = "garden-hosted-trial"  # of the key and the group, and the tag on everyth
 STATE = Path(__file__).resolve().parents[2] / "_build/firecracker/parent"
 AMI = "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.18-arm64"
 MINUTES_MAX = 240
+PARENT_MIB = 2048  # of the machine's RAM that --pool leaves the parent
 
 # Runs at each boot, since the memory pool needs one reboot. The deadline is
 # an absolute time from the first boot. The timer is armed before anything
@@ -49,24 +57,45 @@ ExecStart=/usr/local/sbin/garden-deadline
 [Install]
 WantedBy=multi-user.target
 END
-systemctl enable --now garden-deadline.service || shutdown -P +5
+systemctl enable --now garden-deadline.service || {{ shutdown -P now; exit 1; }}
 grubby --update-kernel=ALL --args="nitro_enclaves.mempool={pool}M"
 touch /var/lib/garden-ready
 reboot
 """
 
 
+class Failure(Exception):
+    pass
+
+
+def say(text):
+    """The terminal may be gone, which must not stop a cleanup."""
+    try:
+        print(text, file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
 class Aws:
     def __init__(self, args):
         self.base = ["aws", "--profile", args.profile, "--region", args.region, "--output", "json"]
 
-    def __call__(self, *words, may_fail=False):
+    def __call__(self, *words):
         done = subprocess.run([*self.base, *words], capture_output=True, text=True)
         if done.returncode:
-            if may_fail:
-                return None
-            sys.exit(f"aws {' '.join(words[:2])}: {done.stderr.strip()}")
+            raise Failure(f"aws {' '.join(words[:2])}: {done.stderr.strip()}")
         return json.loads(done.stdout) if done.stdout.strip() else {}
+
+    def insist(self, *words, seconds=60):
+        """Again until it works: EC2 may not know yet of what it just made or ended."""
+        deadline = time.monotonic() + seconds
+        while True:
+            try:
+                return self(*words)
+            except Failure:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(3)
 
     def left(self):
         """Everything this script can have made that still exists."""
@@ -87,27 +116,34 @@ class Aws:
 
 def up(aws, args):
     if not 10 <= args.minutes <= MINUTES_MAX:
-        sys.exit(f"--minutes is 10 to {MINUTES_MAX}")
-    if aws.left():
-        sys.exit(f"an earlier parent is not gone: {aws.left()}. Run down first.")
+        raise Failure(f"--minutes is 10 to {MINUTES_MAX}")
     if not args.subnet:
-        sys.exit("up needs --subnet, one with a route to the internet")
+        raise Failure("up needs --subnet, one with a route to the internet")
+    if found := aws.left():
+        raise Failure(f"an earlier parent is not gone: {found}. Run down first.")
+    kind = aws("ec2", "describe-instance-types", "--instance-types", args.type)["InstanceTypes"][0]
+    if args.pool > kind["MemoryInfo"]["SizeInMiB"] - PARENT_MIB:
+        raise Failure(f"--pool {args.pool} leaves an {args.type} less than {PARENT_MIB} MiB")
     vpc = aws("ec2", "describe-subnets", "--subnet-ids", args.subnet)["Subnets"][0]["VpcId"]
     STATE.mkdir(parents=True, exist_ok=True)
     key = STATE / "key"
-    for old in (key, key.with_suffix(".pub")):
+    for old in (key, key.with_suffix(".pub"), STATE / "known_hosts", STATE / "parent.json"):
         old.unlink(missing_ok=True)
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", NAME, "-f", key], check=True)
     mine = urllib.request.urlopen("https://checkip.amazonaws.com", timeout=20).read().decode().strip()
     tags = f"Tags=[{{Key=Name,Value={NAME}}},{{Key=Project,Value=Garden}}]"
+    # A second `up` at the same moment fails here, on the key's name, and must
+    # not take down what the first one makes.
+    aws("ec2", "import-key-pair", "--key-name", NAME, "--public-key-material", f"fileb://{key}.pub",
+        "--tag-specifications", f"ResourceType=key-pair,{tags}")
+    launching, instance = False, None
     try:
-        aws("ec2", "import-key-pair", "--key-name", NAME, "--public-key-material", f"fileb://{key}.pub",
-            "--tag-specifications", f"ResourceType=key-pair,{tags}")
         group = aws("ec2", "create-security-group", "--group-name", NAME, "--description",
                     "SSH to the disposable Garden parent", "--vpc-id", vpc, "--tag-specifications",
                     f"ResourceType=security-group,{tags}")["GroupId"]
         aws("ec2", "authorize-security-group-ingress", "--group-id", group, "--protocol", "tcp", "--port", "22",
             "--cidr", f"{mine}/32")
+        launching = True
         made = aws("ec2", "run-instances", "--image-id", AMI, "--instance-type", args.type, "--count", "1",
                    "--key-name", NAME, "--network-interfaces",
                    f"DeviceIndex=0,SubnetId={args.subnet},Groups={group},AssociatePublicIpAddress=true,DeleteOnTermination=true",
@@ -123,52 +159,87 @@ def up(aws, args):
         launched = time.time()
         aws("ec2", "wait", "instance-running", "--instance-ids", instance)
         about = aws("ec2", "describe-instances", "--instance-ids", instance)["Reservations"][0]["Instances"][0]
-        address = about["PublicIpAddress"]
-        ssh = ["ssh", "-i", str(key), "-o", f"UserKnownHostsFile={STATE}/known_hosts", "-o",
-               "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5", f"ec2-user@{address}"]
-        (STATE / "known_hosts").unlink(missing_ok=True)
-        # Do not leave a machine running that has not shown its own end.
-        check = ("test -e /var/lib/garden-ready && grep -q nitro_enclaves.mempool /proc/cmdline"
-                 " && test -e /run/systemd/shutdown/scheduled && cat /run/systemd/shutdown/scheduled")
-        deadline = time.monotonic() + 420
-        while True:
-            seen = subprocess.run([*ssh, check], capture_output=True, text=True)
-            if seen.returncode == 0:
-                break
-            if time.monotonic() > deadline:
-                sys.exit(f"the parent never showed its shutdown timer: {seen.stderr}")
-            time.sleep(5)
-    except BaseException:
-        print("up failed, taking everything down", file=sys.stderr)
-        down(aws, args)
+        ssh = ["ssh", "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+               "-o", f"UserKnownHostsFile={STATE}/known_hosts", "-o", "StrictHostKeyChecking=accept-new",
+               "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", f"ec2-user@{about['PublicIpAddress']}"]
+        timer = see_timer(ssh)
+        ready = time.time()
+    except BaseException as error:
+        # Nothing stops this part but SIGKILL.
+        for each in STOPS:
+            signal.signal(each, signal.SIG_IGN)
+        say(f"up: {error or type(error).__name__}. Taking everything down.")
+        down(aws, args, instance, launching)
         raise
-    record = {"instance": instance, "type": args.type, "launched": launched, "minutes": args.minutes, "ssh": ssh}
+    record = {"instance": instance, "type": args.type, "region": args.region, "launched": launched, "ready": ready,
+              "minutes": args.minutes, "ssh": ssh}
     (STATE / "parent.json").write_text(json.dumps(record, indent=1) + "\n")
     print(json.dumps(record))
-    print(seen.stdout.strip())
+    print(timer)
 
 
-def down(aws, _args):
-    machines = [name for kind, name in aws.left() if kind == "instance"]
+def see_timer(ssh):
+    """Do not leave a machine running that has not shown its own end."""
+    check = ("test -e /var/lib/garden-ready && grep -q nitro_enclaves.mempool /proc/cmdline"
+             " && test -e /run/systemd/shutdown/scheduled && cat /run/systemd/shutdown/scheduled")
+    deadline = time.monotonic() + 420
+    error = ""
+    while time.monotonic() < deadline:
+        try:
+            seen = subprocess.run([*ssh, check], capture_output=True, text=True, timeout=30)
+            if seen.returncode == 0:
+                return seen.stdout.strip()
+            error = seen.stderr.strip()
+        except subprocess.TimeoutExpired:
+            error = "ssh hung"
+        time.sleep(5)
+    raise Failure(f"the parent never showed its shutdown timer: {error}")
+
+
+def down(aws, args, instance=None, launching=False):
+    machines = {instance} if instance else set()
+    # A machine whose launch was cut short may take a moment to be listed.
+    deadline = time.monotonic() + (60 if launching and not instance else 0)
+    while True:
+        machines |= {name for kind, name in aws.left() if kind == "instance"}
+        if machines or time.monotonic() >= deadline:
+            break
+        time.sleep(5)
     if machines:
-        aws("ec2", "terminate-instances", "--instance-ids", *machines)
-        aws("ec2", "wait", "instance-terminated", "--instance-ids", *machines)
+        say(f"ending {' '.join(machines)}")
+        aws.insist("ec2", "terminate-instances", "--instance-ids", *machines)
+        deadline = time.monotonic() + 420
+        while True:
+            told = aws.insist("ec2", "describe-instances", "--instance-ids", *machines)
+            states = [i["State"]["Name"] for each in told["Reservations"] for i in each["Instances"]]
+            if all(state == "terminated" for state in states):
+                break
+            if time.monotonic() > deadline:
+                raise Failure(f"STILL THERE: {machines} {states}. Run down again.")
+            time.sleep(5)
     for kind, name in aws.left():
         if kind == "key":
             aws("ec2", "delete-key-pair", "--key-pair-id", name)
         elif kind == "group":
-            aws("ec2", "delete-security-group", "--group-id", name)
-    left(aws, _args)
+            aws.insist("ec2", "delete-security-group", "--group-id", name)
+    left(aws, args)
 
 
-def left(aws, _args):
+def left(aws, args):
     for _ in range(12):  # a deleted volume stays listed for a moment
         found = aws.left()
         if not found:
-            print("nothing left")
+            say(f"nothing left in {args.region} for {args.profile}")
             return
         time.sleep(5)
-    sys.exit(f"STILL THERE: {found}")
+    raise Failure(f"STILL THERE: {found}. Run down again.")
+
+
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def stop(number, _frame):
+    raise Failure(f"stopped by {signal.Signals(number).name}")
 
 
 def main():
@@ -181,7 +252,13 @@ def main():
     parser.add_argument("--minutes", type=int, default=90, help="until the machine ends itself")
     parser.add_argument("--pool", type=int, default=12288, help="MiB of the parent reserved for sandboxes")
     args = parser.parse_args()
-    {"up": up, "down": down, "left": left}[args.op](Aws(args), args)
+    for each in STOPS:
+        signal.signal(each, stop)
+    try:
+        {"up": up, "down": down, "left": left}[args.op](Aws(args), args)
+    except Failure as error:
+        say(error)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
