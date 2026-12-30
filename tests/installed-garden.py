@@ -9,7 +9,7 @@ import tempfile
 import uuid
 
 from compiler_checks import app_jobs
-from desktop.recovery import HOME, cell_records, show_home, wait
+from desktop.recovery import HOME, cell_records, program_output, show_home, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -75,8 +75,10 @@ def exercise(profile):
                "key 28 down", "key 28 up")
 
     def counter(code, label, n):
+        start = console.stat().st_size
         assert "exited with 0" in garden("start", "-w", "100", code, label)
-        assert f"counter: {n}\n" in log()
+        output = program_output(console, start, label)
+        assert f"counter: {n}\n" in output, output
 
     shutil.copytree(ROOT / "src", profile / "src", ignore=shutil.ignore_patterns(".base"))
     with (profile / "disk.img").open("xb") as image:
@@ -272,8 +274,9 @@ fn main boot rchan sys.llm.Grant = {{
                 wait(lambda: answer in garden("thread", "read", "4"), "replacement model answer")
                 recovered = garden("thread", "read", "4")
                 assert recovered.count("Person: c") == 1 and recovered.count(answer) == 1
-                assert log().count("llm_probe: GPU") == 1 and log().count("llm_probe: conversation") == 3
-                assert log().count("llm_probe: held conversation dropped") == 1
+                wait(lambda: log().count("llm_probe: conversation") == 3
+                     and log().count("llm_probe: held conversation dropped") == 1, "the probe's conversations")
+                assert log().count("llm_probe: GPU") == 1
                 assert app_jobs(log()) == 0
             assert head("upstream") == base and head("main") == personal
             assert src("hash", "editor") == draft

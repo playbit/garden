@@ -197,6 +197,7 @@ enum intrinsic {
     SELECT_SIZED,
     POST_RECORD = 121,
     SELECT_ARRAY,
+    SELECT_EXPECT,
     RECORD_MOUNT = 125,
     RECORD_STAGE,
     RECORD_EDIT,
@@ -1911,19 +1912,35 @@ static bool packed_message(struct writer* w, uint32_t t) {
     return false;
 }
 
+/* The roles of a message's attachments and its type. What a select
+ * expects also says whether a schema precedes the operation, or that
+ * the type is a mailbox's packet. */
+enum form { BARE, CHECKED, PACKET };
+static int64_t message_meta(enum intrinsic op, int64_t roles, enum form form, enum kind type) {
+    if (op == SELECT_EXPECT)
+        roles = roles * 65536 + form;
+    return roles * 65536 + type;
+}
+
 static bool record_message(
     struct writer* w, const struct node* e, uint32_t type, enum kind result, enum intrinsic op) {
-    bool                send = op != RECV_RECORD;
+    bool                send = op != RECV_RECORD && op != SELECT_EXPECT;
     struct checker*     ck = w->ck;
     const struct tinfo* info = tinfo_get(w->st, type, 0);
     bool                packed = send && packed_message(w, type);
     if (!send && info->size > SYS_MSG_MAX && packet_message(ck, type))
-        return record(w, e, BUILTIN, result, RECV_PACKET, wire_type(w, type));
+        return record(
+            w,
+            e,
+            BUILTIN,
+            result,
+            op == RECV_RECORD ? RECV_PACKET : op,
+            message_meta(op, 0, PACKET, wire_type(w, type)));
     /* A fixed record larger than a message can travel only over
      * a private channel. It never uses the wire codec or attachments. */
     if (info->size > SYS_MSG_MAX && info->size <= CO_CHANNEL_BYTES_MAX - 8
         && info->shape == SH_FIXED && !info->any_link && !info->has_slice && !info->has_ref
-        && !info->has_handle && (op == SEND_RECORD || op == RECV_RECORD))
+        && !info->has_handle && op != SELECT_RECORD)
         return record(w, e, BUILTIN, result, op, wire_type(w, type));
     if (info->size > SYS_MSG_MAX || (info->any_link && !fixed_message(w, type))
         || (!packed && (info->shape != SH_FIXED || info->has_ref || info->has_slice)))
@@ -1935,7 +1952,7 @@ static bool record_message(
         || type_lendable(&ck->types[type]))
     {
         uint32_t role = k == TY_WCHAN ? 1 : k == TY_RCHAN ? 2 : 3;
-        return record(w, e, BUILTIN, result, op, role * 65536u + CAP);
+        return record(w, e, BUILTIN, result, op, message_meta(op, role, BARE, CAP));
     }
     /* The optional tag occupies the first word. Set the presence
      * bit on the one opaque handle in the following word. */
@@ -1944,20 +1961,26 @@ static bool record_message(
             || ck->types[ck->types[type].a].kind == TY_RCHAN))
     {
         uint32_t role = ck->types[ck->types[type].a].kind == TY_WCHAN ? 5 : 6;
-        return record(w, e, BUILTIN, result, op, role * 65536ll + ty);
+        return record(w, e, BUILTIN, result, op, message_meta(op, role, BARE, ty));
     }
     if (k == TY_OPT
         && (ck->types[ck->types[type].a].kind == TY_PROGRAM
             || (ck->types[ck->types[type].a].kind == TY_CAP
                 && ck->types[ck->types[type].a].a == CAP_MEMORY)))
-        return record(w, e, BUILTIN, result, op, 7 * 65536u + ty);
+        return record(w, e, BUILTIN, result, op, message_meta(op, 7, BARE, ty));
     if (fixed_message(w, type)) {
         if (send)
             return (op == SELECT_RECORD || outgoing(w, e, type, 0))
                 && record(w, e, BUILTIN, result, op, ty);
         uint32_t len = shape_write(ck, type, schema);
         return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
-            && record(w, e, BUILTIN, result, RECV_FLAT, ty);
+            && record(
+                   w,
+                   e,
+                   BUILTIN,
+                   result,
+                   op == RECV_RECORD ? RECV_FLAT : op,
+                   message_meta(op, 0, CHECKED, ty));
     }
     if (ck->types[type].kind != TY_REC)
         return false;
@@ -1971,9 +1994,10 @@ static bool record_message(
         uint32_t len = message_schema(w, type, schema);
         if (!len || !text(w, e, MESSAGE_SCHEMA, STR, schema, len))
             return false;
-        op = RECV_TYPED;
+        if (op == RECV_RECORD)
+            op = RECV_TYPED;
     }
-    return record(w, e, BUILTIN, result, op, shape * 65536ll + ty);
+    return record(w, e, BUILTIN, result, op, message_meta(op, shape, checked ? CHECKED : BARE, ty));
 }
 
 static bool byte_message(struct checker* ck, uint32_t t) {
@@ -2040,6 +2064,27 @@ static bool receive_packed(
     int64_t  descriptor = ((int64_t)roles * 65536 + dest) * 65536 + wire_type(w, elem);
     return len && schema[0] != 0xfe && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
         && record(w, e, BUILTIN, result, RECV_PACKED, descriptor);
+}
+
+/* Describes what the arm just offered will receive, so that the
+ * select can reject a malformed message before it chooses the arm. */
+static bool expect_message(struct writer* w, const struct node* e, uint32_t elem) {
+    uint8_t   schema[SCHEMA_BYTES_MAX];
+    uint32_t  roles = 0, len;
+    bool      checked = false, array = w->ck->types[elem].kind == TY_ARR;
+    enum kind ty = wire_type(w, elem);
+    if (byte_message(w->ck, elem))
+        return record(w, e, BUILTIN, UNIT, SELECT_EXPECT, ty);
+    if (!array && sized_message(w, elem))
+        return true;
+    if (!array && !packed_message(w, elem))
+        return record_message(w, e, elem, UNIT, SELECT_EXPECT);
+    if (!array && has_handle(w->st, elem) && !record_roles(w, elem, &roles, &checked, false))
+        return false;
+    len = roles ? message_schema(w, elem, schema) : shape_write(w->ck, elem, schema);
+    return len && text(w, e, MESSAGE_SCHEMA, STR, schema, len)
+        && record(
+               w, e, BUILTIN, UNIT, SELECT_EXPECT, message_meta(SELECT_EXPECT, roles, CHECKED, ty));
 }
 
 static bool receive_sized(
@@ -3949,7 +3994,8 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             op = SELECT_ARRAY;
             meta = chunks[count];
         }
-        if (!record(w, a, BUILTIN, UNIT, op, meta))
+        if (!record(w, a, BUILTIN, UNIT, op, meta)
+            || (received[count] && !expect_message(w, a, received[count])))
             return false;
         count++;
     }

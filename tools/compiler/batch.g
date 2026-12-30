@@ -5,13 +5,15 @@
 -- faults or passes its deadline costs only its own answer.
 type Input = rec rx rchan arr byte, pos int, pending arr byte
 
-type Request = rec id u32, input cap Memory, length int
+-- The records of one program, and the target and objects that every
+-- compiler cell reads in place.
+type Request = rec id u32, input cap Memory, length int, support cap Memory
 
--- What every job shares: a native_request header without its source size
--- (apps/source_native.h), the page and objects that follow the source,
--- the path to name files by and the directory's files.
-type Shared = rec input cap Memory, support int, base int, length int
+-- The directory's files, after the path to name them by.
+type Tree = rec input cap Memory, base int, length int
 
+-- The support is a native_request header (apps/source_native.h), then
+-- the page and objects whose sizes it gives.
 const HEADER int = 104
 
 -- A program's full name is the first size bytes.
@@ -44,17 +46,28 @@ fn read p ref Input, dst view byte = {
 
 fn pages n int -> int = (n + 4095) / 4096 * 4096
 
+fn receive p ref Input, n int -> cap Memory = {
+  let memory = try memcreate (pages n)
+  let bytes = try map memory
+  read p bytes[0..n]
+  memory
+}
+
 -- Runs alone in its cell. The caller reads the answer after it ends.
 -- A native spawn passes no Memory in its arguments, so the job is a message.
 fn compile jobs rchan Request, reply wchan Answer = {
   use sys.compiler
   let job = try recv jobs
   let input = map slice byte job.input
-  let request = input[0..job.length]
-  var output = try memcreate (compiler.guest.capacity request)
+  let support = map slice byte job.support
+  let page = HEADER + int (load u32 support 40)
+  let end = page + int (load u32 support 44)
+  let target = compiler.guest.descriptor support
+  let request = compiler.guest.Request { root = input[0..32], records = input[32..job.length], target = target, page = support[HEADER..page], objects = support[page..end] }
+  var output = try memcreate compiler.linker.PROGRAM_MAX
   let bytes = try map output
   var errors = buffer byte
-  let image = compiler.guest.frozen request bytes errors
+  let image = compiler.guest.compile request bytes errors
   if errors.len == 0 && !image.oversized then {
     try send reply Answer { job.id, BINARY, image.size, clone output }
     return
@@ -77,15 +90,13 @@ fn refuse id u32, why str -> Answer = {
 -- directory or program go straight to the host.
 type Prepared = rec refused bool, id u32, size int, output cap Memory
 
-fn prepare shares rchan Shared, names rchan Name, reply wchan Prepared = {
+fn prepare trees rchan Tree, names rchan Name, reply wchan Prepared = {
   use sys.compiler
-  let shared = try recv shares
-  let input = map slice byte shared.input
-  let support = input[HEADER..shared.support]
-  let first = shared.support + shared.base
+  let source = try recv trees
+  let input = map slice byte source.input
   var errors = buffer byte
   let started = monotime ()
-  let ok = compiler.prepare.directory input[first..shared.length] input[shared.support..first] errors { tree =>
+  let ok = compiler.prepare.directory input[source.base..source.length] input[0..source.base] errors { tree =>
     let opened = monotime ()
     var total = 0
     for name in names {
@@ -96,15 +107,11 @@ fn prepare shares rchan Shared, names rchan Name, reply wchan Prepared = {
         try send reply Prepared { true, name.id, answer.size, clone answer.output }
         continue
       }
-      let length = HEADER + size + support.len
-      var output = try memcreate (pages length)
+      var output = try memcreate (pages size)
       let bytes = try map output
-      std.blit bytes[0..HEADER] input[0..HEADER]
-      store bytes 36 (u32 size)
-      compiler.prepare.write tree bytes[HEADER..HEADER + size]
-      std.blit bytes[HEADER + size..length] support
+      compiler.prepare.write tree bytes[0..size]
       total = total + size
-      try send reply Prepared { false, name.id, length, clone output }
+      try send reply Prepared { false, name.id, size, clone output }
     }
     print "source us read " (int ((opened - started) / 1us)) " prepare and wait " (int ((monotime () - opened) / 1us)) " bytes " total "\n"
   }
@@ -116,9 +123,9 @@ fn prepare shares rchan Shared, names rchan Name, reply wchan Prepared = {
 }
 
 -- Pass what is prepared to the compilers and what is refused to the host.
-fn forward prepared rchan Prepared, jobs wchan Request, answers wchan Answer = {
+fn forward prepared rchan Prepared, support cap Memory, jobs wchan Request, answers wchan Answer = {
   for item in prepared {
-    if item.refused then try send answers Answer { item.id, DIAGNOSTIC, item.size, clone item.output } else try send jobs Request { item.id, clone item.output, item.size }
+    if item.refused then try send answers Answer { item.id, DIAGNOSTIC, item.size, clone item.output } else try send jobs Request { item.id, clone item.output, item.size, clone support }
   }
 }
 
@@ -128,7 +135,7 @@ fn run request Request, seconds int -> Answer = {
   let reply, answers = channel Answer 1
   let started = spawn cell compile jobs reply
   if let child = started then {
-    try send work Request { id, clone request.input, request.length }
+    try send work Request { id, clone request.input, request.length, clone request.support }
     var expired = false
     let code = select {
       await child status => if let n = status then n else std.cell.STOPPED
@@ -194,25 +201,22 @@ fn main startup cap Mailbox = {
   read stream header
   let support = int (load u32 header 0)
   let base = int (load u32 header 4)
-  let length = support + base + int (load u32 header 8)
+  let length = base + int (load u32 header 8)
   let workers = int (load u32 header 12)
   let seconds = int (load u32 header 16)
   assert HEADER < support && support <= 16 * 1024 * 1024 && length <= 48 * 1024 * 1024 && 0 < workers && workers <= 16 && seconds > 0
-  let input = try memcreate (pages length)
-  {
-    let bytes = try map input
-    read stream bytes[0..length]
-  }
-  let share, shares = channel Shared 1
+  let shared = receive stream support
+  let input = receive stream length
+  let send_tree, trees = channel Tree 1
   let ask, names = channel Name 16
   let reply, prepared = channel Prepared 1
-  let reader = spawn cell prepare shares names reply
+  let reader = spawn cell prepare trees names reply
   let preparer = if let child = reader then child else panic "the source reader could not start"
-  try send share Shared { clone input, support, base, length }
+  try send send_tree Tree { clone input, base, length }
   let jobs, queue = channel Request
   let answers, results = channel Answer
   let done = spawn coro writer results tx
-  let forwarded = spawn coro forward prepared jobs (clone answers)
+  let forwarded = spawn coro forward prepared (clone shared) jobs (clone answers)
   var running = arr 16 opt task int
   for i in 0..workers { running[i] = Some (spawn coro worker (clone queue) (clone answers) seconds) }
   drop queue

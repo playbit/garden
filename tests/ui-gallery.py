@@ -110,6 +110,7 @@ import time
 import uuid
 from pathlib import Path
 
+from desktop.recovery import program_output
 from edr import png
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -896,8 +897,10 @@ def font_frames(name, text, out):
         capture(label, (20220, 20758, 37860))
     if frames[-2][1] == frames[-1][1]:
         sys.exit("ui-gallery: committing Japanese did not remove its underline")
+    log = BUILD / f"{name}.console"
+    start = log.stat().st_size
     garden("load", "-n", name, "-w", "20", "_build/tests/emoji.g.bin")
-    transcript = console(name)
+    transcript = program_output(log, start, "/garden/_build/tests/emoji.g.bin")
     if "fallback 2 37860" not in transcript:
         sys.exit("ui-gallery: the font reference program did not complete its mixed line")
     if out is not None:

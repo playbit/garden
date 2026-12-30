@@ -2561,26 +2561,46 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
         ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
         ("field_order", Path("tests/compiler/field_order.g").read_text()),
+        ("turns", Path("tests/compiler/turns.g").read_text()),
+        ("closed_readers", Path("tests/compiler/closed_readers.g").read_text()),
+        ("closed_writers", Path("tests/compiler/closed_writers.g").read_text()),
         ("sized_order", 'type E = rec id u16, body arr byte\n'
                         'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
                         'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
                         'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
                         'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
+        ("replaced_owners", Path("tests/compiler/replaced_owners.g").read_text()),
+        ("tried_records", Path("tests/compiler/tried_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             (tree / "probe.g").write_text(text + "\n")
             (tree / "prelude.g").write_text(prelude)
-            if name == "packet_channel":
+            if name in ("packet_channel", "closed_readers"):
                 (tree / "std").mkdir()
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    # A receive straight into a global has no place for this record yet.
+    # It must not become the description that a select gives before it waits.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("type Hold = rec text str, n int\n"
+                                      "global kept opt Hold\n"
+                                      "fn main = {\n"
+                                      "  let tx, rx = channel Hold 1\n"
+                                      "  try send tx Hold { \"abc\", 7 }\n"
+                                      "  kept = recv rx\n"
+                                      "  assert (try kept).n == 7\n"
+                                      "}\n")
+        (tree / "prelude.g").write_text(prelude)
+        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "packed destination capacity"))
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
-    for name in ("held_stacks", "await_results", "await_numbers", "keep_slices"):
+    for name in ("held_stacks", "select_malformed", "await_results", "await_numbers", "keep_slices"):
         root, pack, _, _ = snapshot.freeze(Path("src"), f"tests.{name}.main")
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     expected = {}
@@ -2632,10 +2652,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
     # Run the C build of each. The native image built from source has to
-    # print the same lines below. The exporter has no form for the first two
+    # print the same lines below. The exporter has no form for the first three
     # or for deep_arrays.
     controls = {}
-    for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
+    for name in ("packet_channel", "child_records", "closed_readers", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
                  "replaced_arrays", "deep_arrays", "operand_owners", "field_order"):
@@ -2853,6 +2873,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                                             b"4 chosen 4104240224, returned 4133240224 left 240224\n",
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
+                          "turns": b"turns: ok\n",
+                          "closed_writers": b"closed writers: ok\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
                           "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
@@ -2860,11 +2882,14 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
                                               b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
                                               b"handles 4096 8192 4, a global's 8192 12288 2\n",
+                          "replaced_owners": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/replaced_owners.g"), "run")).encode(),
+                          "tried_records": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/tried_records.g"), "run")).encode(),
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
                           "channel_private": b"channel_private: ok\n",
                           "queued_wait": b"queued_wait: ok\n",
+                          "select_malformed": b"select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets\n",
                           "compiler.sized": b"typed queues: 42\n",
                           "held_stacks": b"stacks: held\n",
                           "await_results": b"".join(

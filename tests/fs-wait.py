@@ -53,7 +53,7 @@ def main():
             print(f"fs: Bedrock found no message or timer due with {SESSIONS - 1} waits asleep")
             return
         # A session without a data stack would end the service. This one has fewer.
-        log = fs_local.boot(disk, "fsids=2-99", program="fs_wait", service="/tests/fs_tight.g.bin")
+        log = fs_local.boot(disk, "fsids=2-99", program="fs_wait", service="/garden/_build/tests/fs_tight.g.bin")
         for marker in ("kept its pinned reader", "a rename and the deletion", "a wait followed an alias",
                        "a folder's wait compared files and names",
                        "a folder's wait ended when an alias led elsewhere",

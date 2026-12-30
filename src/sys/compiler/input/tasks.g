@@ -83,11 +83,11 @@ fn fields t ref layout.Table, x Op, slots ref arr MESSAGE_FIELDS int -> bool = {
   if !layout.valid t ty then return false
   if ty == CAP then {
     slots[0] = x.imm / TYPE_RADIX
-    return (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_RECORD) && slots[0] >= 1 && slots[0] <= 3
+    return (x.id == POST_RECORD || x.id == SEND_RECORD || x.id == RECV_RECORD || x.id == SELECT_EXPECT) && slots[0] >= 1 && slots[0] <= 3
   }
   let item = t.types[ty]
   if item.kind != layout.RECORD || item.size <= 0 || item.size > 4000 then return false
-  let packed = x.id == SEND_PACKED || x.id == SELECT_RECORD && layout.dynamic t ty
+  let packed = x.id == SEND_PACKED || (x.id == SELECT_RECORD || x.id == SELECT_EXPECT) && layout.dynamic t ty
   if packed then {
     if item.shape == 3 then {
       if item.count == 0 || item.size > 4000 - 8 then return false
@@ -258,12 +258,43 @@ fn packet t ref layout.Table, x Op -> bool = {
   if !layout.valid t x.ty || !layout.valid t x.imm then return false
   let opt = t.types[x.ty]
   if opt.kind != layout.RECORD || opt.count != 2 || t.fields[opt.first].ty != BOOL || t.fields[opt.first + 1].ty != x.imm then return false
-  let msg = t.types[x.imm]
+  packet_record t x.imm
+}
+
+fn packet_record t ref layout.Table, ty int -> bool = {
+  let msg = t.types[ty]
   if msg.kind != layout.RECORD || msg.size != 4024 || msg.count != 3 || t.fields[msg.first].ty != INT then return false
   let gift = t.types[t.fields[msg.first + 1].ty]
   if gift.kind != layout.RECORD || gift.count != 2 || t.fields[gift.first].ty != BOOL || t.fields[gift.first + 1].ty != CAP then return false
   let bytes = t.fields[msg.first + 2].ty
   t.types[bytes].kind == layout.ARRAY && layout.element t bytes == BYTE && t.types[bytes].size == 4000
+}
+
+-- A select checks a message before its arm receives it. The two must
+-- describe the same type, but nothing here compares them. The receive
+-- stays safe without that, as it checks each message itself. An arm with
+-- a wrong or missing description loses messages, or is chosen for one
+-- that its receive refuses. The slots are checked with the roles.
+-- A larger record needs no schema, since no message has its size.
+fn expected s ref Check, t ref layout.Table, x Op -> bool = {
+  let ty = x.imm % TYPE_RADIX
+  let form = x.imm / TYPE_RADIX % TYPE_RADIX
+  let roles = x.imm / TYPE_RADIX / TYPE_RADIX
+  if x.ty != UNIT || x.imm <= 0 || form > 2 || !layout.valid t ty then return false
+  if form == 2 then return roles == 0 && packet_record t ty
+  if form == 1 then {
+    if s.height <= s.scopes[s.depth].height || s.stack[s.height - 1] != codec.MARKER then return false
+    s.height = s.height - 1
+  }
+  let item = t.types[ty]
+  if item.kind == layout.SIZED then {
+    let elem = t.types[layout.element t ty]
+    return roles == 0 && elem.flat && elem.size >= 1 && elem.size <= 4000 && (form == 1 || layout.element t ty == BYTE)
+  }
+  if roles == 0 && item.flat && !layout.dynamic t ty then return (layout.aggregate t ty || scalar ty) && item.size >= 1 && item.size <= 65536 - 8 && form == 1 == (item.size <= 4000)
+  if item.shape == 2 && form == 0 then return false
+  var slots = arr MESSAGE_FIELDS int
+  fields t { id = SELECT_EXPECT, imm = roles * TYPE_RADIX + ty } slots
 }
 
 fn valid s ref Check, t ref layout.Table, x Op -> bool = {
@@ -338,6 +369,7 @@ fn valid s ref Check, t ref layout.Table, x Op -> bool = {
   if x.id == SEND_WORD then return x.ty == BOOL && x.imm == 2 && pop s INT && pop s CAP
   if x.id == SELECT_START then return x.ty == UNIT && x.imm == 2 && pop s BOOL && pop s INT
   if x.id == SELECT_END then return x.ty == UNIT && x.imm >= 1 && x.imm <= 3 && pop s CAP && pop s CAP
+  if x.id == SELECT_EXPECT then return expected s t x
   if x.id == SELECT_TYPED then return x.ty == UNIT && x.imm >= 1 && x.imm <= 1 + STACKS && pop s CAP
   if x.id == SELECT_RECV || x.id == SELECT_CELL || x.id == SELECT_CAP then return x.ty == UNIT && x.imm == 1 && pop s CAP
   if x.id == SELECT_SEND then return x.ty == UNIT && x.imm == 2 && pop s INT && pop s CAP
@@ -418,8 +450,11 @@ fn child s ref Check, p ref Program, x Op -> bool = {
 -- Registration is contiguous. Only the optional endpoint projection
 -- can branch. Every arm registers at the same depth, even a disabled one.
 -- offers includes the final wait so zero always means outside the group.
+-- What a message must satisfy directly follows the offer it belongs to.
 fn sequence s ref Check, data str, i int, x Op -> bool = {
   let id = if x.op == BUILTIN then x.id else 0
+  let offered = s.offered
+  s.offered = id == SELECT_TYPED || id == SELECT_CAP || offered && x.op == MESSAGE_SCHEMA
   if id == SELECT_START then {
     if i < 2 || s.offers != 0 then return false
     let n = read data (i - 2)
@@ -432,7 +467,7 @@ fn sequence s ref Check, data str, i int, x Op -> bool = {
     if s.offers == 0 || s.level != s.depth || id == SELECT_WAIT != (s.offers == 1) then return false
     s.offers = s.offers - 1
     s.selected = s.offers == 0
-  } else if s.offers != 0 then {
+  } else if id == SELECT_EXPECT then return offered && s.level == s.depth else if s.offers != 0 then {
     return x.op == MESSAGE_SCHEMA || x.op == LITERAL || x.op == LOCAL || x.op == FIELD || x.op == PRESENT || x.op == IF || s.depth > s.level && (x.op == ELSE || x.op == ENDIF)
   } else if id == SELECT_SENT || id == SELECT_RECEIVED then return s.selected
   true
