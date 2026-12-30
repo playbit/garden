@@ -723,7 +723,7 @@ func boot(_ instance: Instance, _ spec: BootSpec, prepareMissing: (() throws -> 
     }
     for f in ["_build/Garden.app/Contents/MacOS/GardenVM", "_build/linux/Image", "_build/initramfs.cpio"]
     where !FileManager.default.isReadableFile(atPath: f) {
-        throw Failure("\(f): no such file (did you run make?)")
+        throw Failure("\(f): no such file (run gmake, or for a test tools/build-app.sh)")
     }
     var created: String? = nil
     let storePath = spec.store ?? instance.storePath

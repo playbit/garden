@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-_err() { echo "$0: $@ (did you run make?)" >&2; exit 1; }
+_err() { echo "$0: $@ (run gmake, or for a test tools/build-app.sh)" >&2; exit 1; }
 
 if [ "${1-}" = --help ]; then
   echo "usage: $0    # open Garden Home with the agent service, and the G model when the store holds it"

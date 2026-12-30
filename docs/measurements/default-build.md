@@ -5,7 +5,7 @@ Garden, and `gmake full` does all of it.
 
 | From an empty `_build`, downloads in place | Elapsed | User and system |
 |---|---:|---:|
-| `gmake build`: 36 G programs, 257 C compilations, 148 links | 637 s | 433 s |
+| `gmake build`: 35 G programs, 257 C compilations, 148 links | 637 s | 433 s |
 | then `gmake test-programs`: 403 G programs | 1,086 s | 1,700 s |
 | then `gmake test-host` | 414 s | 868 s |
 
@@ -21,7 +21,7 @@ seven times the first row.
 
 `gmake` also formats every C file, which is the difference between the
 first two rows. After any edit under `src/` it runs `lang` for each of the
-36 programs, and compiles only those whose C changed.
+35 programs, and compiles only those whose C changed.
 
 [M5 Max](README.md#november-2026-mac-setups), `-j6`, one run of each.
 Load average was 140 to 180 from other work, so elapsed times are upper

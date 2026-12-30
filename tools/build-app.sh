@@ -79,15 +79,17 @@ program_paths() {
 }
 
 # A boot of a program needs the ones it can start too (tools/selection.py).
-# Build those whose binary is missing or is another version's.
+# Build those that are missing, are another version's or were linked before
+# the compiler or runtime there is now, which their code hash does not say.
 build_children() {
-  PATHS=$paths python3 - "$b" "$binary" <<'PYTHON'
+  PATHS=$paths python3 - "$b" "$binary" "$APP_BACKEND" "$APP_LANG" $APP_OBJS <<'PYTHON'
 from pathlib import Path
 import os
 import subprocess
 import sys
 
-build, root = map(Path, sys.argv[1:])
+build, root, *inputs = map(Path, sys.argv[1:])
+since = max(path.stat().st_mtime_ns for path in inputs)
 paths = dict(line.split() for line in os.environ["PATHS"].splitlines())
 todo = [root]
 for binary in todo:
@@ -97,8 +99,12 @@ for binary in todo:
             continue
         child = build / paths[name]
         # The program's code hash in its trailer (struct sys_program, cell/sys.h).
-        if not child.is_file() or child.read_bytes()[-132:-100].hex() != code:
-            subprocess.run(["tools/build-app.sh", name], stdout=subprocess.DEVNULL, check=True)
+        if (not child.is_file() or not child.with_suffix(".deps").is_file()
+                or child.stat().st_mtime_ns < since
+                or child.read_bytes()[-132:-100].hex() != code):
+            made = subprocess.run(["tools/build-app.sh", name], stdout=subprocess.DEVNULL)
+            if made.returncode:
+                sys.exit(f"tools/build-app.sh: {name}, which {root} can start, does not build")
         if child not in todo:
             todo.append(child)
 PYTHON

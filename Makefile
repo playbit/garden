@@ -309,7 +309,7 @@ $(LIB_TESTS_OK): %.ok: %
 # ---- the object store's test ---------------------------------------------
 # lib/ostore.c is the store of format version 7 (lib/ostore.h), which Bedrock
 # keeps its store with (bedrock/store.c embeds it). Its model test runs under
-# ASan and UBSan, and a core that fails it builds no Bedrock.
+# ASan and UBSan with the host tests.
 $(B)/storeverify: tools/verify-store.c lib/ostore.c lib/sha256.c lib/ostore.h lib/ostore_private.h lib/sha256.h Makefile
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
@@ -912,9 +912,21 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@python3 tests/fetch-blob.py
 	@touch $@
 
+# Programs that src.ok does not reach, in source trees without the rest of src/.
+FIXTURE_APPS := $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
+$(FIXTURE_APPS:%=$(B)/check/%.ok): $(B)/check/%.g.ok: $(APP_LANG) $(SRC_TREE) | $(FORMAT_G)
+	@mkdir -p $(@D)
+	@$(APP_LANG) check $(FIXTURE_TREE) $(G_MAIN)
+	@touch $@
+$(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): private FIXTURE_TREE := $(QUIC_VECTOR_TREE)
+$(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): $(QUIC_VECTOR_TREE)/.ready $(wildcard tests/quic/vectors/*.g)
+$(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): private FIXTURE_TREE := $(STORE_FIXTURE_TREE)
+$(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): $(STORE_FIXTURE_TREE)/.ready
+
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
-    $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
+    $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok \
+    $(FIXTURE_APPS:%=$(B)/check/%.ok)
 build: $(B)/app.env $(filter-out $(B)/tests/%,$(APP_BINS)) $(B)/bedrock
 test-programs: $(filter $(B)/tests/%,$(APP_BINS))
 

@@ -207,7 +207,7 @@ class Garden(World):
         cells = [w for w in scenario.boot if "=" not in w]
         for f in machine + cells:
             if not (ROOT / f).is_file():
-                raise Broken(f"{f}: no such file (did you run gmake?)")
+                raise Broken(f"{f}: no such file (run gmake, or for a test tools/build-app.sh)")
         self.scene = any(w.startswith("gateway=") for w in words)
         words, cells = self.boot_line(words, cells)
         line = " ".join(["console=hvc0 share=garden driver_async_probe=virtio-pci", f"sim={seed}",
