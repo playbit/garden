@@ -114,6 +114,9 @@ def regressions():
                          "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
         ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
                            "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
+        ("unit_and_space", "const app u64 = 5\nfn main = app.f ()", "", False),
+        ("used_for", "fn main = { use app; for app in 0..2 { print app } }", "", False),
+        ("used_if", "fn o -> opt int = Some 1\nfn main = { use app; if let app = o () then print app }", "app.main", True),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),

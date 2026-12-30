@@ -113,12 +113,18 @@ class Desktop:
             self.click(name, first=True)
 
     def keys(self, text):
-        events = []
-        for c in text:
-            code, shift = CODES[c]
-            events += ["key 42 down"] * shift + [f"key {code} down", f"key {code} up"] + ["key 42 up"] * shift
-        for i in range(0, len(events), 12):
-            self("input", *events[i:i + 12])
+        """Type no faster than it appears. Home keeps 16 events for a window
+        that stands still, as one does on a busy Mac, and drops the rest."""
+        for i in range(0, len(text), 4):
+            events = []
+            for c in text[i:i + 4]:
+                code, shift = CODES[c]
+                events += ["key 42 down"] * shift + [f"key {code} down", f"key {code} up"] + ["key 42 up"] * shift
+            typed = text[:i + 4]
+            before = self("tree").count(typed)
+            self("input", *events)
+            if i + 4 < len(text):
+                wait(lambda: self("tree").count(typed) > before, "what was typed: " + typed)
 
     def replace(self, line, word, text):
         """Double-click a word in the front editor and type over it. A line is
@@ -126,8 +132,9 @@ class Desktop:
         def at():
             return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
 
-        # A window that just opened still moves into its place, and controls
-        # come above the text.
+        # A window that just opened still moves into its place. The controls
+        # push the text down once the compiler has read it.
+        self.see('"View Source"')
         was = None
         while (now := at()) != was:
             was = now
@@ -145,10 +152,12 @@ class Desktop:
         self.save()
 
     def save(self):
-        # Another editor may say Saved already.
-        saved = self("tree").count('"Saved"')
+        # What was typed may still be on its way. Another editor may have
+        # changes of its own.
+        self.see('"Unsaved changes"')
+        unsaved = self("tree").count('"Unsaved changes"')
         self("input", "key 125 down", "key 31 down", "key 31 up", "key 125 up")
-        wait(lambda: self("tree").count('"Saved"') > saved, "the save")
+        wait(lambda: self("tree").count('"Unsaved changes"') < unsaved, "the save")
 
     def edit(self, branch, text):
         self.outline(branch)
