@@ -1,6 +1,6 @@
 /* cell/test/assets_test.c: the blob catalog and blob table readers of
  * cell/assets.h and cell/system_assets.h, and cell_blobs of cell/assets.c,
- * on the host, under ASan and UBSan (the Makefile runs it on every build).
+ * on the host, under ASan and UBSan (`gmake test-host` runs it).
  * A catalog or a table is what every G program with a blob reads at its
  * start, so the readers are fed a valid one, every truncation of a catalog
  * and hostile counts and lengths, each in an allocation of exactly its

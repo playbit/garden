@@ -30,7 +30,7 @@ def launcher(runtime, build, toolchain):
             assert image != control and image[-140:-132] == b"GRNPRG4\0"
             assert image[-140:] == control[-140:]
             job = f"native: build {image[-132:-100].hex()} {toolchain.hex()}"
-            assert job.encode() in console.read_bytes()
+            runtime["wait"](lambda: job.encode() in console.read_bytes(), "the launcher's job on the console")
             path = build / "launcher.bin"
             path.write_bytes(image)
             return path.relative_to(source.ROOT)

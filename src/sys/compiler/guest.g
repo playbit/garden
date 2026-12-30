@@ -1,5 +1,6 @@
 -- Source hands one immutable request to a fresh cell. The only reply
--- is a diagnostic or the exact length and a read-only clone of the image.
+-- is a diagnostic or the exact length and a clone of the image that the
+-- receiver can read and pass on, not write.
 type Job = rec input cap Memory, reply wchan arr byte
 
 type Request = rec
@@ -225,6 +226,5 @@ fn compile_job job Job = {
   }
   var header = arr 4 byte
   store header 0 (u32 result.size)
-  var reply = clone job.reply
-  assert std.mailbox.share reply header output >= 0
+  try sendraw job.reply header (Some output)
 }

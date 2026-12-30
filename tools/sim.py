@@ -4,7 +4,7 @@
     tools/sim.py run <scenario> [--seed N] [--repeat N] [--stop event:N|time:T [--then "step; state"]]
     tools/sim.py replay <trace> [--stop ...]
 
-From the repository root after gmake. docs/sim.md has the scenario and trace
+From the repository root after gmake full. docs/sim.md has the scenario and trace
 formats, the order of events at one time and what is not deterministic. A
 scenario passes with status 0, fails with 1 and cannot run with 2. A replay
 returns 0 when every event and observation is the recorded one and 3 at the
@@ -207,7 +207,7 @@ class Garden(World):
         cells = [w for w in scenario.boot if "=" not in w]
         for f in machine + cells:
             if not (ROOT / f).is_file():
-                raise Broken(f"{f}: no such file (did you run gmake?)")
+                raise Broken(f"{f}: no such file (run gmake, or for a test tools/build-app.sh)")
         self.scene = any(w.startswith("gateway=") for w in words)
         words, cells = self.boot_line(words, cells)
         line = " ".join(["console=hvc0 share=garden driver_async_probe=virtio-pci", f"sim={seed}",

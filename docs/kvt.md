@@ -287,8 +287,8 @@ sequenceDiagram
   docs/kvts.md decision 11), for `kvt_init`; `cell_time()` is the op. The app owns its `struct kvt`
   and attaches it to a store with `kvt_attach(t, s)`.
 - **The `Makefile`**: `lib/kvt.c` joins `lib/kv.c` in the cell runtime and in
-  a second Mac test, `_build/kvttest` from `lib/test/kvt_test.c`, run on
-  every build; Bedrock takes neither.
+  a second Mac test, `_build/kvttest` from `lib/test/kvt_test.c`, run by
+  the host tests; Bedrock takes neither.
 
 ## 6) Programs
 
@@ -322,7 +322,7 @@ sequenceDiagram
 
 1. docs/store.md has "The tree" with every table of section 2 before
    `tests/kvt` first writes one.
-2. `_build/kvttest` passes on every build under ASan and UBSan with every
+2. `_build/kvttest` passes in the host tests under ASan and UBSan with every
    check of section 6, over at least four seeds per branch factor.
 3. `tests/kvt`: one hash for the two orders; one hash after the merges;
    the printed time within a second of the Mac's clock; every verify

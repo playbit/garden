@@ -108,26 +108,27 @@ coroutines change it during a wait.
 ```mermaid
 sequenceDiagram
     participant A as fn caller
-    participant W as cell_stack_used
+    participant H as fn helper
     participant B as fn make
-    Note over A: let xs = make 7
-    A->>W: claim for xs
-    W-->>A: stack 0
-    A->>B: make 7
+    participant W as cell_stack_used
+    Note over A: let xs = helper 7
+    A->>H: helper 7
+    H->>B: make 7
     B->>W: claim for its buffer
-    W-->>B: stack 1
-    B-->>A: pointer into stack 1, which it keeps
-    Note over A: copy into stack 0
-    A->>W: copied, give stack 1
+    W-->>B: stack 0
+    B-->>H: address in stack 0, which it keeps
+    H-->>A: the same address
+    Note over A: xs is the value on stack 0
     Note over A: ... reads xs, waits, reads xs ...
     A->>W: scope ends, give stack 0
 ```
 
-The example shows the C path. A function's result keeps the stacks it
-lies on, and the caller owns them from then on. `spawn coro` claims
-only for the arguments it copies. A finished coroutine keeps only what
-its result lies on, until `await` takes it or the task is dropped.
-Globals on stacks hold theirs from the start.
+The example shows native G. In the C path `xs` and `helper` each claim a
+stack before the call, copy the result there and give the callee's back. A
+function's result keeps the stacks it lies on, and the caller owns them from
+then on. `spawn coro` claims only for the arguments it copies. A finished
+coroutine keeps only what its result lies on, until `await` takes it or the
+task is dropped. Globals on stacks hold theirs from the start.
 
 In native G a coroutine's result stays where the coroutine built it. Each
 variable-size part of it lies alone on a stack, and the owner of that stack
@@ -166,13 +167,14 @@ The two compilers record ownership in different places.
 | | [C path](../lang/cstack.c) | [Native G](../lang/native/stack.c) |
 |---|---|---|
 | Owner's record | A mask for each scope and statement | A byte for each value in the machine frame, 0 or the stack plus one |
-| Binding | Until its scope ends | A buffer until its scope ends, any other value until its function returns |
-| Temporary | Until its statement ends | Until its function returns or its byte is used again |
-| A call's result | Copied, and the callee's stack given back. A tuple's go with the statement | Taken over without a copy when the byte is empty |
-| A task's result | Copied, and the task's stacks given back | Taken over. A binding or temporary in a loop first gives back the stack of the turn before |
+| Binding | Until its scope ends | Until its scope ends |
+| Temporary | Until its statement ends | Until its statement or condition ends |
+| A call's result | Copied, and the callee's stack given back. A tuple's go with the statement | A new variable takes it over without a copy. An assignment copies it into the variable's stack |
+| A task's result | Copied, and the task's stacks given back | Taken over |
 | Coroutine | Masks in its frame | Bytes on its own machine stack |
 
-So native G can hold more stacks at once than the C path for the same source.
+In native G a block that gives a value of variable size leaves its own
+stacks to the statement around it, because the value can lie on one.
 The [forwarding plan](lang_plan.md#passing-and-returning-values) uses
 these same owner records. Passing an address to another function leaves
 the slot claimed. Exactly one owner must eventually give it back.

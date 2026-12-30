@@ -108,7 +108,7 @@ fn support obj ref arm64.object.File, p ref input.Program = {
         p.fill = object.symbol obj "app_fill"
         p.leave = object.symbol obj "app_leave"
         p.tuple_part = object.symbol obj "app_tuple_part"
-        p.idle = object.symbol obj "app_stack_idle"
+        p.idle = object.symbol obj "app_stacks_idle"
         p.trim = object.symbol obj "app_stack_trim"
         p.claim = object.symbol obj "app_claim_push"
         break
@@ -1239,7 +1239,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
       imports.stackcopy = object.symbol obj "app_stack_copy"
       imports.fill = object.symbol obj "app_fill"
       imports.leave = object.symbol obj "app_leave"
-      imports.idle = object.symbol obj "app_stack_idle"
+      imports.idle = object.symbol obj "app_stacks_idle"
       imports.trim = object.symbol obj "app_stack_trim"
     }
     imports.base = input.STACKS
