@@ -192,7 +192,7 @@ format-g: _build/lang
 
 clean:
 ifneq ($(MACOS),)
-	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src _build/linux-pi5/src; do \
+	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src _build/linux-firecracker/src _build/linux-pi5/src; do \
 	  [ -d "$$dir" ] || continue; \
 	  device=$$(/usr/bin/stat -f %d "$$dir"); \
 	  parent_device=$$(/usr/bin/stat -f %d "$${dir%/*}"); \

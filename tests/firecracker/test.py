@@ -10,6 +10,7 @@ guest's vsock ports and the store, not Firecracker. On a Linux parent pass
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -25,6 +26,20 @@ STORE = 256 << 20
 ROOTS = ["tests.hello.main", "tests.ping.main"]
 COMPILER = "peer=0 first=1 -- /batch /first"  # LINE of tools/native-build.py
 GATEWAY = "gateway=0 first=1 -- /gateway /start"
+
+
+# In Firecracker's place it says what it is told to and ends, or stays.
+SCRIPTED = """#!%s
+import json, signal, socket, sys, time
+config = json.load(open(sys.argv[-1]))
+said, stays, last = json.loads(config["boot-source"]["boot_args"].split("async_probe=virtio-pci ", 1)[1])
+peer = socket.socket(socket.AF_UNIX)
+if last:
+    peer.connect(config["vsock"]["uds_path"] + "_7002")
+    peer.sendall(b"x" * last)
+sys.stdout.write(said); sys.stdout.flush()
+time.sleep(stays)
+""" % sys.executable
 
 
 def build_standin():
@@ -111,6 +126,81 @@ def failures(bench):
     check("a missing binary fails the boot", code == 2 and "bedrock" in state["stages"], log + out)
 
 
+def outcomes(bench):
+    """Every end that the runner tells apart, from a VMM with a script, since
+    a healthy guest shows few of them."""
+    vmm = bench.tmp / "scripted"
+    vmm.write_text(SCRIPTED)
+    vmm.chmod(0o755)
+    store = bench.store("scripted.store")
+
+    def command(said, stays=0, last=0, timeout=30):
+        run, words = bench.command(store, "hello.cpio", json.dumps([said, stays, last]), timeout=timeout)
+        words[words.index("--firecracker") + 1] = vmm
+        return run, words
+
+    kernel, started = "[    0.1] Run /init\n", "bedrock: cell 0: /a, 9 bytes at 0x4, 0 shared\n"
+    up = kernel + started + started.replace("cell 0", "cell 1")
+    good, everyone = "bedrock: cell 0: exit 0: exits=1 wall=1 ms\n", "bedrock: all cells exited\n"
+    second = good.replace("cell 0", "cell 1")
+    init, ended = up + "bedrock: cell 0 is init: every root capability\n", "bedrock: init of the root 1f ended: the run ends\n"
+    for what, said, stays, outcome, code in (
+            ("all cells exit 0", up + good + second + everyone, 0, "completed", 0),
+            ("a last word without a newline", kernel + started + "bye" + good + everyone, 0, "completed", 0),
+            ("a cell exits 1", up + good + second.replace("exit 0", "exit 1") + everyone, 0, "a cell failed", 1),
+            ("and says so without a newline", up + good + "3 of 7" + second.replace("exit 0", "exit 1") + everyone, 0,
+             "a cell failed", 1),
+            ("a cell faults", up + good + "bedrock: cell 1: fault: x\n" + everyone, 0, "a cell failed", 1),
+            ("Bedrock ends a cell", up + good + "bedrock: cell 1: ended at a store to 0x1\n" + everyone, 0,
+             "a cell failed", 1),
+            ("init ends the run and leaves a cell", init + good + ended, 0, "completed", 0),
+            ("the same, and a cell had failed", init + good + second.replace("exit 0", "exit 1") + ended, 0,
+             "a cell failed", 1),
+            ("Bedrock ends init", init + "bedrock: cell 0: terminated: x\n" + ended, 0, "a cell failed", 1),
+            ("a deadlock", up + good + "bedrock: deadlock: every live cell is waiting\n", 0,
+             "Bedrock ended before its cells did", 2),
+            ("Bedrock dies after a cell's end", up + good + "bedrock: bug: x\n", 0,
+             "Bedrock ended before its cells did", 2),
+            ("a client halts it", up + good.replace("exit 0", "exit 1") + "bedrock: halt\n", 0, "halted", 0),
+            ("a panic that ends the VM", up + good + "[    1.0] Kernel panic - not syncing: x\n", 0,
+             "the guest reset itself", 2),
+            ("a panic that hangs it", up + good + "[    1.0] Kernel panic - not syncing: x\n", 60,
+             "the guest reset itself", 2),
+            ("a number too long to be one", up + "bedrock: cell 0: exit " + "9" * 5000 + ":\n" + everyone, 0,
+             "a cell failed", 1)):
+        run, words = command(said, stays)
+        done = subprocess.run(words, capture_output=True, text=True, timeout=40)
+        state = json.loads((run / "state.json").read_text())
+        check(f"{what}: {outcome}, {code}", (state.get("outcome"), done.returncode) == (outcome, code), done)
+
+    run, words = command(up + good + second + everyone, last=3_000_000)
+    vm = subprocess.Popen(words, stdout=subprocess.DEVNULL)
+    wait_for(run / "state.json", "peer")
+    got = 0
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slow:
+        slow.connect(str(run / "peer.sock"))
+        time.sleep(1)
+        while data := slow.recv(65536):
+            got += len(data)
+    check("a slow client gets the peer's last bytes", got == 3_000_000 and vm.wait(timeout=30) == 0, got)
+
+    run, words = command(up, stays=60, timeout=0)
+    vm = subprocess.Popen(words, stdout=subprocess.DEVNULL)
+    pid = wait_for(run / "state.json", "bedrock")["vm_pid"]
+    vm.kill()
+    vm.wait()
+    _, words = command("")
+    done = subprocess.run(words, capture_output=True, text=True)
+    os.kill(pid, signal.SIGKILL)
+    check("a VM keeps its store when its runner is killed", done.returncode == 2 and "in use by another boot" in done.stderr, done)
+
+    run, words = command(up, stays=60, timeout=0)
+    vm = subprocess.Popen(words, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    wait_for(run / "state.json", "bedrock")
+    os.killpg(vm.pid, signal.SIGTERM)
+    check("a signal to the runner's group is the runner's alone", "killed" in vm.communicate(timeout=30)[0], "")
+
+
 def service(bench):
     """The compiler image waits for its peer: a running system with no agent."""
     store = bench.store("service")
@@ -194,6 +284,15 @@ def halt(bench):
         log = (run / "console.log").read_text(errors="replace")
         check("SIGTERM halts the system in order", vm.returncode == 0 and "halted" in out
               and "bedrock: halt" in log, log + out)
+
+        run, command = bench.command(bench.store("halt2"), "service.cpio", GATEWAY, timeout=60)
+        vm = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        wait_for(run / "state.json", "agent")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.connect(str(run / "agent.sock"))
+            client.sendall(struct.pack("<II", 8, 0))  # AGENT_HALT
+            out, _ = vm.communicate(timeout=60)
+        check("a client's halt is an orderly end too", vm.returncode == 0 and "halted" in out, out)
     finally:
         if vm.poll() is None:
             vm.kill()
@@ -279,7 +378,7 @@ def main():
     parser.add_argument("case", nargs="*", help="one or more of the functions above. All if none.")
     args = parser.parse_args()
     args.vmm = args.vmm or build_standin()
-    cases = {"hello": hello, "failures": failures, "service": service, "timeout": timeout,
+    cases = {"hello": hello, "failures": failures, "outcomes": outcomes, "service": service, "timeout": timeout,
              "halt": halt, "visits": visits, "batch": batch, "uefi": uefi}
     # A Unix socket's path is short, and TMPDIR's on a Mac is not.
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="gfc-") as tmp:
