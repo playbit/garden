@@ -1958,11 +1958,11 @@ static int plain(int64_t k) {
         && k != store_owner && k != llm_cell;
 }
 
-/* The display's owner runs before its grants are sent and may have ended
- * already. SYS_E_CLOSED says that nobody can receive them. A refused send
- * leaves its capability here: a loan stays home and a move is dropped. The
- * owner's ENDED event then decides what follows, as if it had ended just
- * after the grants. */
+/* The display's owner runs before its grants are sent. SYS_E_CLOSED says
+ * that its boot Channel has no receiver: it has ended, or runs on without
+ * the Channel. A refused send leaves its capability here: a loan stays home
+ * and a move is dropped. What follows is as if the owner had closed the
+ * Channel just after the grants: when it ends, ENDED decides. */
 static bool display_took(int64_t sent, int64_t moved) {
     if (sent >= 0)
         return true;
