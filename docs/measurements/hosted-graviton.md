@@ -24,16 +24,17 @@ Times are from the runner's start to the console line or stream.
 | Batch compiler | 384 MiB | 1 | 0.346 s | 0.546 s | 0.633 s |
 
 - **Hello** exits 0 with 256, 192, 128 and 96 MiB, the last three once
-  each. With 64 MiB Nitro does not start the guest. It took 1,754 ns a synchronous NOP
-  (1,753 to 1,758) and 12 ns a batched one, medians of five.
+  each. With 64 MiB Nitro does not start the guest. It took 1,754 ns a
+  synchronous NOP (1,753 to 1,758) and 12 ns a batched one, medians of five.
 - **Reserved RAM** is the guest's whole size plus 2 MiB: 258 MiB for a
   256 MiB worker, from its start to its end, used or not.
 - **An idle worker** cost the parent 0 to 10 ms of Firecracker CPU and 0 to
   20 ms of the runner's in 30 s, two workers read from `/proc/PID/stat` in
   ticks of 10 ms. Their memory was 18 MiB for a runner and 261 MiB for a
-  Firecracker, nearly all of it the guest's mapped RAM. An idle worker also keeps its vCPU: three guests of one vCPU
-  fill this parent whatever they do. The guest's own idle CPU use cannot be
-  seen from the parent and was not measured.
+  Firecracker, nearly all of it the guest's mapped RAM. An idle worker also
+  keeps its vCPU: three guests of one vCPU fill this parent whatever they do.
+  The guest's own idle CPU use cannot be seen from the parent and was not
+  measured.
 - **Cleanup.** An orderly halt took 0.087 s. After every case the pool was
   back at its first value and no Firecracker was left.
 
