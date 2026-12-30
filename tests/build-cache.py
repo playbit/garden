@@ -205,6 +205,17 @@ def main(measure):
             garden("src", "put", "draft", "broken", stdin='fn broken -> bool = 1234\n')
             start(draft, "valid-draft")
             garden("src", "abort", "draft")
+            # A program can have a code hash and still fail a later check. The
+            # lookup ends at it, in a search and once Source remembers it.
+            garden("src", "open", "main", "refused")
+            garden("src", "put", "refused", "refused", stdin=(
+                'fn take c cap Memory = drop c\n'
+                'fn main c cap Memory = {\n  take c\n  take c\n}\n'))
+            twice = code("refused.main", "refused")
+            for _ in range(2):
+                refusal = garden("start", twice, "moved-twice", ok=False)
+                assert refusal.count("E027") == 1 and "no checked local program" not in refusal, refusal
+            garden("src", "abort", "refused")
             if measure:
                 bench()
             garden("halt")
