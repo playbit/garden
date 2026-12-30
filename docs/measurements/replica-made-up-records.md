@@ -40,10 +40,12 @@ closed Main, a branch that loses saves, damaged contents and a refused record
 that stays. The two that need more seeds let an entry follow another past than
 its branch has.
 
-The seven take what other devices take too. For example, a record names a folder
-that is not there, or removes a file that nobody asked it to. When
-the fifteen were turned into a crash instead, the seeds hit three. Such a record
-is refused again further on. They did not reach the other twelve.
+Of the seven, five take what other devices take too. For example, a record names a
+folder that is not there, or removes a file that nobody asked it to. The other
+two leave a record for later that should be refused.
+
+When the fifteen were turned into a crash instead, the seeds hit three. Such a
+record is refused again further on. They did not reach the other twelve.
 
 ## Seeds
 
