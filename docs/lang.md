@@ -1400,7 +1400,8 @@ declare up to 31 such names of up to 64 bytes each. The child's entry,
 its calls and its global initializers determine which names it needs.
 A missing binding gives `chess needs shared`. A reachable `commit` of a
 bound root gives `chess writes shared` even on a conditional path. Both
-are build errors (`E030`). A direct start supplies no bindings.
+are build errors (`E030`), which name the first store in alphabetical
+order. A direct start supplies no bindings.
 
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are

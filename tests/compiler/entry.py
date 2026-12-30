@@ -2101,6 +2101,12 @@ def qualify(model_dir, scanners):
     frozen("guest", Path("src"), "tests.compiler.guest.main")
     frozen("worker", Path("src"), "tests.entry.worker")
 
+    # A frozen definition that prints refers to every printer. A spawned
+    # cell still has just what the printers that it calls store.
+    printing = Path("lang/test/tree_bound_print")
+    for name in ("bound", "plain", "generic", "program"):
+        frozen("printing." + name, printing, "app." + name)
+
     # Compare both the real pin and a complete, offline byte vocabulary.
     fixture = models.prepare(model_dir, model_dir)
     for program in models.MAINS:
@@ -2127,6 +2133,11 @@ def qualify(model_dir, scanners):
     # Both block results hold their element places until the assertion ends.
     live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
+    for name, why in (("missing", "app.missing:1 Persistent chess needs"), ("writer", "app.writer:1 Persistent chess writes"),
+                      ("unbound", "app.unbound:1 Persistent app needs"), ("marks", "app.marks:1 Persistent chess writes"),
+                      ("starts", "app.starts:1 Persistent chess needs"), ("nested", "app.starts:1 Persistent chess needs")):
+        root, pack, _ = snapshot.source(printing, "app." + name)
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E030 {why} shared"))
     # A scalar result releases argument borrows only after the
     # call. Returning a view keeps its source live in the caller.
     buffer = b"  var b = buffer int\n  push b 1\n"

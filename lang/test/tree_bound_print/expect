@@ -8,3 +8,19 @@ $ cc app.bound
 = 0
 $ cc app.plain
 = 0
+$ build app.unbound
+= 1
+E030 app.unbound:1 Persistent app needs shared
+$ build app.marks
+= 1
+E030 app.marks:1 Persistent chess writes shared
+$ build app.starts
+= 1
+E030 app.starts:1 Persistent chess needs shared
+$ build app.nested
+= 1
+E030 app.starts:1 Persistent chess needs shared
+$ cc app.generic
+= 0
+$ cc app.program
+= 0

@@ -248,16 +248,15 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 246 check reports,
-152 accepted build inputs and 328 rejections, including diagnostic
+directory trees in a G cell. The pinned fixtures match 247 check reports,
+154 accepted build inputs and 333 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in
 [`program.c`](../lang/program.c). C alone still checks the layouts of
 `std.mailbox.Packet`, `std.replica.Boot` and `std.replica.Control`, the
 schema limit of a persistent type and the size of a spawned program's
-boot type. A cell's stores are found by [definition](../src/sys/compiler/validate.g)
-in G and by call in C. So G counts a block handed to a function that never
-calls it, and may name another of several missing stores.
+boot type. Both find what a spawned cell stores by following its [checked
+calls](../src/sys/compiler/validate.g).
 
 G reports the first type error of a statement. C may go on in the same
 statement and add more, some of which only follow from the first. A
