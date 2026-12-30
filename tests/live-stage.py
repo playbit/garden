@@ -509,10 +509,30 @@ def exercise(profile):
         assert "booting good" in log() and refusal not in log()
         assert "gateway" in garden("cells")
         garden("halt")
+        edited(6)
+        boot_edited("B after a refused commit")
+        assert unapproved(headers()[2]) == unapproved(trial) and headers()[:2] == [current, good]
+        garden("halt")
         edited(5)
         boot_edited("B with a changed trial")
         assert "not prepared on this installation" in garden("choose", *choice(), ok=False)
         assert headers()[:2] == [current, good]
+        garden("halt")
+        # Trial holds another build of B's source. That hash names neither.
+        edited(7)
+        manage()
+        other = headers()[2]
+        assert other[40:72] == current[40:72] and other[140:172] != current[140:172]
+        assert "two builds" in garden("activate", b, ok=False)
+        assert headers() == [current, good, other]
+        garden("halt")
+        assert "two builds of this source" in direct(image, "system=" + b)
+        output = direct(image, "system=" + other[140:172].hex())
+        assert f"is a build of {b}" in output and f"{b} in slot trial, chosen by system=" in output, output
+        manage()
+        garden("activate", good[140:172].hex())
+        wait(lambda: "init: G root ready" in log(), "B by its build hash")
+        assert headers() == [current, good, other]
         garden("halt")
         print("an edited or unchosen selection gets no services and never replaces good", flush=True)
 
@@ -557,7 +577,12 @@ def exercise(profile):
         garden("halt")
         manage()
         assert headers() == [current, good, trial]
-        print("confirmation rotated previous to B")
+        garden("halt")
+        # Both returns ran without the key. Each kept the choice it returned to.
+        garden("boot", *opts, *compiler_memory)
+        wait(lambda: "init: G root ready" in log(), "B with its key")
+        condition(c)
+        print("confirmation rotated previous to B, with its services")
     finally:
         subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, env=env,
                        capture_output=True, timeout=30)

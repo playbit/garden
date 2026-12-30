@@ -655,12 +655,13 @@ a compositor client drew Clicker's first frame and exited 0.
    fault. Release the build slot and partial state. Only successful
    results can publish or launch. A retry checks the cache afresh.
 
-**Scope of the installation key.** Today a persistent hit must establish
-which compiler result was accepted. The [G4 proposal](system.md#keeping-software-independently-of-the-compiler-cache)
-would keep that lookup private to a boot and reopen saved software
-from an approved selection. Keep the checks below for every current
-reader, including collection and service admission, until the
-[replacement is proven](source_plan.md#making-build-results-disposable).
+**Scope of the installation key.** The key authenticates two separate
+statements. A build row records which compiler result was accepted, for
+reuse and collection. A slot's [approval](store.md#the-boot-space)
+records which whole selection the owner chose, and
+[admits its services](system.md#keeping-software-independently-of-the-compiler-cache)
+without reading a row. Keep every row check below for as long as its
+[reader remains](source_plan.md#making-build-results-disposable).
 
 **Verifying a persisted build.** A writer that moves a whole value
 from (P, old T) to (P, current T) preserves both its B and its program

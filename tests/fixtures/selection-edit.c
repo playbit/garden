@@ -2,7 +2,20 @@
  * who can write the disk and has no installation key. The number of cells
  * on the command line picks the edit. Each leaves a slot that Bedrock and
  * init accept, since its binding is recomputed like any other byte. */
-#define cell_main init_main
+#include "cell/cell.h"
+
+/* Refuses the one commit that a case asks it to. */
+static bool    refuse;
+static int64_t commit(const int64_t* handles, uint64_t count, uint32_t flags) {
+    if (refuse) {
+        refuse = false;
+        return SYS_E_FULL;
+    }
+    return cell_commit(handles, count, flags);
+}
+
+#define cell_commit commit
+#define cell_main   init_main
 #include "apps/init.c"
 #undef cell_main
 
@@ -42,6 +55,23 @@ static uint32_t child(struct sys_boot_slot* s, bool other) {
     return 0;
 }
 
+/* Init with a key of this case's own, at a CHOOSE whose commit fails. The
+ * choice leaves nothing that a later commit could carry to the disk. */
+static void refused_choice(void) {
+    static struct sys_boot_slot before;
+    struct sys_boot_slot*       current = slot_at(SYS_BOOT_SLOT_CURRENT);
+    struct sys_boot_slot*       trial = slot_at(SYS_BOOT_SLOT_TRIAL);
+    memcpy(&before, current, sizeof before);
+    memset(cache_secret, 7, sizeof cache_secret);
+    memcpy(bootstrap_digest, trial->init_hash, sizeof bootstrap_digest);
+    build_jobs = 1;
+    cell_assert(write_chosen(trial, sizeof *trial) == INIT_E_UNTAGGED);
+    approval_tag(PREPARED, trial->binding, trial->approval);
+    refuse = true;
+    cell_assert(write_chosen(trial, sizeof *trial) == SYS_E_FULL && !refuse);
+    cell_assert(!memcmp(&before, current, sizeof before));
+}
+
 static void drop_rows(void) {
     for (;;) { /* Bound: each turn deletes one row */
         struct kv_cursor c;
@@ -78,8 +108,13 @@ void cell_main(const struct sys_boot_info* boot) {
             cell_assert(i && !(s->direct[i] & 1));
             s->direct[i] |= 1;
             break;
-        case 4:  memcpy(s, trial, SYS_BLOCK_SIZE); break; /* staged, never chosen */
-        case 5:  (void)child(s = trial, true); break;
+        case 4: memcpy(s, trial, SYS_BLOCK_SIZE); break; /* staged, never chosen */
+        case 5: (void)child(s = trial, true); break;
+        case 6: refused_choice(); break;
+        case 7: /* another build of the source that runs */
+            memcpy(trial, s, SYS_BLOCK_SIZE);
+            (void)child(s = trial, true);
+            break;
         default: fail("no such edit");
     }
     boot_binding(s, s->binding);

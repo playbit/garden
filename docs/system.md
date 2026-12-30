@@ -228,9 +228,10 @@ Each service gets only its subgraph. Its Images must already be held
 by the running selection. Init keeps restart handles for the display
 and filesystem. The native Source leaf remains separate. Its measured
 identity and the installation's compiler grant still control the build
-port. An authenticated local row for the exact service P, B and size
-is additionally required for privileged gateway, clipboard and vault
-grants. An ordinary child consults only its selection.
+port. Privileged gateway, clipboard and vault grants additionally need
+the owner's [approval of the whole selection](#keeping-software-independently-of-the-compiler-cache)
+and the image's own service P. An ordinary child consults only its
+selection.
 
 An archived v3 owner runs its original list without reconstructing
 edges. Both new paths use v4.

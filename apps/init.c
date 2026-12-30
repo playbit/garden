@@ -6125,7 +6125,7 @@ static void restore_previous(void) {
 /* ACTIVATE: the slot holding root, trial, good or current, copied to
  * current with no attempts and committed: 0, or the refusal with current
  * as it was. The caller restarts the run. */
-static int64_t activate(const uint8_t root[SHA256_SIZE]) {
+static int64_t activate(const uint8_t hash[SHA256_SIZE]) {
     static const uint32_t order[SYS_BOOT_SLOTS] = {
         SYS_BOOT_SLOT_TRIAL,
         SYS_BOOT_SLOT_GOOD,
@@ -6134,16 +6134,20 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
-    int64_t k = -1;
-    for (uint32_t i = 0; k < 0 && i < SYS_BOOT_SLOTS; i++) {
-        if (slot_root(order[i]) && memcmp(slot_at(order[i])->root, root, SHA256_SIZE) == 0) {
-            k = order[i];
-        }
+    /* A source hash can name several builds and the owner means one. */
+    const struct sys_boot_slot* target = NULL;
+    for (uint32_t i = 0; i < SYS_BOOT_SLOTS; i++) {
+        const struct sys_boot_slot* s = slot_at(order[i]);
+        if (!slot_root(order[i])
+            || (memcmp(s->root, hash, SHA256_SIZE)
+                && (!boot_source(s) || memcmp(s->binding, hash, SHA256_SIZE))))
+            continue;
+        if (target && memcmp(target->binding, s->binding, SHA256_SIZE))
+            return INIT_E_BUILDS;
+        if (!target)
+            target = s;
     }
-    if (k < 0) {
-        return INIT_E_NOBINARY;
-    }
-    return write_chosen(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+    return target ? write_chosen(target, SYS_BLOCK_SIZE) : INIT_E_NOBINARY;
 }
 
 /* Rotate the single previous header in the same SYNC as good. Return

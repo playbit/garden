@@ -1423,7 +1423,9 @@ the running Bedrock.
    Builds and Source pins may remain in their respective stores.
    [Slot limits and build identity](store.md#the-boot-space)
 2. **Select.** `system=HASH` runs a staged slot without counting an
-   attempt or promoting it. A miss refuses. On a stopped instance
+   attempt or promoting it. HASH is a source hash or, when slots hold two
+   builds of one source, the exact build's. A miss or an ambiguous source
+   hash refuses, also at activation. On a stopped instance
    `garden boot HASH` can recover that miss by staging on the same disk
    in a trusted management boot. Only missing source triggers Add over
    a configured direct link or AP. Halt management before retrying the
