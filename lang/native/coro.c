@@ -1810,7 +1810,8 @@ static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
 
 static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
     struct task* me = &tasks[current];
-    cell_assert(size && incoming(rx).size == size);
+    bool         none = me->selected && !me->accepted;
+    cell_assert(size && (incoming(rx).size == size || none));
     if (me->selected) {
         me->selected = 0;
         /* Both a peer and a buffered sender have already materialized
@@ -2127,7 +2128,9 @@ static int64_t choose(void) {
                 me->accepted = status == 1;
                 if (typed) {
                     me->selected = a.h;
-                    me->from = source_of(channel_of(a.h, RX));
+                    /* A reader closed while the select waited gives None. */
+                    const struct channel* ch = channel_of(a.h, RX);
+                    me->from = ch ? source_of(ch) : (struct source){ 0 };
                 }
                 if (!me->fallback) /* With a default a select never suspends. */
                     turn();
