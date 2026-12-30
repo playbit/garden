@@ -1,8 +1,10 @@
 /* The mailbox_discard worklists, separately and together. One thread
  * owns the tables. No running cell or live queue. */
 #include "bedrock/cap.c"
+#include "bedrock/cell.h"
 #include "bedrock/mem.h"
 #include "bedrock/test/trial.h"
+#include "bedrock/test/lookup.h"
 
 int bedrock_locked(void) {
     return 1;
@@ -42,6 +44,7 @@ enum {
     FREE_TABLE,
     OFFER,
     STORE_NOTIFY,
+    SPACE_GONE,
     BINDING /* plus the unbind action */
 };
 struct discard {
@@ -67,6 +70,12 @@ struct effect {
 static _Alignas(SYS_MAP_ALIGN) uint8_t table_pages[2 * SYS_MAP_ALIGN];
 
 static struct fixture {
+    struct cell     caller;
+    struct cap      slots[CAP_STEP];
+    struct receiver receivers[CAP_STEP - 1];
+    struct sys_slot request;
+    int64_t         result;
+    uint32_t        closed;
     struct object   rows[ROWS];
     uint8_t         marks[ROWS];
     uint32_t        order[ROWS], candidates[ROWS], found, lost;
@@ -85,11 +94,12 @@ static struct fixture {
     /* At most one note and one pop per message, one release and one
      * loan return per attachment, three closes and a completion per endpoint.
      * Also one listing per row, a free, detach and refund per table,
-     * a release and possible peer offer per binding and a final notify. */
+     * a release and possible peer offer per binding, one offer or Space
+     * request for a dropped slot and a final notify. */
     struct effect effects
-        [RECORDS * (2 + 2 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS) + 1];
+        [RECORDS * (2 + 2 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS) + 2];
     uint32_t neffects;
-} state, expected;
+} state, expected, initial;
 
 static void record(uint32_t kind, uint32_t index, uint64_t a, uint64_t b) {
     if (state.neffects >= sizeof state.effects / sizeof state.effects[0])
@@ -421,6 +431,64 @@ static void list_endpoint(uint32_t e) {
     state.list[state.work++] = e;
 }
 
+/* The same two fixture shares pay for slots and queued grants. */
+static struct share* cell_share(struct cell* c) {
+    if (c->charged >= PAYERS)
+        finish("bad slot payer\n");
+    return &state.payer[c->charged];
+}
+
+#include "bedrock/test/drop.h"
+
+/* op_cap_drop and cap_release for a Channel, a charged Space with
+ * another holder or the last hold on a pooled blob table. A refused
+ * request returns to the harness without touching earlier work. */
+static __attribute__((noinline)) int64_t c_close(void) {
+    uint32_t index;
+    state.result = c_retire(&state.caller, &state.request, &index, &state.closed);
+    if (state.result)
+        return 1;
+    struct object* o = object_at(index);
+    if (state.closed & ENDPOINT_NO_SENDERS)
+        record(OFFER, o->peer, 0, 0);
+    if ((state.closed & ENDPOINT_NO_RECEIVERS) && !o->discarded) {
+        list_endpoint(index);
+        closes(index);
+    }
+    if (o->kind == SYS_OBJ_SPACE && o->holds)
+        record(SPACE_GONE, index, 0, 0);
+    c_released(index);
+    return c_finish();
+}
+
+enum { CONTINUE = 1, OFFER_PEER, DISCARD, OFFER_DISCARD, TELL_SPACE };
+_Static_assert(
+    ENDPOINTS == 512 && ENDPOINT_NO_SENDERS == 1 && ENDPOINT_NO_RECEIVERS == 2, "mailbox_close.g");
+extern int64_t g_mailbox_close(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+
+static __attribute__((noinline)) int64_t shell_close(void) {
+    uint32_t index;
+    state.result = shell_retire(&state.caller, &state.request, &index, &state.closed);
+    if (state.result)
+        return 1;
+    struct object* o = object_at(index);
+    int64_t        action = g_mailbox_close(
+        o->kind, state.closed, o->senders, o->receivers, o->discarded, state.work);
+    if (action < CONTINUE || action > TELL_SPACE)
+        return -1;
+    if (action == OFFER_PEER || action == OFFER_DISCARD)
+        record(OFFER, o->peer, 0, 0);
+    if (action == DISCARD || action == OFFER_DISCARD) {
+        list_endpoint(index);
+        closes(index);
+    }
+    if (action == TELL_SPACE)
+        record(SPACE_GONE, index, 0, 0);
+    if (!shell_released(QUEUES, index))
+        return -1;
+    return shell_finish();
+}
+
 /* The two loops around mailbox_discard in cell_finish. Capture the
  * requests to the three services in call order. No callback runs. */
 static __attribute__((noinline)) int64_t c_collect(void) {
@@ -554,7 +622,6 @@ static void snapshot(void) {
 }
 
 static void compare(attempt* c, attempt* g) {
-    static struct fixture initial;
     snapshot();
     memcpy(&initial, &state, sizeof state);
     if (probe_abi(NULL, NULL, NULL, c) != 1)
@@ -1031,6 +1098,160 @@ static void sweep_samples(void) {
     }
 }
 
+/* A real table step in inert storage. Allocate one slot and, for
+ * RECV, its receiver record. No task or running cell is involved. */
+static void drop_slot(uint32_t index, uint32_t rights) {
+    struct cap_table* t = &state.caller.caps;
+    t->slots = state.slots;
+    t->records = state.receivers;
+    cap_table_init(t);
+    int64_t handle = cap_alloc(t, index, rights);
+    if (handle != (int64_t)SYS_HANDLE(1ULL, 1))
+        finish("bad initial handle\n");
+    object_hold(index, rights);
+    endpoint_enter(t, &t->slots[1], state.caller.index);
+    if (objects[index].kind == SYS_OBJ_SPACE)
+        cap_charge(&state.payer[0], &t->slots[1]);
+    state.request = (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)handle };
+}
+
+static void drop_cases(void) {
+    bound_queues(2, false, false);
+    drop_slot(2, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
+    compare(c_close, shell_close);
+    if (state.result || object_live != 2 || state.parent.below || state.neffects < 6
+        || state.effects[0].kind != OFFER || state.effects[0].index != 3
+        || state.effects[4].kind != LIST_ENDPOINT || state.effects[4].index != 2
+        || state.effects[5].kind != CLOSED)
+        finish("wrong duplex close\n");
+    for (uint32_t i = 1; i <= 3; i++)
+        if (state.effects[i].kind != CLIPBOARD_CLOSED + i - 1 || state.effects[i].index != 2)
+            finish("wrong drop service order\n");
+
+    /* The last RECV closes even when a SEND keeps the endpoint.
+     * A dormant slot has no active receiver record to detach. */
+    bound_queues(2, false, false);
+    drop_slot(2, SYS_RIGHT_RECV);
+    object_hold(2, SYS_RIGHT_SEND);
+    endpoint_leave(&state.caller.caps, &state.slots[1]);
+    state.slots[1].dormant = true;
+    state.caller.loans = objects[2].dormant_receivers = 1;
+    compare(c_close, shell_close);
+    if (state.result || state.closed != ENDPOINT_NO_RECEIVERS || state.caller.loans
+        || objects[2].dormant_receivers || !objects[2].discarded || objects[2].holds != 1
+        || object_live != 4 || pool_taken[0])
+        finish("wrong dormant drop\n");
+
+    /* Another receiver keeps both queues and tables. Only the
+     * sender closes. Offer the peer before the final notification. */
+    bound_queues(2, false, false);
+    root(2);
+    drop_slot(2, SYS_RIGHT_RECV | SYS_RIGHT_SEND);
+    compare(c_close, shell_close);
+    if (state.result || state.closed != ENDPOINT_NO_SENDERS || state.neffects != 2
+        || state.effects[0].kind != OFFER || state.effects[0].index != 3
+        || state.effects[1].kind != STORE_NOTIFY || objects[2].discarded
+        || object_queue(2)->count != 1 || pool_taken[0] != 3)
+        finish("discarded a reachable queue\n");
+
+    /* A Space slot refunds its own charge before the earlier
+     * discard refunds the queued snapshot on the same share. */
+    chain(2, false, false);
+    drop_slot(SPACE, SYS_RIGHT_SNAPSHOT);
+    compare(c_close, shell_close);
+    if (state.result || state.closed || state.parent.below || objects[SPACE].snapshot_holds
+        || state.effects[0].kind != SPACE_GONE || object_live != 2)
+        finish("wrong Space drop\n");
+
+    /* Move the first table's grant out of the message and into
+     * the slot. Unbind it even though there is no queue to drain. */
+    bound_queues(2, false, false);
+    root(2);
+    struct message* m = queue_peek(object_queue(2));
+    struct msg_cap* k = &m->caps[--m->ncaps];
+    drop_slot(k->object, k->rights);
+    (void)object_release(k->object, k->rights);
+    compare(c_close, shell_close);
+    if (state.result || state.closed || state.effects[0].kind != FREE_TABLE || pool_taken[0] != 2
+        || state.payer[1].objects != 1 || objects[5].holds || object_queue(2)->count != 1
+        || list.turns[0].action != KEEP)
+        finish("wrong table drop\n");
+}
+
+static void refused_drop(void) {
+    state.result = 0;
+    compare(c_close, shell_close);
+    initial.result = SYS_E_INVALID;
+    if (memcmp(&initial, &state, sizeof state))
+        finish("refused drop had effects\n");
+}
+
+static void invalid_close(void) {
+    chain(2, false, false);
+    drop_slot(SPACE, SYS_RIGHT_SNAPSHOT);
+    state.request.flags = 1;
+    refused_drop();
+    state.request.flags = 0;
+    state.request.b = 1;
+    refused_drop();
+    state.request.b = 0;
+    state.request.a = SYS_HANDLE(2ULL, 1);
+    refused_drop();
+    state.request.a = SYS_HANDLE(1ULL, CAP_STEP);
+    refused_drop();
+
+    if (g_mailbox_close(SYS_OBJ_CHANNEL, ENDPOINT_NO_RECEIVERS, 0, 0, 1, ENDPOINTS) != CONTINUE
+        || g_mailbox_close(SYS_OBJ_CHANNEL, ENDPOINT_NO_RECEIVERS, 0, 0, 0, ENDPOINTS)
+        || g_mailbox_close(SYS_OBJ_CHANNEL, ENDPOINT_NO_RECEIVERS, 0, 1, 0, 0)
+        || g_mailbox_close(SYS_OBJ_CHANNEL, ENDPOINT_NO_SENDERS, 1, 0, 0, 0)
+        || g_mailbox_close(SYS_OBJ_MEMORY, ENDPOINT_NO_SENDERS, 0, 0, 0, 0))
+        finish("accepted invalid close\n");
+
+    /* A later failure does not undo retirement or the closes. */
+    bound_queues(2, false, false);
+    drop_slot(2, SYS_RIGHT_RECV);
+    bound_lists[1].count = 0;
+    if (shell_close() != -1 || state.slots[1].generation || state.unbound != 2
+        || !objects[2].discarded || !state.neffects || list.turns[0].action
+        || state.effects[state.neffects - 1].kind == STORE_NOTIFY)
+        finish("continued drop after bad binding\n");
+}
+
+static void dropping(bool mixed) {
+    bound_queues(2 * OBJECTS, false, false);
+    if (mixed) {
+        root(2 + 2 * OBJECTS);
+        object_hold(5, SYS_RIGHT_SEND);
+    }
+    drop_slot(2, mixed ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_RECV);
+}
+
+static void drop_samples(void) {
+    for (uint32_t mixed = 0; mixed <= 1; mixed++) {
+        dropping(mixed);
+        compare(c_close, shell_close);
+        uint32_t          kept = mixed ? OBJECTS + 1 : 0;
+        struct cap_table* t = &state.caller.caps;
+        uint32_t          closed = ENDPOINT_NO_RECEIVERS | (mixed ? ENDPOINT_NO_SENDERS : 0);
+        if (state.result || state.closed != closed || t->free_first != 1 || t->free != CAP_STEP - 1
+            || t->next_generation != 2 || t->records_first || state.slots[1].generation
+            || state.slots[1].object != 2 || t->receiver_free != state.receivers || state.work
+            || state.unbound || state.unheld || object_live != 2 + 2 * kept
+            || io_reserved != kept * SYS_CHANNEL_DEPTH || state.payer[0].objects != 2 * kept
+            || state.payer[1].objects || pool_taken[0] || state.neffects < 6
+            || state.effects[mixed].kind != CLIPBOARD_CLOSED
+            || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
+            finish("incomplete drop and discard\n");
+        if (mixed
+            && (state.effects[0].kind != OFFER || state.effects[0].index != 3
+                || !objects[4].discarded || object_queue(2 + 2 * OBJECTS)->count != 1))
+            finish("wrong mixed drop\n");
+        print_str(BEDROCK_STDERR, mixed ? "drop_mixed " : "drop_chain ");
+        pairs(c_close, shell_close, dropping, mixed, 1);
+        refused_drop();
+    }
+}
+
 _Noreturn void bedrock_main(uint64_t* sp) {
     (void)sp;
     side_bytes = 24;
@@ -1075,5 +1296,8 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     sweep_cases();
     invalid_sweep();
     sweep_samples();
+    drop_cases();
+    invalid_close();
+    drop_samples();
     finish("discard comparison passed\n");
 }
