@@ -1,4 +1,4 @@
-"""Programs that any tree of this person built, and one compiler VM at a time.
+"""Programs that any tree of this person built, and one large build at a time.
 
 An entry is one file named by its key, which tools/programs.py makes from all
 that decides a program's bytes. It holds a digest of the key and the image,
@@ -92,6 +92,9 @@ class Cache:
                 size = -(-(32 + len(image)) // BLOCK) * BLOCK
                 if size > self.budget:
                     continue
+                if key in held:  # a damaged one, or another build's just now
+                    old.remove(key)
+                    room += held.pop(key)[1]
                 while room < size and old:
                     os.unlink(self.path / old[-1])
                     room += held[old.pop()][1]
@@ -108,9 +111,9 @@ class Cache:
 
     @contextmanager
     def turn(self, programs):
-        """Hold this Mac's one large build. The kernel ends the turn with this
-        process, as it does its VM. A build of one program takes one CPU and
-        waits for nobody."""
+        """Hold this person's one large build. The kernel ends the turn with
+        this process, and the VM follows by itself. A build of one program
+        takes one CPU and waits for nobody."""
         lock = None
         if self.path and programs > 1:
             try:
@@ -118,8 +121,10 @@ class Cache:
                 try:
                     flock(lock, LOCK_EX | LOCK_NB)
                 except BlockingIOError:
-                    print("native waits for another build", flush=True)
+                    print(f"native waits for another build, process {os.pread(lock, 20, 0).decode()}", flush=True)
                     flock(lock, LOCK_EX)
+                os.ftruncate(lock, 0)
+                os.pwrite(lock, str(os.getpid()).encode(), 0)
             except OSError as error:
                 warn(error)
         try:

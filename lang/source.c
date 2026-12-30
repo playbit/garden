@@ -294,12 +294,16 @@ static struct graph* directory_graph(struct checker* ck, char* passes) {
 
 void source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out) {
     struct graph* g = directory_graph(ck, passes);
-    int           whole = 1; /* a closure that failed leaves nodes without a hash */
     for (int i = 0; i < count; i++) {
         uint32_t d = names_full(ck, names[i]);
         char     hash[65] = "-";
-        if (d && whole && (whole = directory_source(g, d)))
+        if (d && directory_source(g, d)) {
             graph_hex(graph_source_id(g, d), hash);
+        } else if (d) {
+            /* It leaves nodes without a hash. The next closure starts anew. */
+            ck->errors = 0;
+            g = directory_graph(ck, passes);
+        }
         out_put3(out, hash, "\n", "");
     }
 }

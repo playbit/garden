@@ -65,15 +65,15 @@ def toolchain(inputs):
 
 
 def stamp(tree):
-    """Changes if anything in the tree does, even to its old bytes and back."""
+    """Changes if any G file does, even to its old bytes and back."""
     rows = []
     for parent, dirs, files in os.walk(tree, followlinks=True):
         dirs.sort()
-        for path in (parent, *(os.path.join(parent, name) for name in sorted(files))):
+        for path in (os.path.join(parent, name) for name in sorted(files) if name.endswith(".g") and name[0] != "."):
             try:
                 about = os.stat(path)
             except FileNotFoundError:
-                continue  # an editor's link or temporary file
+                continue  # a link to nothing
             rows.append((path, about.st_ino, about.st_size, about.st_ctime_ns))
     return rows
 
@@ -106,7 +106,7 @@ class Program:
         try:
             receipt = self.key and self.record.read_text()
             return receipt and receipt in [self.receipt(checker, origin, self.binary.read_bytes(), self.deps.read_bytes()) for origin in origins]
-        except OSError:
+        except (OSError, ValueError):
             return False
 
     def receipt(self, checker, origin, image, deps):

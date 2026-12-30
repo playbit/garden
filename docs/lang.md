@@ -2458,7 +2458,7 @@ the leading `@`.
 | `lang check src` | Check the whole tree, including unused definitions and every check of each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips the checks of stacks, coroutines and programs. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
-| `lang sources src name...` | Print the [bound source hash](#source-identity) of each definition, one per line, from one reading of the tree. A name without a definition gives `-`. It checks no body. |
+| `lang sources src name...` | Print the [bound source hash](#source-identity) of each definition, one per line, from one reading of the tree. A name without a definition, or one that reaches a name that does not resolve, gives `-`. It checks no body. |
 | `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
 | `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
 

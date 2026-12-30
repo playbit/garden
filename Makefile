@@ -1359,7 +1359,7 @@ NOTO := $(B)/noto
 .PHONY: noto
 noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 
-$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py tools/programs.py tools/native-build.py _build/native/seed/batch.bin $(B)/native/guest/sdk.o $(SRC_TREE) $(B)/app.env $(B)/system-assets | _build/native/seed/seed.ok
+$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py tools/programs.py tools/program_cache.py tools/native-build.py _build/native/seed/batch.bin $(B)/native/guest/sdk.o $(SRC_TREE) $(B)/app.env $(B)/system-assets | _build/native/seed/seed.ok
 	@python3 tests/installed-blobs/build.py $@ $<
 
 $(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend

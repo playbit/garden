@@ -83,6 +83,10 @@ def entries(tmp):
     held = [i for i, name in enumerate(keys) if small.get(name)]
     assert held == [0, 4, 5, 6, 7, 8, 9, 10, 11], held
     assert used(small.path) == small.budget
+    # One that is replaced makes its own room and is the newest.
+    os.utime(small.path / keys[4], (4, 4))
+    small.put({keys[4]: b"q", keys[13]: b"p"})
+    assert small.get(keys[4]) == b"q" and small.get(keys[13]) == b"p" and not small.get(keys[0])
 
     # A place that others can open, or that is not there to be made, is none.
     for name, mode in (("open", 0o755), ("none", None)):
@@ -292,6 +296,13 @@ def shared(tmp):
                     ("guest", "linker", "sdk", "runtime.bin", "target.bin")])
     tools = programs.toolchain(inputs)
     assert tools == programs.toolchain(ROOT / "_build/native")
+    driver = tmp / "checkout/tools/native-build.py"
+    driver.parent.mkdir(parents=True)
+    root, programs.ROOT = programs.ROOT, tmp / "checkout"
+    for suffix in ("", "#"):
+        driver.write_text((ROOT / "tools/native-build.py").read_text() + suffix)
+        assert (programs.toolchain(inputs) == tools) == (not suffix)
+    programs.ROOT = root
     for name in ("target.bin", "guest/sdk", "linker/runtime.bin"):
         path, data = inputs / name, (inputs / name).read_bytes()
         path.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
@@ -340,11 +351,27 @@ def shared(tmp):
     count = len(os.listdir(cache.path))
     assert one.build("plain", during=edit) == 1 and len(os.listdir(cache.path)) == count
     assert one.build("plain") == 1 and len(os.listdir(cache.path)) == count + 1
+    # Nor if the driver changes.
+    one.write("plain", text % "tools")
+    (tmp / "checkout/_build").symlink_to(ROOT / "_build")
+    programs.ROOT = tmp / "checkout"
+    assert one.build("plain", during=lambda: driver.write_text(driver.read_text() + "#")) == 1
+    programs.ROOT = root
+    assert len(os.listdir(cache.path)) == count + 1
     one.write("plain", 'fn main = print 1 + "a"\n')
     assert one.build("plain", status=1) == 0 and len(os.listdir(cache.path)) == count + 1
     print("an edit during a build and a refused program: not shared")
 
-    # A root that does not exist costs the others nothing.
+    # A file that is not text is no receipt.
+    one.write("plain", text % "receipt")
+    assert one.build("plain") == 1
+    (one.out / "obj/plain.native").write_bytes(b"\xff\xfe")
+    assert one.build("plain") == 0 and one.build("plain") == 0
+
+    # A root that does not exist, or that uses one, costs the others nothing.
+    one.write("bad", "fn main = {\n  use std.nosuch\n  nosuch.run ()\n}\n")
+    one.write("plain", text % "bad")
+    assert one.build("bad", "plain", "bad", status=1) == 1 and one.build("bad", "plain", status=1) == 0
     one.write("plain", text % "beside")
     assert one.build("plain", "gone", status=1) == 1 and b"beside" in one.read("plain")
     assert one.build("plain", "gone", status=1) == 0 and one.build("plain") == 0

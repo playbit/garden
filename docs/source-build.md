@@ -393,7 +393,9 @@ flowchart TD
   `lang check` found. Anything else is a miss, and is built and replaced.
 - **The cache** takes at most 1 GiB. A writer first removes the entries that
   were unused for longest. It can be deleted at any time.
-- **One batch** of these programs compiles on the Mac at a time. The turn is a
+- **An edit during a build** leaves its programs usable, but the next run
+  compiles them again, since nobody can say which text each was built from.
+- **One batch** of these programs compiles at a time for each person. The turn is a
   file lock, which the kernel ends with its last holder. The one that waited
   looks in the cache again, so two worktrees that start together compile once.
   A build of one program does not wait, nor does a build without the cache or

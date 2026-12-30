@@ -115,7 +115,8 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 The host build also writes a sibling `.g.deps` file. For a separate
 build use `python3 tools/programs.py --build DIR --inputs _build/native
 tests.prog_spawn.main=parent.bin`. It compiles in a
-[minimal Garden VM](source-build.md#building-outside-garden) and writes
+[minimal Garden VM](source-build.md#building-outside-garden), or takes what
+[another worktree built](source-build.md#programs-shared-between-worktrees), and writes
 `DIR/parent.bin` and `DIR/parent.deps`. The first line gives the program
 and structural boot hashes, then 1 if the program writes its one store.
 Each subsequent line names a direct requirement as `prog <code hash> <name>` or
