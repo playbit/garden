@@ -88,8 +88,10 @@ class AgentPort:
 
     async def from_guest(self, reader, writer):
         # A new stream is a new life of Bedrock. What a client asked the last
-        # one has no known outcome, so none goes on.
-        self.drop_clients()
+        # one has no known outcome, so none goes on. Before the first there
+        # was nobody to ask, and who came early keeps its place.
+        if self.guest:
+            self.drop_clients()
         self.guest, self.turn = writer, None
         self.own.clear()
         self.on_open()
