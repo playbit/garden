@@ -49,6 +49,11 @@ parallel set of feature flags or a second edition of Garden.
 
 ## Reusable boot media
 
+Use the same composition for [a hosted test machine](machines_plan.md#hosted-garden-for-development)
+and a physical installation. A boot should cost only what its selected
+system needs. Keep the test corpus and optional shared downloads out
+of the foundation. Changing the root on a compatible target reuses it.
+
 **Design.** Write an SD card once. Power on [Lobby](machines_plan.md#deploy-a-facility-map)
 and the facility map appears. Later, turn that same Pi into a ticket
 display by selecting a different G root. Keep the machine identity
@@ -440,6 +445,70 @@ can reuse [declared blobs](shared-code.md#generated-data) by identity.
 Keep physical backing choices out of the selection, approval and boot
 records. Spawn uses the verified Image without resolving calls or
 searching for other users.
+
+### Keeping software independently of the compiler cache
+
+**G4 design to test.** I run a draft of Music Box, keep yesterday's
+release for a trip and choose a different program as the system on my
+Pi. After clearing the cache and restarting, the draft may need a
+build. Music Box can still start yesterday's encoder offline. The Pi
+boots the system I chose with exactly the resources I approved.
+
+Keep what the owner chose. Cache work that is expensive to repeat.
+Decide authority independently of both.
+
+| Decision | What survives |
+|---|---|
+| Compile | A private lookup by checked program P and toolchain T can end with the running system. A hit is a candidate for preparation. |
+| Run | A live reference holds that entry's reachable content. A preview can end with its last user. |
+| Keep offline | A durable reference holds the [exact selection](#retaining-a-selection), runtimes and assets until released. |
+| Deploy | The target owner approves the exact result for a purpose and bounds which resources may be supplied. Actual grants are local to each launch. |
+
+```mermaid
+flowchart LR
+    Build["Checked build"] -->|prepare| S["Exact selection"]
+    Build -.->|optional reuse| Cache["Private compiler cache"]
+    S -->|keep offline| R["Retained content"]
+    S -->|review on target| A["Owner approval for this use"]
+    R -->|verified bytes and edges| V["Open selected system"]
+    A -->|authorized choice and bindings| V
+    V -->|local grants| Run["Start"]
+```
+
+**An ordinary start grants no installation authority.** Keep existing
+promises such as the [named app pin](source.md#replacing-an-app).
+Treat the label's successful replacement as a retention decision. Move
+its hold only after successful wiring. A saved choice can keep bytes
+without giving them a service role. A new request by source still needs
+the checked association between that source and the result. A supplied
+binary B identifies only its bytes. Losing a disposable lookup may
+require a rebuild. Losing a retained dependency is a recovery error.
+Never turn the latter into a request for a different build.
+
+**Approve at selection time.** For a sensitive service such as the
+clipboard, verify the exact recipient in the approved selection and
+the binding the owner allowed. Check that the running foundation permits
+it and the caller can supply it. Recheck on restart and fallback. A
+changed child, role or resource request cannot inherit approval just
+because the root executable stayed the same. A shared result carries
+no local capabilities.
+
+**Open question.** What trusted state lets the boot owner recognize
+that decision after restart? The [slot digest](../cell/boot.h) checks
+the table against a digest stored with it. An editable store cannot
+vouch for its own choice. Try an expected identity held by the existing
+trusted boot owner, covering the exact result and allowed use. Specify
+how it survives a power cut, a new foundation, an authorized return and
+a restored backup. If approval is unavailable, withhold the sensitive
+grant and offer recovery. Never silently approve a copied store.
+
+Today init authenticates [persistent build rows](store.md#the-binary-cache)
+with a private installation key. Privileged service admission and
+collection still consult them. Keep those checks until the
+[three studies](source_plan.md#making-build-results-disposable) establish
+a replacement. Only the dedicated build-cache secret is in question.
+Device identity, vault protection, membership and foundation approval
+retain their own requirements.
 
 ### Preparing and starting software
 

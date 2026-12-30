@@ -16,7 +16,7 @@ from standalone import assets, digest, require, shared_identity
 
 
 def header(grants, images):
-    require(len(grants) == 224 and len(images) == 2 and images[0] != images[1],
+    require(len(grants) == 256 and len(images) == 2 and images[0] != images[1],
             "Expected the build manifest and two distinct images")
     data = b"GRDNDS01" + hashlib.sha256(grants).digest()
     for image in images:

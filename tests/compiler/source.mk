@@ -6,44 +6,23 @@ guest-support: $(APP_OBJS) $(SOURCE_OBJS) $(APP_LANG)
 	@mkdir -p $(GUEST)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_GUEST -c tests/compiler/export.c -o $(GUEST)/export.o
 
-# The Mac runner also cross-links the web profile. A second build of
-# the compiler checks T invalidation. Chromium uses only the web ISA.
+# The Mac runner also cross-links the web profile. Chromium uses only
+# the web ISA.
 ifneq ($(TARGET),web)
 guest-frozen: guest-compiler
-# Only this signed test control compiles emitted C in the guest.
-.PHONY: guest-llvm
-guest-llvm: $(B)/llvm-files $(SOURCE_OBJS) $(APP_OBJS)
-	@mkdir -p $(GUEST)
-	@$(APP_CC) $(SOURCE_INCLUDE) -DLLVM_CONTROL -c apps/source.c -o $(GUEST)/llvm.o
-	@$(APP_LD) $(APP_OBJS) $(GUEST)/llvm.o $(SOURCE_OBJS) -o $(GUEST)/llvm.elf
-	@$(OBJCOPY) -O binary $(GUEST)/llvm.elf $(GUEST)/llvm.bin
-
-guest-compiler: guest-support guest-llvm
-	@$(APP_LANG) build $(APP_SRC) tests.compiler.guest.main > $(GUEST)/guest.c
+guest-compiler: guest-support $(addprefix $(B)/tests/compiler/,guest.g.bin answers.g.bin)
 	@$(APP_CC) $(SOURCE_INCLUDE) -DNATIVE_CHECKED -c apps/source.c -o $(GUEST)/source.o
-	@set -eu; d=$(GUEST); \
-	for version in normal small; do \
-	  flag=; if test "$$version" = small; then flag=-Os; fi; \
-	  $(APP_CC) $$flag -Dcell_starts_itself=native_starts_itself -Dcell_main=native_main -c $$d/guest.c -o $$d/guest.o; \
-	  $(OBJCOPY) --remove-section=.garden.program $$d/guest.o; \
-	  for sdk in $(GUEST) _build/web/native/guest; do \
-	    if test "$$sdk" != $(GUEST) && test "$$version" = small; then continue; fi; \
-	    $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/guest.o $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/$$version.elf; \
-	    $(OBJCOPY) -O binary $$sdk/$$version.elf $$sdk/$$version.bin; \
-	  done; \
+	@set -eu; d=$(GUEST); for sdk in $$d _build/web/native/guest; do \
+	  $(APP_LD) $(APP_OBJS) $(SOURCE_OBJS) $$d/export.o $$d/source.o $$sdk/sdk.o -o $$sdk/checked.elf; \
+	  $(OBJCOPY) -O binary $$sdk/checked.elf $$sdk/checked.bin; \
 	done
 endif
 
 # Test the installed Source itself and vary only the component under test.
-guest-frozen: $(B)/apps/source.bin
+guest-frozen: $(B)/apps/source.bin $(GUEST)/compiler.bin
 	@cp $< $(GUEST)/frozen.bin
 
 ifneq ($(TARGET),web)
-# Simulate a broken upgrade. The old compiler expects a checked
-# stream where the new reader supplies a frozen source closure.
-	@$(APP_LD) $(APP_OBJS) $(B)/obj/apps/source.o $(SOURCE_OBJS) $(GUEST)/guest.o $(GUEST)/sdk.o -o $(GUEST)/incompatible.elf
-	@$(OBJCOPY) -O binary $(GUEST)/incompatible.elf $(GUEST)/incompatible.bin
-
 # Keep the compiler and reader objects fixed. Vary only the link order
 # of the support objects handed to the compiler.
 REORDERED := $(B)/native/reordered
@@ -52,9 +31,17 @@ guest-reordered: guest-frozen
 	@mkdir -p $(REORDERED)
 	@python3 tools/native-sdk.py $(REORDERED) reorder
 	@$(APP_CC) -c $(REORDERED)/sdk.S -o $(REORDERED)/sdk.o
-	@$(APP_LD) $(APP_OBJS) $(B)/obj/apps/source.o $(SOURCE_OBJS) $(GUEST)/driver.o $(REORDERED)/sdk.o -o $(REORDERED)/frozen.elf
+	@$(APP_LD) $(APP_OBJS) $(B)/obj/apps/source.o $(SOURCE_OBJS) $(REORDERED)/sdk.o -o $(REORDERED)/frozen.elf
 	@$(OBJCOPY) -O binary $(REORDERED)/frozen.elf $(REORDERED)/frozen.bin
 endif
+
+# The probe of replacement.py from the host's Clang.
+.PHONY: guest-control
+guest-control: $(APP_OBJS) $(APP_LANG)
+	@$(APP_LANG) build $(CONTROL)/src probe.main > $(CONTROL)/probe.c
+	@$(APP_CC) -c $(CONTROL)/probe.c -o $(CONTROL)/probe.o
+	@$(APP_LD) $(APP_OBJS) $(CONTROL)/probe.o -o $(CONTROL)/probe.elf
+	@$(OBJCOPY) -O binary $(CONTROL)/probe.elf $(CONTROL)/probe.bin
 
 ifeq ($(TARGET),web)
 .PHONY: guest-browser

@@ -468,7 +468,7 @@ SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 $(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo web-compiler $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler $(B)/src.programs %.g.bin,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler $(B)/src.programs %.g.bin,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -677,8 +677,8 @@ $(B)/obj/cell-lang/libc.o: lang/cell/libc.c Makefile
 	$(call compile,$(CELL_FLAGS) $(SOURCE_INCLUDE))
 $(B)/obj/apps/source.o: CELL_FLAGS += $(SOURCE_INCLUDE)
 include lang/native/native.mk
-$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
-$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/driver.o $(GUEST)/sdk.o
+$(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/sdk.o
+$(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/sdk.o
 
 $(C_APPS:%=$(B)/%.bin): $(B)/%.bin: $(B)/elf_app/%.elf
 	@echo "objcopy $@"
@@ -950,15 +950,16 @@ $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sy
 	    linux/cell/entry.S linux/cell/launcher.c -o $@
 
 # ---- the Garden image: initramfs and the VZ runner (macOS only) ------------
-# Exact bootstrap bytes, then G program identities. Init authenticates each
-# program's checked build for the active toolchain before granting authority.
-$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(B)/src.ok
+# Exact bootstrap bytes, then G program identities, the G first cell's bytes
+# and the compiler's. Init authenticates each program's checked build for the
+# active toolchain before granting authority.
+$(B)/build-grants: $(B)/bedrock $(B)/apps/init.bin $(B)/apps/source.bin $(B)/apps/bootstrap.g.bin $(GUEST)/compiler.bin $(B)/src.ok
 	@shasum -a 256 $(wordlist 1,3,$^) | cut -d' ' -f1 | xxd -r -p > $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.gateway.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.vault.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
 	@$(APP_LANG) hash $(APP_SRC) sys.clipboard.main | cut -d' ' -f2 | xxd -r -p >> $@.tmp
-	@shasum -a 256 $(word 4,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
-	@test $$(wc -c < $@.tmp) -eq 224
+	@shasum -a 256 $(wordlist 4,5,$^) | cut -d' ' -f1 | xxd -r -p >> $@.tmp
+	@test $$(wc -c < $@.tmp) -eq 256
 	@mv $@.tmp $@
 
 ifeq ($(TARGET),web)
@@ -986,6 +987,8 @@ build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
+# Tests compile their own G programs with tools/programs.py.
+build: native-seed
 test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(B)/replicas.ok
 
 # Boot from RAM on a Pi 5 with the same arm64 binaries.
@@ -1077,7 +1080,7 @@ virt-disk test-disk-boot: virt-efi
 	@python3 -u tests/disk-boot.py $(if $(filter test-disk-boot,$@),--test)
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
-test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
+test: quic-vectors $(B)/tests/hello.bin $(B)/app.env native-seed
 	@python3 tests/float-integer.py
 	@set -eu; log=$(B)/hello.log; \
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -1158,6 +1161,7 @@ $(B)/initramfs.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bed
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
+	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
 	  for bin in $(sort $(APP_BINS)); do \
 	    echo "file /$${bin#$(B)/} $$bin 0644 0 0"; \
@@ -1179,6 +1183,7 @@ $(B)/loader.cpio: $(B)/cc-files $(B)/system-assets $(B)/build-grants $(B)/bedroc
 	  echo "file /system-assets $(B)/system-assets 0444 0 0"; \
 	  cat $(B)/cc-files; \
 	  echo "file /build-grants $(B)/build-grants 0400 0 0"; \
+	  echo "file /compiler $(GUEST)/compiler.bin 0444 0 0"; \
 	  echo "file /init $(B)/bedrock 0755 0 0"; \
 	  for d in /garden /garden/_build /garden/_build/apps; do echo "dir $$d 0755 0 0"; done; \
 	  for bin in $(LOADER_APPS); do echo "file /garden/$$bin $$bin 0644 0 0"; done; \
@@ -1375,7 +1380,7 @@ NOTO := $(B)/noto
 .PHONY: noto
 noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 
-$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py $(SRC_TREE) $(G_TOOLS) $(B)/app.env $(B)/system-assets | $(G_VM)
+$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py $(SRC_TREE) $(G_TOOLS) $(B)/native/guest/sdk.o $(B)/app.env $(B)/system-assets | $(G_VM)
 	@python3 tests/installed-blobs/build.py $@ $<
 
 $(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(G_TOOLS) | $(G_VM)

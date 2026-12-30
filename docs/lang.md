@@ -761,7 +761,9 @@ its result into a temporary also lets a later operand reinitialize the source
 binding. A call takes fixed-size arguments as it captures them. A spawn holds
 the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
-destination after the other operands. A variable-size `T`, including a
+destination after the other operands. A record's `buffer` or `arr` field can
+read the record that the construction replaces, unless it holds handles.
+A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
 pushed element or an assigned value. As a function's result, a branch's
 value or an argument, write `Some v`, a new value that needs no destination
@@ -2453,7 +2455,7 @@ the leading `@`.
 | `lang fmt src directory/`, `lang full src directory/` | Print every file under a directory of the tree in short or full form, in one run. The directory is a listed path up to a `/`, `src/` for the whole tree. Each file follows a line with its line count, a space and its listed path. |
 | `lang check src name` | Type, memory and suspension checks on one definition and its dependencies. Print reports on success. |
 | `lang build src name` | Check the named function as an entry and emit its reachable program as C on stdout. |
-| `lang check src name file` | Make every check of the named program and write its requirements to the file: its code hash and the digest of its argument's type, then a line for each program or binary it names. Generates no code. |
+| `lang check src name file` | Make every check of the named program and write its requirements to the file: its code hash, the digest of its argument's type and `1` if it writes its one store or `0`, then a line for each program or binary it names. Generates no code. |
 | `lang check src` | Check the whole tree, including unused definitions and every check of each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips the checks of stacks, coroutines and programs. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |

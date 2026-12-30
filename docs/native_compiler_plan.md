@@ -40,6 +40,54 @@ is the boundary between the VM and image assembly. It takes a source
 tree, selected roots, target inputs and an output directory, and
 returns a binary or a diagnostic per root.
 
+### Shortening the development cycle
+
+**Start now alongside the image switch.** I edit one test, build and
+run it. Another worktree at the same revision can run it without
+starting another compiler. Changing the test recompiles the affected
+roots. A change to Bedrock boots the changed foundation. Keep the
+whole suite available as an explicit build and in CI.
+
+1. **Build what runs.** Separate assembly of the development image
+   from building every test. Both `build` and `initramfs.cpio` currently
+   require all `APP_BINS`, and `build` runs `test-host`. Check both the
+   build trace and the archive. Make the [boot selection](system.md#reusable-boot-media)
+   determine what to include. For a named test include its children,
+   fixtures, assets and grants. Use the existing share for explicit
+   inputs where available. Audit absolute guest paths and prove a sealed
+   run with no share. Avoid a second list of dependencies. Count which
+   targets still generate C, including indirect prerequisites.
+2. **Avoid duplicate compilation.** Try a bounded, private disk cache
+   across trusted worktrees on one machine. This cache can outlive a
+   boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)
+   becomes volatile. Deleting it can cost time but must leave installed
+   software, grants and recovery unchanged. Use one build receipt for
+   local and shared hits. Check the root and exact output-affecting
+   inputs, including embedded source identities, direct requirements,
+   compiler, target, ordered SDK objects and runtime. Verify the bytes
+   and expected program metadata on every hit. Publish complete results
+   atomically. A missing, corrupt or evicted entry is a miss. A concurrent
+   reader must never see a partial pair. Try lookups before booting the
+   compiler, then batch just the misses. Always run the requested tests.
+3. **Bound concurrent work.** Compare one and two large builds per Mac
+   under a shared CPU and memory budget. Include nested makes, VM workers
+   and simulation processes. Start with limits in the outer runner and
+   distribute batches over available machines. Measure time waiting as
+   well as throughput. Defer a scheduler, new service or LTO conversion.
+4. **Run the same batch [on a hosted Garden](machines_plan.md#hosted-garden-for-development).**
+   Supply frozen inputs and collect per-root outputs and diagnostics.
+   Keep separate scratch state per job. Check the selected compiler,
+   target and returned bytes. A development receipt or a remote digest
+   alone cannot authorize [installed publication](source-build.md#compiling-without-a-linux-service).
+   Require a clean offline build with the cache empty and no host service.
+
+Compare clean, unchanged, second-worktree and single-edit runs with
+the [local baseline](measurements/hosted-builds.md). Count generated
+C files, compiler jobs, VM boots, image bytes, peak memory, CPU and
+elapsed time to the test result. Require zero program compilations on
+a fully reusable build. Exercise simultaneous publishers, interrupted
+writes, stale inputs, a changed toolchain and a deliberately bad result.
+
 ### 1. Check without emitting
 
 Done. [`prepare_program`](../lang/run.c) makes every check of a program
@@ -84,10 +132,8 @@ These still emit C. Keep each until its replacement lands:
 
 | Consumer | What it needs | Owner | Goes when |
 |---|---|---|---|
-| [Compiler driver](../lang/native/native.mk) linked into Source | `sys.compiler.guest.compile_job` | Worker extraction | The worker is [a program of its own](source-build.md#selecting-the-compiler), built from the compiler's sources before `sys.platform` |
-| [Test drivers of the compiler](../tests/compiler/source.mk) | `tests.compiler.guest.main` linked into a test copy of Source | Worker extraction | The tests start the extracted worker |
 | [Probe of a replaced compiler](../tests/compiler/source.mk), `guest-control` | One program built through C to push and start | Compiler bootstrap | The emitter goes, and with it the probe's lines in the replacement test |
-| [Signed comparison compiler](source-build.md#linux-service-and-llvm-control) and [the tests that boot it](../tests/source-build.py) | C and Clang inside Garden | Bootstrap for the image and its tests, [service retirement](#retiring-the-linux-compiler-service) for the service and the guest LLVM package | Native recovery passes with an approved, a changed and a broken compiler |
+| [Source's build through LLVM](source-build.md#linux-service-and-llvm-control), `LLVM_CONTROL`, which no test or image uses | C and Clang inside Garden | [Service retirement](#retiring-the-linux-compiler-service) | The Linux service goes |
 | [Native comparison suites](../tests/compiler/) | C's output as the expected result | Compiler qualification | Each case states what it prints. A case then needs no second compiler |
 | [Host language suite](../lang/test.sh), [source test](../tests/sourceof.py) and [entry refusals](../tests/entry.py) | Emitted C that Clang accepts | Compiler qualification | The cases run on native G, and refusals come from `lang check` |
 | [Replica explorer](../tests/sim/replica_cell.c) | The filesystem's code on the Mac, outside a cell | Simulation | It explores in a cell, or a host build of native G exists |
@@ -118,7 +164,6 @@ deep coroutine and many small ones.
 ### Retiring the remaining C backend
 
 The build VM's compiler comes from a [retained seed](source-build.md#the-retained-seed).
-Replace [the compiler linked into Source](source-build.md#selecting-the-compiler).
 Move or retire host fixtures with their coverage intact.
 When the last control and bootstrap users are
 gone, delete the G-to-C emitter, inline suspension expansion, generated
@@ -135,22 +180,17 @@ Proceed now, in parallel with the native seed and image build. The
 requires verified boot inputs and native recovery. Rebuilding Bedrock
 in G and recovering a failed kernel remain separate D6 work.
 
-1. **Prove recovery with native compilers.** In the [Source suite](../tests/compiler/source.py)
-   use one offline profile and key. Build with A, edit and save work,
-   select a changed working B, then a broken C. Count actual compiler
-   starts. Expect a miss on change and zero jobs on repeat and after
-   restart. Reject a substituted compiler. A failed trial must publish
-   nothing and preserve pins. Return to A, hit its retained build,
-   rebuild the edit and reopen saved work. Keep independent differential
-   checks where useful outside the installed path.
-2. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
+[Recovery with native compilers](running.md#replacing-the-installed-compiler)
+runs without the service. No test or image sends it a compilation request.
+
+1. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
    Bind the exact approved inputs in T. Supply private installation
    grants directly and remove the SDK preface, acknowledgement and INFO.
    Exercise wrong keys, changed roles, cold fills, corrupt bindings,
    collection, restart and fallback. Verify a prepared appliance and
    a minimal builder with no installation authority.
-3. **Remove the transport and its callers.** Use native replies directly.
-   Delete the LLVM comparison boot, GBD1 framing, synthetic replies,
+2. **Remove the transport and its callers.** Use native replies directly.
+   Delete Source's LLVM build, GBD1 framing, synthetic replies,
    Linux service, private pipes, compiler port and Pi's temporary
    `/dev/vport0p8` file.
    Remove the service's filesystem, packaging, guest LLVM download,
@@ -200,7 +240,8 @@ the Mac runner. The web runs use the browser test image with web
 companion binaries. Chromium separately builds and runs Hello.
 See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
-The host still imports the graph. The [raw frontend
+These suites still import the graph on the host. The [batch
+build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 219 check reports,
 144 accepted build inputs and 261 rejections, including diagnostic
@@ -225,11 +266,12 @@ pinned cell objects. Host LLD supplies the byte comparison.
 The [installed driver](../src/sys/compiler/guest.g) reads frozen
 applications and runtimes, including on the [editable Pi](running.md#edit-and-restart-the-pi-desktop-locally).
 Source retains an independent C admission
-check and starts a compiler child on each miss. The Linux service
+check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
-checks recovery against a separately signed LLVM control, including
-an incompatible compiler, rollback and saved work. It also boots a
-prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md),
+boots a prepared parent and child without a compiler. The [replacement
+test](running.md#replacing-the-installed-compiler) checks recovery from
+another compiler, other support objects and an incompatible compiler,
+with rollback and saved work. See the [initial comparison](measurements/native-installed.md),
 [runtime loop results](measurements/native-loops.md) and
 [measurements at the switch](measurements/native-default.md).
 
@@ -815,9 +857,10 @@ If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
-Keep [source preparation](source-build.md#preparing-source-in-g)
-separate. A C importer and C runtime objects can remain while the
-compiler builds itself without G-to-C translation.
+An image built from this checkout [prepares source in G](source-build.md#preparing-source-in-g).
+The pinned seed will too, once its pin advances past that change.
+C runtime objects can remain while the compiler builds itself without
+G-to-C translation.
 
 #### Qualifying a compiler
 
@@ -848,9 +891,8 @@ Source graph.
 
 #### N8.0. Bootstrap the native backend
 
-Today the [test build](../tests/compiler/source.mk) compiles the
-[G driver](../src/tests/compiler/guest.g) through C and links it into
-Source. Run the driver as an ordinary G program. Give the seed and
+The [checked test driver](../src/tests/compiler/guest.g) runs as an
+ordinary G program, still compiled through C. Give the seed and
 both rebuilds the same checked driver input, including the backend and
 linker it reaches. Keep the C exporter outside the rebuild loop.
 
@@ -964,8 +1006,9 @@ test before extending the path to applications.
 **Pass when** both checkers agree on refusals, diagnostic sites,
 stack limits and suspension points. Compare observable transfers,
 cleanup, persistence and restart behavior against N6. Run all four
-C/native pairings for [typed starts](../tests/start/typed.g) and
-[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
+C/native pairings for [typed starts](../tests/start/typed.g), and
+[explicit preparation](../tests/compiler/preparation.py) by C and
+native launchers. Cover a suspended argument,
 refusal, cancellation, an abandoned reply and a delayed worker start
 after collection. The target stays borrowed and each argument moves once.
 

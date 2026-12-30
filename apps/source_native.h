@@ -1,7 +1,7 @@
-/* A compiler child receives only the immutable request and a reply
- * channel. The caller retains the graph readers and admits the result. */
+/* The compiler is a program of its own. Init starts the approved one with
+ * only the immutable request and a reply channel. Source keeps the graph
+ * readers and admits the result. */
 extern const uint8_t sdk[], sdk_end[], page[], page_end[], target[];
-void                 native_main(const struct sys_boot_info*);
 
 /* writer is 0 or 1 from Source. With 2 the caller checks the program's
  * writer interface itself (tools/native-build.py). */
@@ -80,60 +80,115 @@ static int native_frozen(
 }
 #endif
 
+/* Have init start the compiler on this request. Both handles are gone
+ * after this. The Cell, or 0. */
+static int64_t native_start(int64_t mem, int64_t tx, uint64_t deadline) {
+    int64_t peer = 0;
+    int64_t mine = cell_channel_create(
+        1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &peer);
+    struct sys_attachment caps[BUILD_JOB_CAPS] = {
+        { (uint64_t)mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+        { (uint64_t)tx, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE },
+        { (uint64_t)peer, SYS_RIGHT_SEND, SYS_CAP_MOVE }
+    };
+    if (mine < 0
+        || cell_msg_send_attached(build_jobs, NULL, 0, caps, BUILD_JOB_CAPS, SYS_MSG_NOW) < 0)
+    {
+        cell_cap_drop(mem);
+        cell_cap_drop(tx);
+        if (mine > 0) {
+            cell_cap_drop(peer);
+            cell_cap_drop(mine);
+        }
+        return 0;
+    }
+    cell_msg_recv(mine, 1);
+    int64_t child = 0;
+    bool    answered = false;
+    while (!answered && build_now() < deadline) {
+        uint32_t head = cell_event_head();
+        for (uint32_t i = 0; !answered && i < SYS_CQ_ENTRIES; i++) {
+            const struct sys_event* e = cell_event_peek(i);
+            if (!e)
+                break;
+            if (e->endpoint != (uint64_t)mine)
+                continue;
+            int64_t status;
+            answered = true;
+            if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status && e->ncaps == 1) {
+                memcpy(&status, e->payload, sizeof status);
+                if (!status) {
+                    child = (int64_t)e->caps[0];
+                    cell_event_remove(i);
+                }
+            }
+        }
+        if (!answered && cell_wait_after(head, deadline) == SYS_E_FULL)
+            break;
+    }
+    cancel_reply(mine); /* and any answer not taken */
+    cell_cap_drop(mine);
+    return child;
+}
+
+/* Take the compiler's binary as job_binary, or say why there is none. A
+ * capability left on the queue goes with rx. */
 static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
-    /* Wait for the writer to end before reading the returned Memory. READY
-     * may arrive before the reply or be folded into ENDED. */
+    /* Wait for the writer to end before reading the returned Memory. Ask the
+     * Cell: init may have got the event if the compiler ended at once. */
     bool ended = false;
     while (build_now() < deadline) {
         uint32_t                head = cell_event_head();
         const struct sys_event* reply = NULL;
+        uint32_t                at = 0;
+        if (!ended) {
+            int64_t r = hcall(SYS_OP_CELL_TAKE, (uint64_t)child, 0, 0, 0, 0, 0);
+            if (r != SYS_E_AGAIN) {
+                if (r != -SYS_EXIT_FAULTED)
+                    return "native compiler failed";
+                ended = true;
+            }
+        }
         for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
-            if (e->endpoint == (uint64_t)child && e->kind == SYS_EVENT_ENDED) {
-                struct sys_ended status;
-                if (e->size != sizeof status)
-                    return "bad compiler exit";
-                memcpy(&status, e->payload, sizeof status);
-                if (status.code || !(status.flags & SYS_ENDED_READY))
-                    return "native compiler failed";
-                ended = true;
-            }
-            if (e->endpoint == (uint64_t)rx)
+            if (e->endpoint == (uint64_t)rx) {
                 reply = e;
+                at = i;
+            }
         }
         if (ended && reply) {
-            const struct sys_event* e = reply;
-            if (e->kind != SYS_EVENT_MESSAGE)
+            if (reply->kind != SYS_EVENT_MESSAGE)
                 return "native compiler stopped";
-            if (e->ncaps == 0 && e->size && e->size <= BUILD_DIAG_MAX) {
+            if (!reply->ncaps && reply->size) {
                 /* compile_job returns a single NUL for a program over the slot limit. */
-                if (e->size == 1 && !e->payload[0]) {
+                if (reply->size == 1 && !reply->payload[0]) {
                     if (private_build)
                         build_failure.status = INIT_E_TOOBIG;
                     return "program exceeds 4 MiB";
                 }
-                struct build_error err = { BUILD_COMPILE, 1, 0 };
-                memcpy(build_buffer, &err, sizeof err);
-                memcpy(build_buffer + sizeof err, e->payload, e->size);
-                build_reply.kind = BUILD_ERROR;
-                build_reply.size = sizeof err + e->size;
-                return NULL;
+                /* Printing can wait for the gateway, after the event is gone. */
+                static char diagnostic[SYS_MSG_MAX + 1];
+                memcpy(diagnostic, reply->payload, reply->size);
+                diagnostic[reply->size] = 0;
+                return diagnostic;
             }
-            if (e->ncaps != 1 || e->size != 4)
-                return "invalid native reply";
             uint32_t size;
-            memcpy(&size, e->payload, 4);
+            if (reply->ncaps != 1 || reply->size != sizeof size)
+                return "invalid native reply";
+            memcpy(&size, reply->payload, sizeof size);
+            /* The compiler's handles went before its status came. A writer
+             * still there could change the bytes after they are checked. */
             struct sys_mem_info info;
-            void*               bytes = cell_mem_map((int64_t)e->caps[0], &info);
-            if (!size || size > SYS_PROGRAM_SIZE_MAX || size > BUILD_BINARY_MAX || !bytes
-                || size > info.size || info.rights & SYS_RIGHT_WRITE)
+            const uint8_t*      bytes = cell_mem_frozen((int64_t)reply->caps[0], &info);
+            if (!bytes || !size || size > SYS_PROGRAM_SIZE_MAX || size > info.size)
                 return "invalid native result";
-            memcpy(build_buffer + 32, bytes, size);
-            sha256(build_buffer + 32, size, build_buffer);
-            build_reply.kind = BUILD_BINARY;
-            build_reply.size = size + 32;
+            cell_assert(!job_memory);
+            job_memory = (int64_t)reply->caps[0];
+            job_binary = bytes;
+            job.meta.size = size;
+            cell_event_remove(at);
             return NULL;
         }
         if (cell_wait_after(head, deadline) == SYS_E_FULL)
@@ -170,21 +225,16 @@ static const char* native_build(
     memcpy(data, build_buffer, unit_size);
     memcpy(data + unit_size, page, r->runtime);
     memcpy(data + unit_size + r->runtime, sdk, r->objects);
-    int64_t  tx = 0;
-    int64_t  rx = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &tx);
-    uint64_t args[2] = { 0, 0 };
-    struct sys_attachment caps[2] = {
-        { (uint64_t)mem, SYS_RIGHT_READ, SYS_CAP_MOVE },
-        { (uint64_t)tx, SYS_RIGHT_SEND, SYS_CAP_MOVE }
-    };
-    int64_t child = rx > 0 ? cell_fork_attached(1, args, sizeof args, caps, 2, NULL) : 0;
-    if (child <= 0) {
+    int64_t tx = 0;
+    int64_t rx = cell_channel_create(1, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER, &tx);
+    if (rx <= 0) {
         cell_cap_drop(mem);
-        if (rx > 0) {
-            cell_cap_drop(tx);
-            cell_cap_drop(rx);
-        }
-        return "native compiler spawn failed";
+        return "native reply allocation failed";
+    }
+    int64_t child = native_start(mem, tx, deadline);
+    if (!child) {
+        cell_cap_drop(rx);
+        return "native compiler did not start";
     }
     /* Count actual compiler launches, excluding authenticated cache hits. */
     if (r->kind) {
