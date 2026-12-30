@@ -509,7 +509,7 @@ flowchart LR
 1. docs/store.md has "The key-value store" with every table of section 2
    before `tests/kv` first writes a store; the magic and version are in the
    meta page.
-2. `_build/kvtest` passes on every build under ASan and UBSan, with every
+2. `_build/kvtest` passes in the host tests under ASan and UBSan, with every
    check section 6 lists, over at least eight seeds and a few thousand
    operations each.
 3. `tests/kv` on two boots: every entry of the first boot is read on the
@@ -583,7 +583,7 @@ What else was considered is in parentheses.
 9. **Readers block compaction.** `KV_E_BUSY` is explicit and the cell knows
    when nothing is open. (Deferred freeing with a reader epoch: not before
    a measurement shows a compaction waiting.)
-10. **Run the Mac model test under ASan and UBSan on every build.**
+10. **Run the Mac model test under ASan and UBSan in the host tests.**
     It checks stored bytes, refusal paths and crash recovery.
 11. **Keyed SHA-256 for K2's tree.** The instructions are in every cell and
     `lib/sha256.c` exists; the boundary needs one byte of any hash; no

@@ -60,11 +60,18 @@ gmake
 ./run.sh _build/tests/hello.bin
 ```
 
-`gmake -j` is supported. The default build formats sources, builds
-Bedrock, launcher, apps, test binaries and Mac tools, and runs host tests.
+`gmake -j` is supported. The default build formats sources and builds
+Bedrock, launcher, system programs, the tests in C and the Mac tools.
 It fetches the Linux kernel and creates the initramfs and a sparse 1 TiB store,
 whose volume grows as it fills (docs/store.md, "The device").
-Later builds reuse them. `gmake test` runs the same host tests and boots
+Later builds reuse them. Build one test in G with
+`tools/build-app.sh tests.hello.main`, and its children, which it names in
+`_build/tests/<name>.g.deps`, the same way.
+
+`gmake full` also builds every test in G and runs the host tests. The recipes
+below that name a `_build/tests/<name>.g.bin` expect one or the other.
+`gmake test-programs` builds the tests alone.
+`gmake test-host` runs the host tests alone. `gmake test` runs them and boots
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 The Tests workflow checks formatting and runs `gmake test-host test-lang-docs`.
 Pushes to main, default manual runs and same-repository pull requests use Garden's

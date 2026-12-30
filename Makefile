@@ -1,18 +1,20 @@
 # Makefile: builds everything; nothing else does. See AGENTS.md section 4.
 #
-#   make                         the whole build: the formatter over the
-#                                sources, then `make build`
-#   make build                   whatever below is out of date
+#   make                         Garden: the formatter over the sources, then
+#                                `make build`
+#   make build                   whatever below is out of date, but no G test
+#   make full                    make, every G test and the host tests
 #   make test                    host tests and, on macOS, guest tests
 #
 # For Garden itself. One app's binary, from its source, is tools/build-app.sh's
-# (AGENTS.md section 4), which runs none of this and builds with what the
-# whole build wrote for it in _build/app.env.
+# (AGENTS.md section 4), which runs none of this and builds with what make
+# wrote for it in _build/app.env.
 #
 #   _build/bedrock           Garden's kernel, a static aarch64 Linux binary
 #                            (_build/ because bedrock/ is the source directory)
 #   _build/apps/<name>.bin   flat cell binaries: the cells the system runs
-#   _build/tests/<name>.bin  and the tests, benchmarks and demos
+#   _build/tests/<name>.bin  and the tests, benchmarks and demos: those in C,
+#                            and with `make full` those in G, <name>.g.bin
 #   _build/initramfs.cpio    Bedrock as /init, the launcher and the compiler: the
 #                            Garden image's root file system (macOS only, see below)
 #   _build/loader.cpio       that and the source preparation programs for a
@@ -36,12 +38,11 @@
 ifneq ($(filter 3.%,$(MAKE_VERSION)),)
 $(error Makefile: this is GNU make $(MAKE_VERSION), which misses an edit made in the second of a build: use GNU make 4 or later (brew install make, then gmake, or put /opt/homebrew/opt/make/libexec/gnubin first in PATH))
 endif
-# An app's binary is not a goal. The rules that make one are the whole build's,
-# with the compiler's tests before them, and several makes of one at
-# once run those tests in one directory, where they fail each other.
+# An app's binary is not a goal. The rules that make one first make every C
+# app, and several makes of one at once write to the same files.
 # tools/build-app.sh is the one way to build one app. Refused, then.
 ifneq ($(filter _build/apps/% _build/tests/% _build/programs/% _build/web/apps/% _build/web/tests/% _build/web/programs/%,$(MAKECMDGOALS)),)
-$(error Makefile: an app's binary is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, <namespace>.main, and make with no goal builds everything (AGENTS.md section 4))
+$(error Makefile: an app's binary is not a goal: tools/build-app.sh builds one app, from apps/<name>.c, tests/<name>.c, <namespace>.main, and make full builds them all (AGENTS.md section 4))
 endif
 
 .DEFAULT_GOAL := all
@@ -182,10 +183,10 @@ else
 FORMAT := [ -e .git ] && command -v clang-format >/dev/null
 endif
 
-.PHONY: all build test test-host format-g clean
-all:
+.PHONY: all full build test test-host test-programs format-g clean
+all full:
 	@if $(FORMAT); then echo "format .c .h"; NO_GLANG_FMT=1 bash tools/format.sh $(FORMAT_FLAGS); fi
-	@$(MAKE) --no-print-directory build FORMAT_G=format-g
+	@$(MAKE) --no-print-directory build $(if $(filter full,$@),test-programs test-host) FORMAT_G=format-g
 
 format-g: _build/lang
 	@if $(FORMAT); then echo "format .g"; NO_CLANG_FMT=1 bash tools/format.sh $(FORMAT_FLAGS); fi
@@ -204,9 +205,8 @@ endif
 	rm -rf _build || trash _build
 
 # ---- the app language ----------------------------------------------------
-# lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1), and its
-# tests gate every app written in the language: a compiler that fails them
-# builds none. The tests compile the C of every clean program with the cell
+# lang/ is a Mac tool on the host's libc (docs/lang_plan.md 1). Its
+# tests are among test-host's. They compile the C of every clean program with the cell
 # flags, which they take from CELL_CC, against the runtime's headers.
 # lib/sha256.c, the two hashes' (lang/hash.c), is on the SHA-256
 # instructions, as in the store's tests below; lib/kv.c and lib/kvt.c are
@@ -284,8 +284,7 @@ $(B)/numtest.ok: $(B)/numtest
 # lib/ is freestanding and compiles for the host too: the model tests of the
 # store (docs/kv.md 6), the tree over it (docs/kvt.md 6), the sync
 # between two trees (docs/kvts.md 6) and the walk over a persistent root's
-# schema (docs/store.md) run under ASan and UBSan and gate every
-# app: a library that fails one builds none. The tests are under lib/test/,
+# schema (docs/store.md) run under ASan and UBSan. The tests are under lib/test/,
 # out of what is built into the cell runtime. The tree's hash is built for
 # the host's own SHA-2 instructions.
 LIB_TESTS := $(B)/kvtest $(B)/kvttest $(B)/kvtstest $(B)/schematest
@@ -341,7 +340,7 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 # again only if it changed.
 REPLICA_TREE := $(B)/replica-src
 REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
-$(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(B)/lang.ok $(FORMAT_G)
+$(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(FORMAT_G)
 	@mkdir -p $(@D) $(REPLICA_TREE)/tests
 	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(REPLICA_TREE)/; done
 	@ln -sfn "$(CURDIR)/$<" $(REPLICA_TREE)/tests/replica.g
@@ -468,7 +467,7 @@ SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 $(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-kms test test-host $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host test-programs $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
@@ -540,8 +539,8 @@ APP_NM := $(NM)
 APP_OBJCOPY := $(OBJCOPY)
 APP_START := 0000000040000000
 # What the script refuses to run after a change of: this file, the sources
-# of the runtime and the compiler, and what the compiler's tests read
-# beside them (_build/lang.ok). It also refuses after a change of one of
+# of the runtime and the compiler, and the G files that declare the
+# runtime's. It also refuses after a change of one of
 # SYSTEM_ASSETS, until make has built the image with its catalog again.
 APP_WATCH := Makefile tools/app-backend.c tools/cell-runtime.py cell lib lang $(G_BINDINGS)
 APP_BACKEND := $(B)/app-backend
@@ -587,7 +586,7 @@ endif
 
 G_MAIN = $(subst /,.,$*).main
 $(SRC_G_APPS:%=$(B)/obj/%.c.stamp): $(SRC_TREE)
-$(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
+$(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(FORMAT_G)
 	@echo "lang $(G_MAIN)"
 	@mkdir -p $(@D)
 	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) $@.tmp > $(@:.stamp=.tmp)
@@ -598,7 +597,7 @@ $(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
 
 # Qualify the whole source tree for release, including definitions no
 # program reaches. Build the binaries first for program-specific diagnostics.
-$(B)/src.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) | $(B)/lang.ok $(FORMAT_G)
+$(B)/src.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) | $(FORMAT_G)
 	@echo "lang check $(APP_SRC)"
 	@$(APP_LANG) check $(APP_SRC)
 	@touch $@
@@ -606,7 +605,7 @@ $(B)/src.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) | $(B)/lang.ok $(FORMAT_G
 # Acceptance 1 of docs/source.md 12, the mirror's round trip (lang/roundtrip.sh):
 # src/ imported into an empty graph, exported byte for byte, and the export
 # imported into a second empty graph for the same root.
-$(B)/roundtrip.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh | $(B)/lang.ok $(FORMAT_G)
+$(B)/roundtrip.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh | $(FORMAT_G)
 	@echo "test the graph's round trip of $(APP_SRC)"
 	@lang/roundtrip.sh $(APP_SRC)
 	@touch $@
@@ -614,7 +613,7 @@ $(B)/roundtrip.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh |
 $(G_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: $(B)/obj/%.c Makefile
 	$(call compile,$(CELL_FLAGS))
 
-$(APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/cell.ld | $(LIB_TESTS_OK)
+$(APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/cell.ld
 	@echo "link $@"
 	@mkdir -p $(@D)
 	@$(APP_LD) $(APP_OBJS) $< $(APP_MORE) -o $@
@@ -699,9 +698,8 @@ test-lang-docs: $(APP_LANG) $(APP_OBJS) cell/cell.ld
 
 # The record tools/build-app.sh builds one app with: the variables above as
 # a shell's assignments, so that no flag is written in the script. Every
-# build writes it, after the compiler and its tests, the store's tests and
-# the runtime's objects: it is newer than all of them exactly when a whole
-# build got that far, and beside it _build/app.since has the time that
+# build writes it, after the compiler and the runtime's objects: it is newer
+# than all of them exactly when a build got that far, and beside it _build/app.since has the time that
 # build began, which every source it built from is older than. The script
 # refuses to run when either does not hold: a flag changed here or a
 # source of the runtime edited, also while the build ran, and no make
@@ -714,7 +712,7 @@ $(B)/app-backend: tools/app-backend.c cell/build.h Makefile
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
 .PHONY: $(B)/app.env
-$(B)/app.env: $(B)/app-backend $(APP_LANG) $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(APP_OBJS)
+$(B)/app.env: $(B)/app-backend $(APP_LANG) $(APP_OBJS)
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
@@ -782,8 +780,6 @@ $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok: $(B)/%.ok: $(B)/%
 	@$<
 	@touch $@
 
-$(B)/bedrock: $(B)/captest.ok $(B)/ringtest.ok
-
 # On occasion (docs/bedrock_plan.md, A5): the ring test's harness under
 # libFuzzer, which Homebrew LLVM has and Apple's clang has not, for
 # FUZZ_SECONDS. The corpus starts as the build's own streams, of which the
@@ -838,7 +834,7 @@ $(B)/offline-network.cpio: tests/network/hold-link.c $(BEDROCK_OBJS) $(B)/initra
 # Static, non-PIE, no interpreter. --no-pie is lld's default, spelled out
 # because clang's own -no-pie trips -Wunused-command-line-argument.
 # Acceptance 4: static, no undefined symbols, no interpreter.
-$(B)/bedrock: $(BEDROCK_OBJS) $(B)/ostoretest.ok
+$(B)/bedrock: $(BEDROCK_OBJS)
 	@echo "link $@"
 	@$(CC) $(BEDROCK_TARGET) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $(BEDROCK_OBJS) -o $@
 	@printf 'GRDNSV01\007\000\000\000\007\000\000\000' >> $@
@@ -919,7 +915,8 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok
-build: $(B)/app.env $(APP_BINS) test-host $(B)/bedrock
+build: $(B)/app.env $(filter-out $(B)/tests/%,$(APP_BINS)) $(B)/bedrock
+test-programs: $(filter $(B)/tests/%,$(APP_BINS))
 
 # The trusted Linux launcher executes the flat Garden binary after confinement.
 $(B)/cell-launcher: linux/cell/entry.S linux/cell/launcher.c cell/task.h cell/sys.h bedrock/linux.h Makefile

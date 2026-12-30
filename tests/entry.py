@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""After gmake, check program arguments at both sides of the cell boundary."""
+"""After gmake full, check program arguments at both sides of the cell boundary."""
 from pathlib import Path
 import hashlib
 import shutil
