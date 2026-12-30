@@ -154,8 +154,8 @@ them would avoid that.
 3. **A refusal needs a way out.** The [contract](../store.md#the-binary-cache)
    lets a pin or slot name bytes the cache lacks, for a later push to
    repair. The prototype refuses both. A pin can be released. Good and
-   previous cannot, and at the cache's cap a push collects first, so the
-   repair would be refused too.
+   previous can only be replaced, by making a working current good. At the
+   cache's cap a push collects first, so the repair is refused too.
 4. **Cover the owners above that the prototype leaves out.** Without the
    other desktop's bank a collection deletes that desktop's programs.
 5. **A record has 16 rows**, 15 with a public catalog. Files a program
