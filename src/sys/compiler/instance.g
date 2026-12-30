@@ -2777,6 +2777,13 @@ fn temporary_value access Access -> Access = {
   Access { link_field = access.link_field, capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local }
 }
 
+-- A choice or a block that gives a fixed array gives a copy, unless its
+-- elements contain mappings. A mapped handle keeps its original place.
+fn array_copy t ref types.Table, tree ref types.Source, value u32 -> bool = {
+  let kind = (outer t value).kind
+  (kind == types.Fixed || kind == types.Bound) && !contains t tree value Mapping
+}
+
 -- A scalar copied out of a block or choice no longer aliases the place.
 fn yielded t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
   var result = temporary_value access
@@ -2789,6 +2796,7 @@ fn yielded t ref types.Table, tree ref types.Source, value u32, access Access ->
     result.temporary = true
   }
   if fixed then result.storage = 0
+  if array_copy t tree value then result.loan = 0
   if numeric payload.kind || payload.kind == types.Bool then result.loan = 0
   if !access.part || !t.recording_body then return result
   if reference t value then result.part = false else if fixed && (outer t value).kind != types.Tuple then {
@@ -3324,17 +3332,10 @@ fn writable_result t ref types.Table, tree ref types.Source, value u32 -> bool =
 
 -- Wait for the common result type. A later arm can turn an
 -- earlier view into a slice. Only mark this choice's own joins.
--- A fixed array choice owns a copy unless its elements
--- contain mappings. A mapped handle keeps its original place.
 -- A conflicting join fails here even when a later call
 -- discards this argument or a projection reads just its length.
 fn choice_result t ref types.Table, tree ref types.Source, value u32, access Access -> Access = {
-  let kind = (outer t value).kind
-  if (kind == types.Fixed || kind == types.Bound) && !contains t tree value Mapping then {
-    var result = yielded t tree value access
-    result.loan = 0
-    return result
-  }
+  if array_copy t tree value then return yielded t tree value access
   if access.loan != 0 && t.loans[int access.loan - 1].prior != 0 && (borrows t value || contains t tree value VariableSize || contains t tree value Mapping) then {
     let site = loan t { source = access.loan, statement = t.statement, joining = true }
     push t.uses (use_site site value LoanCheck)
