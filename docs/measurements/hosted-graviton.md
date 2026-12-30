@@ -12,7 +12,13 @@ reference builds and the client of the last section ran on a Mac.
 A second parent of the same kind, 35 minutes later, repeated the checks with
 the runner at `adc7e2126`, and gave the idle figures below. Its three
 batches of twelve on three vCPUs took 3.09 to 3.13 s, as the first one's.
-Later changes to the runner were tested on a Mac only.
+
+A third, on Dec 30, ran the checks at `83027e668`, with every fix to the runner
+and main's change to the installation key (#989). All 91 passed, among them
+that a worker without Source refuses a source operation and a start that asks
+for a trusted build. Two batches of twelve on three vCPUs, from that day's
+compiler and sources, took 3.22 and 3.25 s with the Mac's bytes. The parent was
+ready after 29 s and gone two minutes after its launch, about $0.005.
 
 ## Start, RAM and idle
 
@@ -78,14 +84,14 @@ else.
 ## From a Mac over SSH
 
 [The CLI of #983](https://github.com/playbit/garden/pull/983) against a
-256 MiB worker, wall time of the command, one to three times each over the
-two sessions. A command that only asks took 0.6 to 0.8 s, nearly all of it a
+256 MiB worker, wall time of the command, a few times each over the
+three sessions. A command that only asks took 0.6 to 0.8 s, nearly all of it a
 new SSH connection.
 
 | Command | Time |
 |---|---:|
-| `garden boot`, until the gateway answers | 1.3 to 1.4 s |
+| `garden boot`, until the gateway answers | 1.3 to 1.5 s |
 | `garden cells`, `binaries`, `instances` | 0.6 to 0.8 s |
-| `garden push` of 72 KB | 0.67 to 0.69 s |
+| `garden push` of 72 KB | 0.67 to 0.72 s |
 | `garden start` | 0.58 to 0.67 s |
 | `garden halt` | 0.7 to 0.8 s |

@@ -68,8 +68,8 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
 - **A staged system** boots from its store with `root.cpio` and the line
   `system=ROOT`. [`stage.py`](../tests/firecracker/stage.py) stages one on a
   Mac, where the trusted build is. The root is the caller's choice and the
-  boot no [verified installation](source-build.md#verified-installations): an
-  earlier copy of the store, put back, boots just as well.
+  boot is not a [verified installation](source-build.md#verified-installations):
+  an earlier copy of the store, put back, boots just as well.
 - **RUN/agent.sock** carries the guest's [agent records](../cell/agent.h).
   [`agentport.py`](../host/firecracker/agentport.py) shares the one guest
   stream among up to 32 clients, a request at a time, as `vzrun` does.
