@@ -719,6 +719,7 @@ proceed independently.
    Start with the [cache suite](../tests/build-cache.py). Count hits
    from retained software separately from repeat compilation avoided
    within a boot.
+   [Results and recommendation](measurements/build-reuse.md).
 2. **Collection from selections.** Use two roots sharing a worker and
    two selections with the same entry bytes but different children.
    Keep current, good, previous and trial choices, saved applications,

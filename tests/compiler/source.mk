@@ -50,6 +50,8 @@ guest-browser: guest-frozen $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $
 	@cp $(B)/apps/gateway.g.bin $(GUEST)/gateway.bin
 endif
 
-# Record the high water mark of each compiler child in the private image.
-_build/native/measure-bedrock: tests/compiler/rss.c tests/compiler/source.mk $(BEDROCK_OBJS)
+# Record the high water mark of each compiler child in the private image. The
+# last 16 bytes say which store formats it opens, which a boot slot asks for.
+_build/native/measure-bedrock: tests/compiler/rss.c tests/compiler/source.mk $(BEDROCK_OBJS) $(B)/bedrock
 	@$(CC) $(BEDROCK_FLAGS) -I$(B) -nostdlib -static -fuse-ld=lld -Wl,--no-pie $< $(filter-out $(B)/obj/bedrock/task.o,$(BEDROCK_OBJS)) -o $@
+	@tail -c 16 $(B)/bedrock >> $@
