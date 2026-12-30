@@ -27,8 +27,10 @@ def closed(garden, timeout=30):
     except RuntimeError as error:
         if not str(error).startswith("timed out waiting for "):
             raise  # the CLI or the key check failed, not the wait
-        # The dialog says what it waits for, or why it stopped.
-        raise RuntimeError(f"{error}; the screen reads {re.findall(chr(34) + '(.*)' + chr(34), drawn)}") from None
+        # The dialog says what it waits for, or why it stopped. An address on
+        # screen can be a real account's and stays out of the output.
+        read = [word for word in re.findall(chr(34) + "(.*)" + chr(34), drawn) if "@" not in word]
+        raise RuntimeError(f"{error}; the screen reads {read}") from None
 
 
 def account(garden, text, timeout=30):
