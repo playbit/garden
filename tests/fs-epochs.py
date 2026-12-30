@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,12 +27,8 @@ def boot_disk(disk, phase, marker, *, service, cut=False):
 
 def build_owner(tree, out):
     out.mkdir()
-    generated = out / "owner.c"
-    with generated.open("wb") as output:
-        subprocess.run([BUILD / "lang", "build", tree, "tests.fs_epoch_mount.main"],
-                       stdout=output, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", generated, out],
-                   cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", out, "--inputs", BUILD / "native",
+                    "--tree", tree, "tests.fs_epoch_mount.main=app.bin"], cwd=ROOT, check=True)
     return "/garden/" + (out / "app.bin").relative_to(ROOT).as_posix()
 
 

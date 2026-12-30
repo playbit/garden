@@ -6,6 +6,7 @@ import shutil
 import statistics
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -90,14 +91,8 @@ def build_cells(src, app, entries):
     for name, body in entries.items():
         param = "cap Mailbox" if "desktop.run" in body else "std.start.Grants"
         (app/f"{name}.g").write_text(f"fn main startup {param} = {{\n  {body}\n}}\n")
-    for name in entries:
-        output = OUT/name
-        output.mkdir(exist_ok=True)
-        with (output/"cell.c").open("wb") as file:
-            subprocess.run([BUILD/"lang", "build", src,
-                            f"tests.colorperf.{name}.main"], stdout=file, cwd=ROOT, check=True)
-        subprocess.run([BUILD/"app-backend", "--direct", BUILD/"app.env",
-                        output/"cell.c", output], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", OUT, "--inputs", BUILD/"native", "--tree", src,
+                    *(f"tests.colorperf.{name}.main={name}/app.bin" for name in entries)], cwd=ROOT, check=True)
 
 
 def boot(share, label, client, version, owner=None, capture=False):

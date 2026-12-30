@@ -3,30 +3,10 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from check import BUILD, ROOT, boot, command, fresh
-
-
-def compile_entry(name, marker=None):
-    out = directory / (marker or name)
-    out.mkdir()
-    source = out / "main.c"
-    with source.open("wb") as f:
-        if marker:
-            f.write(b"#define cell_main start_worker\n")
-            f.flush()
-        subprocess.run([BUILD / "lang", "build", tree, name + ".main", out / "app.deps"],
-                       cwd=ROOT, stdout=f, check=True)
-    if marker:
-        # Instrument each build before linking. Both have the same checked
-        # program and interface. Neither binary nor trailer is edited.
-        with source.open("a") as f:
-            f.write(f'\n#undef cell_main\nvoid cell_main(const struct sys_boot_info* b) {{\n'
-                    f'    cell_write("worker {marker}\\n", 9);\n    start_worker(b);\n}}\n')
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out],
-                   cwd=ROOT, check=True)
-    return (out / "app.bin").relative_to(ROOT)
 
 
 def select(index, app, leaf, ok=True):
@@ -50,7 +30,11 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     tree = directory / "src"
     tree.mkdir()
     shutil.copyfile(ROOT / "src/prelude.g", tree / "prelude.g")
-    (tree / "leaf.g").write_text("fn main out wchan int = try send out 17\n")
+    (tree / "leaf.g").write_text("""fn main out wchan int = {
+  print "worker A\\n"
+  try send out 17
+}
+""")
     for name, value in [("left", 1), ("right", 2)]:
         (tree / (name + ".g")).write_text(f"""fn main result wchan int = {{
   let tx, rx = channel int
@@ -72,9 +56,17 @@ with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
   print "diamond {name} passed\\n"
 }}
 """)
-    left, right, one, two = map(compile_entry, ("left", "right", "one", "two"))
-    a, b = compile_entry("leaf", "A"), compile_entry("leaf", "B")
-    assert (ROOT / a).read_bytes()[-140:] == (ROOT / b).read_bytes()[-140:]
+    names = ("left", "right", "one", "two", "leaf")
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", directory, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"{name}.main={name}.bin" for name in names)], cwd=ROOT, check=True)
+    left, right, one, two, a = [(directory / (name + ".bin")).relative_to(ROOT) for name in names]
+    # Change one equal-length diagnostic. Both have the same checked
+    # program and interface. The trailer is not edited.
+    b = a.with_name("other.bin")
+    image = (ROOT / a).read_bytes()
+    assert image.count(b"worker A") == 1 and b"worker A" not in image[-140:]
+    (ROOT / b).write_bytes(image.replace(b"worker A", b"worker B"))
+    shutil.copyfile((ROOT / a).with_suffix(".deps"), (ROOT / b).with_suffix(".deps"))
     assert "changed program" in select(0, one, right, ok=False)
     first, second = select(0, one, a), select(1, two, b)
     for choice in (first, second):

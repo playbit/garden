@@ -88,23 +88,19 @@ def sh(args, timeout=60, check=True):
 
 
 def build(src, program, outdir):
-    """The binary's path, or raise Failed with the compiler's words."""
+    """The binary's path, or raise Failed with the compiler's words, or
+    BootFailed when the compiler did not run."""
     src = os.path.abspath(src)
     os.makedirs(outdir, exist_ok=True)
     tmp = os.path.join(outdir, f"tmp.{os.getpid()}")
     os.makedirs(tmp, exist_ok=True)
     try:
-        p = subprocess.run([os.path.join(REPO, "_build/lang"), "build", src, program + ".main"],
-                           cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=120)
-        if p.returncode != 0:
-            raise Failed("build failed:\n" + p.stderr.decode("utf-8", "replace") + p.stdout.decode("utf-8", "replace")[-2000:])
-        with open(os.path.join(tmp, "app.g.c"), "wb") as f:
-            f.write(p.stdout)
-        code, out = sh([os.path.join(REPO, "_build/app-backend"), "--direct", "_build/app.env",
-                        os.path.join(tmp, "app.g.c"), tmp], timeout=180, check=False)
+        code, out = sh([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", "_build/native",
+                        "--tree", src, program + ".main=app.bin"], timeout=180, check=False)
+        if code not in (0, 1):
+            raise BootFailed("the build VM failed (not your program's fault):\n" + out)
         if code != 0:
-            raise Failed("C compile or link failed (a compiler bug, or C the language let through):\n" + out[-3000:])
+            raise Failed("build failed:\n" + out)
         binary = os.path.join(outdir, program.replace(".", "_") + ".g.bin")
         os.replace(os.path.join(tmp, "app.bin"), binary)
         return binary

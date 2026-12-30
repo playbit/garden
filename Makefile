@@ -966,6 +966,8 @@ build:
 	@echo "Makefile: not macOS: skipping $(B)/initramfs.cpio and $(B)/Garden.app"
 else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
+# Tests compile their own G programs with tools/programs.py.
+build: native-seed
 test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(B)/replicas.ok
 
 # Boot from RAM on a Pi 5 with the same arm64 binaries.
@@ -1057,7 +1059,7 @@ virt-disk test-disk-boot: virt-efi
 	@python3 -u tests/disk-boot.py $(if $(filter test-disk-boot,$@),--test)
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
-test: quic-vectors $(B)/tests/hello.bin $(B)/app.env
+test: quic-vectors $(B)/tests/hello.bin $(B)/app.env native-seed
 	@python3 tests/float-integer.py
 	@set -eu; log=$(B)/hello.log; \
 	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
@@ -1346,7 +1348,7 @@ NOTO := $(B)/noto
 .PHONY: noto
 noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 
-$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c $(SRC_TREE) $(B)/app.env $(B)/system-assets
+$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py tools/programs.py tools/native-build.py _build/native/seed/batch.bin $(B)/native/guest/sdk.o $(SRC_TREE) $(B)/app.env $(B)/system-assets | _build/native/seed/seed.ok
 	@python3 tests/installed-blobs/build.py $@ $<
 
 $(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend

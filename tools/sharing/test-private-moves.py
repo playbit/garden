@@ -8,6 +8,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,15 +27,10 @@ blob = module(ROOT / "tests/blob-transfer.py")
 pong, adapter = vault.pong, vault.adapter
 
 
-def build(tree, program):
-    out = tree.parent / program
-    out.mkdir()
-    source = out / "app.c"
-    with source.open("wb") as output:
-        subprocess.run([BUILD / "lang", "build", tree, program], stdout=output, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out],
-                   cwd=ROOT, check=True)
-    return (out / "app.bin").relative_to(ROOT)
+def build(tree, *programs):
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tree.parent, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"{program}={program}.bin" for program in programs)], cwd=ROOT, check=True)
+    return [(tree.parent / (program + ".bin")).relative_to(ROOT) for program in programs]
 
 
 def fixtures(tmp, original, other):
@@ -56,7 +52,7 @@ def fixtures(tmp, original, other):
     print "moves: durable before reply\\n"
     tests.blobs.stop ()
   }'''))
-    return build(tree, "sys.fs.main"), build(tree, "tests.private_moves.main")
+    return build(tree, "sys.fs.main", "tests.private_moves.main")
 
 
 def exercise(tmp, private, host):
