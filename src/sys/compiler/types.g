@@ -80,6 +80,7 @@ type Table = rec
   letters arr 26 u32,
   pending ref buffer u32,
   checked int,
+  refused_holder bool,
   invalid_schema u16,
   items buffer Type
 

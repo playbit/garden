@@ -1,20 +1,39 @@
--- A declaration is allocated before its children. Limit the walks
--- for a single program to the syntax of its live definitions.
-fn end tree ref types.Source, member int -> int = if member + 1 == tree.definitions.len then tree.nodes.len else int tree.definitions[member + 1].node
+-- A declaration is allocated before its children, and the next one after
+-- them. A frozen program is not parsed in the order of its definitions.
+fn end tree ref types.Source, member int -> int = {
+  var i = int tree.definitions[member].node + 1
+  while i < tree.nodes.len && !declares tree.nodes[i].kind { i = i + 1 }
+  i
+}
 
--- A cell spawn has the requirements of the selected child. Traverse
--- ordinary dependencies, including the printers selected by resolution.
--- A prog operand starts another program and has its own storage.
-fn child tree ref types.Source, b ref bind.Bindings, root int, seen view bool, pending ref buffer int = {
+fn declares kind parse.Kind -> bool = kind == parse.Function || kind == parse.Global || kind == parse.Type || kind == parse.Constant || kind == parse.Persist
+
+-- What a cell or a program that starts with root holds: ordinary
+-- dependencies, including the printers selected by resolution. A cell of
+-- this program also runs the initializer of each of its globals. A prog
+-- operand starts another program and has its own storage. A cell that a
+-- definition only spawns has a table of its own, and is followed when all
+-- is asked for. A block counts where it is written, also when the function
+-- that takes it never calls it.
+fn child tree ref types.Source, b ref bind.Bindings, root int, cell bool, all bool, seen view bool, pending ref buffer int = {
   push pending root
   seen[root] = true
+  if cell then {
+    for member in tree.program {
+      let d = tree.definitions[int member]
+      if seen[int member] || d.roles & resolve.LIVE == 0 || tree.nodes[int d.node].kind != parse.Global then continue
+      push pending (int member)
+      seen[int member] = true
+    }
+  }
   var i = 0
   while i < pending.len {
-    let d = tree.definitions[pending[i]]
+    let member = pending[i]
+    let d = tree.definitions[member]
     for j in 0..d.count {
       let edge = b.edges[int d.edge + j]
       let target = int edge.target
-      if seen[target] || edge.roles & resolve.LIVE == 0 then continue
+      if seen[target] || edge.roles & resolve.LIVE == 0 || !all && only_spawned tree member target then continue
       push pending target
       seen[target] = true
     }
@@ -22,38 +41,81 @@ fn child tree ref types.Source, b ref bind.Bindings, root int, seen view bool, p
   }
 }
 
+-- Whether a definition names another only to start a cell or a program.
+fn only_spawned tree ref types.Source, member int, target int -> bool = {
+  var spawns = 0
+  for n in tree.nodes[int tree.definitions[member].node..end tree member] {
+    if n.kind == parse.Prefix && n.flags == 2 && spawned tree n == target || started tree n == target then spawns = spawns + 1
+  }
+  if spawns == 0 then return false
+  for n in tree.nodes[int tree.definitions[member].node..end tree member] {
+    if (n.kind == parse.Name || n.kind == parse.Field) && fold.declaration tree n == target then spawns = spawns - 1
+  }
+  spawns == 0
+}
+
+-- The definition that a call of prog names, or -1. The parser gives a
+-- spawn prog such a call too.
+fn started tree ref types.Source, n parse.Node -> int = {
+  if n.kind != parse.Call then return -1
+  let head = tree.nodes[int n.a]
+  if head.kind != parse.Name || tree.refs[int head.token] != 0 || !lex.same (types.spelling tree head) "prog" then return -1
+  fold.declaration tree (types.operand tree n.b)
+}
+
+-- Whether a call works on the private records of the default store.
+fn record_call tree ref types.Source, node parse.Node -> bool = {
+  if node.kind != parse.Call then return false
+  let callee = tree.nodes[int node.a]
+  if callee.kind != parse.Name || tree.refs[int callee.token] != 0 then return false
+  let op = types.spelling tree callee
+  op.len >= 6 && lex.same op[0..6] "record" && bind.declarable op
+}
+
+-- How many of a call's first arguments name storage that it writes.
+fn written word str -> int = if lex.same word "commit" then 0x40000000 else if lex.same word "moveobj" then 2 else if lex.same word "openobj" || lex.same word "newobj" then 1 else 0
+
+-- The definition that a spawn starts, or -1.
+fn spawned tree ref types.Source, n parse.Node -> int = {
+  let call = resolve.invocation tree.nodes n
+  var head = if n.flags == 3 then tree.nodes[int call.a].b else call.a
+  let given_program = types.operand tree head
+  if n.flags == 3 && given_program.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int given_program.a]) "prog" && tree.refs[int tree.nodes[int given_program.a].token] == 0 then head = given_program.b
+  fold.declaration tree (types.operand tree head)
+}
+
+type Site = rec node int, owner int, target int
+
 -- Frozen definitions are parsed in namespace order, which may
 -- differ from their order in the input token stream.
-fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n parse.Node, d snapshot.Definition = {
+-- Whether the cell has the name it needs. A binding can still be wrong.
+fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n parse.Node, d snapshot.Definition -> bool = {
   let call = resolve.invocation tree.nodes n
-  let head = if n.flags == 3 then tree.nodes[int call.a].b else call.a
-  let root = fold.declaration tree (types.operand tree head)
-  if root < 0 then return
+  let root = spawned tree n
+  if root < 0 then return true
   let fnc = tree.definitions[root]
-  if tree.nodes[int fnc.node].kind != parse.Function then return
+  if tree.nodes[int fnc.node].kind != parse.Function then return true
   var seen = buffer bool
   for _ in tree.definitions { push seen false }
   var pending = buffer int
-  child tree b root seen[0..seen.len] pending
+  child tree b root (n.flags == 2) true seen[0..seen.len] pending
   var stored = false
-  var spaces = buffer u32
   for index in pending {
     let decl = tree.nodes[int tree.definitions[index].node]
-    if decl.kind == parse.Function then {
-      let first = int tree.definitions[index].node + 1
-      for node in tree.nodes[first..tree.nodes.len] {
-        if node.kind == parse.Function || node.kind == parse.Global || node.kind == parse.Type || node.kind == parse.Constant || node.kind == parse.Persist then break
-        if node.kind == parse.Prefix && node.flags == 3 then stored = true
-        if node.kind != parse.Call then continue
-        let callee = tree.nodes[int node.a]
-        if callee.kind != parse.Name then continue
-        let op = types.spelling tree callee
-        if op.len >= 6 && lex.same op[0..6] "record" && bind.declarable op && tree.refs[int callee.token] == 0 then stored = true
-      }
+    if decl.kind == parse.Persist then stored = true
+    if decl.kind != parse.Function && decl.kind != parse.Global then continue
+    for node in tree.nodes[int tree.definitions[index].node..end tree index] {
+      if node.kind == parse.Prefix && node.flags == 3 || record_call tree node then stored = true
     }
-    if decl.kind != parse.Persist then continue
-    stored = true
-    if decl.b == 0 then continue
+  }
+  for i in 0..seen.len { seen[i] = false }
+  pending = buffer int
+  child tree b root (n.flags == 2) false seen[0..seen.len] pending
+  var spaces = buffer u32
+  for i in 0..tree.program.len + pending.len {
+    let index = if i < tree.program.len then int tree.program[i] else pending[i - tree.program.len]
+    let decl = tree.nodes[int tree.definitions[index].node]
+    if !seen[index] || decl.kind != parse.Persist || decl.b == 0 then continue
     let key = parse.spelling tree.input (int decl.b)
     var found = false
     for token in spaces {
@@ -92,7 +154,7 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
       parse.put out word
       parse.put out ", longer than a spawn's name of 63 bytes\n"
     }
-    return
+    return false
   }
   var mask = u32 0
   var binding = n.b
@@ -110,7 +172,7 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
       parse.put out " has an unused or repeated binding "
       parse.put out name
       push out 10
-      return
+      return true
     }
     mask = mask | bit
     binding = item.next
@@ -122,17 +184,22 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
     for site in tree.nodes {
       if site.kind != parse.Call || site.b == 0 then continue
       let op = tree.nodes[int site.a]
-      if op.kind != parse.Name || tree.refs[int op.token] != 0 || !lex.same (types.spelling tree op) "commit" then continue
-      if !seen[types.member tree.definitions op.token] then continue
+      if op.kind != parse.Name || tree.refs[int op.token] != 0 || !seen[types.member tree.definitions op.token] then continue
+      var left = written (types.spelling tree op)
       var arg = site.b
-      while arg != 0 {
+      while arg != 0 && left != 0 {
         let param = types.operand tree arg
-        let dest = fold.declaration tree param
+        var base = param
+        while base.kind == parse.Field || base.kind == parse.Index {
+          base = types.operand tree base.a
+        }
+        let dest = fold.declaration tree base
         if dest >= 0 then {
           let obj = tree.nodes[int tree.definitions[dest].node]
           if obj.kind == parse.Persist && obj.b != 0 && lex.same space (parse.spelling tree.input (int obj.b)) then writes = true
         }
         arg = param.next
+        left = left - 1
       }
     }
     if supplied && !writes then continue
@@ -142,56 +209,35 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
     parse.put out (if supplied then " writes " else " needs ")
     parse.put out space
     push out 10
-    return
+    return true
   }
+  true
 }
 
-fn program out ref buffer byte, tree ref types.Source, b ref bind.Bindings, t ref types.Table, q ref instance.Queue = {
+-- A program that a spawn names is another executable. Its storage is
+-- settled before the last checks of the one that spawns it. Take the
+-- programs as they are defined, and stop after the first that a spawn is
+-- wrong about.
+fn spawned_programs out ref buffer byte, tree ref types.Source, b ref bind.Bindings, q ref instance.Queue = {
   var live = buffer bool
   for _ in tree.definitions { push live false }
   for f in q.functions { if f.live then live[int f.member] = true }
-  var events = arr 2 u32
+  var sites = buffer Site
   for owner in 0..live.len {
     if !live[owner] then continue
-    let d = tree.definitions[owner]
-    for n in tree.nodes[int d.node..end tree owner] {
-      if n.kind == parse.Prefix && n.flags >= 2 then spawn_site out tree b n d
-      if n.kind == parse.Name then {
-        let index = fold.declaration tree n
-        if index < 0 then continue
-        let decl = tree.nodes[int tree.definitions[index].node]
-        if decl.kind != parse.Constant || tree.nodes[int decl.b].kind != parse.Construct then continue
-        unit.site out "E036" tree.input d (unit.statement tree.input d (int n.token))
-        parse.put out "Prog "
-        parse.put out (types.spelling tree n)
-        parse.put out ": a constant of a record, which no program reads yet\n"
-      }
-      if n.kind != parse.Call || n.b == 0 then continue
-      let head = tree.nodes[int n.a]
-      let member = fold.declaration tree (types.operand tree n.a)
-      if member < 0 then continue
-      let target = tree.definitions[member]
-      let name = tree.input.source[target.name..target.end]
-      let kind = if lex.same name "std.input.events" then 1 else if lex.same name "std.display.frames" then 0 else -1
-      if kind < 0 then continue
-      let rest = tree.refs[tree.input.tokens.len + int head.token]
-      let ty = types.read_until t tree n.b 0 rest types.Written
-      if t.error.len != 0 || ty == 0 then continue
-      let handle = instance.contains t tree ty instance.Handles
-      if !handle && events[kind] == 0 then events[kind] = ty
-      if !handle && events[kind] == ty then continue
-      unit.site out (if handle then "E025" else "E008") tree.input d (unit.statement tree.input d (int head.token))
-      parse.put out (if handle then "Schema " else "Type ")
-      parse.put out name
-      push out 32
-      unit.type_name out t tree ty
-      if handle then parse.put out " holds a handle, which Bedrock's bytes cannot carry" else {
-        parse.put out (if kind == 0 then ": the frame events are " else ": the input events are ")
-        unit.type_name out t tree events[kind]
-        parse.put out " in this program"
-      }
-      push out 10
+    let first = int tree.definitions[owner].node
+    for i in first..end tree owner {
+      if tree.nodes[i].kind == parse.Prefix && tree.nodes[i].flags == 3 then push sites Site { i, owner, spawned tree tree.nodes[i] }
     }
+  }
+  for target in 0..live.len {
+    for i in 0..sites.len {
+      let site = sites[sites.len - 1 - i]
+      if site.target == target then {
+        let _ = spawn_site out tree b tree.nodes[site.node] tree.definitions[site.owner]
+      }
+    }
+    if out.len != 0 then return
   }
 }
 
@@ -315,32 +361,6 @@ fn names out ref buffer byte, tree ref types.Source, standalone bool = {
   }
 }
 
--- A variable-size optional needs a destination. Constructions and
--- assignments supply one. Results and ordinary arguments do not.
-fn conversion out ref buffer byte, tree ref types.Source, t ref types.Table, d snapshot.Definition, token u32, expected u32, actual u32 = {
-  if actual == 0 || expected == 0 then return
-  let ty = instance.outer t expected
-  if ty.kind != types.Optional && ty.kind != types.Packed then return
-  if t.items[int actual].plain != t.items[int ty.a].plain || int ty.plain >= t.layouts.len || t.layouts[int ty.plain].shape == placement.FIXED then return
-  unit.site out "E026" tree.input d (unit.statement tree.input d (int token))
-  parse.put out "Stacks "
-  unit.type_name out t tree actual
-  parse.put out " converted to "
-  unit.type_name out t tree expected
-  parse.put out (if ty.kind == types.Optional then " here needs an explicit Some\n" else " here needs a binding first\n")
-}
-
-fn crossing tree ref types.Source, t ref types.Table, fields ref buffer u32, member u32, token u32, value u32 = {
-  if value == 0 then return
-  let id = t.items[int value].plain
-  let ty = t.items[int id]
-  if id == 0 || ty.kind == types.Variable then return
-  t.member = member
-  t.statement = u32 (unit.statement tree.input tree.definitions[int member] (int token))
-  placement.mailbox_message t tree fields t.layouts id
-  if t.error.len != 0 then { let _ = types.collect t }
-}
-
 -- When earlier failures prevent placement, still finish independent
 -- type declarations and expand the concrete types of valid signatures.
 fn signatures t ref types.Table, tree ref types.Source, q ref instance.Queue, fields ref buffer u32 = {
@@ -449,97 +469,6 @@ fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, e
         }
       }
       waits t f owner
-    }
-  }
-}
-
--- Suspending bodies are inlined into coroutine entries. Check their
--- transfers before the ordinary functions in declaration order.
-fn late_checks out ref buffer byte, tree ref types.Source, t ref types.Table, q ref instance.Queue, fields ref buffer u32, edges slice instance.Call, values slice u32, build bool = {
-  var functions = buffer u32
-  for _ in tree.definitions { push functions 0 }
-  for i in 0..q.functions.len {
-    let f = q.functions[i]
-    if !f.live then continue
-    if !build then continue
-    functions[int f.member] = u32 (i + 1)
-    let d = tree.definitions[int f.member]
-    let decl = tree.nodes[int d.node]
-    var id = decl.c
-    if tree.nodes[int id].kind == parse.Block then {
-      id = tree.nodes[int id].b
-      while tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
-    }
-    let result = instance.result t f.signature
-    let last = tree.nodes[int id]
-    if last.kind == parse.If || last.kind == parse.IfLet then {
-      conversion out tree t d last.token result values[int last.b]
-      conversion out tree t d last.token result values[int last.c]
-    } else if id != 0 then conversion out tree t d last.token result values[int id]
-    for edge in edges[f.first..f.end] {
-      if edge.target == 0 || edge.node == 0 then continue
-      let call = tree.nodes[int edge.node]
-      if call.kind != parse.Call then continue
-      let callee = q.functions[int edge.target - 1]
-      var list = t.items[int callee.signature].a
-      var arg = call.b
-      while arg != 0 && list != 0 {
-        let item = t.items[int list]
-        conversion out tree t d call.token item.a values[int arg]
-        list = item.b
-        arg = tree.nodes[int arg].next
-      }
-    }
-  }
-  if !build then return
-  for pass in 0..2 {
-    for member in 0..functions.len {
-      let index = functions[member]
-      if index == 0 || q.functions[int index - 1].suspends != (pass == 0) then continue
-      let d = tree.definitions[member]
-      for i in int d.node..end tree member {
-        let n = tree.nodes[i]
-        if n.kind != parse.Prefix && n.kind != parse.Call then continue
-        if n.kind == parse.Prefix then {
-          if n.flags < 2 then continue
-          var arg = (resolve.invocation tree.nodes n).b
-          while arg != 0 {
-            crossing tree t fields (u32 member) n.token values[int arg]
-            arg = tree.nodes[int arg].next
-          }
-          continue
-        }
-        let head = tree.nodes[int n.a]
-        if head.kind != parse.Name || tree.refs[int head.token] != 0 then continue
-        let word = types.spelling tree head
-        if lex.same word "sendraw" then {
-          var gift = n.b
-          while tree.nodes[int gift].next != 0 { gift = tree.nodes[int gift].next }
-          let value = values[int gift]
-          if (instance.outer t value).kind == types.Send then crossing tree t fields (u32 member) n.token value
-        } else if lex.same word "decode" then {
-          let value = (instance.outer t values[i]).a
-          let id = t.items[int value].plain
-          if id == 0 then continue
-          placement.layout t tree fields t.layouts id
-          if t.error.len != 0 then return
-          let layout = t.layouts[int id]
-          let ty = t.items[int id]
-          if layout.flags & placement.HANDLE != 0 then {
-            t.member = u32 member
-            t.statement = u32 (unit.statement tree.input d (int n.token))
-            t.actual = value
-            types.reject t 25 "decode holds a handle"
-            let _ = types.collect t
-          } else if layout.shape >= placement.SIZED && ty.kind != types.Array then {
-            t.member = u32 member
-            t.statement = u32 (unit.statement tree.input d (int n.token))
-            t.actual = value
-            types.reject t 29 "decode of a variable-size type"
-            let _ = types.collect t
-          }
-        }
-      }
     }
   }
 }

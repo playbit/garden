@@ -30,13 +30,18 @@ const NESTED_LINKS byte = 8
 -- the entire record, just like a reference or handle does.
 const NONPLAIN byte = 128
 
+-- In Value.laid, beside the marks of the last checks: a message type that
+-- was refused, once.
+const REFUSED byte = 4
+
 type Value = rec
   size u32,
   alignment byte,
   shape byte,
   flags byte,
   state byte,
-  parts byte
+  parts byte,
+  laid byte
 
 fn width kind types.Kind -> byte = match kind {
   types.Byte | types.Bool | types.I8 => 1
@@ -136,6 +141,7 @@ fn aggregate t ref types.Table, tree ref types.Source, ty types.Type, fields sli
   0
 }
 
+-- said once, here, and not by every type around it
 fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_value Value, values slice Value -> Value = {
   let k = ty.kind
   let a = width k
@@ -183,7 +189,12 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if k == types.Bound && item.shape != FIXED then types.reject t 25 "element has no inline size"
         out.size = extent t (array_bytes ty item.size)
         if k == types.Bound then out.alignment = 8
-        if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
+        if k == types.Bound || item.shape >= SIZED then out.shape = FIXED
+        if item.shape >= SIZED then {
+          types.reject t 26 "variable-size array elements"
+          out.size = 0
+          out.alignment = 1
+        }
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
         out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY | ADDRESS)
@@ -198,7 +209,11 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
   if out.flags & SLICE != 0 && k != types.Slice && k != types.Buffer then {
     let base = if k == types.Optional then t.items[int ty.a] else ty
     let record = base.kind == types.Named && tree.nodes[int tree.nodes[int base.a].a].kind == parse.Record
-    if (record || k == types.Fixed) && out.shape <= HELD then out.shape = HELD else types.reject t 26 "unsupported slice holder"
+    if (record || k == types.Fixed) && out.shape <= HELD then out.shape = HELD else {
+      types.reject t 26 "unsupported slice holder"
+      out.flags = out.flags & 255 - SLICE
+      t.refused_holder = true
+    }
   }
   if out.shape >= SIZED then {
     out.size = 0
@@ -214,7 +229,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 -- A tuple's variable-size components have independent stacks.
 -- Only the pointer to each such component lives in the header.
 -- A rejected type must not leave an in-progress ancestor in
--- the layout cache for the next independent declaration.
+-- the layout cache for the next independent declaration. A type
+-- that contains itself is said once, for all that it is in.
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
@@ -269,7 +285,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       }
     } else {
       values[int v.id] = measure t tree ty stack[depth - 1].value values[0..values.len]
-      if t.error.len != 0 && (t.code == 25 || t.code == 26) && t.actual == 0 then {
+      if t.error.len != 0 && (t.code == 4 || t.code == 25 || t.code == 26) && t.actual == 0 then {
         t.actual = v.id
         if ty.kind == types.Slice || ty.kind == types.Array || ty.kind == types.Buffer then {
           t.subject = u32 values[int ty.a].flags
@@ -279,8 +295,13 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       depth = depth - 1
     }
   }
-  for i in 0..depth { values[int stack[i].id].state = 0 }
+  let said = types.recovering t && cyclic t
+  for i in 0..depth {
+    values[int stack[i].id] = if said then Value { alignment = 1, state = COMPLETE } else Value { }
+  }
 }
+
+fn cyclic t ref types.Table -> bool = t.code == 25 && lex.same t.error[0..t.error.len] "type contains itself"
 
 -- A channel transfers at most sixteen capabilities. Only a
 -- record or fixed array gives every attachment a fixed offset.
@@ -396,20 +417,59 @@ fn first_part t ref types.Table, fields slice u32, values slice Value, root u32,
   id
 }
 
+-- The first reference in a type, one that a refused holder hides too.
+fn first_reference t ref types.Table, tree ref types.Source, fields ref buffer u32, root u32, slices bool -> u32 = {
+  var stack = buffer u32
+  var seen = buffer bool
+  var depth = instance.save stack 0 root
+  while depth != 0 {
+    depth = depth - 1
+    let id = stack[depth]
+    while seen.len <= int id { push seen false }
+    if seen[int id] then continue
+    seen[int id] = true
+    let ty = t.items[int id]
+    if ty.kind == types.Ref || ty.kind == types.View || slices && ty.kind == types.Slice then return id
+    match ty.kind {
+      types.Named | types.Tuple => {
+        types.expand t tree fields id
+        let named = t.items[int id]
+        var i = int (named.first + named.count)
+        while i > int named.first {
+          i = i - 1
+          depth = instance.save stack depth fields[i]
+        }
+      }
+      types.Optional | types.Packed | types.Fixed | types.Bound | types.Array | types.Buffer => depth = instance.save stack depth ty.a
+      _ => { }
+    }
+  }
+  0
+}
+
 fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, message u32 = {
   for prior in seen { if prior == message then return }
-  layout t tree fields values message
-  if t.error.len != 0 then return
+  if int message < values.len && values[int message].laid & REFUSED != 0 then return
+  loop {
+    layout t tree fields values message
+    if t.error.len == 0 then break
+    if !lex.same t.error[0..t.error.len] "unsupported slice holder" || !types.collect t then return
+  }
   let item = values[int message]
   let held = item.shape == HELD && t.items[int message].kind == types.Named
-  if item.flags & (ADDRESS | OBJECT) != 0 || !held && item.flags & SLICE != 0 then {
-    let mask = if held then ADDRESS | OBJECT else ADDRESS | OBJECT | SLICE
-    let id = first_part t fields[0..fields.len] values[0..values.len] message mask
-    if seen.len < 256 then push seen message
-    types.detail t 24 "message holds a reference or owned object" message 0 id
+  if item.flags & OBJECT != 0 then {
+    types.reject t 24 "object ownership and open handles are local to their table"
+    return
+  }
+  let refused = item.flags & ADDRESS != 0 || !held && item.flags & SLICE != 0
+  let id = if refused || t.refused_holder then first_reference t tree fields message (!held) else 0
+  if refused || id != 0 then {
+    values[int message].laid = values[int message].laid | REFUSED
+    types.detail t 24 "message holds a reference" message 0 id
     return
   }
   if seen.len == 256 then {
+    values[int message].laid = values[int message].laid | REFUSED
     types.reject t 4 "more than 256 message types"
     return
   }
@@ -422,19 +482,23 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
 fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   var pending = buffer u32
   var visited = buffer byte
-  push pending root
-  var next = 0
-  while next < pending.len && t.error.len == 0 {
-    let id = pending[next]
-    next = next + 1
+  var depth = instance.save pending 0 root
+  while depth != 0 && t.error.len == 0 {
+    depth = depth - 1
+    let id = pending[depth]
     while visited.len <= int id { push visited 0 }
     if visited[int id] != 0 then continue
     visited[int id] = 1
+    let ty = t.items[int id]
+    if ty.kind == types.Array then {
+      layout t tree fields values ty.a
+      if t.error.len != 0 then return
+      let element = values[int ty.a]
+      if element.shape == FIXED && element.flags & HANDLE == 0 then continue
+    }
     layout t tree fields values id
     if t.error.len != 0 then return
     let item = values[int id]
-    let ty = t.items[int id]
-    if ty.kind == types.Array && values[int ty.a].shape < SIZED && item.flags & HANDLE == 0 then continue
     if item.shape >= SIZED then {
       t.actual = id
       types.reject t 29 "variable-size mailbox message"
@@ -447,9 +511,11 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
       }
       types.Program | types.Cell => { }
       types.Named | types.Tuple => {
-        for i in 0..int ty.count { push pending fields[int ty.first + i] }
+        for i in 0..int ty.count {
+          depth = instance.save pending depth fields[int (ty.first + ty.count) - 1 - i]
+        }
       }
-      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
+      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => depth = instance.save pending depth ty.a
       _ => types.reject t 25 "handle stays in its cell"
     }
     if t.error.len != 0 then {
@@ -674,7 +740,9 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
     t.member = u32 item.member
     t.statement = item.statement
     layout t tree fields values (u32 item.id)
-    if t.error.len == 0 then messages t tree fields values seen queued pending (u32 item.id)
+    if t.error.len == 0 then messages t tree fields values seen queued pending (u32 item.id) else if cyclic t then {
+      let _ = types.collect t
+    }
   }
 }
 
@@ -878,7 +946,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.Layout => layout t tree fields values id
       instance.BindingStack | instance.ReleaseStack | instance.HoldStack | instance.CopyStack => {
         layout t tree fields values id
-        if t.error.len != 0 then return
+        if t.error.len != 0 && !(cyclic t && types.collect t) then return
         let item = values[int id]
         let copied = site.kind == instance.CopyStack
         let count = if copied && site.token != 0 then 0 else if item.shape == FIXED then int item.parts else 1
@@ -1006,23 +1074,17 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           let _ = types.collect t
         } else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
-      instance.Message | instance.MailboxMessage => {
-        check_message t tree fields values seen id
-        if !t.check_only && t.error.len == 0 && site.kind == instance.MailboxMessage then {
-          mailbox_message t tree fields values id
-          unit.application_error t tree
-          let _ = types.collect t
-        }
-      }
+      instance.Message => check_message t tree fields values seen id
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
-        if t.error.len != 0 then return
-        let item = values[int id]
-        if site.kind == instance.Spawned then {
-          if item.shape != FIXED then types.detail t 26 "a cell's first message is fixed-size" 0 0 id
-        } else if item.flags & HANDLE != 0 then types.detail t 25 "bytes cannot carry a handle" 0 0 id else if site.kind == instance.Stored && item.shape != FIXED then {
-          t.actual = id
-          types.reject t 26 "store needs a fixed-size value"
+        if t.error.len == 0 then {
+          let item = values[int id]
+          if site.kind == instance.Spawned then {
+            if item.shape != FIXED then types.detail t 26 "a cell's first message is fixed-size" 0 0 id
+          } else if item.flags & HANDLE != 0 then types.detail t 25 "bytes cannot carry a handle" 0 0 id else if site.kind == instance.Stored && item.shape != FIXED then {
+            t.actual = id
+            types.reject t 26 "store needs a fixed-size value"
+          }
         }
       }
     }
