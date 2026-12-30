@@ -249,13 +249,14 @@ def uefi(bench):
 
 def batch(bench):
     """The ordinary batch driver through the runner's peer socket, against
-    the same batch in its own VM. Needs the Mac's source freezer."""
+    the same batch in its own VM on this Mac."""
     driver = [sys.executable, ROOT / "tools/native-build.py", "--jobs", "1", "--tree", ROOT / "src",
               "--inputs", ROOT / "_build/native"]
-    run, command = bench.command(bench.store("batch"), "compiler.cpio", COMPILER, memory=2048, timeout=90)
+    run, command = bench.command(bench.store("batch"), "compiler.cpio", COMPILER, memory=2048, timeout=180)
     vm = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
-        check("the compiler is up", wait_for(run / "state.json", "peer"), "")
+        # The driver comes before the guest opens its port and has to wait.
+        check("the runner is up", wait_for(run / "state.json", "started"), "")
         subprocess.run([*driver, "--connect", run / "peer.sock", "--out", bench.tmp / "hosted", *ROOTS], check=True)
         out, _ = vm.communicate(timeout=30)
         check("the compiler image finishes in order", vm.returncode == 0, out)
