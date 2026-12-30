@@ -1447,6 +1447,9 @@ fn sequence_choice tree ref types.Source, node u32 -> bool = {
   kind == parse.If || kind == parse.IfLet || kind == parse.Match || kind == parse.Select
 }
 
+-- These leave their value on a stack of the initializer. A global keeps a copy.
+fn branches tree ref types.Source, node u32 -> bool = tree.nodes[int node].kind == parse.Block || sequence_choice tree node
+
 -- The scope of the inlined call that a return leaves.
 fn inlined_scope scopes slice Scope, node u32 -> int = {
   for i in 0..scopes.len {
@@ -1898,7 +1901,7 @@ fn arm_placed arms slice Write, pending ref int, id u32 -> bool = {
 }
 
 -- Keep a record temporary live through the enclosing statement.
-fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, scopes view Scope, active ref u64, need ref int, arms slice Write, pending ref int, initializer u32, initializing bool, n parse.Node, id int -> str = {
+fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, scopes view Scope, active ref u64, need ref int, arms slice Write, pending ref int, initializer u32, n parse.Node, id int -> str = {
   let option = if n.kind == parse.Name || n.kind == parse.Call then instance.outer t inferred[id] else types.Type { }
   let absent = n.kind == parse.Name && (optional_array t option || optional_record_stack t option) && lex.same (types.spelling tree n) "None"
   if n.kind == parse.Call && optional_array t option && tree.refs[int tree.nodes[int n.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
@@ -1907,7 +1910,6 @@ fn record_home tree ref types.Source, t ref types.Table, inferred slice u32, tar
     if !tail && !sequence_source tree t inferred targets writes n.b then return "unsupported optional sequence"
   }
   if (n.kind == parse.Await || (absent || makes_record tree n || n.kind == parse.Call) && u32 id != initializer) && targets[id] != TEMPORARY && stack_record t (instance.outer t inferred[id]) then {
-    if initializing then return "unsupported record in initializer"
     let placed = arm_placed arms pending (u32 id)
     let home = if placed then arms[copy pending].value else take_stack scopes TEMPORARY active need
     if !placed && home == 0 then return "data stack capacity"
@@ -2221,10 +2223,9 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
     } else if n.kind == parse.Call || n.kind == parse.Field || n.kind == parse.Construct || n.kind == parse.Index || n.kind == parse.Prefix then {
       let _ = remember catalog t inferred[id]
     }
-    let issue = record_home tree t inferred targets writes scopes[0..open] active need arms[0..pending] pending initializer initializing n id
+    let issue = record_home tree t inferred targets writes scopes[0..open] active need arms[0..pending] pending initializer n id
     if issue.len != 0 then return issue
     if (n.kind == parse.Prefix || n.kind == parse.Call) && targets[id] == TEMPORARY then {
-      if initializing then return "unsupported buffer in initializer"
       let sequence = instance.outer t inferred[id]
       if stride_of t sequence == 0 then return "unsupported temporary element"
       targets[id] = take_stack scopes[0..open] TEMPORARY active need
@@ -2339,7 +2340,6 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
             if targets[int n.b] == 0 then return "data stack capacity"
           }
           if kind == types.Array && encoding tree n && u32 id != initializer then {
-            if initializing then return "unsupported array in initializer"
             let home = if targets[id] != 0 then targets[id] | ADDRESS else take_stack scopes[0..open] TEMPORARY active need
             if home == 0 then return "data stack capacity"
             push writes Write { u32 id, home }
@@ -2382,7 +2382,6 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         }
         if why.len != 0 then return why
         if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
-          if initializing then return "unsupported buffer in initializer"
           let home = if placed then arms[pending].value else take_stack scopes[0..open] TEMPORARY active need
           if home == 0 then return "data stack capacity"
           push writes Write { u32 id, home | (if placed then ADDRESS else header) }
@@ -2414,6 +2413,16 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
       }
       parse.Global => {
         initializer = n.b
+        open = instance.save scopes open Scope { before = active }
+        depth = instance.save stack depth scope_end
+        depth = instance.save stack depth statement_end
+        let item = instance.outer t (instance.field_type t tree n 0)
+        if instance.stack_sequence item.kind && branches tree n.b then {
+          let home = take_stack scopes[0..open] TEMPORARY active need
+          if home == 0 then return "data stack capacity"
+          pending = sequence_arms tree t inferred targets writes arms pending n.b home
+          if pending < 0 then return "unsupported sequence branch"
+        }
         depth = instance.save stack depth (int n.b)
       }
       parse.Let | parse.Assign => {
@@ -2434,7 +2443,6 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if lent && instance.stack_sequence rhs_type.kind && !sequence_source tree t inferred targets writes n.b then return "unsupported sequence argument"
         if n.kind == parse.Let && n.c == n.a && instance.borrows t (binding_type t inferred n) && !settle_values catalog tree t inferred targets writes active need n.b true then return "data stack capacity"
         if n.kind == parse.Let && !lent && (instance.stack_sequence rhs_type.kind || stack_record t rhs_type) then {
-          if initializing then return "unsupported buffer in initializer"
           initializer = n.b
           if targets[id] == 0 then {
             open = instance.save scopes open Scope { before = active }
@@ -6409,6 +6417,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
         if s.path.current != 0 then {
           let issue = initialize_global f s pool imports tree t inferred step n locals
           if issue.len != 0 then return issue
+          if !aggregate.idle f s imports.idle s.filled then return "stack release"
         }
         let name = int imports.offsets[phase - 1].name
         let length = (fault_name tree n).len
@@ -7742,13 +7751,19 @@ fn optional_record_stack t ref types.Table, item types.Type -> bool = {
   optional_array t part || part.kind == types.Named && int part.plain < t.layouts.len && t.layouts[int part.plain].shape >= placement.HELD
 }
 
+-- Copy a value to a global's own stack from the one it was built on.
+fn copy_global f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, stack int, header int -> str = {
+  if split_buffer t item then return if place_record f s imports item (0 - stack) header then "" else "global buffer capacity"
+  fill_stack f s imports stack (stride_of t item) header (aggregate.read f s header INT) false
+}
+
 fn initialize_global f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, step Step, n parse.Node, locals int -> str = {
   let g = imports.offsets[step.phase - 1]
   let item = instance.outer t inferred[int step.node]
   if stack_record t item then {
     if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports item (0 - int g.stack) (take s) then return "global record capacity"
   } else if g.stack != 0 then {
-    let why = place_sequence f s pool imports tree t inferred n item (int g.stack) locals 0
+    let why = if branches tree n.b then copy_global f s imports t item (int g.stack) (take s) else place_sequence f s pool imports tree t inferred n item (int g.stack) locals 0
     if why.len != 0 then return why
   }
   let base, flag = global_place f s g true
