@@ -60,9 +60,13 @@ hand. Of 2,200 seeds at another small size none met it.
 
 ## Seeds
 
-SEEDS
+100,000 new seeds passed at the small size with 2,749,549 operations and 35,947
+power cuts. 23,572 of them ended with a device that had no room for what the others
+made, and 16,063 of those agreed after files were deleted. Half ran before the last
+change of the checks, which only allows more. 50,000 new seeds passed at full size
+with 1,373,187 operations and 18,112 power cuts.
 
-The first wide run found three errors, all of the explorer's. It gave
+An earlier wide run found three errors, all of the explorer's. It gave
 two made-up records one name, called a late save lost that had no room beside an
 open session, and expected people to delete files with names that it cannot type.
 
