@@ -3094,6 +3094,25 @@ times when an open Text Editor on the other shows them, both ways. `--measure`
 shares a project and goes straight to that. For both Gardens on one Mac,
 give it twice with the address 127.0.0.1.
 
+### The pairing handshake
+
+[`tests.pair`](../src/tests/pair.g) checks each message of two [handshakes](pairing.md)
+against an [independent Go program](../tests/fixtures/pair/vectors.go). Then two cells
+meet, and find each other again in new cells.
+[`tests.pair_middle`](../src/tests/pair_middle.g) changes, repeats, cuts and swaps
+messages, and tries to get two people to see the same symbols.
+
+```sh
+./run.sh incognito=1 _build/tests/pair.g.bin
+./run.sh incognito=1 _build/tests/pair_middle.g.bin
+```
+
+After a change to the format, print the values again. This needs Go 1.26 and no packages.
+
+```sh
+GOTOOLCHAIN=local go run tests/fixtures/pair/vectors.go
+```
+
 ### An agent in a project's branch
 
 After `gmake`, run `python3 tests/home-agents.py --out /tmp/agents`. It

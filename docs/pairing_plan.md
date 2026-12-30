@@ -55,65 +55,27 @@ other until both have forgotten it. A Garden keeps at most eight pairings.
 One handshake serves both the first meeting and every later one. Only the
 proof at its end differs.
 
-```mermaid
-sequenceDiagram
-  participant A as Anna's link cell, called
-  participant B as Ben's link cell, calling
-  Note over A,B: Each makes a fresh key pair and a random number
-  A->>B: Hash of A's public key and number
-  B->>A: B's public key and number
-  A->>B: A's public key and number
-  Note over B: Check them against the hash
-  Note over A,B: Symbols = hash of both keys and both numbers
-  A->>B: Fresh secret a, sealed to B's key
-  B->>A: Fresh secret b, sealed to A's key
-  Note over A,B: Connection keys = a, b and everything sent
-  alt First time
-    A->>B: They match
-    B->>A: They match
-    Note over A,B: Derive the pair secret and keep it in the vault
-  else Known
-    B->>A: Eight proofs, one of them for Anna
-    A->>B: Anna's own proof for that pairing
-  end
-```
+[The pairing handshake](pairing.md) has each message, what a known Garden proves
+and why. In short: each end makes a fresh key and shows it, the one who is called
+commits to hers first, and the four symbols come from both keys. A known Garden proves
+the pair secret instead.
 
-- **Why the hash goes first.** Four symbols from a set of 64 are 24 bits. Somebody
-  in the middle could otherwise try keys until both screens agree. With the
-  hash they must choose before they see the other key, so each attempt has one
-  chance in 16.7 million.
-  [ZRTP](https://www.rfc-editor.org/rfc/rfc6189.html) uses the same idea.
-- **No quiet second try.** Whoever sends the hash knows the symbols before the
-  other end does, and could hang up and try again until they fit. So the one
-  who is called always sends it, and only a person's press makes a first call.
+- **No quiet second try.** Whoever is called knows the symbols before the
+  other end does, and could hang up and try again until they fit. So only a person's
+  press makes a first call.
   Anna's page shows each call that ended after her key went out, and closes
   after three. If both choose each other at once, the made-up name that sorts
   first is the one called. A page shows one set of symbols at a time.
-- **Why the symbols cover only keys and numbers.** Whoever seals a secret last
-  could try many of them. If the sealed secrets counted, that would let them
-  choose the symbols after all.
-- **Which cryptography.** What Garden has. The [hybrid envelope](../src/std/fs_wrap.g)
-  with ML-KEM-768 and X25519 seals the two secrets, under a purpose of its
-  own. HKDF-SHA256 derives keys, and AES-256-GCM seals the traffic with one key
-  for each direction and a counter. Fresh keys each time mean that a pair secret
-  stolen later doesn't open recorded traffic. Erase them once the connection
-  keys exist.
-- **Whose proof.** Pairing makes one end side 1 and the other side 2, and derives
-  a proof key for each from the pair secret. A proof is an HMAC with the sender's
-  key over everything sent so far. Without sides, somebody could connect Anna's
-  call to her own Garden, which would take itself for Ben.
-- **Eight proofs.** The caller doesn't know which candidate is Ben, so it sends one
-  proof for each pairing and random bytes for the rest, in random order. Somebody
-  listening can't tell how many are real. Somebody who passes Anna's call on
-  to other Gardens can still see which one answers.
+- **Eight proofs.** The caller doesn't know which candidate is Ben, so it sends a
+  proof for each pairing and hides how many are real. Somebody who passes Anna's call
+  on to other Gardens can still see which one answers.
 - **Where it runs.** In the guest, in the link cell. The pair secret is a
   [vault item](vault.md) that never syncs. The Mac app and the AP carry sealed
   bytes. The app could read the guest's memory anyway, but it needs no code
   that must be right.
 
-**This is a design by somebody who isn't a cryptographer.** Step 2 needs an
-independent review of the handshake before anything uses it on a network, as
-[Spaces](spaces.md#implementation-plan) already requires.
+**No cryptographer has reviewed it.** That has to happen before step 4 puts it on
+a network, as [Spaces](spaces.md#implementation-plan) already requires.
 
 If one side stops between the two approvals, one vault can hold a secret that
 the other lacks. The proof then fails. Home says only that it hasn't found Ben,
@@ -233,13 +195,10 @@ Each is a change of its own with its own review.
    pulled cable. **Not tested:** a cable pulled by hand, which also ends the TCP
    connection and can take the Mac's address away. A small edit is on the other screen after
    [about 110 ms](measurements/home-two-macs.md).
-2. **The handshake.** A G module with no network in it, test vectors made by an
-   independent program, and two cells that pair. **Accept** the vectors. Then put a
-   program in the middle that swaps keys, repeats an old conversation, cuts and
-   reorders messages, hangs up before a key is shown, and connects a Garden to
-   itself. With the symbols cut to 8 bits it must win as often as chance says and
-   no more. Nothing may reach a project before both approvals or a valid proof.
-   Then the cryptographic review.
+2. **The handshake. Built**, and nothing uses it yet. [`std.pair`](pairing.md) matches
+   an independent Go program byte for byte, and two cells
+   [pair and find each other again](running.md#the-pairing-handshake). Somebody in the
+   middle wins as often as chance says. **Not done:** a cryptographer's review.
 3. **Pair in Home.** The Pair page, vault items, sealed records on the port and
    **Share with Ben...**, still between two Gardens on one Mac with
    `garden link`. The test Gardens need a vault that opens. **Accept** the story of
