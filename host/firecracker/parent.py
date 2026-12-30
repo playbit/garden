@@ -32,6 +32,7 @@ NAME = "garden-hosted-trial"  # of the key and the group, and the tag on everyth
 STATE = Path(__file__).resolve().parents[2] / "_build/firecracker/parent"
 AMI = "resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-6.18-arm64"
 MINUTES_MAX = 240
+CLEANUP_SECONDS = 600  # to try again to end a machine
 PARENT_MIB = 2048  # of the machine's RAM that --pool leaves the parent
 
 # Runs at each boot, since the memory pool needs one reboot. The deadline is
@@ -68,6 +69,10 @@ class Failure(Exception):
     pass
 
 
+class Stopped(Exception):
+    pass
+
+
 def say(text):
     """The terminal may be gone, which must not stop a cleanup."""
     try:
@@ -78,7 +83,8 @@ def say(text):
 
 class Aws:
     def __init__(self, args):
-        self.base = ["aws", "--profile", args.profile, "--region", args.region, "--output", "json"]
+        self.base = ["aws", "--profile", args.profile, "--region", args.region, "--output", "json",
+                     "--cli-connect-timeout", "10", "--cli-read-timeout", "30"]
 
     def __call__(self, *words):
         done = subprocess.run([*self.base, *words], capture_output=True, text=True)
@@ -87,30 +93,38 @@ class Aws:
         return json.loads(done.stdout) if done.stdout.strip() else {}
 
     def insist(self, *words, seconds=60):
-        """Again until it works: EC2 may not know yet of what it just made or ended."""
-        deadline = time.monotonic() + seconds
+        """Again until it works: the network may be away, and EC2 may not know
+        yet of what it just made or ended."""
+        deadline, told = time.monotonic() + seconds, False
         while True:
             try:
                 return self(*words)
-            except Failure:
+            except Failure as error:
                 if time.monotonic() > deadline:
                     raise
+                if not told and seconds >= CLEANUP_SECONDS:
+                    say(f"{error}\nTrying again for up to {seconds} s.")
+                    told = True
                 time.sleep(3)
 
-    def left(self):
-        """Everything this script can have made that still exists."""
+    def left(self, seconds=0):
+        """Everything this script can have made that still exists. Each
+        question is asked again for so many seconds."""
+        def list_all(what, tag):
+            return self.insist("ec2", f"describe-{what}", "--filters", tag, seconds=seconds)
+
         tag = f"Name=tag:Name,Values={NAME}"
         found = []
-        for reservation in self("ec2", "describe-instances", "--filters", tag)["Reservations"]:
+        for reservation in list_all("instances", tag)["Reservations"]:
             found += [("instance", i["InstanceId"]) for i in reservation["Instances"]
                       if i["State"]["Name"] != "terminated"]
-        found += [("volume", v["VolumeId"]) for v in self("ec2", "describe-volumes", "--filters", tag)["Volumes"]]
-        found += [("interface", n["NetworkInterfaceId"]) for n in
-                  self("ec2", "describe-network-interfaces", "--filters", f"Name=group-name,Values={NAME}")["NetworkInterfaces"]]
-        found += [("group", g["GroupId"]) for g in
-                  self("ec2", "describe-security-groups", "--filters", f"Name=group-name,Values={NAME}")["SecurityGroups"]]
-        found += [("key", k["KeyPairId"]) for k in
-                  self("ec2", "describe-key-pairs", "--filters", f"Name=key-name,Values={NAME}")["KeyPairs"]]
+        group = f"Name=group-name,Values={NAME}"
+        found += [("volume", v["VolumeId"]) for v in list_all("volumes", tag)["Volumes"]]
+        found += [("interface", n["NetworkInterfaceId"])
+                  for n in list_all("network-interfaces", group)["NetworkInterfaces"]]
+        found += [("group", g["GroupId"]) for g in list_all("security-groups", group)["SecurityGroups"]]
+        found += [("key", k["KeyPairId"])
+                  for k in list_all("key-pairs", f"Name=key-name,Values={NAME}")["KeyPairs"]]
         return found
 
 
@@ -166,10 +180,15 @@ def up(aws, args):
         ready = time.time()
     except BaseException as error:
         # Nothing stops this part but SIGKILL.
-        for each in STOPS:
-            signal.signal(each, signal.SIG_IGN)
+        try:
+            ignore_stops()
+        except Stopped:
+            pass  # it came just now, and the rest are ignored
         say(f"up: {error or type(error).__name__}. Taking everything down.")
-        down(aws, args, instance, launching)
+        try:
+            down(aws, args, instance, launching)
+        except Failure as failure:
+            raise Failure(f"{failure}\n{instance or 'A machine'} MAY STILL RUN. Run down until it finds nothing.") from None
         raise
     record = {"instance": instance, "type": args.type, "region": args.region, "launched": launched, "ready": ready,
               "minutes": args.minutes, "ssh": ssh}
@@ -198,28 +217,29 @@ def see_timer(ssh):
 
 def down(aws, args, instance=None, launching=False):
     machines = {instance} if instance else set()
-    # A machine whose launch was cut short may take a moment to be listed.
-    deadline = time.monotonic() + (60 if launching and not instance else 0)
-    while True:
-        machines |= {name for kind, name in aws.left() if kind == "instance"}
-        if machines or time.monotonic() >= deadline:
+    # A machine whose launch was cut short may take a moment to be listed. One
+    # that is known is ended before anything else is asked.
+    deadline = time.monotonic() + (60 if launching else 0)
+    while not machines:
+        machines = {name for kind, name in aws.left(CLEANUP_SECONDS) if kind == "instance"}
+        if time.monotonic() >= deadline:
             break
         time.sleep(5)
     if machines:
         say(f"ending {' '.join(machines)}")
-        aws.insist("ec2", "terminate-instances", "--instance-ids", *machines)
+        aws.insist("ec2", "terminate-instances", "--instance-ids", *machines, seconds=CLEANUP_SECONDS)
         deadline = time.monotonic() + 420
         while True:
-            told = aws.insist("ec2", "describe-instances", "--instance-ids", *machines)
+            told = aws.insist("ec2", "describe-instances", "--instance-ids", *machines, seconds=CLEANUP_SECONDS)
             states = [i["State"]["Name"] for each in told["Reservations"] for i in each["Instances"]]
             if all(state == "terminated" for state in states):
                 break
             if time.monotonic() > deadline:
                 raise Failure(f"STILL THERE: {machines} {states}. Run down again.")
             time.sleep(5)
-    for kind, name in aws.left():
+    for kind, name in aws.left(CLEANUP_SECONDS):
         if kind == "key":
-            aws("ec2", "delete-key-pair", "--key-pair-id", name)
+            aws.insist("ec2", "delete-key-pair", "--key-pair-id", name)
         elif kind == "group":
             aws.insist("ec2", "delete-security-group", "--group-id", name)
     left(aws, args)
@@ -227,7 +247,7 @@ def down(aws, args, instance=None, launching=False):
 
 def left(aws, args):
     for _ in range(12):  # a deleted volume stays listed for a moment
-        found = aws.left()
+        found = aws.left(60)
         if not found:
             say(f"nothing left in {args.region} for {args.profile}")
             return
@@ -238,8 +258,14 @@ def left(aws, args):
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
+def ignore_stops():
+    for each in STOPS:
+        signal.signal(each, signal.SIG_IGN)
+
+
 def stop(number, _frame):
-    raise Failure(f"stopped by {signal.Signals(number).name}")
+    ignore_stops()  # a second one must not end the cleanup that this one starts
+    raise Stopped(f"stopped by {signal.Signals(number).name}")
 
 
 def main():
@@ -256,7 +282,7 @@ def main():
         signal.signal(each, stop)
     try:
         {"up": up, "down": down, "left": left}[args.op](Aws(args), args)
-    except Failure as error:
+    except (Failure, Stopped) as error:
         say(error)
         sys.exit(1)
 

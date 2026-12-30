@@ -77,13 +77,14 @@ else.
 ## From a Mac over SSH
 
 [The CLI of #983](https://github.com/playbit/garden/pull/983) against a
-256 MiB worker, wall time of the command, once or twice each. A command
-that only asks took 0.6 s, nearly all of it a new SSH connection.
+256 MiB worker, wall time of the command, one to three times each over the
+two sessions. A command that only asks took 0.6 to 0.8 s, nearly all of it a
+new SSH connection.
 
 | Command | Time |
 |---|---:|
 | `garden boot`, until the gateway answers | 1.3 to 1.4 s |
-| `garden cells`, `binaries`, `instances` | 0.6 s |
-| `garden push` of 72 KB | 0.67 s |
-| `garden start` | 0.58 s |
+| `garden cells`, `binaries`, `instances` | 0.6 to 0.8 s |
+| `garden push` of 72 KB | 0.67 to 0.69 s |
+| `garden start` | 0.58 to 0.67 s |
 | `garden halt` | 0.7 to 0.8 s |
