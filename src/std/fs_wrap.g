@@ -1,6 +1,7 @@
--- Filesystem envelope v1: RFC 9180 base mode, draft-ietf-hpke-pq-05
+-- Envelope v1: RFC 9180 base mode, draft-ietf-hpke-pq-05
 -- MLKEM768-X25519 (draft-connolly-cfrg-xwing-kem-11), HKDF-SHA256,
--- AES-256-GCM. One fresh encapsulation protects one 32-byte epoch secret.
+-- AES-256-GCM. One fresh encapsulation protects one 32-byte secret: an epoch's in
+-- a filesystem, or one end's in a handshake (std.pair).
 const VERSION byte = 1
 
 const EPOCH_SECRET byte = 1

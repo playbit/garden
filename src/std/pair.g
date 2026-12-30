@@ -2,14 +2,16 @@
 -- (docs/pairing.md). This makes and reads messages. Whoever carries them also
 -- sets the time limits. One end listens and the other calls:
 --
---   listen p open out            the called end's first message
---   call p meeting               the caller waits for it
---   take p known message out     read one message, and answer with out[0..p.reply]
---   approve p out                the person here says that the symbols match
---   say p body out               a record of the caller's own, once p.stage is READY
---   pairing p                    what to keep after a meeting, once
+--   listen p out                    the called end's first message
+--   call p meeting                  the caller waits for it
+--   take p known open message out   read one message, and answer with out[0..p.reply]
+--   approve p out                   the person here says that the symbols match
+--   say p body out                  a record of its own, once p.stage is READY
+--   pairing p                       what to keep after a meeting, once
 --
--- False from any of them means that it is over and p has forgotten its keys.
+-- out has COMMIT bytes for listen, at least REVEAL for take, FRAME for approve,
+-- and body.len + FRAME for say, at most LONGEST. False from any of them, a wrong
+-- size included, means that it is over and p has forgotten its keys.
 -- The carrier has rules to keep (docs/pairing.md, What the carrier must do).
 const VERSION byte = 1
 
@@ -107,13 +109,13 @@ fn over p ref Pair -> bool = {
   false
 }
 
--- open says that the person here waits to meet somebody.
-fn listen p ref Pair, open bool, out view byte -> bool = {
-  p = Pair { called = true, meeting = open, who = -1 }
+fn listen p ref Pair, out view byte -> bool = {
+  p = Pair { called = true, who = -1 }
   if !randombytes p.coins then return over p
   commit p out
 }
 
+-- The rest of listen, for coins that a test chose.
 fn commit p ref Pair, out view byte -> bool = {
   if out.len != COMMIT || !fs_wrap.publickey p.coins[0..32] p.public then return over p
   let promise = digest "garden.pair.v1 commit\0" p.public p.coins[32..64]
@@ -131,6 +133,7 @@ fn call p ref Pair, meeting bool -> bool = {
   dial p
 }
 
+-- The same for call.
 fn dial p ref Pair -> bool = {
   if !fs_wrap.publickey p.coins[0..32] p.public then return over p
   p.stage = CALLING
@@ -144,12 +147,19 @@ fn usable known slice Pairing -> bool = {
   known.len <= LIMIT
 }
 
-scrub fn take p ref Pair, known slice Pairing, message view byte, out view byte -> bool = {
+-- open says that the person here waits to meet somebody, and that no other
+-- meeting is unfinished. It counts when a caller asks to meet.
+fn take p ref Pair, known slice Pairing, open bool, message view byte, out view byte -> bool = {
+  if p.stage == COMMITTED then p.meeting = open
+  read p known message out
+}
+
+scrub fn read p ref Pair, known slice Pairing, message view byte, out view byte -> bool = {
   p.reply = 0
   p.data = false
   if out.len < REVEAL || !usable known then return over p
   let good = match p.stage {
-    CALLING => answer p message out
+    CALLING => answer p known message out
     COMMITTED => reveal p message out
     ANSWERED => opening p known message out
     REVEALED => opened p known message out
@@ -162,7 +172,8 @@ scrub fn take p ref Pair, known slice Pairing, message view byte, out view byte 
   true
 }
 
-fn answer p ref Pair, message str, out view byte -> bool = {
+fn answer p ref Pair, known slice Pairing, message str, out view byte -> bool = {
+  if !p.meeting && known.len == 0 then return false
   if message.len != COMMIT || message[0] != VERSION then return false
   blit p.promise message[1..33]
   p.transcript = digest "garden.pair.v1 transcript\0" message ""
@@ -195,7 +206,7 @@ fn reveal p ref Pair, message str, out view byte -> bool = {
   blit out[KEY..OFFER] p.coins[32..64]
   look p
   p.transcript = digest p.transcript out[OFFER..REVEAL] ""
-  p.shown = asked
+  p.shown = p.meeting
   p.reply = REVEAL
   p.stage = REVEALED
   true
@@ -225,7 +236,7 @@ fn opening p ref Pair, known slice Pairing, message str, out view byte -> bool =
   p.transcript = digest p.transcript out[0..BOX] ""
   keys p theirs p.coins[64..96]
   var body = arr HIDDEN byte
-  if !p.meeting && !proofs p known body then return false
+  if !p.meeting then proofs p known body
   erasebytes p.coins
   if !record p (if p.meeting then MEET else PROOFS) body out[BOX..OPENING] then return false
   p.reply = OPENING
@@ -287,8 +298,7 @@ fn proof secret arr 32 byte, side byte, transcript arr 32 byte -> arr 32 byte = 
 
 -- A proof for each Garden known here and random bytes in the other slots, in
 -- random order, so that a friend can't count them.
-fn proofs p ref Pair, known slice Pairing, out view byte -> bool = {
-  if known.len == 0 then return false
+fn proofs p ref Pair, known slice Pairing, out view byte = {
   var random = arr 320 byte
   keccak.shake256 p.coins[160..192] random
   blit out random[0..HIDDEN]
@@ -304,7 +314,6 @@ fn proofs p ref Pair, known slice Pairing, out view byte -> bool = {
     let mine = proof known[i].secret known[i].side p.transcript
     blit out[32 * order[i]..32 * order[i] + 32] mine
   }
-  true
 }
 
 -- Who made one of these proofs? It has to be the other side of a pairing.

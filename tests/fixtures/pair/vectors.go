@@ -423,6 +423,9 @@ func (e *end) onCommit(message []byte) ([]byte, error) {
 	if len(message) != commitSize || message[0] != version {
 		return nil, errors.New("COMMIT length or version")
 	}
+	if !e.meeting && len(e.known) == 0 {
+		return nil, errors.New("nobody to prove a pairing to")
+	}
 	e.commit = bytes.Clone(message)
 	asks := byte(0)
 	if e.meeting {
@@ -802,6 +805,10 @@ func checkLists() {
 		c.callerKnown = spoil(c.callerKnown)
 		check(endsWhere(c, -1, 0) == "caller refuses COMMIT", fmt.Sprint("caller has unusable list ", i))
 	}
+
+	c = knownConversation()
+	c.callerKnown = nil
+	check(endsWhere(c, -1, 0) == "caller refuses COMMIT", "a caller that knows nobody")
 
 	// Of several that match, the last in the called end's list counts, in
 	// whatever order the caller has them. The caller has that one twice.

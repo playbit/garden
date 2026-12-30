@@ -1,7 +1,7 @@
 # Pairing two Gardens
 
-Plan for [milestone 13](project.md#6-milestones-after-m0). Nothing here is
-in Garden yet. Home can already [share a project](home.md) with the Garden at the
+Plan for [milestone 13](project.md#6-milestones-after-m0). Only [step 2](#steps)
+is in Garden, and nothing uses it yet. Home can already [share a project](home.md) with the Garden at the
 other end of [one link](kvts.md#projects-on-one-port). That link is a
 developer's command, and neither end can tell who the other is.
 This plan replaces it with something two people can do on two Macs.

@@ -21,16 +21,16 @@ fn main = {
 fn erased s str = { for b in s { assert b == 0 } }
 
 -- One end's answer goes to the other, which has to take it.
-fn pass giver ref End, taker ref End, known slice std.pair.Pairing = {
+fn pass giver ref End, taker ref End, known slice std.pair.Pairing, open bool = {
   let n = giver.p.reply
-  assert std.pair.take (ref taker.p) known giver.out[0..n] taker.out
+  assert std.pair.take (ref taker.p) known open giver.out[0..n] taker.out
 }
 
 fn hashed e ref End, hex str = { assert vault.hexsame (sha256 e.out[0..e.p.reply]) hex }
 
 fn start called ref End, caller ref End, coinsa str, coinsb str, meeting bool = {
   use std.pair
-  called.p = pair.Pair { called = true, meeting = meeting, who = -1 }
+  called.p = pair.Pair { called = true, who = -1 }
   std.blit called.p.coins coinsa
   assert pair.commit (ref called.p) called.out[0..pair.COMMIT]
   called.p.reply = pair.COMMIT
@@ -51,15 +51,15 @@ fn meet = {
   }
   start (ref a) (ref b) coinsa coinsb true
   hashed (ref a) "df6a52cd8a535b9a49887037d5c76595313421e4fa906787a4bc29b7a4921346"
-  pass (ref a) (ref b) nobody[0..0]
+  pass (ref a) (ref b) nobody[0..0] true
   hashed (ref b) "b08f12751a2f85eed0b59515badf431327b11dd8cfc3964e03b322ea34638500"
   assert !a.p.shown
-  pass (ref b) (ref a) nobody[0..0]
+  pass (ref b) (ref a) nobody[0..0] true
   hashed (ref a) "9f3806c8eaf0dc8b597f06d3395ec4a986486badcf9b9ea78393d3b3c0ab1ee8"
   assert a.p.shown
-  pass (ref a) (ref b) nobody[0..0]
+  pass (ref a) (ref b) nobody[0..0] true
   hashed (ref b) "6204e830fc88578a6f1cd5d21188ea921fcd6be1e6a59346c3bb8188a77f3a15"
-  pass (ref b) (ref a) nobody[0..0]
+  pass (ref b) (ref a) nobody[0..0] true
   assert a.p.stage == pair.ASKING && b.p.stage == pair.ASKING
   erased a.p.coins
   erased b.p.coins
@@ -68,12 +68,12 @@ fn meet = {
   var press = arr pair.FRAME byte
   assert pair.approve (ref a.p) press
   assert vault.hexsame press "6149c485b2a5e4f5219b4057e91f331551"
-  assert pair.take (ref b.p) nobody[0..0] press b.out
+  assert pair.take (ref b.p) nobody[0..0] true press b.out
   assert b.p.stage == pair.ASKING
   if let _ = pair.pairing (ref b.p) then panic "pair: a secret before both agreed\n"
   assert pair.approve (ref b.p) press
   assert vault.hexsame press "b556ac3e657dfafb349b402065b58f82ab"
-  assert pair.take (ref a.p) nobody[0..0] press a.out
+  assert pair.take (ref a.p) nobody[0..0] true press a.out
   let mine = try pair.pairing (ref a.p)
   let yours = try pair.pairing (ref b.p)
   assert mine.side == 1 && yours.side == 2 && a.p.who == -1 && b.p.who == -1
@@ -90,11 +90,11 @@ fn hello a ref End, b ref End, first str, second str = {
   var line = arr 34 byte
   assert pair.say (ref a.p) "hello from called" line
   assert vault.hexsame line first
-  assert pair.take (ref b.p) nobody[0..0] line b.out
+  assert pair.take (ref b.p) nobody[0..0] false line b.out
   assert b.p.data && ap.equal line[1..18] "hello from called"
   assert pair.say (ref b.p) "hello from caller" line
   assert vault.hexsame line second
-  assert pair.take (ref a.p) nobody[0..0] line a.out
+  assert pair.take (ref a.p) nobody[0..0] false line a.out
   assert a.p.data && ap.equal line[1..18] "hello from caller"
 }
 
@@ -123,15 +123,15 @@ fn known = {
   his[2] = friend 0x33 2
   start (ref a) (ref b) coinsa coinsb false
   hashed (ref a) "2e4516f1cfe760b52d1f17058ceff8e3c30dc8f8f230e3cd1c7fb0af6077b9fa"
-  pass (ref a) (ref b) his
+  pass (ref a) (ref b) his false
   hashed (ref b) "e553c5832d2996538311a521e8a1831ee33ff68212defc653b56b848805fead7"
-  pass (ref b) (ref a) hers
+  pass (ref b) (ref a) hers false
   hashed (ref a) "afac1c61aabc5fdaeb2503d104eaef00d87f34d175aa43da864191ccfb6024d8"
-  pass (ref a) (ref b) his
+  pass (ref a) (ref b) his false
   hashed (ref b) "35bae4e49046f10dde9a8ccef3e548a7943b6c88da4db6b256c9d1034f3c7b38"
-  pass (ref b) (ref a) hers
+  pass (ref b) (ref a) hers false
   assert vault.hexsame a.out[0..a.p.reply] "b09a161a85f7a516a1ae9621918ad57829985bdaa078d3f9da6e719cef0ad61f6dc91704df9e1a44557672f77bcc8efeae"
-  pass (ref a) (ref b) his
+  pass (ref a) (ref b) his false
   assert a.p.stage == pair.READY && a.p.who == 1 && b.p.stage == pair.READY && b.p.who == 1
   assert !a.p.shown
   erased a.p.coins
@@ -197,7 +197,7 @@ fn garden s Start = {
   var p = pair.Pair { }
   var out = Letter { }
   if start.called then {
-    assert pair.listen (ref p) (count == 0) out.bytes[0..pair.COMMIT]
+    assert pair.listen (ref p) out.bytes[0..pair.COMMIT]
     out.len = pair.COMMIT
     try send start.tx out
   } else assert pair.call (ref p) (count == 0)
@@ -206,7 +206,7 @@ fn garden s Start = {
     select {
       recv start.rx message => {
         var m = try message
-        assert pair.take (ref p) known[0..count] m.bytes[0..m.len] out.bytes
+        assert pair.take (ref p) known[0..count] (count == 0) m.bytes[0..m.len] out.bytes
         out.len = p.reply
       }
       recv start.press _ => {
@@ -222,7 +222,7 @@ fn garden s Start = {
   out.len = 5 + pair.FRAME
   try send start.tx out
   var m = try recv start.rx
-  assert pair.take (ref p) known[0..count] m.bytes[0..m.len] out.bytes
+  assert pair.take (ref p) known[0..count] (count == 0) m.bytes[0..m.len] out.bytes
   assert p.data && std.ap.equal m.bytes[1..6] "hello"
   var told = Told { done = true }
   if let kept = pair.pairing (ref p) then told.got = kept

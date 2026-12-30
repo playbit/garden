@@ -7,9 +7,13 @@
 -- docs/pairing.md.
 type End = rec
   p std.pair.Pair,
-  out arr std.pair.REVEAL byte,
+  out arr ROOM byte,
   known arr 2 std.pair.Pairing,
-  count int
+  count int,
+  open bool
+
+-- One byte more than the longest message of a handshake.
+const ROOM int = 2418
 
 -- Handshakes with somebody in the middle, in each of CELLS cells.
 const TRIES int = 4096
@@ -32,7 +36,11 @@ fn main = {
   uninvited ()
   hangs_up ()
   one_agrees ()
+  bad_keys ()
+  caller_first ()
   bad_lists ()
+  paired_twice ()
+  long ()
   too_many ()
   print "pair_middle: ends that cheat refused\n"
   chance ()
@@ -54,7 +62,8 @@ fn begin a ref End, b ref End, meeting bool = {
   b.known[0] = friend 0x22 2
   a.count = 1
   b.count = 1
-  assert pair.listen (ref a.p) meeting a.out[0..pair.COMMIT]
+  a.open = meeting
+  assert pair.listen (ref a.p) a.out[0..pair.COMMIT]
   a.p.reply = pair.COMMIT
   assert pair.call (ref b.p) meeting
   assert a.p.who == -1 && b.p.who == -1
@@ -62,7 +71,7 @@ fn begin a ref End, b ref End, meeting bool = {
 
 fn take e ref End, message view byte -> bool = {
   let count = e.count
-  std.pair.take (ref e.p) e.known[0..count] message e.out
+  std.pair.take (ref e.p) e.known[0..count] e.open message e.out
 }
 
 -- One message goes across as it is.
@@ -118,7 +127,7 @@ fn changed meeting bool = {
       }
       if other != length then tampered (ref a) (ref b) n 0 other 0
     }
-    if length < pair.REVEAL then tampered (ref a) (ref b) n 0 (length + 1) 0
+    tampered (ref a) (ref b) n 0 (length + 1) 0
     var x = a
     var y = b
     if called && n > 0 then refused (ref y) (pass (ref b) (ref y)) else if !called then refused (ref x) (pass (ref a) (ref x))
@@ -141,7 +150,7 @@ fn tampered a ref End, b ref End, n int, i int, length int, bit byte = {
     y.out[i] = y.out[i] ^ bit
     let good = take (ref x) y.out[0..length]
     if n == 1 && good then {
-      assert x.p.shown == (x.p.meeting && i < std.pair.OFFER) && x.p.meeting == (y.p.meeting && i < std.pair.OFFER)
+      assert x.p.shown == (y.p.meeting && i < std.pair.OFFER) && x.p.meeting == x.p.shown
       refused (ref y) (pass (ref x) (ref y))
     } else refused (ref x) good
   }
@@ -286,6 +295,7 @@ fn own_boxes = {
   x = a
   refused (ref x) (pass (ref y) (ref x))
   var fake = a
+  fake.p.transcript = y.p.transcript
   pair.keys (ref fake.p) secret secret
   assert pair.record (ref fake.p) pair.APPROVE "" fake.out[0..pair.FRAME]
   fake.p.reply = pair.FRAME
@@ -388,7 +398,7 @@ fn other_kinds = {
   }
   for i in 0..2 {
     begin (ref a) (ref b) (i == 0)
-    a.p.meeting = true
+    a.open = true
     advance (ref a) (ref b) 3
     b.p.sent = 0
     var body = arr pair.HIDDEN byte
@@ -419,7 +429,7 @@ fn uninvited = {
   var a = End { }
   var b = End { }
   begin (ref a) (ref b) true
-  a.p.meeting = false
+  a.open = false
   advance (ref a) (ref b) 1
   refused (ref a) (pass (ref b) (ref a))
   assert !a.p.shown
@@ -432,19 +442,18 @@ fn uninvited = {
   advance (ref a) (ref b) 3
   refused (ref a) (pass (ref b) (ref a))
   begin (ref a) (ref b) false
-  a.p.meeting = true
+  a.open = true
   b.known[0] = friend 0x23 2
   advance (ref a) (ref b) 3
   refused (ref a) (pass (ref b) (ref a))
   assert !a.p.shown
   begin (ref a) (ref b) false
-  a.p.meeting = true
+  a.open = true
   advance (ref a) (ref b) 5
   assert a.p.stage == pair.READY && b.p.stage == pair.READY && a.p.who == 0 && !a.p.shown
   if let _ = pair.pairing (ref a.p) then panic "pair_middle: a new secret for a friend\n"
   begin (ref a) (ref b) false
   b.count = 0
-  advance (ref a) (ref b) 2
   refused (ref b) (pass (ref a) (ref b))
   begin (ref a) (ref b) true
   advance (ref a) (ref b) 3
@@ -513,8 +522,71 @@ fn bad_lists = {
   begin (ref a) (ref b) false
   let n = a.p.reply
   var x = b
-  assert pair.take (ref x.p) many[0..8] a.out[0..n] x.out
-  refused (ref b) (pair.take (ref b.p) many a.out[0..n] b.out)
+  assert pair.take (ref x.p) many[0..8] false a.out[0..n] x.out
+  refused (ref b) (pair.take (ref b.p) many false a.out[0..n] b.out)
+}
+
+-- A caller whose key is no key for ML-KEM, and one whose key is none for X25519,
+-- get none back.
+fn bad_keys = {
+  var a = End { }
+  var b = End { }
+  for i in 0..2 {
+    begin (ref a) (ref b) true
+    advance (ref a) (ref b) 1
+    let first = if i == 0 then 0 else 1184
+    for j in first..first + 32 { b.out[j] = if i == 0 then 255 else 0 }
+    refused (ref a) (pass (ref b) (ref a))
+    assert !a.p.shown
+  }
+}
+
+-- The caller's person is the first to say yes.
+fn caller_first = {
+  use std.pair
+  var a = End { }
+  var b = End { }
+  begin (ref a) (ref b) true
+  advance (ref a) (ref b) 4
+  assert pair.approve (ref b.p) b.out[0..pair.FRAME]
+  b.p.reply = pair.FRAME
+  assert pass (ref b) (ref a) && a.p.stage == pair.ASKING
+  assert pair.approve (ref a.p) a.out[0..pair.FRAME]
+  a.p.reply = pair.FRAME
+  assert pass (ref a) (ref b)
+  let hers = try pair.pairing (ref a.p)
+  let his = try pair.pairing (ref b.p)
+  assert std.ap.equal hers.secret his.secret && !zero hers.secret
+}
+
+-- Two Gardens that paired twice know each other by an old secret and a new one,
+-- which comes later in both lists.
+fn paired_twice = {
+  var a = End { }
+  var b = End { }
+  begin (ref a) (ref b) false
+  a.known[1] = friend 0x24 2
+  b.known[1] = friend 0x24 1
+  a.count = 2
+  b.count = 2
+  advance (ref a) (ref b) 5
+  assert a.p.stage == std.pair.READY && a.p.who == 1 && b.p.who == 1
+}
+
+-- The longest body, and one byte more at either end.
+fn long = {
+  use std.pair
+  var a = End { }
+  var b = End { }
+  ready (ref a) (ref b)
+  var body = arr 16384 byte
+  var line = arr 16401 byte
+  for i in 0..16384 { body[i] = byte (i % 251) }
+  assert pair.say (ref a.p) body[0..16383] line[0..pair.LONGEST]
+  assert take (ref b) line[0..pair.LONGEST] && b.p.data
+  for i in 0..16383 { assert line[i + 1] == body[i] }
+  refused (ref b) (take (ref b) line)
+  refused (ref a) (pair.say (ref a.p) body line)
 }
 
 -- The last record goes through. One more is neither sent nor taken.

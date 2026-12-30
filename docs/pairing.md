@@ -38,7 +38,8 @@ Gardens that nobody else reads, on people who compare all four symbols, and on
 - Which of several Gardens answers a call that somebody passes on to them.
 - A person comparing with the wrong screen. The symbols carry no name.
 - Anything after a pair secret is stolen. Whoever has it can pose as either end to the
-  other and sit between them, until both forget it. Recordings from before stay closed.
+  other, sit between them and see where both are, until both forget it. Recordings from
+  before stay closed, and other pairings are safe.
 
 ## Messages, version 1
 
@@ -77,8 +78,9 @@ message out of turn or repeated, a public key that ML-KEM or X25519 refuses, or 
 check that fails. That end then forgets its keys and says nothing about why. The two APPROVEs
 may come in either order. Compare hashes and proofs in constant time.
 
-The called end refuses an ANSWER that asks to meet unless its person is waiting for that. So
-nobody sees its key, and with it the symbols, for a meeting that can't happen.
+The called end refuses an ANSWER that asks to meet unless its person is waiting for that when
+ANSWER arrives. So nobody sees its key, and with it the symbols, for a meeting that can't
+happen. A caller that wants to prove a pairing and knows nobody ends at COMMIT.
 
 ## Values
 
@@ -141,8 +143,8 @@ same whoever calls later.
 AES-256-GCM with the key of its direction. The nonce is four zero bytes and the
 record's number in that direction, eight bytes with the highest first, from 1. The one in
 OPENING is the caller's number 1. There is no associated data. The plaintext is a kind byte and a body, and the 16-byte tag
-follows the ciphertext. A direction ends with record 16,777,216 (2^24), well inside what AES-GCM
-allows for one key. The directions count separately. An end that would send or take one more
+follows the ciphertext. A direction ends with record 16,777,216 (2^24), inside what TLS 1.3
+allows AES-GCM for one key. The directions count separately. An end that would send or take one more
 ends the connection.
 
 | Kind | | Body |
@@ -177,19 +179,26 @@ where w is the 8-byte number at X[256+8*i*], highest byte first. The proof for t
 The carrier is whatever moves the messages and shows the page. The module can't see
 these, and the chance above depends on the first four.
 
-1. **Three attempts, then the page closes**, and says that somebody may be interfering. Count
-   one as soon as the other end can know the symbols, and not when it ends: at the called end when
-   `take` returns with `shown` true, and at the caller when ANSWER goes out.
-2. **One meeting at a time**, called or calling. While one is unfinished, refuse the next, and
-   end it when the page closes. This also keeps a Garden from meeting itself.
+1. **Three attempts, then the page closes**, and says that somebody may be interfering. One
+   count covers calling and being called. Count an attempt as soon as the other end can know
+   the symbols, and not when it ends: at the called end when `take` first returns with `shown`
+   true, and at the caller when ANSWER goes out.
+2. **One meeting at a time**, called or calling. Give `take` an `open` that is true only while the
+   page is open and no other meeting is unfinished. End the one there is when the page closes.
+   This also keeps a Garden from meeting itself.
 3. **One press, one call to meet.** Never try again without a press.
 4. **Show symbols only at stage ASKING.** Only a person's press may approve. An agent's never does.
 5. **Set time limits** on an unproven connection and on symbols on a screen. Check a message's
    length before setting memory aside for it.
-6. **Pairing again adds.** Keep the old secret beside the new one, with the new one later in the
-   list, until DATA arrives under the new one or a later call proves it. Then delete the old
-   one. Each end sends DATA as soon as it is READY. Otherwise one lost APPROVE leaves two
-   Gardens with different secrets. If a secret may be stolen, forget it first.
+6. **Pairing again adds.** Otherwise one lost APPROVE leaves two Gardens with different secrets.
+   - Store the new secret beside the old one, later in the list, and only then send DATA. Each
+     end sends some as soon as it can.
+   - Delete the old one when DATA arrives under the new one, or a later call proves the new one.
+     A call that proves the old one deletes nothing. Whoever stole it could undo the pairing.
+   - Keep one unproven new secret for a Garden. The next pairing replaces it, and Forget
+     removes both.
+   - Both count toward the eight. Refuse to pair again when the list is full.
+   - If a secret may be stolen, forget it first.
 7. **`who` is an index** into the list that went with that message, and -1 after a meeting.
 8. **Never fall back** to an older version because a newer one failed.
 9. **Another use of the pair secret** needs a label of its own, as here.
