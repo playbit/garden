@@ -7,6 +7,7 @@
 #define PIN           'p'
 #define RUN_PIN       'q'
 #define LARGE_RUN_PIN 'r'
+#define RUN_CHECK     'R'
 /* Older Source walks every run-only q at startup and exits on overflow.
  * Keep larger closures out of its scan, even on the same version 7 disk. */
 #define V1_OBJECTS 1024u
@@ -540,6 +541,82 @@ int share_pinned(struct graph* g, const uint8_t root[32], enum share_pin flag) {
     return f > 0 && (f & flag);
 }
 
+/* A run check records only the retention facts established by share_walk.
+ * The local record is the transaction followed by at most SHARE_PINS_MAX
+ * (source hash, one-byte blob count, blob IDs) tuples and a checksum.
+ * Either root changing invalidates the set, including a sweep by an older
+ * collector. Compaction preserves the root transactions.
+ * Never use this for launch or collection. */
+_Static_assert(
+    BLOBS_MAX <= UINT8_MAX && 8 + SHARE_PINS_MAX * (33 + 32 * BLOBS_MAX) + 32 <= GRAPH_OBJECT_MAX,
+    "run checks fit in the graph's object scratch");
+static int run_checks(struct graph* g, int64_t txn, const uint8_t** bytes) {
+    uint8_t key = RUN_CHECK;
+    int64_t n = kv_get(g->s, txn, &key, 1, bytes);
+    if (n < 0)
+        return n == KV_E_NOTFOUND ? 0 : -1;
+    struct kv_stat st;
+    kv_stat(g->s, &st);
+    if (n < 8 + 33 + 32 || n > GRAPH_OBJECT_MAX || get64(*bytes) != st.last_write)
+        return 0;
+    n -= 32;
+    uint8_t checksum[32];
+    sha256(*bytes, (uint32_t)n, checksum);
+    if (memcmp(checksum, *bytes + n, 32))
+        return 0;
+    int i = 8;
+    for (unsigned k = 0; i < n && k < SHARE_PINS_MAX; k++) {
+        if (n - i < 33 || (*bytes)[i + 32] > BLOBS_MAX)
+            return 0;
+        i += 33 + 32 * (*bytes)[i + 32];
+    }
+    return i == n ? i : 0;
+}
+
+int share_run_assets(struct graph* g, const uint8_t root[32], struct share_assets* assets) {
+    const uint8_t* b;
+    int            n = run_checks(g, g->r1, &b);
+    for (int i = 8; i < n; i += 33 + 32 * b[i + 32]) {
+        if (!memcmp(b + i, root, 32)) {
+            assets->count = b[i + 32];
+            memcpy(assets->entries, b + i + 33, assets->count * 32);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int record_run(struct graph* g, const uint8_t root[32], const struct share_assets* assets) {
+    const uint8_t* b;
+    int            n = run_checks(g, KV_WRITER, &b);
+    if (n < 0)
+        return 0;
+    struct kv_stat st;
+    kv_stat(g->s, &st);
+    uint8_t  key = RUN_CHECK;
+    uint8_t* p = g->obj;
+    put64(p, st.txn + 1);
+    memcpy(p + 8, root, 32);
+    p[40] = (uint8_t)assets->count;
+    memcpy(p + 41, assets->entries, assets->count * 32);
+    int      len = 41 + 32 * (int)assets->count;
+    unsigned count = 1;
+    for (int i = 8; i < n && count < SHARE_PINS_MAX;) {
+        int size = 33 + 32 * b[i + 32];
+        if (memcmp(b + i, root, 32)) {
+            memcpy(p + len, b + i, size);
+            len += size;
+            count++;
+        }
+        i += size;
+    }
+    /* A full store can still retain the pin. The old record, if any,
+     * will no longer match the committed root. */
+    sha256(p, (uint32_t)len, p + len);
+    int64_t r = kv_put(g->s, KV_WRITER, &key, 1, p, (uint32_t)len + 32);
+    return !r || r == KV_E_FULL;
+}
+
 /* An older collector sees p or p and q. On reopening, forget run pins
  * whose cached closure it collected, or whose slot it used for a p pin. */
 int share_restore_runs(struct graph* g, struct share_inventory* inv) {
@@ -569,7 +646,9 @@ int share_restore_runs(struct graph* g, struct share_inventory* inv) {
             return graph_end(g, 2);
         if (flags == SHARE_ON_DEMAND) {
             char name[DEF_STR_MAX];
-            if (count < SHARE_PINS_MAX && read_closure(g, c.key + 1, 1, inv, name, DEFINITION))
+            if (count < SHARE_PINS_MAX
+                && (share_run_assets(g, c.key + 1, &inv->assets)
+                    || read_closure(g, c.key + 1, 1, inv, name, DEFINITION)))
                 count++;
             else {
                 if ((count < SHARE_PINS_MAX && !g->walk->missing) || dropped == 2 * SHARE_PINS_MAX)
@@ -780,6 +859,8 @@ static enum share_result pin(
     }
     int ok = kv_put(g->s, KV_WRITER, key, sizeof key, &flags, 1) == 0
           && (flag == SHARE_PUBLISHED || clear_pending(g, root));
+    if (ok && (key[0] == RUN_PIN || key[0] == LARGE_RUN_PIN))
+        ok = record_run(g, root, &inv->assets);
     if (ok && flag == SHARE_INSTALLED && (f & SHARE_ON_DEMAND)) {
         key[0] = large ? LARGE_RUN_PIN : RUN_PIN;
         ok = kv_del(g->s, KV_WRITER, key, sizeof key) == 0;

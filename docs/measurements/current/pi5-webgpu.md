@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+On a saved Tide Clock profile, checking the run transaction moved the
+median first Home flip from 2.678 s to 2.324 s from Linux startup.
+The Pi read 30.7 MiB less before the first GPU request and 0.7 MiB less
+by the flip. Three direct warm restarts per image, selector bypassed.
+[Dec 29, saved Source runs](../pi5-saved-source.md)
+
 Over three rounds bypassing the selector, the median first KMS flip
 on Linux's monotonic clock took 2.304 s with the service (ae23c3ed5)
 and 2.319 s with the direct grant (8d9f9a8c2) on a fresh store. With a
