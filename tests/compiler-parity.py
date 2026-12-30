@@ -44,7 +44,8 @@ def exercise(helper, objects):
     references = results / "mac"
     references.mkdir()
     build_references(references, helper, objects)
-    with tempfile.TemporaryDirectory(prefix="cc-profile-", dir=results) as tmp:
+    # Outside the share: a disk the guest can write gets no key that lasts a boot.
+    with tempfile.TemporaryDirectory(prefix="cc-profile-") as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=str(profile))
         image = BUILD / "initramfs.cpio"

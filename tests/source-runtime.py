@@ -65,14 +65,11 @@ def instance(profile, build):
             link.unlink(missing_ok=True)
 
 
-def exercise(profile, build=BUILD, *, native=True, checked=False):
+def exercise(profile, build=BUILD, *, checked=False):
     def jobs():
         log = console.read_bytes()
-        if native:
-            assert b"cc-service: build " not in log
-            return log.count(b"native: build ") + log.count(b"native: runtime")
-        assert b"native: " not in log
-        return log.count(b"cc-service: build ")
+        assert b"cc-service: build " not in log
+        return log.count(b"native: build ") + log.count(b"native: runtime")
 
     def observe(visit, byte, witness=True):
         at = console.stat().st_size
@@ -142,17 +139,15 @@ def exercise(profile, build=BUILD, *, native=True, checked=False):
         garden("src", "put", "trial", "sys.runtime", stdin=(
             "fn memset dst view byte, value byte = { memset dst value }\n"))
         assert "Recursion" in garden("src", "runtime", "trial", ok=False)
-        # The LLVM control lowers zero initialization to memset.
-        # The native runtime subset refuses the aggregate itself.
+        # Zeroing an aggregate would need memset. The native runtime
+        # subset refuses the aggregate itself.
         garden("src", "put", "trial", "sys.runtime", stdin="""fn memset dst view byte, value byte = {
   var pattern = arr 8 byte
   for i in 0..8 { pattern[i] = value }
   for i in 0..dst.len { dst[i] = pattern[i % 8] }
 }
 """)
-        why = "unsupported runtime expression" if native else "runtime cannot call"
-        if checked:
-            why = "unsupported native input"
+        why = "unsupported native input" if checked else "unsupported runtime expression"
         assert why in garden("src", "runtime", "trial", ok=False)
         garden("src", "put", "trial", "sys.runtime", stdin="fn memcpy = { }\n")
         assert "signature" in garden("src", "runtime", "trial", ok=False)

@@ -233,12 +233,14 @@ fn graph state ref sys.gateway.State, op std.gateway.SourceOp, where str -> sys.
 -- The Mac gives its compiler to no start that names a program of its own,
 -- as the project's filesystem is here. So this start has neither.
 -- Four reviews of this project left Source no ref and no session.
+-- The program can exit before launch returns, which ends the test.
 fn launch state ref sys.gateway.State = {
   assert (graph state std.gateway.SourceSessions "").bytes == 0
   assert (graph state std.gateway.SourceLog "main").status != 0
   var id = arr 32 byte
-  assert recordread (sha256 "reviewed") 0 id == 32 && saved_program.launch state id >= 0
-  print "review: launched by the reviewed hash\n"
+  assert recordread (sha256 "reviewed") 0 id == 32
+  print "review: launching the reviewed hash\n"
+  assert saved_program.launch state id >= 0
 }
 
 fn plan script ref buffer Do, step Step, count int = push script Do { step, count }

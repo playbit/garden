@@ -58,7 +58,10 @@ whole suite available as an explicit build and in CI.
    run with no share. Avoid a second list of dependencies. Count which
    targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
-   across trusted worktrees on one machine. Use one build receipt for
+   across trusted worktrees on one machine. This cache can outlive a
+   boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)
+   becomes volatile. Deleting it can cost time but must leave installed
+   software, grants and recovery unchanged. Use one build receipt for
    local and shared hits. Check the root and exact output-affecting
    inputs, including embedded source identities, direct requirements,
    compiler, target, ordered SDK objects and runtime. Verify the bytes
@@ -182,22 +185,17 @@ Proceed now, in parallel with the native seed and image build. The
 requires verified boot inputs and native recovery. Rebuilding Bedrock
 in G and recovering a failed kernel remain separate D6 work.
 
-1. **Prove recovery with native compilers.** In the [Source suite](../tests/compiler/source.py)
-   use one offline profile and key. Build with A, edit and save work,
-   select a changed working B, then a broken C. Count actual compiler
-   starts. Expect a miss on change and zero jobs on repeat and after
-   restart. Reject a substituted compiler. A failed trial must publish
-   nothing and preserve pins. Return to A, hit its retained build,
-   rebuild the edit and reopen saved work. Keep independent differential
-   checks where useful outside the installed path.
-2. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
+[Recovery with native compilers](running.md#replacing-the-installed-compiler)
+runs without the service. No test or image sends it a compilation request.
+
+1. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
    Bind the exact approved inputs in T. Supply private installation
    grants directly and remove the SDK preface, acknowledgement and INFO.
    Exercise wrong keys, changed roles, cold fills, corrupt bindings,
    collection, restart and fallback. Verify a prepared appliance and
    a minimal builder with no installation authority.
-3. **Remove the transport and its callers.** Use native replies directly.
-   Delete the LLVM comparison boot, GBD1 framing, synthetic replies,
+2. **Remove the transport and its callers.** Use native replies directly.
+   Delete Source's LLVM build, GBD1 framing, synthetic replies,
    Linux service, private pipes, compiler port and Pi's temporary
    `/dev/vport0p8` file.
    Remove the service's filesystem, packaging, guest LLVM download,
@@ -276,9 +274,10 @@ applications and runtimes, including on the [editable Pi](running.md#edit-and-re
 Source retains an independent C admission
 check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
-checks recovery against a separately signed LLVM control, including
-an incompatible compiler, rollback and saved work. It also boots a
-prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md),
+boots a prepared parent and child without a compiler. The [replacement
+test](running.md#replacing-the-installed-compiler) checks recovery from
+another compiler, other support objects and an incompatible compiler,
+with rollback and saved work. See the [initial comparison](measurements/native-installed.md),
 [runtime loop results](measurements/native-loops.md) and
 [measurements at the switch](measurements/native-default.md).
 
@@ -1013,8 +1012,9 @@ test before extending the path to applications.
 **Pass when** both checkers agree on refusals, diagnostic sites,
 stack limits and suspension points. Compare observable transfers,
 cleanup, persistence and restart behavior against N6. Run all four
-C/native pairings for [typed starts](../tests/start/typed.g) and
-[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
+C/native pairings for [typed starts](../tests/start/typed.g), and
+[explicit preparation](../tests/compiler/preparation.py) by C and
+native launchers. Cover a suspended argument,
 refusal, cancellation, an abandoned reply and a delayed worker start
 after collection. The target stays borrowed and each argument moves once.
 
