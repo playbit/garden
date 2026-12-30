@@ -202,7 +202,7 @@ retry and boot without the port. Run `gmake test-compiler-parity` on Apple silic
 build Hello and Home in a running Garden and compare every byte with
 make's. It also checks the cached bytes, including after a reboot, and
 that a cache hit starts no compiler.
-Run `python3 tests/build-cache.py` for init's hash-start path, including a
+After `gmake full`, run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
@@ -211,7 +211,7 @@ directory and graph binaries and check cache reuse and shared closure
 replay on a disposable profile. The host cases run with `gmake full`.
 Run `python3 tests/stop.py` to check the CLI and MCP against scripted
 STOP replies, slot reuse and incomplete inspection.
-Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
+After `gmake full`, run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 Run `python3 tests/start/early.py` to feed the MCP client both fault
 phases after DONE and during first-frame inspection over a local socket.
@@ -1014,7 +1014,7 @@ Use a private link since the datagrams are plaintext and may be lost.
 
 ## Running a draft in Home
 
-After `gmake`, run the offscreen walkthrough from the repository root.
+After `gmake full`, run the offscreen walkthrough from the repository root.
 
 ```sh
 python3 tests/home-editor.py --preview /tmp/home-run
@@ -2303,7 +2303,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Persistent G slices | After `gmake full`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake full`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
-| KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
+| KV compaction and disk space | After `gmake full` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
 | A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It fills one disk before the first cache listing and checks that init survives the refusal. On a second disk it unpins two names of the same binary after all write capacity is consumed and verifies collection after the last unpin. On a fresh disk it forces two write preparations to fail, reads the previous graph, unpins an absent name and tries to stage a missing boot binary. It checks another writer can prepare a block before any extra space is freed, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
@@ -2339,7 +2339,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G independent start | After `gmake full`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
 | Explicit preparation | After `gmake full`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
 | Retained boot | `python3 -B tests/start/retained.py` after `gmake` exercises two worker choices, collection, offline return and refusal of altered edges on disposable disks. Add `--measure` for [device traffic and verification](measurements/retained-boot.md). |
-| Collection from selections | `python3 -u tools/retention-study/exercise.py` after `gmake` compares [a prototype](../tools/retention-study/README.md) that reads exact selections with today's collector, on disposable disks. Add `--measure` for [keys, bytes and store pages](measurements/retained-selections.md), or name groups to run only those. |
+| Collection from selections | `python3 -u tools/retention-study/exercise.py` after `gmake full` compares [a prototype](../tools/retention-study/README.md) that reads exact selections with today's collector, on disposable disks. Add `--measure` for [keys, bytes and store pages](measurements/retained-selections.md), or name groups to run only those. |
 | Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | `tools/build-app.sh tests.prog_spawn.main` also builds the two programs it starts. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
@@ -2386,7 +2386,7 @@ damaged, too old or for another foundation, and returns to the [pinned one](sour
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
 with itself and undoes the edit.
 
-After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
+After `gmake full`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
 Run from the root on Apple silicon. The scripts share build artifacts.
 Run each after the previous one succeeds.
@@ -2492,7 +2492,7 @@ tables again. [Results](measurements/build-reuse.md)
 
 #### Offline compiler recovery
 
-After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
+After `gmake full`, run `python3 -Bu tests/compiler/foundation.py`. This
 [N8.8](native_compiler_plan.md#n88-prove-foundation-recovery)
 test boots five kernels against one disposable disk on the Mac. It repeats
 the sequence on a second disk by replacing PID 1 within one kernel.
@@ -2756,7 +2756,7 @@ warning, the values after an exit with and without a commit, and the
 objects left in the store. [rootseed](../tests/rootseed.c) puts entries
 and objects into a version 1 form and damages one entry between boots.
 
-Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
+Run `python3 -Bu tests/compiler/corpus.py` after `gmake full` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
@@ -2887,7 +2887,7 @@ pen lift and when the page fills. A stop before a save can lose the
 current gesture. At 65,536 segments the sheet is read-only, even after
 reopening. Erasing adds white segments.
 
-After `gmake`, run `python3 tests/sketch-home.py --out /tmp/sheet` to
+After `gmake full`, run `python3 tests/sketch-home.py --out /tmp/sheet` to
 exercise Home, restart, a drag interrupted by shutdown and replacement
 with an edited program. `python3 tests/sketch-history.py` reopens a
 private disk at increasing history sizes, checks recovery after a power
@@ -3397,7 +3397,7 @@ position, object kind, source mask, requested mask and core decision
 operations run in the harness without a Lean comparison.
 
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
-`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+`python3 -Bu tests/compiler/bedrock.py` after `gmake full` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
 [capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and

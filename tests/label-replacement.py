@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the G3 MCP edit/start loop on a disposable Garden instance after gmake."""
+"""Exercise the G3 MCP edit/start loop on a disposable Garden instance after gmake full."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os

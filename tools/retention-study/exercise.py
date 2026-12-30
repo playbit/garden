@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare collection from selections with today's. Run from the repo root after gmake."""
+"""Compare collection from selections with today's. Run from the repo root after gmake full."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from hashlib import sha256
