@@ -15,6 +15,7 @@ import models
 import runtime
 import suite
 import test
+from desktop.recovery import program_output
 
 BUILD = test.BUILD
 DIR = BUILD / "linker"
@@ -315,9 +316,10 @@ def selected_hello(programs):
                 push(page)
                 start = console.stat().st_size
                 result = garden("start", "-w", "60", push(image), name)
+                assert "exited with 0" in result, result
+                output = program_output(console, start, name)
                 trace = console.read_text(errors="replace")
-                output = console.read_bytes()[start:].replace(b"\r", b"").decode()
-                assert "exited with 0" in result and hello.HELLO.search(output), (result, output)
+                assert hello.HELLO.search(output), output
                 assert "cc-service:" not in trace
                 print(name, "selected runtime", image[24:56].hex(), flush=True)
 

@@ -39,14 +39,13 @@ fn compile data str, dst view byte -> int, str = {
 
 fn main job sys.compiler.guest.Job = {
   let b = map slice byte job.input
-  var reply = clone job.reply
   var output = try memcreate sys.compiler.linker.PROGRAM_MAX
   let n, why = compile b (try map output)
   if why.len > 0 then {
-    try send reply (copy why)
+    try send job.reply (copy why)
     return
   }
   var size = arr 4 byte
   store size 0 (u32 n)
-  assert std.mailbox.share reply size output >= 0
+  try sendraw job.reply size (Some output)
 }
