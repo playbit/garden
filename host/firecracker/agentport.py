@@ -19,10 +19,11 @@ PONG, DONE, ERROR, STARTED, COMPLETED, WAITING = 101, 107, 108, 126, 129, 200
 E_SIZE, E_LATE = 2, 5
 SYS_E_INVALID, SYS_E_BUSY = -1, -7
 START_WATCH = 64
+ACTIVATE_ACK = 1
 RECORD_MAX = 0x100000
 CLIENTS_MAX, INBOX_MAX = 32, 16
 UNREAD_MAX = 64 << 20  # a client that does not read is cut off
-RESYNC_SECONDS = 5
+RESYNC_SECONDS, RECEIPT_SECONDS = 5, 30
 # Seconds until the first record of an answer, and between two of them.
 LIMITS = {PING: (5, 0), START: (260, 0), SOURCE: (180, 180), STAGE_SOURCE: (2550, 30)}
 
@@ -65,6 +66,9 @@ class Turn:
         self.ping = data[8:]
         self.watched = watched(data)
         self.target = None
+        self.receipt = None  # an ACTIVATE's: "asked" for, then "due" once it has committed
+        if self.kind == ACTIVATE and len(data) == 44 and struct.unpack_from("<I", data, 40)[0] == ACTIVATE_ACK:
+            self.receipt = "asked"
         self.between = between
         self.deadline = time.monotonic() + seconds
 
@@ -118,7 +122,8 @@ class AgentPort:
                     client.give(data)
             return
         turn = self.turn
-        if not turn or kind == WAITING:  # WAITING is a Home's, and there is none
+        # WAITING is a Home's, and there is none. Nothing is owed before a receipt.
+        if not turn or kind == WAITING or turn.receipt == "due":
             return
         if kind == PONG:
             if turn.kind == PING and data[8:] == turn.ping:
@@ -139,8 +144,12 @@ class AgentPort:
                 turn.deadline = time.monotonic() + turn.between
             return
         self.turn = None
+        result = struct.unpack_from("<q", data, 16)[0] if kind == DONE and len(data) == 24 else -1
+        if turn.receipt and result == 0 and turn.client in self.clients:
+            # The guest restarts on the receipt. Another's request now would
+            # be lost with this life, so the turn is not over.
+            turn.receipt, turn.deadline, self.turn = "due", time.monotonic() + RECEIPT_SECONDS, turn
         if turn.target:
-            result = struct.unpack_from("<q", data, 16)[0] if kind == DONE and len(data) == 24 else -1
             if turn.client in self.clients and result == struct.unpack_from("<I", turn.target)[0]:
                 turn.client.watching = turn.target
             else:
@@ -162,9 +171,14 @@ class AgentPort:
                 elif kind == FORGET:  # only this port may give a wait up
                     client.give(record(DONE, struct.pack("<IIq", kind, 0, SYS_E_INVALID)))
                 elif kind == ACTIVATE and len(data) == 8:
-                    # The receipt of an ACTIVATE that has its DONE. It has no answer.
-                    if self.guest:
+                    # The receipt of this client's own ACTIVATE. The guest has
+                    # no answer to it, and to any other one that would end
+                    # somebody else's turn.
+                    if self.guest and self.turn and self.turn.receipt == "due" and self.turn.client is client:
                         self.guest.write(data)
+                        self.resync()
+                    else:
+                        client.give(record(DONE, struct.pack("<IIq", kind, 0, SYS_E_INVALID)))
                 else:
                     while len(client.inbox) >= INBOX_MAX:
                         client.room.clear()
@@ -177,6 +191,8 @@ class AgentPort:
             writer.close()
             if client in self.clients:
                 self.clients.remove(client)
+                if self.turn and self.turn.receipt == "due" and self.turn.client is client:
+                    self.resync()
                 if client.watching:
                     self.own.append(record(FORGET, client.watching))
                     self.pump()
@@ -235,6 +251,10 @@ class AgentPort:
                     client.give(record(WAITING, struct.pack("<I", int((now - client.waits) * 1000))))
                     client.waits = now
             if turn and now >= turn.deadline:
+                if turn.receipt == "due":  # it must connect and activate again
+                    turn.client.writer.transport.abort()
+                    self.resync()
+                    continue
                 if turn.kind == PING and turn.client:
                     self.turn = None  # its PONG, if one comes, is dropped
                     self.pump()

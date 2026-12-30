@@ -49,8 +49,14 @@ KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
 # a panic, left the VM hanging on Firecracker 1.19, so the runner ends that one.
 RESET = re.compile(rb"^\[ *\d+\.\d+\] (Kernel panic - not syncing|reboot: Restarting system)")
 RESET_SECONDS = 2  # for the rest of the kernel's report, after panic=1
-CELL_EXIT = re.compile(rb"^bedrock: cell (\d+): exit (-?\d+):")
-CELL_FAULT = re.compile(rb"^bedrock: cell (\d+): fault:")
+# Bedrock's lines can follow a cell's own last words on one line. A cell that
+# started and has no exit line was ended by Bedrock, for one of many reasons.
+CELL_START = re.compile(rb"bedrock: cell (\d{1,9}): .+, \d+ bytes at 0x")
+CELL_EXIT = re.compile(rb"bedrock: cell (\d{1,9}): exit (-?\d{1,9}): exits=")
+CELL_INIT = re.compile(rb"bedrock: cell (\d{1,9}) is init: ")
+BEDROCK_END = re.compile(rb"bedrock: (halt|all cells exited|init (?:of .+ )?ended: the run ends)$")
+BEDROCK_AGAIN = re.compile(rb"bedrock: [^:]+: restarting$")
+DRAIN_SECONDS = 10  # for a client to read the guest's last bytes
 
 
 class Failure(Exception):
@@ -58,13 +64,16 @@ class Failure(Exception):
 
 
 class PeerPort:
-    """The guest's peer stream, for one client at a time. The guest's end stays open for the whole
-    boot: Bedrock takes a closed port for a host that will be back and polls it."""
+    """The guest's peer stream, for one client at a time. The guest's end stays
+    open for the whole boot: Bedrock takes a closed port for a host that will be
+    back and polls it."""
 
     def __init__(self, on_open):
         self.on_open = on_open
         self.guest = self.client = None
         self.changed = asyncio.Condition()
+        self.done = asyncio.Event()  # no guest's stream is on, and its client has the rest
+        self.done.set()
 
     async def wake(self):
         async with self.changed:
@@ -78,6 +87,7 @@ class PeerPort:
             self.client.close()
             self.client = None
         self.guest = writer
+        self.done.clear()
         self.on_open()
         await self.wake()
         try:
@@ -101,8 +111,22 @@ class PeerPort:
             writer.close()
             if self.guest is writer:
                 self.guest = None
-                if self.client:
-                    self.client.close()
+                client = self.client
+                if client:
+                    client.close()
+                    try:
+                        await client.wait_closed()
+                    except ConnectionError:
+                        pass
+                self.done.set()
+
+    async def drain(self):
+        """What the guest sent last is still on its way to a slow client."""
+        if self.client:
+            try:
+                await asyncio.wait_for(self.done.wait(), DRAIN_SECONDS)
+            except asyncio.TimeoutError:
+                pass
 
     async def from_client(self, reader, writer):
         if self.client:
@@ -111,8 +135,10 @@ class PeerPort:
         self.client = writer
         await self.wake()
         try:
-            async with self.changed:
-                await self.changed.wait_for(lambda: self.guest)
+            while not self.guest:  # early, and it may leave again before the guest is there
+                if reader.at_eof():
+                    return
+                await asyncio.sleep(.05)
             while True:
                 data = await reader.read(65536)
                 if not data or self.client is not writer or not self.guest:
@@ -176,9 +202,11 @@ def configuration(args, run):
 class Boot:
     def __init__(self, args):
         self.args, self.run = args, args.dir.resolve()
-        self.state = {"pid": os.getpid(), "stages": {}, "cells": {}}
+        self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}}
         self.vm = None
         self.stopping = None
+        self.end = None  # Bedrock's last word, one of BEDROCK_END's, or reset for the kernel's
+        self.init = None
 
     def stage(self, name):
         stages = self.state["stages"]
@@ -212,21 +240,29 @@ class Boot:
     def read_line(self, text):
         if KERNEL.match(text):
             self.stage("kernel")
-            if RESET.match(text):
+            if RESET.match(text) and self.end != "reset":
+                self.end = "reset"
                 asyncio.get_running_loop().call_later(RESET_SECONDS, self.stop, "reset")
-        if not text.startswith(b"bedrock: "):
+        if b"bedrock: " not in text:
             return
         self.stage("bedrock")
-        ended = CELL_EXIT.match(text)
-        if ended:
-            self.state["cells"][ended[1].decode()] = int(ended[2])
-        elif CELL_FAULT.match(text):
-            self.state["cells"][CELL_FAULT.match(text)[1].decode()] = "fault"
+        cells = self.state["cells"]
+        if start := CELL_START.search(text):
+            cells[start[1].decode()] = "started"
+        elif ended := CELL_EXIT.search(text):
+            cells[ended[1].decode()] = int(ended[2])
+        elif init := CELL_INIT.search(text):
+            self.init = init[1].decode()
+        elif end := BEDROCK_END.search(text):
+            self.end = end[1].decode()
+        elif BEDROCK_AGAIN.search(text):
+            cells.clear()
 
     def stop(self, why):
-        if not self.stopping:
+        if not self.stopping or why == "cut":  # which does not wait for a halt
             self.stopping = why
-            asyncio.ensure_future(self.end_vm())
+            if self.vm:  # else main does it, once there is one
+                asyncio.ensure_future(self.end_vm())
 
     async def end_vm(self):
         """Halt in order through the gateway if there is one, else kill."""
@@ -242,18 +278,19 @@ class Boot:
 
     async def start(self):
         args, run = self.args, self.run
-        try:
-            run.mkdir(mode=0o700)
-        except OSError as error:
-            raise Failure(f"--dir: {error}") from None
         if len(str(run / f"v.sock_{AGENT}")) > 100:
             raise Failure(f"--dir: {run} is too long for a Unix socket")
         for path in (args.kernel, args.initramfs):
             if not path.is_file():
                 raise Failure(f"{path}: no such file")
+        store = open_store(args.store)
+        try:
+            run.mkdir(mode=0o700)
+        except OSError as error:
+            raise Failure(f"--dir: {error}") from None
+        self.save()  # who holds the lock, before it is held
         self.lock = open(run / "lock", "w")
         fcntl.flock(self.lock, fcntl.LOCK_EX)
-        store = open_store(args.store)
         config = run / "config.json"
         config.write_text(json.dumps(configuration(args, run), indent=1) + "\n")
         self.agent = AgentPort(lambda: self.stage("agent"))
@@ -267,48 +304,62 @@ class Boot:
             self.vm = await asyncio.create_subprocess_exec(
                 args.firecracker, "--no-api", "--config-file", str(config),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT, pass_fds=(store,))
+                stderr=asyncio.subprocess.STDOUT, pass_fds=(store,),
+                start_new_session=True)  # a Ctrl-C is for the runner, which halts the guest
         except OSError as error:
             raise Failure(f"{args.firecracker}: {error}") from None
         finally:
             os.close(store)
+        self.state["vm_pid"] = self.vm.pid
         self.stage("started")
 
     async def main(self):
-        await self.start()
         loop = asyncio.get_running_loop()
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            loop.add_signal_handler(number, self.stop, "halt")
+            if signal.getsignal(number) != signal.SIG_IGN:  # as nohup leaves SIGHUP
+                loop.add_signal_handler(number, self.stop, "halt")
         loop.add_signal_handler(signal.SIGUSR1, self.stop, "cut")
+        await self.start()
         turns = asyncio.ensure_future(self.agent.watch())
-        reading = asyncio.ensure_future(self.console(self.vm.stdout))
-        if self.args.timeout:
-            loop.call_later(self.args.timeout, self.stop, "timeout")
-        status = await self.vm.wait()
-        await reading
-        turns.cancel()
-        self.stage("ended")
-        outcome, code = self.judge(status)
-        self.state.update(outcome=outcome, vmm_status=status)
-        self.save()
-        return outcome, code
+        try:
+            if self.stopping:
+                asyncio.ensure_future(self.end_vm())
+            if self.args.timeout:
+                loop.call_later(self.args.timeout, self.stop, "timeout")
+            # A console that cannot be kept ends the boot too.
+            _, status = await asyncio.gather(self.console(self.vm.stdout), self.vm.wait())
+            await self.peer.drain()
+            self.stage("ended")
+            outcome, code = self.judge(status)
+            self.state.update(outcome=outcome, vmm_status=status)
+            self.save()
+            return outcome, code
+        finally:
+            turns.cancel()
+            if self.vm.returncode is None:
+                self.vm.kill()
 
     def judge(self, status):
+        """Firecracker ends with 0 whenever the guest powers off, and Bedrock
+        powers off after a failure too. Only its own last line says that the
+        cells had their end."""
         cells = self.state["cells"]
+        if self.end and self.end.startswith("init "):  # it may leave others alive
+            cells = {name: end for name, end in cells.items() if end != "started" or name == self.init}
         if self.stopping == "timeout":
             return "timeout", 3
         if self.state.get("killed") and self.stopping != "reset":
             return "killed", 2
         if "bedrock" not in self.state["stages"]:
             return "Bedrock never started", 2
-        if self.stopping == "reset":
+        if self.end == "reset":
             return "the guest reset itself", 2
         if status:
             return "Firecracker failed", 2
-        if self.stopping == "halt":
+        if self.end == "halt":
             return "halted", 0
-        if not cells:
-            return "Bedrock ended before any cell did", 2
+        if self.end is None or not cells:
+            return "Bedrock ended before its cells did", 2
         if any(cells.values()):
             return "a cell failed", 1
         return "completed", 0
@@ -319,7 +370,7 @@ def main():
     parser.add_argument("--dir", type=Path, required=True, help="a new directory for this boot")
     parser.add_argument("--store", type=Path, required=True)
     parser.add_argument("--memory", type=int, default=256, help="MiB, which a sandbox reserves whole")
-    parser.add_argument("--cpus", type=int, default=1)
+    parser.add_argument("--cpus", type=int, default=1, choices=range(1, 5), help="4 is CONFIG_NR_CPUS")
     parser.add_argument("--timeout", type=float, default=120, help="seconds, 0 for a service")
     parser.add_argument("--kvm", action="store_true", help="a microVM on /dev/kvm, for a test without Nitro")
     parser.add_argument("--firecracker", default="firecracker")
@@ -330,7 +381,7 @@ def main():
     boot = Boot(args)
     try:
         outcome, code = asyncio.run(boot.main())
-    except Failure as error:
+    except (Failure, OSError) as error:
         print(f"run.py: {error}", file=sys.stderr)
         return 2
     print(f"run.py: {outcome}, {json.dumps(boot.state)}")

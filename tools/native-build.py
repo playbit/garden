@@ -314,6 +314,8 @@ def main():
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
+        if args.connect and (args.image or args.memory or args.log):
+            raise Failure("--connect takes a VM as it is, without --image, --memory or --log")
         if not args.connect and not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
         args.image = args.image or SEED / "image.cpio"
