@@ -45,7 +45,8 @@ def exercise(helper, objects):
     references = results / "mac"
     references.mkdir()
     build_references(references, helper, objects)
-    with tempfile.TemporaryDirectory(prefix="cc-profile-", dir=results) as tmp:
+    # Outside the share: a disk the guest can write gets no key that lasts a boot.
+    with tempfile.TemporaryDirectory(prefix="cc-profile-") as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=str(profile))
         image = BUILD / "initramfs.cpio"
@@ -65,13 +66,13 @@ def exercise(helper, objects):
         def export(program):
             return Path(cli("src", "build", program).splitlines()[-1]).read_bytes()
 
-        line = ("console=hvc0 driver_async_probe=virtio-pci "
-                "gateway=0 source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
+        line = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
+                "gateway=0 source=1 first=2 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
         for boot in ("cold", "reboot"):
             console = results / (boot + ".log")
             with console.open("wb") as output:
                 vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", image, line, "2048",
-                                       "4", "disk=" + str(disk), "agent=" + str(socket)],
+                                       "4", f"share={ROOT}", "disk=" + str(disk), "agent=" + str(socket)],
                                       env=env, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
                 try:
                     until = time.monotonic() + 30

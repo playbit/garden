@@ -211,25 +211,74 @@ flowchart LR
     I["target.bin, runtime.bin, sdk"] --> D
     subgraph VM["Garden VM, one for the batch"]
         P["batch cell"] -->|"the files once, then names"| S["prepare: the whole tree"]
-        S -->|"Hello's request"| C1["compile: Hello"]
-        S -->|"Home's request"| C2["compile: Home"]
+        S -->|"Hello's records"| C1["compile: Hello"]
+        S -->|"Home's records"| C2["compile: Home"]
     end
+    P -->|"target, page and objects, one Memory"| C1 & C2
     D <-->|"peer port: files, names, answers"| P
     D -->|"written aside, then renamed"| O["ROOT.bin or ROOT.err"]
 ```
 
 One cell [prepares the source](#preparing-source-in-g) of every root
 from the files. The [batch cell](../tools/compiler/batch.g) gives every job a fresh
-[compiler](../src/sys/compiler/guest.g) in a cell with read-only input
-and one reply Channel. A refusal, a fault or a passed deadline costs only that
-job. Each request is the [`native_request`](../apps/source_native.h) that
-Source sends, but leaves the writer interface for the caller to check. The
-framing around it belongs to the two files and is no interface. A cell
+[compiler](../src/sys/compiler/guest.g) in a cell with the program's records,
+the target inputs that all jobs share, both read-only, and one reply Channel.
+A refusal, a fault or a passed deadline costs only that job. The caller checks
+the program's writer interface. The framing around it belongs to the two files and is no interface. A cell
 that runs out of memory fails the batch, since that says nothing about
 the program. So does a fault of the cell that prepares the source, or its
 silence for a minute longer than a job's deadline. The driver checks only
 sizes. Its caller admits each binary against the checked program, as Source
 does.
+
+### What determines a result
+
+The same files under the tree and the same tools give the same bytes. The path
+of the tree, the other roots and their order, `--jobs` and `--deadline` do not
+matter. The bytes behind an asset ID are no input. The build never reads them.
+
+A cache can look further. A `ROOT.bin` can stand in for a new build if all of
+these are the same:
+
+| Input | Compare | Why |
+|---|---|---|
+| The program | The first line that `lang check src ROOT FILE` writes: code hash and boot type | Covers the definitions it reaches, its asset IDs and every `sourceof` hash |
+| Programs it starts | The other lines, one for each | The code hash covers them too. The caller has to have them. |
+| The compiler | `batch.bin`, built from this checkout | It knows the prelude's printers by their source hash |
+| The target | `target.bin`, `linker/runtime.bin` | The page's digest is in the binary |
+| The objects | `guest/sdk`, all bytes in their order | Two objects swapped give another binary |
+
+**It is an equivalent program, not always the same bytes.** The code hash
+[leaves out](lang.md#the-two-hashes) which of two equal definitions a program uses, and the
+name of a type that it persists. The compiler emits code for each of the two,
+and stores the name for the warning about data it drops. So check a cached
+binary against the digest noted when it was built, not against a new build. To
+compare two builders, give them the same files.
+
+The code hash also leaves out comments, the names of locals, fields and
+variants, and definitions the program does not reach. They count where the
+program keeps them: all the text of what `sourceof` names and of what that
+reaches, comments included, and the field and variant names of a persisted type.
+
+**The compiler has to be from this checkout.** With an older one, a comment
+changed in a prelude printer leaves every compared input the same, but a program
+that uses the printer is refused with `unsupported prelude printer`.
+
+**A diagnostic has no identity.** `lang check` gives none for a refused
+program. Compile it again. Two more things to know about `ROOT.err`:
+
+- A tree that does not parse, a duplicate name, a bad blob ID or a file name
+  that is no namespace refuses every root, whichever file it is in.
+  `lang check` refuses them all too. Such a report can hold the tree's path.
+- `the compiler cell passed its deadline`, `faulted`, `could not start` and
+  `ended without a result` describe the run. Never keep them.
+
+[`tests/compiler/edit.py`](../tests/compiler/edit.py) builds twelve small
+programs before and after one edit and checks what the edit, another place,
+job count, deadline, order of roots and order of objects do to each result.
+Two of them keep their identity and get other bytes. With `--out DIR` it keeps
+both trees, the results and the digest of every input and output for another
+builder to reproduce.
 
 ### What the seed is made of
 

@@ -48,14 +48,12 @@ starting another compiler. Changing the test recompiles the affected
 roots. A change to Bedrock boots the changed foundation. Keep the
 whole suite available as an explicit build and in CI.
 
-1. **Build what runs.** Separate assembly of the development image
-   from building every test. Both `build` and `initramfs.cpio` currently
-   require all `APP_BINS`, and `build` runs `test-host`. Check both the
-   build trace and the archive. Make the [boot selection](system.md#reusable-boot-media)
-   determine what to include. For a named test include its children,
-   fixtures, assets and grants. Use the existing share for explicit
-   inputs where available. Audit absolute guest paths and prove a sealed
-   run with no share. Avoid a second list of dependencies. Count which
+1. **Build what runs.** The development image holds no program. A boot
+   reads the ones it names from the share, or from a
+   [sealed image](running.md#build-and-boot) of just those. The default
+   `build` still requires all `APP_BINS` and runs `test-host`. Make it
+   build Garden alone, and a named test with its children, fixtures,
+   assets and grants. Avoid a second list of dependencies. Count which
    targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
    across trusted worktrees on one machine. This cache can outlive a
@@ -64,7 +62,8 @@ whole suite available as an explicit build and in CI.
    software, grants and recovery unchanged. Use one build receipt for
    local and shared hits. Check the root and exact output-affecting
    inputs, including embedded source identities, direct requirements,
-   compiler, target, ordered SDK objects and runtime. Verify the bytes
+   compiler, target, ordered SDK objects and runtime.
+   [They are listed here](source-build.md#what-determines-a-result). Verify the bytes
    and expected program metadata on every hit. Publish complete results
    atomically. A missing, corrupt or evicted entry is a miss. A concurrent
    reader must never see a partial pair. Try lookups before booting the

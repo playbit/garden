@@ -21,12 +21,12 @@ WAITING = "vzrun: waiting for another VM to let go of "
 
 
 class Run:
-    def __init__(self, tmp, name, disk, line="first=1 -- /apps/gateway.g.bin /apps/init.bin", **env):
+    def __init__(self, tmp, name, disk, line="first=1 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/init.bin", **env):
         self.log = tmp / f"{name}.log"
         with self.log.open("wb") as out:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                        f"console=hvc0 gateway=0 {line}",
-                                        "2048", "2", f"disk={disk}", f"agent={tmp / name}.a"],
+                                        f"console=hvc0 share=garden gateway=0 {line}",
+                                        "2048", "2", f"share={BUILD.parent}", f"disk={disk}", f"agent={tmp / name}.a"],
                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                        env={**os.environ, **env})
 
@@ -105,7 +105,7 @@ def boot_files(tmp):
     temp = Path(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip())
     # A verified installation needs a source cell, or a boot with no binaries named.
     run = Run(tmp, "files", new_disk(tmp, "files"),
-              "source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
+              "source=1 first=2 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
     copies = f"vzrun-{run.vm.pid}-*"
     try:
         run.until(lambda: list(temp.glob(copies + "/Image")))

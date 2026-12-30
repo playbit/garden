@@ -73,8 +73,7 @@ def image(build, sdk, version, *, measured=False):
             shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
             sign(build)
             return toolchain(source, compiler)
-    names = {"/build-grants": "grants", "/apps/init.bin": "apps/init.bin",
-             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin"}
+    names = {"/build-grants": "grants", "/compiler": "compiler.bin"}
     lines = []
     for row in listing.splitlines():
         fields = row.split()
