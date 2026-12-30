@@ -2104,7 +2104,7 @@ def qualify(model_dir, scanners):
     # A frozen definition that prints refers to every printer. A spawned
     # cell still has just what the printers that it calls store.
     printing = Path("lang/test/tree_bound_print")
-    for name in ("bound", "plain", "generic", "program"):
+    for name in ("bound", "generic", "program"):
         frozen("printing." + name, printing, "app." + name)
 
     # Compare both the real pin and a complete, offline byte vocabulary.
@@ -2423,7 +2423,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
 
     # The source and checked paths number some descriptors of these
     # differently. Compare whole images across stages.
-    source_cases = {}
+    # Native G links the calls that read a root for one that only an unused
+    # printer reads, and C does not.
+    root, pack, _, _ = snapshot.freeze(printing, "app.plain")
+    source_cases = {"printing.plain": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
     for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main"),
                           ("rebuild", "tests.compiler.rebuild.main")):
         root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -2626,6 +2629,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         print(len(images), "complete application images,", len(RELEASES | APPENDS), "that differ on purpose")
 
     scanners(check)
+    for name in ("bound", "generic", "program"):
+        del cases["printing." + name]
+    del source_cases["printing.plain"]
     # Each sequence keeps the same program path on its own disk.
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)

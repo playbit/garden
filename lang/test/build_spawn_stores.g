@@ -2,9 +2,11 @@
 -- build: E030 blocks:1 Persistent x has an unused or repeated binding aa
 -- build: E030 started:1 Persistent w needs bb
 -- build: E030 plain:1 Persistent  has an unused or repeated binding aa
+-- build: E030 launches:1 Persistent spawn cell launcher names its cell, and the root namespace has no word for it: write spawn cell launcher "name"
 -- A block that nothing calls stores nothing (blocks). A coroutine runs in
 -- the cell that starts it, and of two stores that a spawn lacks the first by
 -- name is told (started). A cell that keeps nothing has no name (plain).
+-- One that starts a program has a name, though it stores nothing (launches).
 persist q int in cc
 persist p int in aa
 persist r int in bb
@@ -21,8 +23,12 @@ fn nothing = { never { print p } }
 fn blocks = { let _ = try spawn cell idle "x" in bb aa }
 fn started = { let _ = try spawn cell busy "w" }
 fn plain = { let _ = try spawn cell nothing in aa }
+fn keeps = { print r }
+fn launcher = { let _ = try spawn prog keeps "k" in bb }
+fn launches = { let _ = try spawn cell launcher }
 fn main = {
   blocks ()
   started ()
   plain ()
+  launches ()
 }
