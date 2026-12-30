@@ -516,15 +516,20 @@ flowchart LR
 |---|---|---|
 | Current or good, chosen | yes | yes |
 | Explicit trial, prepared | yes | no |
-| Current without a valid approval | no | no. After two attempts good runs |
-| Any, on a boot without the key | no | as before, since nothing can be checked |
+| Current without a valid approval, good approved | no | no. After two attempts good runs |
+| No approved good under this key, or no key | no | as before, since nothing approved is at risk or can be checked |
 
 Recovery and a return copy the approval a slot already has. They never
-make one. Without services the desktop and its files still open, and its
-gateway can still list cells and halt, but not inspect slots, stage or
-choose. Approve
-a store that lost its key by staging and activating again on a management
-boot. The [approval study](measurements/approval-study.md) compares this
+make one. A disk outside a persistent profile gets a
+[new key at every boot](source-build.md#the-private-compiler-endpoint).
+A choice there lasts until that VM ends, and the last row applies afterwards.
+
+Without services the desktop and its files still open. Its gateway can
+still list cells and halt, but not inspect slots, stage or choose.
+Approve a store that lost its key by staging and activating again on a
+management boot.
+
+The [approval study](measurements/approval-study.md) compares this
 with the build rows it replaced and with a digest kept outside the store.
 It cannot tell an older genuine disk from an authorized return. Detecting
 that needs a record outside the store.

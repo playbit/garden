@@ -558,23 +558,28 @@ def exercise(profile):
         garden("halt")
         print("a build activated without the key gets no services, and its predecessor keeps them", flush=True)
 
-        # Without its key the disk keeps the person's desktop and files.
-        # Approving the same build again also renews what good holds.
+        # The key is lost right after a choice. The person still gets that
+        # desktop and their files, confirmed since nothing approved is at
+        # risk, without services. Approving it again renews what good holds.
         fresh_copy()
+        boot_edited("B before the loss")
+        garden("choose", *choice())
+        garden("halt")
         key = profile / "build-cache.key"
         kept = key.rename(profile / "kept.key")
-        boot_edited("B without its key")
-        assert "irises and poppies" in log()
+        boot_edited("C under another key")
+        wait(lambda: "current copied to good" in log(), "C confirmed")
+        assert "revision 3 Iris Studio" in log() and "irises and poppies" in log()
         garden("roots", ok=False)
         garden("halt")
         manage(True)
-        assert b in garden("stage", b)
-        garden("activate", b)
-        wait(lambda: "current copied to good" in log(), "B approved again")
+        assert c in garden("stage", c)
+        garden("activate", c)
+        wait(lambda: "current copied to good" in log(), "C approved again")
         renewed = headers()
-        assert renewed[0] == renewed[1] and unapproved(renewed[0]) == unapproved(current)
-        assert approval_of(renewed[0]) != approval_of(current)
-        condition(c)
+        assert renewed[0] == renewed[1] and unapproved(renewed[0]) == unapproved(trial)
+        assert approval_of(renewed[0]) != approval_of(picked)
+        condition(b)
         garden("halt")
         kept.replace(key)
         print("a disk without its key can be approved again", flush=True)

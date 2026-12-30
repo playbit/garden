@@ -6055,16 +6055,25 @@ static int64_t check_build(const struct sys_boot_slot* target) {
     return r;
 }
 
+/* An approved good is kept: only another approved selection may take its
+ * place. Many disks have a key for one boot only, and one can be lost.
+ * Then nothing in the slots verifies and there is nothing to keep. */
+static bool good_approved(void) {
+    return root_header(slot_at(SYS_BOOT_SLOT_GOOD))
+        && approved(slot_at(SYS_BOOT_SLOT_GOOD), CHOSEN);
+}
+
 /* Only the owner's own requests come here. Recovery and a return install
- * an earlier choice, with the approval it has. Without the key init can
- * neither check nor approve. Nor does it for another init, which this
- * image gives no key. Such a selection is installed and gets no services. */
+ * an earlier choice, with the approval it has. What init did not prepare
+ * under this key it does not approve: it refuses, or without an approved
+ * good to keep installs a selection that gets no services. Another init
+ * gets no key from this image and its selections stay as they are. */
 static int64_t write_chosen(const struct sys_boot_slot* target, uint64_t bytes) {
-    if (!build_jobs || target->version != SYS_BOOT_SLOT_SELECTION
+    if (target->version != SYS_BOOT_SLOT_SELECTION
         || memcmp(target->init_hash, bootstrap_digest, 32))
         return write_current(target, bytes, NULL);
     if (!approved(target, PREPARED) && !approved(target, CHOSEN))
-        return INIT_E_UNTAGGED;
+        return good_approved() ? INIT_E_UNTAGGED : write_current(target, bytes, NULL);
     uint8_t tag[32];
     approval_tag(CHOSEN, target->binding, tag);
     return write_current(target, bytes, tag);
@@ -8175,9 +8184,9 @@ static bool source_event(const struct sys_event* e) {
     if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
         || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
         fail("invalid source root message");
-    /* A boot without the key cannot check, and confirms what ran. With it
-     * an unapproved selection spends its attempts, and good stays a way
-     * back. A selection approved again, after a lost key or an offline
+    /* An unapproved selection spends its attempts, and an approved good
+     * stays a way back. With none, or no key to check with, what ran is
+     * confirmed. A selection approved again, after a lost key or an offline
      * confirmation, takes its new approval to the good that holds it. */
     if (selection_approved())
         promote_source |=
@@ -8186,7 +8195,7 @@ static bool source_event(const struct sys_event* e) {
                 slot_at(SYS_BOOT_SLOT_CURRENT)->approval,
                 slot_at(SYS_BOOT_SLOT_GOOD)->approval,
                 32);
-    else if (promote_source && build_jobs) {
+    else if (promote_source && good_approved()) {
         SAY("init: current was not chosen on this installation: good is unchanged\n");
         promote_source = false;
     }

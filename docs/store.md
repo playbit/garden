@@ -2848,9 +2848,10 @@ direct sets even when changing an edge leaves the reachable set intact.
 bytes `garden-selection-1`, one kind byte, the 16-byte installation
 identity and the 32-byte build binding. The kind is `p`, prepared, or `c`,
 chosen. Init writes the first at `STAGE` and the second at `CHOOSE` or
-`ACTIVATE`, in the slot's own commit. Both refuse with `INIT_E_UNTAGGED`
-(−43) a selection of its own that has neither. A copy of the header keeps
-its approval. On a boot without the key `ACTIVATE` copies it unchecked.
+`ACTIVATE`, in the slot's own commit. While good is approved under this
+key, both refuse with `INIT_E_UNTAGGED` (−43) a selection of init's own
+that has neither. Otherwise they copy it as it is, and it gets no
+services. A copy of the header keeps its approval.
 [What the approval permits](system.md#keeping-software-independently-of-the-compiler-cache)
 
 The approval is outside the checksum, and Bedrock does not check it. A
