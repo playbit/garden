@@ -103,8 +103,8 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     let _ = join g id (name tree locals n)
   } else if n.kind == parse.Field then {
     push g.projections Field { n.a, n.token, id }
-  } else if n.kind == parse.Call then {
-    let member = fold.declaration tree tree.nodes[int n.a]
+  } else if n.kind == parse.Call || ty.kind == types.Task && n.kind == parse.Prefix then {
+    let member = fold.declaration tree tree.nodes[int (resolve.invocation tree.nodes n).a]
     if member >= 0 then {
       let d = tree.definitions[member].node
       let _ = join g id (if tree.nodes[int d].c == 0 then u32 0 else d)
@@ -159,7 +159,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
-    parse.Multi | parse.Index | parse.If => { let _ = join g id frame.node }
+    parse.Multi | parse.Index | parse.If | parse.Await => { let _ = join g id frame.node }
     _ => { }
   }
 }
