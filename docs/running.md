@@ -3514,10 +3514,15 @@ and `cascade` (8,192 messages each), then `orphan` and `kept` (one
 512-endpoint cycle without and with a dormant receiver).
 `retire` and `retain` run discard, unbinding and pair teardown over
 120 queues and two blob tables. The first frees every pair, the
-second keeps each pair through an outside SEND. Finally `sweep` and
+second keeps each pair through an outside SEND. `sweep` and
 `mixed` start with reachability and check the candidates after all
 three passes. The first frees a 120-queue cycle. The second keeps
 60 reachable queues and one discarded pair with an outside sender.
+Finally `drop_chain` drops the last RECV and drains all 120 queues.
+`drop_mixed` drops both directions, drains 60 queues and keeps the
+rest through a dormant receiver. Both start with a handle and end
+after pair teardown. The trial also checks refusals with earlier work
+pending, a charged Space drop and a table drop with no queue to drain.
 Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
