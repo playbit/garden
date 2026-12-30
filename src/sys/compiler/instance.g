@@ -1940,6 +1940,13 @@ fn program_head tree ref types.Source, target parse.Node -> u32 = {
   name
 }
 
+-- The token of the name that a chain of fields starts from.
+fn base tree ref types.Source, first u32 -> u32 = {
+  var id = first
+  while tree.nodes[int id].kind == parse.Field { id = tree.nodes[int id].a }
+  tree.nodes[int id].token
+}
+
 -- A bare function starts with no arguments. A leading string
 -- names a cell and is never passed to its entry function.
 fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.Node = {
@@ -1958,7 +1965,7 @@ fn start_call t ref types.Table, tree ref types.Source, n parse.Node -> parse.No
   let head = types.operand tree target.a
   let i = fold.declaration tree head
   if head.kind != parse.Name || i < 0 || tree.nodes[int tree.definitions[i].node].kind != parse.Function || tree.nodes[int tree.definitions[i].node].c == 0 then {
-    types.reject t 8 (if n.flags == 1 then "spawn coro starts a function of the program" else "spawn cell starts a function of the program; a prog is started by spawn prog")
+    types.detail t 8 (if n.flags == 1 then "spawn coro starts a function of the program" else "spawn cell starts a function of the program; a prog is started by spawn prog") (base tree target.a) 0 0
   }
   target
 }
@@ -1990,7 +1997,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-      types.reject t 8 "the head of a call is a name"
+      types.detail t 8 "the head of a call is a name" (base tree n.a) 0 0
       return
     }
     let i = types.member tree.definitions (token - 1)
@@ -5997,11 +6004,12 @@ fn track_result t ref types.Table, tree ref types.Source, stack ref buffer Frame
 
 -- An unresolved name has already been reported by the binding pass.
 -- Resume at the next outer statement just as for a type error.
+-- One that waits on a refusal in the statement leaves that to be made.
 fn unresolved_statement t ref types.Table, tree ref types.Source, stack slice Frame, id u32 -> bool = {
   if let issues = t.issues then {
     if issues.len == 0 || stack.len != 1 || id == 0 || id != stack[0].arg || tree.nodes[int stack[0].node].kind != parse.Block then return false
     for issue in issues {
-      if issue.code == 0 && issue.member == t.member && issue.statement == t.statement then return true
+      if issue.code == 0 && issue.expected == 0 && issue.member == t.member && issue.statement == t.statement then return true
     }
   }
   false

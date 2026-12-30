@@ -628,6 +628,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
               t.statement = 1
               require t s n.a depth
               let _ = instance.string_type t s n
+              if defer_errors then { let _ = types.collect_type t }
             } else {
               t.member = u32 index
               t.statement = 1
