@@ -65,8 +65,9 @@ fn numbers n int -> arr int = {
 }
 
 fn bindings = {
+  let bound = sent "bound"
   let a = select {
-    recv (sent "bound") m => try m
+    recv bound m => try m
     default => text ""
   }
   let tx, rx = channel arr int 2
@@ -147,12 +148,14 @@ fn round n int -> int = {
   if n != 0 then try send tx n
   let a = owned rx (held 1) (held 2)
   let b = next (sent (if n == 1 then "" else "abc"))
+  let full = sent "de"
+  let empty = sent ""
   var c = select {
-    recv (sent "de") m => try m
+    recv full m => try m
     default => text ""
   }
   c = select {
-    recv (sent "") m => try m
+    recv empty m => try m
     default => if n == 3 then { return 1000 } else text "fgh"
   }
   a[0].n * 100 + b.len * 10 + c.len
