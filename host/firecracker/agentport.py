@@ -114,12 +114,15 @@ class AgentPort:
             pass
         finally:
             writer.close()
-            if self.guest is writer:
+            last = self.guest is writer
+            if last:
                 self.guest = None
                 self.drop_clients()
-                await asyncio.gather(*(w.wait_closed() for w in self.leaving), return_exceptions=True)
-                self.leaving.clear()
-                self.done.set()
+        # Not in the finally: a runner that ends waits for nobody here.
+        if last:
+            await asyncio.gather(*(w.wait_closed() for w in self.leaving), return_exceptions=True)
+            self.leaving.clear()
+            self.done.set()
 
     def route(self, kind, data):
         if kind == COMPLETED:

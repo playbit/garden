@@ -171,7 +171,7 @@ def cut(tmp, bundle):
         f.truncate(STORE)
     runner = subprocess.Popen(
         [sys.executable, bundle / "run.py", "--dir", tmp / "stuck.run", "--store", tmp / "stuck.store", "--timeout", "0",
-         "--firecracker", vmm, bundle / "Image", bundle / "hello.cpio", json.dumps(["bedrock: x\n", 60, 1])],
+         "--firecracker", vmm, bundle / "Image", bundle / "hello.cpio", json.dumps(["bedrock: x\n", 60, 1, False])],
         stdout=subprocess.PIPE, text=True)
     wait_for(tmp / "stuck.run/state.json", "agent")
     runner.send_signal(signal.SIGTERM)
