@@ -9,6 +9,12 @@ On the M5 Max, a directly named G Hello ran with a 544 KiB initramfs
 and 128 MiB configured RAM. The full development archive listed
 129.31 MiB of tests. [Dec 29, small images and concurrent builds](../hosted-builds.md)
 
+## Garden's image, M5 Max
+
+A clean default build with 35 G programs takes 28.1 s, and took 50.9 s
+through C. After an edit of one test, that test takes 0.9 to 1.0 s, and
+took 0.5 s. [Dec 29, Garden's own programs](../native-image-build.md)
+
 ## Outside Garden, M4 Pro
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
