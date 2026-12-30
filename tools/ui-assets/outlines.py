@@ -169,9 +169,8 @@ def prepare(paths, tmp, port):
     for file in ('prelude.g', 'std.g', 'std/mailbox.g', 'std/outline.g', 'std/outline/crossings.g'):
         shutil.copyfile(Path('src') / file, tree / file)
     shutil.copyfile(Path(__file__).with_name('prepare.g'), tree / 'prepare.g')
-    with (tmp / 'app.c').open('wb') as f:
-        subprocess.run(['_build/lang', 'build', tree, 'prepare.main'], check=True, stdout=f)
-    subprocess.run(['_build/app-backend', '--direct', '_build/app.env', tmp / 'app.c', tmp], check=True)
+    subprocess.run([sys.executable, '-B', 'tools/programs.py', '--build', tmp, '--inputs', '_build/native',
+                    '--tree', tree, 'prepare.main=app.bin'], check=True)
     # Start a disposable Garden instance with its own peer port.
     cmd = ['_build/vzrun', '_build/linux/Image', '_build/initramfs.cpio',
            'console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 first=1 '

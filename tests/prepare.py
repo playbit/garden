@@ -1,4 +1,4 @@
-"""After gmake, run python3 tests/prepare.py. No compiler or launcher changes between editors."""
+"""After gmake full, run python3 tests/prepare.py. No compiler or launcher changes between editors."""
 import os
 from pathlib import Path
 import shutil
@@ -59,11 +59,11 @@ def seed(tmp, disk, env):
             link.unlink()
 
 
-def launch(tmp, disk, env, choices, collect, launcher, build, native):
+def launch(tmp, disk, env, choices, collect, launcher, build):
     path = tmp / "agent"
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
             f"gateway=0 source=1 first=2 -- /garden/{launcher} "
-            "/apps/source.bin /apps/init.bin")
+            "/garden/_build/apps/source.bin /garden/_build/apps/init.bin")
     with tempfile.TemporaryFile() as log, socket.socket(socket.AF_UNIX) as port:
         vm = subprocess.Popen([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
                                line, "2048", "4", f"share={Path.cwd()}", f"disk={disk}",
@@ -98,13 +98,10 @@ def launch(tmp, disk, env, choices, collect, launcher, build, native):
     # Cancelled and retried first, second, abandoned and warm first, revised.
     stages = console.split("prepare 0 in ")
     assert len(stages) == 5, console
-    if native:
-        return [app_jobs(stage) for stage in stages]
-    assert "native: " not in console
-    return [stage.count("cc-service: build ") for stage in stages]
+    return [app_jobs(stage) for stage in stages]
 
 
-def exercise(launcher=LAUNCHER, *, source_build=BUILD, native=True):
+def exercise(launcher=LAUNCHER, *, source_build=BUILD):
     with tempfile.TemporaryDirectory(dir="/tmp") as name:
         tmp = Path(name).resolve()
         disk = tmp / "disk.img"
@@ -115,7 +112,7 @@ def exercise(launcher=LAUNCHER, *, source_build=BUILD, native=True):
         cold = [2, 2, 0, 2, 0]
 
         def check(profile, collect, expected):
-            jobs = launch(tmp, disk, profile, choices, collect, launcher, source_build, native)
+            jobs = launch(tmp, disk, profile, choices, collect, launcher, source_build)
             assert jobs == expected, jobs
 
         check(env, False, cold)

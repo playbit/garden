@@ -30,7 +30,7 @@ flowchart LR
 
 ## Run two Gardens
 
-Build Garden with `gmake`. The AP integration tests take a standalone test
+Build Garden and its tests with `gmake full`. The AP integration tests take a standalone test
 peer in `GARDEN_AP_FIXTURE`. It supplies disposable accounts and lets the
 harness interrupt and resume the connection. The PQC acceptance reads
 the negotiated TLS group and which connection owns each topic stream.

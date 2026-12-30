@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the Home dialog over a private guest Channel and a local QUIC relay."""
 import argparse
+import functools
 import hashlib
+import home_account
 from home_clipboard import Clipboard
 import importlib.util
 import json
@@ -21,8 +23,7 @@ spec = importlib.util.spec_from_file_location("adapter", Path(__file__).with_nam
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
-sys.path.insert(0, str(pong.REPO / "tests"))
-from desktop.recovery import select_window, wait, window_menu
+from home_account import select_window, wait, window_menu
 
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -107,11 +108,11 @@ def run(host, native, network, public_account, dual):
             with store.open("xb") as image:
                 image.truncate(2 << 30)
             base = pong.BUILD / name
-            line = ["console=hvc0", "driver_async_probe=virtio-pci", *roles, f"first={len(apps)}", "--",
-                    *["/" + app.removeprefix("_build/") for app in [*apps, "_build/apps/init.bin"]]]
+            line = ["console=hvc0", "share=garden", "driver_async_probe=virtio-pci", *roles, f"first={len(apps)}", "--",
+                    *["/garden/" + app for app in [*apps, "_build/apps/init.bin"]]]
             with base.with_suffix(".console").open("xb") as console:
                 vm = subprocess.Popen([pong.BUILD / "vzrun", "_build/linux/Image", "_build/offline-network.cpio",
-                    " ".join(line), "2048", "4", "disk=" + str(store),
+                    " ".join(line), "2048", "4", "share=" + str(pong.REPO), "disk=" + str(store),
                     "agent=" + str(base) + ".sock", "peer=" + str(base) + ".peer.sock",
                     "vault=" + str(base) + ".vault", "network=1", "mac=" + adapter.guest_mac("home" + network),
                     "gpu=1"], stdout=console, stderr=subprocess.STDOUT)
@@ -222,23 +223,13 @@ def run(host, native, network, public_account, dual):
             clipboard.paste(name, text)
         time.sleep(.12)
 
-    # Home names the account only in a window's + menu, in its last
-    # entry: "Sign in" when signed out. That entry opens the dialog.
-    def closed(timeout=18):
-        """Wait until the sign-in dialog, which covers the + button, is gone."""
-        words = ('"Cancel"', '"Signing in..."', '"Signing out..."')
-        def gone():
-            drawn = tree()  # one frame for all three words
-            return not any(word in drawn for word in words)
-        wait(gone, "the sign-in dialog to close", timeout)
+    # The account entry (home_account), read through tree() so that its
+    # key check covers these frames too.
+    def scene(op, *words):
+        return tree() if op == "tree" else cli(op, *words)
 
-    def account(text, timeout=18):
-        """Wait until the account entry reads `text`."""
-        closed(timeout)
-        window_menu(cli)
-        label(text, timeout=timeout, menu=True)
-        key(1)
-        wait(lambda: " surface at " not in tree(), "the + menu to close")
+    closed = functools.partial(home_account.closed, scene)
+    account = functools.partial(home_account.account, scene)
 
     def form(actor, key_owner=None):
         select_window(cli, "Sign in")

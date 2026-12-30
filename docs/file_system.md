@@ -1537,8 +1537,8 @@ sequenceDiagram
   `exact` returns `Missing` where a full disk has given back files that the
   save follows. Its author's device still has them. To give it up, close that entry too.
   A device that has yet to hear of the close can get the branch without files
-  that were given back. A save there returns `Missing`, as it does after the close, or
-  `Unavailable` over a file that was given back.
+  that were given back. A save there returns `Missing`, or `Unavailable` over a file
+  that was given back. After the close it returns the same.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. A branch holds up to 4,096 files and folders, and all open views
   together the same number. The catalogue has room of its own for 1,024 entries
@@ -1876,7 +1876,7 @@ The guest exercises B1/B2/A2/C and both
 [ambiguous histories](../src/tests/fs_resolver/forks.g) in opposite orders.
 It checks withdrawal, open evidence, body heads and rebuilt indexes, and
 reconstructs the view from the received inputs. Run it with
-`./run.sh _build/tests/fs_resolver.g.bin` after `gmake`.
+`./run.sh _build/tests/fs_resolver.g.bin` after `gmake full`.
 
 The mounted service archives these verified inputs, fences current access
 while a close waits, and installs the completed view and its tokens in one

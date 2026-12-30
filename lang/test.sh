@@ -602,7 +602,7 @@ if ! "$lang" check "$OUT/branches" > /dev/null 2> "$OUT/branches.err" \
   || ! "$lang" assets "$OUT/branches" app.main > /dev/null 2>> "$OUT/branches.err" \
   || ! "$lang" check "$OUT/branches" app.main "$OUT/branches.deps" > "$OUT/branches.out" 2>> "$OUT/branches.err" \
   || [ -s "$OUT/branches.err" ] || [ -s "$OUT/branches.out" ] \
-  || ! grep -q '^[0-9a-f]\{64\} [0-9a-f]\{64\}$' "$OUT/branches.deps"; then
+  || ! grep -q '^[0-9a-f]\{64\} [0-9a-f]\{64\} 0$' "$OUT/branches.deps"; then
   cat "$OUT/branches.err" >&2
   fail branches "expected checks that make no C"
 elif [ "$branches_status" = 0 ]; then

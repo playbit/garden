@@ -28,9 +28,9 @@ def exercise(tmp):
     pins = {}
 
     def boot(phase):
-        gateway = "/apps/gateway.g.bin" if phase == "install" else "/garden/_build/tests/saved_program.g.bin"
+        gateway = "/garden/_build/apps/gateway.g.bin" if phase == "install" else "/garden/_build/tests/saved_program.g.bin"
         line = ("console=hvc0 share=garden driver_async_probe=virtio-pci gateway=0 source=1 first=2 -- "
-                + gateway + " /apps/source.bin /apps/init.bin")
+                + gateway + " /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
         log = tmp / phase
         with log.open("wb") as out:
             vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",

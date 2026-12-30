@@ -24,6 +24,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -107,29 +108,20 @@ def copy_source(tmp, name, edits):
     return tree
 
 
-def compile_program(tmp, tree, name, program):
-    out = tmp / name
-    out.mkdir()
-    source = out / "app.c"
-    with source.open("wb") as file:
-        subprocess.run([BUILD / "lang", "build", tree, program], stdout=file, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out], cwd=ROOT, check=True)
-    return "/garden/" + (out / "app.bin").relative_to(ROOT).as_posix()
-
-
 def build(tmp, size, count, burst):
-    def client(role):
-        edits = [("tests/replica_timing.g", "const ROLE int = 0", f"const ROLE int = {role}"),
-                 ("tests/replica_timing.g", "const SIZE int = 0", f"const SIZE int = {size}"),
-                 ("tests/replica_timing.g", "const COUNT int = 64", f"const COUNT int = {count}"),
-                 ("tests/replica_timing.g", "const BURST int = 1", f"const BURST int = {burst}")]
-        return compile_program(tmp, copy_source(tmp, f"src-{role}", edits), f"role-{role}",
-                                        "tests.replica_timing.main")
-
-    tree = copy_source(tmp, "src-link", INSTRUMENT)
-    return together((client, 0), (client, 1), (client, 2),
-                             (compile_program, tmp, tree, "owner", "sys.fs.peer.main"),
-                             (compile_program, tmp, tree, "transport", "sys.fs.transport.main"))
+    path = "tests/replica_timing.g"
+    tree = copy_source(tmp, "src", [*INSTRUMENT, (path, "const SIZE int = 0", f"const SIZE int = {size}"),
+                                    (path, "const COUNT int = 64", f"const COUNT int = {count}"),
+                                    (path, "const BURST int = 1", f"const BURST int = {burst}")])
+    source = (tree / path).read_text()
+    anchor = "const ROLE int = 0"
+    assert source.count(anchor) == 1
+    for role in range(3):
+        (tree / f"tests/replica_timing_{role}.g").write_text(source.replace(anchor, f"const ROLE int = {role}"))
+    roots = [*(f"tests.replica_timing_{role}.main" for role in range(3)), "sys.fs.peer.main", "sys.fs.transport.main"]
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"{root}={root}.bin" for root in roots)], cwd=ROOT, check=True)
+    return ["/garden/" + (tmp / (root + ".bin")).relative_to(ROOT).as_posix() for root in roots]
 
 
 def exactly(sock, n):
@@ -171,7 +163,7 @@ def turn(tmp, programs, count, burst, role, run, wire, control):
         vm, sock, console = fs_peer.start_peer(
             stack, Path(sockets) / "peer", disk,
             f"console=hvc0 share=garden fs=0 peer=1 fsclient=2 first=3 fsids={PROJECT}:{write}-{write + 9} "
-            f"fspeer={grants} -- {programs[3]} {programs[4]} {programs[role]} /apps/init.bin")
+            f"fspeer={grants} -- {programs[3]} {programs[4]} {programs[role]} /garden/_build/apps/init.bin")
         until, sent, theirs = time.monotonic() + 15, False, None
         log = ""
         checked = 0
