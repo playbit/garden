@@ -2214,12 +2214,6 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         scopes[open - 1].before = scopes[open - 1].before | active
         continue
       }
-      if call.kind == parse.Return then {
-        for i in 0..open {
-          if scopes[i].block == call.d then scopes[i].held = scopes[i].held | active
-        }
-        continue
-      }
       if call.kind == parse.Case then {
         let home = take_stack scopes[0..open] TEMPORARY active need
         if home == 0 then return "data stack capacity"
