@@ -10,8 +10,9 @@ vCPU unless named. The guests' images were built at `9447bdf17`. The
 reference builds and the client of the last section ran on a Mac.
 
 A second parent of the same kind, 35 minutes later, repeated the checks with
-the runner fixed after review, and gave the idle figures below. Its three
+the runner at `adc7e2126`, and gave the idle figures below. Its three
 batches of twelve on three vCPUs took 3.09 to 3.13 s, as the first one's.
+Later changes to the runner were tested on a Mac only.
 
 ## Start, RAM and idle
 
