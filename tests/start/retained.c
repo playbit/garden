@@ -100,7 +100,7 @@ static void seed(void) {
     seal_fixture(&h, &s);
     if (h.version == SYS_BOOT_SLOT_SELECTION)
         malformed(h);
-    cell_assert(stage_write(&h) >= 0 && activate(h.root) >= 0);
+    cell_assert(stage_write(&h) >= 0 && activate(h.binding) >= 0);
     memcpy(s.entries[WORKER].binary, hashes[OTHER], 32);
     seal_fixture(&h, &s);
     cell_assert(stage_write(&h) >= 0);
@@ -237,7 +237,7 @@ void cell_main(const struct sys_boot_info* boot) {
     } else if (binary_count >= INPUTS) {
         seed();
     } else if (binary_count == 1) {
-        cell_assert(!activate(slot_at(SYS_BOOT_SLOT_TRIAL)->root));
+        cell_assert(!activate(slot_at(SYS_BOOT_SLOT_TRIAL)->binding));
         SAY("switched\n");
     } else if (binary_count == 2) {
         slot_at(0)->direct[FIRST] ^= 1 << SECOND;

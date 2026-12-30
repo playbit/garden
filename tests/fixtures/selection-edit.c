@@ -65,11 +65,16 @@ static void refused_choice(void) {
     memset(cache_secret, 7, sizeof cache_secret);
     memcpy(bootstrap_digest, trial->init_hash, sizeof bootstrap_digest);
     build_jobs = 1;
+    struct sys_boot_slot* good = slot_at(SYS_BOOT_SLOT_GOOD);
+    uint8_t               theirs[32];
+    memcpy(theirs, good->approval, sizeof theirs);
+    approval_tag(CHOSEN, good->binding, good->approval);
     cell_assert(write_chosen(trial, sizeof *trial) == INIT_E_UNTAGGED);
     approval_tag(PREPARED, trial->binding, trial->approval);
     refuse = true;
     cell_assert(write_chosen(trial, sizeof *trial) == SYS_E_FULL && !refuse);
     cell_assert(!memcmp(&before, current, sizeof before));
+    memcpy(good->approval, theirs, sizeof theirs);
 }
 
 static void drop_rows(void) {
