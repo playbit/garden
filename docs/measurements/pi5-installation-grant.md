@@ -1,9 +1,9 @@
 # 2026-12-29, Pi 5 installation grants, boot reads and launch latency
 
 M14 Linux compiler service retirement. Raspberry Pi 5, 8 GiB, Active
-Cooler, microSD and Touch Display 2 at 1280 × 720. Garden Linux 7.3.10,
-4 KiB pages, native EL0 without nesting. Dawn GLES on V3D. MacBook Pro
-M5 Max, macOS 27.2, 16 KiB host pages.
+Cooler, microSD and Touch Display 2 at 1280 × 720. Garden Linux
+`7.3.10-garden-pi5-shared`, 4 KiB pages, native EL0 without nesting.
+Dawn GLES on V3D. MacBook Pro M5 Max, macOS 27.2, 16 KiB host pages.
 
 ## Workload and clocks
 
@@ -25,8 +25,9 @@ one-shot boots with camera discovery off. These warm timings omit the
 selector. Neither the single-kernel experiment nor the change to Source's
 validation of saved runs is included.
 
-Time UART lines with a single Debug Probe reader. Start at Raspberry Pi OS
-reporting a restart. Record the Linux banner, Source announcing its graph,
+In the first round time UART lines with a single Debug Probe reader.
+Start when Raspberry Pi OS reports a restart. Record the Linux banner,
+Source announcing its graph,
 the first Home KMS frame and the first response to Alt-Space. Send that
 shortcut over USB after frame two and verify Skyview after frame three.
 Use paired Ethernet to capture the screen outside the timed interval.
@@ -34,7 +35,7 @@ Use paired Ethernet to capture the screen outside the timed interval.
 Sample Linux memory totals and microSD sector counts every 20 ms for
 144 samples from inspector startup. Report reads since the first sample.
 These exclude firmware and initramfs reads. Use the first sample at or
-after the first frame. All memory figures are system-wide. Sampled peaks
+after the first frame. These memory figures are system-wide. Sampled peaks
 can miss short allocations.
 
 In Home edit only the caption of Tide Clock, appending `5` to `UTC`.
@@ -42,9 +43,9 @@ Commit and select Show Latest before Run Snapshot. Repeat from Sources
 after reboot. Bound the time from sending the tap to the appearance of
 both the updated caption and Sample tides by the last negative and first
 positive window tree queries. Inspect the screenshots separately. Count
-native jobs on UART.
+native jobs on UART in round one and in the retained cell logs thereafter.
 
-## One pair per store state
+## First round with firmware and keyboard timing
 
 All times in ms. The first four timing columns start at the Pi OS
 restart message. The last two start at the Linux banner.
@@ -87,6 +88,58 @@ The observed editable initramfs shrank from 11,382,043 to 11,350,465
 bytes. Dropping the native compiler as well brought it to 10,666,902
 bytes. The last variant keeps the compiler digest and clears the manifest
 flag for its presence.
+
+## Repeats on the same images
+
+Three rounds, six boots per image. Each round restored each image's
+own initial seed, then rebooted its edited store. The first and
+third rounds ran service, direct, service, direct. The second ran
+direct, service, direct, service. All twelve boots used the same
+one-shot path. Neither the protected installation nor the recovery
+trials enter these figures.
+
+The Mac could not reopen the probe. In the last two rounds read the
+timestamp of Source's graph announcement over Ethernet. The Pi's wall
+clock started at zero and had no host time correction. Use the display
+service's monotonic first flip time in all three rounds. Check Skyview
+with a later USB shortcut in the repeats. Only round one measured
+the response from the firmware restart.
+
+Medians with minima and maxima. Source uses two samples per row.
+All other columns use three. Both times are in ms on Linux's clocks.
+UART receipt times above include serial buffering and use other origins.
+
+| Store and image | Source | Home flip | SD reads, MiB | AnonPages, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh, service | 1182 (1171–1192) | 2304 (2274–2378) | 41.68 (41.38–41.88) | 41.7 (41.0–42.0) |
+| Fresh, direct | 1216 (1203–1230) | 2319 (2308–2340) | 41.27 (41.27–41.27) | 41.0 (40.9–42.0) |
+| Saved run, service | 1513 (1445–1582) | 2616 (2590–2719) | 41.93 (41.48–41.96) | 42.0 (41.9–42.6) |
+| Saved run, direct | 1535 (1520–1550) | 2641 (2586–2674) | 41.34 (41.34–41.38) | 42.0 (40.9–42.6) |
+
+The direct image read less in all six pairs. Its median first flip
+came 15 ms later on a fresh store and 25 ms later on a saved store,
+inside the spread of the control in both cases. Neither image ran
+a compiler job during boot. Each edit took one job and every relaunch
+after reboot took zero. All Home and Skyview captures matched.
+For both images the saved desktop added about 0.32 s to the median
+first flip. The difference was already apparent at Source.
+
+## Resident memory at idle
+
+One extra boot per image, service first, using the third round's saved
+stores. Only the paired debug helper changed. On a stats request it
+summed `VmRSS` and `RssAnon` from the Linux processes' status files.
+Leave Home idle, without the shortcut. Take the median of three
+back-to-back reads at 32 seconds on the monotonic clock.
+
+| Image | Processes with VmRSS | Sum of VmRSS, KiB | Sum of RssAnon, KiB | cc-service VmRSS, KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Service | 14 | 301328 | 42004 | 80 |
+| Direct grant | 13 | 301208 | 41960 | — |
+
+The 120 KiB difference in summed RSS includes shared mappings counted
+once per process. This single pair cannot establish a physical memory
+saving of that size.
 
 ## Prepared selection and replacement compiler
 

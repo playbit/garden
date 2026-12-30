@@ -1,8 +1,9 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
-Bypassing the selector for an installation grant comparison, Linux to
-the first Home frame took 2.634 s on a fresh store and 2.913 s with a
-saved run. [Dec 29, paired warm restarts](../pi5-installation-grant.md)
+Over three rounds bypassing the selector, median time to Home's first
+flip on the Pi's monotonic clock was 2.304 s with the Linux service
+and 2.319 s with a direct grant. A saved run added about 0.32 s on
+both images. [Dec 29, paired warm restarts](../pi5-installation-grant.md)
 
 Skipping camera discovery saved about 620 ms in firmware. A protected
 restart reached the first KMS frame at 11.294 s and responded to
