@@ -10,21 +10,25 @@ import re
 import shutil
 import subprocess
 import tempfile
-import time
 
 from compiler_checks import app_jobs
 from desktop.recovery import wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
+# The request lives as long as the gateway's main and starts with its writer.
+MAIN = "  var state = State { boots = clone boots }\n"
+TASK = "  let give, given = channel wchan arr byte\n  let _ = spawn coro asked given\n"
 GRANT = "      16 => {\n"
+GIVE = "        if let tx = b.tx then try send give tx\n"
 ASK = '''
 fn askfile service wchan arr byte, id sys.prepare.Hash -> int, opt cap prog std.open_file.OpenFile = sys.prepare.ask service id (sourceof std.open_file.OpenFile)
 
-fn asked service wchan arr byte = {
+fn asked given rchan wchan arr byte = {
+  let service = try recv given
   let id = try decode sys.prepare.Hash (sys.home.look.unhex "ENTRY")
-  select { until (monotime () + 1000000000) => print "test: asking\\n" }
-  let _, result = askfile service id
+  let status, result = askfile service id
+  print "test: answered " status "\\n"
   drop result
 }
 '''
@@ -48,10 +52,8 @@ def exercise(tmp):
     def boot():
         """Boot the desktop, let its gateway ask and count the compilers that ran."""
         garden("boot", "offscreen=1", "service=0", "network=0", "system=" + root)
-        wait(lambda: "test: asking" in log(), "the gateway's request")
-        time.sleep(1)
-        wait(lambda: log().count("native us ") == app_jobs(log()), "the builds")
-        time.sleep(1)  # init stores the last one
+        answer = wait(lambda: re.search(r"test: answered (-?\d+)\s", log()), "init's answer", 120)
+        assert answer[1] == "0", log()[-3000:]
         garden("halt")
         return app_jobs(log())
 
@@ -66,8 +68,8 @@ def exercise(tmp):
         garden("src", "add", entry)
         gateway = tree / "sys/gateway.g"
         text = gateway.read_text()
-        assert text.count(GRANT) == 1
-        gateway.write_text(text.replace(GRANT, GRANT + "        if let tx = b.tx then let _ = spawn coro asked tx\n")
+        assert text.count(MAIN) == text.count(GRANT) == 1
+        gateway.write_text(text.replace(MAIN, MAIN + TASK).replace(GRANT, GRANT + GIVE)
                            + ASK.replace("ENTRY", entry))
         garden("src", "import", tree)
         root = re.search(r"[0-9a-f]{64}", garden("src", "hash", "main", "sys.garden.main"))[0]

@@ -3423,12 +3423,12 @@ static uint8_t        chunk[SYS_MEM_COPY_MAX]; /* copy between binary objects */
 
 /* Durability. A binary stored is committed there and then, its entry and
  * its Space in one COMMIT without SYNC, since a Space exists from the
- * first COMMIT that names it (draft_commit). A pin and an unpin change the
- * store in memory and set dirty, and are committed with the next binary
- * stored, at the end of a COLLECT (a write at a cap runs one), or at a
- * HALT when dirty, before Bedrock is asked to halt. The cache is derived from
- * binaries that exist elsewhere, so a crash or a killed VM losing what was
- * pinned since costs a pin again. STAGE, ACTIVATE and GOOD commit it with
+ * first COMMIT that names it (draft_commit). A pin, an unpin and the row
+ * that names a build for its program change the store in memory and set
+ * dirty, and are committed with the next binary stored, at the end of a
+ * COLLECT (a write at a cap runs one), or before a halt. The cache is
+ * derived from binaries that exist elsewhere, so a crash or a killed VM
+ * costs the pins and compiles since again. STAGE, ACTIVATE and GOOD commit it with
  * the boot space, with SYNC (slots_commit): a root's binaries are the
  * first thing that must not be lost. */
 static int dirty;
