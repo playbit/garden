@@ -2051,7 +2051,7 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
         if !sequence_source tree t inferred targets writes child then return 0, "unsupported block tail"
       }
     }
-    if kept_handle tree t inferred n record child then push writes Write { (raw_operand tree child), BORROW_HANDLE }
+    if kept_handle tree t inferred n record child then push writes Write { raw_operand tree child, BORROW_HANDLE }
     if n.kind == parse.Construct && record.kind == types.Named && enum_tag tree record == 0 then {
       ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
       let plain = t.items[int record.plain]
