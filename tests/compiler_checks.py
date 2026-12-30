@@ -2,11 +2,11 @@
 
 
 def no_compiler(log):
-    return "cc-service:" not in log and "native:" not in log
+    return "native:" not in log
 
 
 def app_jobs(log):
-    assert "cc-service: build " not in log and "native: runtime" not in log, log[-2000:]
+    assert "native: runtime" not in log, log[-2000:]
     return log.count("native: build ")
 
 

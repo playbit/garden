@@ -48,12 +48,11 @@ def exercise(directory, case):
                 hello.check_returncode()
             else:
                 assert hello.returncode == 2 and not hello.stdout, hello
-                assert "build port unavailable" in hello.stderr, hello.stderr
+                assert "builds need a verified installation" in hello.stderr, hello.stderr
             cli("halt").check_returncode()
             assert vm.wait(timeout=10) == 0
             log.seek(0)
             output = log.read()
-            assert b"cc-service: build " not in output
             assert output.count(b"native: build ") == int(case == "native")
             assert output.count(b"native: runtime") == (2 if case == "native" else 0)
         except Exception:

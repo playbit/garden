@@ -46,7 +46,7 @@ The fixed fields, limits and operation numbers are in [cell/clipboard.h](../cell
 The packaged `clipboard=` role and the [G desktop root](source.md#8-init-and-the-root-function)
 select the same `sys.clipboard.main`. Init alone holds the service’s
 administration channel. It grants Home one private channel. A source
-boot requires a [verified clipboard build](source-build.md#the-private-compiler-endpoint)
+boot requires a [verified clipboard build](source-build.md#verified-installations)
 for device access. Compiler-free boots use the local session.
 A program launched by `garden start HASH LABEL clipboard` or
 `garden load BINARY clipboard` obtains its independent channel using

@@ -61,7 +61,7 @@ def trial(instance, sample, version, source=False):
             sketch = perf_counter_ns() - start
             text = console.read_text()
             assert ": fault:" not in text, text[-1200:]
-            assert "cc-service: build" not in text and "native: build" not in text, text[-1200:]
+            assert "native: build" not in text, text[-1200:]
     print(json.dumps(dict(sample=sample, backend=backend,
                           sync_ns=sync, batch_ns=batch, home_ns=home, sketch_ns=sketch)), flush=True)
 
