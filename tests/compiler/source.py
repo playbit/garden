@@ -85,9 +85,7 @@ def image(build, sdk, version, *, measured=False):
             sign(build)
             return toolchain(source, compiler, identity)
     (build / "identity").write_bytes(identity)
-    names = {"/build-grants": "grants", "/apps/init.bin": "apps/init.bin",
-             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin",
-             "/cc-sdk": "identity"}
+    names = {"/build-grants": "grants", "/compiler": "compiler.bin", "/cc-sdk": "identity"}
     lines = []
     for row in listing.splitlines():
         fields = row.split()
@@ -199,6 +197,8 @@ def identities(runtime, build, profile):
                 before = jobs()
                 answer = action()
                 after = before + ([(key.encode(), tool.hex().encode())] if miss else [])
+                if miss:
+                    runtime["wait"](lambda: len(jobs()) > len(before), "the job on the console")
                 assert jobs() == after, (jobs(), after)
                 return answer
 

@@ -719,6 +719,7 @@ proceed independently.
    Start with the [cache suite](../tests/build-cache.py). Count hits
    from retained software separately from repeat compilation avoided
    within a boot.
+   [Results and recommendation](measurements/build-reuse.md).
 2. **Collection from selections.** Use two roots sharing a worker and
    two selections with the same entry bytes but different children.
    Keep current, good, previous and trial choices, saved applications,
@@ -732,6 +733,11 @@ proceed independently.
    and existing pins that name P alone before proposing any cutover.
    Reuse [Music Box](../tools/share-study/README.md) for the two child
    choices and the [boot tests](../tests/boot-source.py) for recovery.
+   **Result.** [Exact selections keep and collect the right bytes](measurements/retained-selections.md)
+   with no compiler row, also after the compiler is replaced or removed.
+   The change alone adds code and saves no reads or memory. A cutover
+   first needs a rollback that keeps the new records' bytes, storage for
+   a runtime only the old Bedrock embeds and a way out of a refusal.
 3. **Durable approval.** Identify who decides, what they approve and
    where the trusted expectation lives for a local edit, a deployed Pi
    and a hosted job. Compare the current grant with the smallest choice
@@ -746,17 +752,27 @@ proceed independently.
    what the experiment verifies across real boots and what a test harness
    remembers on the owner's behalf.
 
-**Decision.** Require all three results before removing the dedicated
-key. Show the cost of rebuilding is acceptable, offline and recovery
-promises hold, and service admission is at least as strict with an empty
-cache. Keep the existing mechanism if the alternative only moves its
-complexity elsewhere. Track separately what can disappear sooner.
+   **Result.** [Keep the dedicated key](measurements/approval-study.md) and
+   let it vouch for the chosen selection instead of three compiler rows.
+   With the rows deleted, tags committed with the slot kept every service
+   through a restart, an interrupted confirmation and a fallback, and
+   restored them at the restart after a return. They withheld services
+   after a changed child or edge, which the rows allow. A digest outside
+   the store needs a second durable record and an update order on each
+   target. The Pi and hosted installation were simulated.
+
+**Decision.** Require all three results before removing the build tags
+or their rows. The third found no cheaper replacement for the key. Show
+the cost of rebuilding is acceptable, offline and recovery promises hold,
+and service admission is at least as strict with an empty cache. Keep the
+existing mechanism if the alternative only moves its complexity elsewhere.
+Track separately what can disappear sooner.
 
 | When this works | Candidate deletion |
 |---|---|
 | Exact selections own all retained dependencies | Traversal by historical T and retention of compiler rows for their edges |
 | Approved recipients reopen independently of cache hits | Cache lookup solely to qualify gateway, vault or clipboard access |
-| No durable consumer relies on an authenticated compiler row | Persistent build tags, dedicated key provisioning and delivery on each target, key-specific boot modes and tests |
+| No durable consumer relies on an authenticated compiler row | Persistent build tags. Key provisioning and delivery stay while approvals use the key |
 
 Keep verification of foundation inputs, executable bytes, checked
 requirements and grants. Retire superseded paths with their callers

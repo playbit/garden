@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise G2 on a disposable profile and disk. Run after gmake on macOS."""
+"""Exercise G2 on a disposable profile and disk. Run after gmake full on macOS."""
 import argparse
 import hashlib
 import os
@@ -12,6 +12,7 @@ import time
 import uuid
 
 from compiler_checks import app_jobs, check_program
+from desktop.recovery import program_output, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -45,8 +46,10 @@ def main(measure):
             return re.findall(HEX, garden("src", "hash", where, program))[1]
 
         def start(p, label):
+            begin = console.stat().st_size
             out = garden("start", "-w", "100", p, label)
             assert "exited with 0" in out, out
+            program_output(console, begin, label)
             print(label, out.splitlines()[0], flush=True)
 
         def port_bytes():
@@ -130,7 +133,7 @@ def main(measure):
             before = jobs()
             exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
             check_program(exported.read_bytes(), (BUILD / "tests/hello.g.bin").read_bytes())
-            assert jobs() == before + 1
+            wait(lambda: jobs() == before + 1, "the build's job on the console")
             start(hello, "after-explicit-build")
             assert jobs() == before + 1
             garden("pin", "g2-corrupt-bytes", hello)
@@ -202,6 +205,17 @@ def main(measure):
             garden("src", "put", "draft", "broken", stdin='fn broken -> bool = 1234\n')
             start(draft, "valid-draft")
             garden("src", "abort", "draft")
+            # A program can have a code hash and still fail a later check. The
+            # lookup ends at it, in a search and once Source remembers it.
+            garden("src", "open", "main", "refused")
+            garden("src", "put", "refused", "refused", stdin=(
+                'fn take c cap Memory = drop c\n'
+                'fn main c cap Memory = {\n  take c\n  take c\n}\n'))
+            twice = code("refused.main", "refused")
+            for _ in range(2):
+                refusal = garden("start", twice, "moved-twice", ok=False)
+                assert refusal.count("E027") == 1 and "no checked local program" not in refusal, refusal
+            garden("src", "abort", "refused")
             if measure:
                 bench()
             garden("halt")

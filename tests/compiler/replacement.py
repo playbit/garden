@@ -169,6 +169,7 @@ def exercise(profile, runtime, build, expected):
             (tree / "probe.g").write_text(probe("first"))
             garden("src", "import", tree)
         p.page = garden("src", "runtime")
+        p.wait(lambda: b"native: runtime" in console.read_bytes(), "the runtime's job on the console")
         original = p.run("main", "first", True)
         garden("pin", "rollback", original)
         garden("src", "open", "main", "trial")
