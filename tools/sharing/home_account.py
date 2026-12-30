@@ -17,10 +17,18 @@ DIALOG = ('"Cancel"', '"Signing in..."', '"Signing out..."')
 
 def closed(garden, timeout=30):
     """Wait until the sign-in dialog, which covers the + button, is gone."""
+    drawn = ""
     def gone():
+        nonlocal drawn
         drawn = garden("tree")  # one frame for all three words
         return not any(word in drawn for word in DIALOG)
-    wait(gone, "the sign-in dialog to close", timeout)
+    try:
+        wait(gone, "the sign-in dialog to close", timeout)
+    except RuntimeError as error:
+        if not str(error).startswith("timed out waiting for "):
+            raise  # the CLI or the key check failed, not the wait
+        # The dialog says what it waits for, or why it stopped.
+        raise RuntimeError(f"{error}; the screen reads {re.findall(chr(34) + '(.*)' + chr(34), drawn)}") from None
 
 
 def account(garden, text, timeout=30):
