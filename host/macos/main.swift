@@ -1523,7 +1523,13 @@ func startVM() {
     }
     runLock.withLock { guestRuns = true }
     vmQueue.async {
-        vm.start(completionHandler: didStart)
+        let downBefore = network ? vmenetsDown() : []
+        vm.start { result in
+            if network, case .success = result {
+                watchNetwork(vm, queue: vmQueue, downBefore: downBefore, tries: 3)
+            }
+            didStart(result)
+        }
     }
     if let seconds = pauseSeconds {
         // The guest's counter stops while the VM is paused, as it does while

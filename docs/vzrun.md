@@ -372,6 +372,39 @@ or for USB.
   window or the pointer crosses into the strip beside the camera, is
   docs/m7.md 6.
 
+**The network.** The guest has one NAT interface, unless the run has
+`network=0`. macOS runs one NAT network for every VM on the Mac: it makes
+it with the first interface and stops it when the last one goes. An
+interface asked for while macOS is about to stop the network is dropped
+with it. The framework reports nothing, the VM runs on, and the guest's
+DHCP is never answered, so it has no address for as long as it runs. It
+happens to a boot that comes right after another VM's end.
+
+```mermaid
+sequenceDiagram
+    participant A as the last VM, ending
+    participant M as macOS (InternetSharing)
+    participant B as vzrun, starting
+    B->>M: an interface for the new VM
+    A->>M: releases its interface
+    M->>M: no interface left, stops the network
+    M--xB: the new interface is dropped, nothing said
+    Note over B: its vmenet stays down
+    B->>M: 3 s later, attaches anew
+    M->>B: the vmenet comes up, the guest gets its lease
+```
+
+The dropped interface's end on the Mac, a `vmenet`, is down and stays so,
+after the VM ends too. `vzrun` looks for that (`host/macos/network.swift`):
+three seconds after the start, a `vmenet` that is down and was not before
+the start makes it attach the guest's interface again, saying
+`vzrun: network: macOS left vmenet2 down: attaching the interface again`.
+A replacement can be dropped as well, when this is the only VM and letting
+go of the old interface stops the network, so it looks again three seconds
+later, and replaces at most three times. Another VM's interface that is lost
+the same way during those seconds costs this guest one replacement it did
+not need, about a second without a link.
+
 ## 3) Acceptance
 
 1. Bedrock's boot lines name the input port; moving
