@@ -3,7 +3,7 @@
 
 python3 tests/firecracker/stage.py STORE
 
-Needs gmake on a Mac. A headless preparation VM of the Mac's own runner
+Run a plain gmake first, on a Mac. A headless preparation VM of the Mac's own runner
 imports the source and stages it: staging asks for a trusted build, which the
 Firecracker host has no part in. The system never runs here, so its first
 visit happens on the host. Prints the word for the kernel's line, system=ROOT.

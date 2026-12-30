@@ -31,11 +31,12 @@ flowchart LR
 On an Apple silicon Mac with the [kernel build dependencies](../linux/build.sh):
 
 ```sh
+gmake
 gmake firecracker
 python3 tests/firecracker/test.py
 ```
 
-The first command leaves [the boot media](../host/firecracker/package.sh) in
+The second command leaves [the boot media](../host/firecracker/package.sh) in
 `_build/firecracker/bundle`: a kernel, four small initramfs archives, the
 runner and their digests. With the same tools, the same source gives the same
 bytes. The parent needs only that directory, Python and Firecracker 1.18 or
