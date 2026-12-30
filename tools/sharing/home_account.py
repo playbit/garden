@@ -29,6 +29,15 @@ def account(garden, text, timeout=30):
     window_menu(garden)
     # Only the menu's surface: a caption can have the same name.
     entry = re.compile(r' glyph-run at [^\n]* visible [^\n]*"' + re.escape(text) + '"')
-    wait(lambda: entry.search(garden("tree").partition(" surface at ")[2]), f"the + menu to read {text!r}", timeout)
+    menu = ""
+    def reads():
+        nonlocal menu
+        menu = garden("tree").partition(" surface at ")[2]
+        return entry.search(menu)
+    try:
+        wait(reads, f"the + menu to read {text!r}", timeout)
+    except RuntimeError as error:
+        drawn = re.findall(r'"(.*)"', menu)
+        raise RuntimeError(f"{error}; it reads {drawn}") from None
     garden("input", "key 1 down", "key 1 up")  # Escape
     wait(lambda: " surface at " not in garden("tree"), "the + menu to close")
