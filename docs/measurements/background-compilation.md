@@ -242,7 +242,7 @@ Keep deployed selections and a bounded recent list in the program.
 Coalesce by target, recipe, P and toolchain while preserving each checked
 source and declaration. Drop superseded queued work, stop on CPU or
 storage pressure and defer failed entries until they change. With one
-[compiler slot](../source-build.md#the-private-compiler-endpoint), yield
+[compiler slot](../source-build.md#a-build), yield
 between jobs. An already running build can still make a foreground
 request busy. Start with explicit deployments where that delay matters.
 No commit hook, stored application index or distributed compiler is

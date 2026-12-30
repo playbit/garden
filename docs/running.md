@@ -168,7 +168,8 @@ The starter tests below also hold back the reader for 32 completions.
 
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
-without the installation's key or compiler in both a checkout and an installed Garden.
+without the installation's key or compiler, in both a checkout and an
+installed Garden.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,

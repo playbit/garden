@@ -694,7 +694,7 @@ flowchart LR
 Interrupt each transition. Lose the reply after commit, keep using A,
 then verify the next power-on boots B. Try a missing dependency, a
 failed start and a hang followed by reboot. With B confirmed and C prepared, collect,
-disconnect the network and compiler endpoint and return to A. Preserve
+disconnect the network, omit the compiler and return to A. Preserve
 C and the newer work. Exercise recovery without Home, a gateway or
 a host-supplied installer. Test incompatible data on an isolated copy.
 

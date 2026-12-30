@@ -33,9 +33,11 @@ Three decisions stay separate.
 installation. `saved` takes the installation's key from the runner, or on
 an installed Pi from the private file beside its store. `new` makes one for
 a store that ends with the boot, as in a browser tab or on a disposable Pi.
-A saved key that cannot be read is never replaced by a new one, which would
-refuse every kept build. On the Mac the boot goes on without the grant. On
-an installed Pi it ends. A disposable card built with `PI5_STORE=1` keeps
+A damaged saved key is never replaced by a new one, which would refuse
+every kept build. On the Mac the boot goes on without the grant. On an
+installed Pi it ends, for a missing key too. On the Mac a missing key means
+a new installation and the runner makes one, so restore a disk together
+with its key. A disposable card built with `PI5_STORE=1` keeps
 its store and still gets a new key, so each boot builds its programs again.
 
 The image carries [`/build-grants`](../cell/sys.h), `struct sys_manifest`:
@@ -80,8 +82,9 @@ Init checks the private executable object of the selected source role
 against the manifest and starts the source cell from those same bytes. This
 applies to the binary selected by `source=` on a direct boot and to the
 Source object loaded from current, good or trial, including the content
-leaf of a G desktop. A Source that differs gets no job Channel. Init's
-console says so, and an attempted build names it among the possible causes. Restart and fallback repeat the checks.
+leaf of a G desktop. A Source that differs gets no job Channel. Init says so
+on the console, and an attempted build names it among the possible causes.
+Restart and fallback repeat the checks.
 
 For a source slot init looks up the manifest's gateway, vault and clipboard
 with the active toolchain and authenticates the cached build. Only a match

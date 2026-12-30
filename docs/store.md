@@ -2719,13 +2719,13 @@ The [paired trial](running.md#sharing-edits-between-two-pi-foundations)
 uses a separate device container. Version `GRDNDS01` prefixes a 1 GiB
 version 7 volume with 8192 bytes. A legacy reader sees neither front
 superblock. Bedrock only accepts this container with an explicit
-`desktop=` digest and verified compiler manifest, on the fixed shared
+`desktop=` digest and verified manifest, on the fixed shared
 SD path or the preparation VM disk. It never formats it.
 
 | Byte | Length | Value |
 |---:|---:|---|
 | 0 | 8 | ASCII `GRDNDS01` |
-| 8 | 32 | SHA-256 of the 224-byte build grants |
+| 8 | 32 | SHA-256 of the 260-byte build grants |
 | 40 | 64 | Two distinct image digests in A, B order |
 | 104 | 32 | SHA-256 of bytes 0 through 103 |
 | 136 | 8056 | Reserved, written zero |

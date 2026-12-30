@@ -514,7 +514,7 @@ APP_CC := $(CC) $(CELL_FLAGS)
 APP_LD := $(CC) $(CELL_TARGET) -nostdlib $(CELL_LINKER) -Wl,--gc-sections -T cell/cell.ld
 APP_OBJS := $(CELL_OBJS)
 # A development pair for garden push. Keep the boot SDK, installed app
-# paths and compiler manifest unchanged. Use the ordinary cell targets
+# paths and build manifest unchanged. Use the ordinary cell targets
 # and flags, substituting only the entry object at the final app link.
 RUNTIME_SRC ?= cell/runtime/mem.c
 .PHONY: runtime-app
@@ -1294,7 +1294,7 @@ $(GARDEN_SKILL)/SKILL.md: $(wildcard host/macos/skill/*) Makefile
 # same date, is drawn with that build's icon, or with the placeholder
 # when that build had none (docs/vzrun.md 9). The date is no part of
 # what the signature seals.
-# Only the runner's manifest can authorize a compiler port on a boot.
+# Only the runner's manifest can authorize an installation's key on a boot.
 BUILD_IMAGES := $(GARDEN_APP)/Contents/Resources/build-images
 $(BUILD_IMAGES): _build/linux/Image $(B)/initramfs.cpio
 	@mkdir -p $(@D)

@@ -1089,7 +1089,7 @@ void boot_root_choose(int previous) {
         power_off("an executed Bedrock that is not the slot's");
     }
     if (boot_installed())
-        power_off("another Bedrock requires a VM without cachekey=, garden boot buildport=0");
+        power_off("another Bedrock requires a VM without cachekey=. On a Mac use buildport=0");
     /* The selected OS may predate deferred DHCP. It can also boot another
      * root in this VM. Leave address acquisition to the initial image. */
     if (word("dhcp="))

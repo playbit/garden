@@ -65,15 +65,20 @@ class Installation:
         assert log.count(b"native: build ") == jobs, log[-1500:]
         return said
 
+    def probe(self, text):
+        """Import the source with a probe that prints this text. Return its code hash."""
+        tree = self.profile / "src"
+        if not tree.exists():
+            shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+        (tree / "probe.g").write_text(PROBE.format(text))
+        self.garden("src", "import", tree)
+        return re.findall(HASH, self.garden("src", "hash", "main", APP))[1]
+
     def seed(self):
         """Import the source, build one probe and leave another unbuilt."""
-        tree = self.profile / "src"
-        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
         codes = []
         for text in ("kept", "missing"):
-            (tree / "probe.g").write_text(PROBE.format(text))
-            self.garden("src", "import", tree)
-            codes.append(re.findall(HASH, self.garden("src", "hash", "main", APP))[1])
+            codes.append(self.probe(text))
             if text == "kept":
                 assert "exited with 0" in self.start(codes[0], "kept", 1)
                 self.garden("pin", "kept", codes[0])
@@ -174,7 +179,10 @@ def refused(at):
         assert (b"init has the installation" in log) == (name == "source"), log[-1500:]
         withheld = b"init: builds withheld: source differs from the boot manifest"
         assert (withheld in log) == (name == "source"), log[-1500:]
-        assert "builds need a verified installation" in at.garden("src", "build", APP, ok=False)
+        assert "the Source its image names" in at.garden("src", "build", APP, ok=False)
+        if name == "source":
+            said = at.start(at.probe("unbuilt"), "refused", 0, ok=False)
+            assert "its Source is not the one its image names" in said, said
         at.garden("halt")
     pack(at.build, edit=lambda grants: bytes(32) + grants[32:])
     at.garden(*BOOT, ok=False)
