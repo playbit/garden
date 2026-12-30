@@ -9,9 +9,13 @@ M5 Max, macOS 27.2, 16 KiB host pages.
 
 Compare ae23c3ed5 (Linux service present) with 8d9f9a8c2 (direct grant).
 The proposed control ca835beca changes only tests and documentation
-from ae23c3ed5. Between the measured builds the only change under
-`src/` is a linker comment. Both use the same display service
-observer and paired debug helper.
+from ae23c3ed5. With the same generated program list, the two control
+trees produced identical commands for
+`gmake -n -o _build/programs.mk pi5-kms PI5_STORE=installed PI5_DEBUG=1`.
+Only ae23c3ed5 ran as the physical control.
+
+Between the measured builds the only change under `src/` is a linker
+comment. Both use the same display service observer and paired debug helper.
 Build with `gmake pi5-kms PI5_STORE=installed PI5_DEBUG=1`
 and redirect the test store paths to private disposable directories.
 
@@ -73,7 +77,8 @@ On both builds the saved run added over 200 ms from Linux to Source.
 | First launch | 1011–1081 ms | 1015–1074 ms | 1 |
 | After restart | 209–260 ms | 202–254 ms | 0 |
 
-Home and Skyview matched pixel for pixel across the four boots. The
+All four boots reached the third frame without a native compiler job
+or a compiler cell start. Home and Skyview matched pixel for pixel. The
 only pixel differences after running the clock were in the browser's
 short revision ID. Both builds produced a 382,836-byte program. Neither
 advanced the SD read counter between the launch samples at the endpoints.
