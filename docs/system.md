@@ -529,8 +529,9 @@ It cannot tell an older genuine disk from an authorized return. Detecting
 that needs a record outside the store.
 
 Collection still consults [persistent build rows](store.md#the-binary-cache).
-Keep them until the other [studies](source_plan.md#making-build-results-disposable)
-establish what a missing row may cost. Device identity, vault protection,
+A row no longer decides who gets a service. What
+[replacing the rest](source_plan.md#making-build-results-disposable) first
+needs is measured there. Device identity, vault protection,
 membership and foundation approval retain their own requirements.
 
 ### Preparing and starting software
