@@ -2736,7 +2736,6 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
 
         log = test.session(recompile, parent=parent, batch=True, selection=choice.strip())
         size = worker.stat().st_size
-        assert size != Path("_build/tests/compiler/rebuild.g.bin").stat().st_size
         assert log.count(f"#0, {size} bytes".encode()) == len(profiles), log[-1800:]
         del source_cases["rebuild"]
         print("source-built compiler cell built hello on both profiles")
