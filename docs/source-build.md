@@ -87,21 +87,16 @@ If the boot selection requires a compiler, reject missing or mismatched
 bytes. A change of recipe can cause a cold miss. Never relabel old rows
 or invalidate an independently retained boot selection.
 
-**Result.** Return the exact length and one Memory capability on success.
-A diagnostic carries no executable. Require both the reply and successful
-child completion within the deadline. Source must obtain a frozen mapping.
-A read-only handle or the child's exit alone cannot exclude other writers.
-Check length, trailer, runtime and asset bindings. Give init read access
+**Result.** Source maps the compiler's Memory frozen and checks it
+[in place](#the-private-compiler-endpoint). Next, give init read access
 to those same bytes. Init independently verifies the bytes and direct
 requirements it admits and commits a private durable entry. Release
 temporary references on every path, including cancellation and late
 replies. An export may need its own reader until delivery completes.
 
-Remove the synthetic reply, redundant digest pass, staging buffer and
-offset requests between Source and init once every consumer of that
-buffer has moved. Keep external streaming where a transport requires it.
-Test reply followed by fault, a surviving writer, short or oversized
-results and repeated jobs. Measure copied bytes, mapped address space,
+Remove the staging buffer and offset requests between Source and init
+once every consumer of that buffer has moved. Keep external streaming
+where a transport requires it. Measure copied bytes, mapped address space,
 peak charged memory and how long exports hold the owner's resources.
 
 **Experiment after transfer.** A capability transfer leaves the charge
@@ -162,9 +157,13 @@ A standalone runtime uses three roots and the union of their records.
 The compiler receives no handle for the source graph, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
-reply carries the length and a read-only Memory object. Source checks
-the size, copies and hashes the bytes, then verifies the program and
-blob metadata. Diagnostic replies carry no capability. Errors, a full
+reply carries the length and a read-only Memory object. Source maps it
+frozen, which Bedrock refuses while anything can still write it. The
+compiler's own handles are gone before its exit status is readable.
+Source checks the size, hashes the bytes once and verifies the program
+and blob metadata, all in place. It keeps the Memory until the request
+is answered, then drops it, whether the build succeeded or not.
+Diagnostic replies carry no capability. Errors, a full
 completion queue or deadline expiry release the job without publishing.
 The job budget is 120 seconds.
 
