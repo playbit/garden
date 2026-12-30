@@ -96,6 +96,7 @@ jobs:
           test -z "$(find _build -name '*.g.bin' -o -name 'initramfs*' -o -name build-grants)"
           python3 tests/compiler/batch.py
           python3 tests/compiler/prepare.py
+          python3 tests/compiler/edit.py
           python3 tests/compiler/seed.py
           python3 tests/program-cache.py
       - name: Run host tests

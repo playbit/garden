@@ -423,6 +423,7 @@ int run_find_program(
     const uint8_t   want[32],
     char            name[DEF_STR_MAX],
     int (*expired)(void)) {
+    memset(ck->program_hash, 0, ck->def_count * sizeof ck->program_hash[0]);
     if (expired())
         return 0;
     struct out  quiet = { skip_candidate_error, NULL };
@@ -433,35 +434,41 @@ int run_find_program(
     if (whole)
         check_structural(ck);
     int found = 0;
-    /* The deadline check may cross into Bedrock. Check before each
-     * candidate's expensive work and every 64 definitions through the scan. */
-    for (uint32_t d = 1; d < ck->def_count; d++) {
-        const struct node* f = &ck->u->nodes[ck->defs[d].node];
-        int                candidate =
-            ck->defs[d].kind == D_FN && !f->b && f->c && (!f->a || !ck->u->nodes[f->a].next);
-        if ((candidate || (d - 1) % 64 == 0) && expired())
-            break;
-        if (!candidate)
-            continue;
-        if (!whole) {
-            /* A session can contain an unfinished sibling. Use the same
-             * reachable check as hashing one definition by name. */
-            if (check_begin(ck, ck->u))
+    /* Nearly every program that is started is a main. The deadline check
+     * may cross into Bedrock. Check before each candidate's expensive work
+     * and every 64 definitions through the scan. */
+    for (int mains = 1; mains >= 0 && !found; mains--) {
+        for (uint32_t d = 1; d < ck->def_count; d++) {
+            const struct node* f = &ck->u->nodes[ck->defs[d].node];
+            int                candidate =
+                ck->defs[d].kind == D_FN && !f->b && f->c && (!f->a || !ck->u->nodes[f->a].next)
+                && tok_is(ck, ck->defs[d].tok, "main") == mains;
+            if ((candidate || (d - 1) % 64 == 0) && expired())
                 break;
-            program_add(ck, d);
-            if (program_reach(ck, after) || check(ck))
+            if (!candidate)
                 continue;
-            check_structural(ck);
-        }
-        if (program_arg(ck, d) == TY_ERR)
-            continue;
-        uint8_t digest[32];
-        if (hash_code((struct hasher*)(void*)after, ck, d, digest) == HASH_OK
-            && !memcmp(want, digest, 32))
-        {
-            def_str(ck, d, name);
-            found = 1;
-            break;
+            if (!whole) {
+                /* A session can contain an unfinished sibling. Use the same
+                 * reachable check as hashing one definition by name. */
+                if (check_begin(ck, ck->u))
+                    break;
+                program_add(ck, d);
+                if (program_reach(ck, after) || check(ck))
+                    continue;
+                check_structural(ck);
+            }
+            if (program_arg(ck, d) == TY_ERR)
+                continue;
+            uint8_t digest[32];
+            if (hash_code((struct hasher*)(void*)after, ck, d, digest) != HASH_OK)
+                continue;
+            memcpy(ck->program_hash[d], digest, 32);
+            if (!found && !memcmp(want, digest, 32)) {
+                def_str(ck, d, name);
+                found = 1;
+                if (!mains || !whole)
+                    break;
+            }
         }
     }
     ck->u->err = err;

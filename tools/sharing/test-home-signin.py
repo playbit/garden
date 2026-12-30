@@ -108,11 +108,11 @@ def run(host, native, network, public_account, dual):
             with store.open("xb") as image:
                 image.truncate(2 << 30)
             base = pong.BUILD / name
-            line = ["console=hvc0", "driver_async_probe=virtio-pci", *roles, f"first={len(apps)}", "--",
-                    *["/" + app.removeprefix("_build/") for app in [*apps, "_build/apps/init.bin"]]]
+            line = ["console=hvc0", "share=garden", "driver_async_probe=virtio-pci", *roles, f"first={len(apps)}", "--",
+                    *["/garden/" + app for app in [*apps, "_build/apps/init.bin"]]]
             with base.with_suffix(".console").open("xb") as console:
                 vm = subprocess.Popen([pong.BUILD / "vzrun", "_build/linux/Image", "_build/offline-network.cpio",
-                    " ".join(line), "2048", "4", "disk=" + str(store),
+                    " ".join(line), "2048", "4", "share=" + str(pong.REPO), "disk=" + str(store),
                     "agent=" + str(base) + ".sock", "peer=" + str(base) + ".peer.sock",
                     "vault=" + str(base) + ".vault", "network=1", "mac=" + adapter.guest_mac("home" + network),
                     "gpu=1"], stdout=console, stderr=subprocess.STDOUT)
