@@ -1058,13 +1058,13 @@ virt-disk test-disk-boot: virt-efi
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env native-seed
 	@python3 tests/float-integer.py
-	@set -eu; log=$(B)/hello.log; \
-	if ! ./run.sh incognito=1 $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
+	@set -eu; log=$(B)/hello.log; for sealed in "" sealed=1; do \
+	if ! ./run.sh incognito=1 $$sealed $(B)/tests/hello.bin > "$$log" 2>&1; then cat "$$log"; exit 1; fi; \
 	cat "$$log"; \
 	if ! grep -q '^hello from cell[[:space:]]*$$' "$$log" || ! grep -q '^sync: ' "$$log" || \
 	   ! grep -q '^batched: ' "$$log" || ! grep -q '^bedrock: cell 0: exit 0:' "$$log"; then \
 	  echo "make test: hello did not report its greeting, timings and successful exit" >&2; exit 1; \
-	fi
+	fi; done
 
 # Isolated AppKit pasteboard acceptance. The helper supplies and reads data
 # in separate processes while the production adapter serves port frames.
