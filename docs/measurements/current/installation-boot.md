@@ -2,11 +2,12 @@
 
 ## Raspberry Pi 5
 
-With the direct grant, a warm restart bypassing the selector reached
-Home in 9.754 s on a fresh store and 9.955 s with a saved run. Across
-three rounds the direct image read less from microSD in all six pairs.
-First flip times overlapped. The protected fallback test used separate
-banks and a shared test store.
+Over three rounds bypassing the selector, the median first Home flip
+on Linux's monotonic clock took 2.304 s with the service (ae23c3ed5)
+and 2.319 s with the direct grant (8d9f9a8c2) on a fresh store. With a
+saved run the medians were 2.616 s and 2.641 s. The ranges overlapped.
+The direct grant reduced median microSD reads by 0.41 and 0.59 MiB
+respectively. A separate idle check found 80 KiB resident in the service.
 [Dec 29, paired boots and recovery](../pi5-installation-grant.md)
 
 ## M4 Pro

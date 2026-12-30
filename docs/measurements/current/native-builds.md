@@ -5,11 +5,15 @@ worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
 ## Raspberry Pi 5
 
-An edited Tide Clock appeared in 1015–1074 ms on the first launch
-with a direct installation grant, then 202–254 ms after reboot.
-After the halt fix, the replacement compiler built the edit once.
-The clock reopened in 196–250 ms after a clean restart and 209–259 ms
-after restoring the original compiler, with no compile on either launch.
+Across three rounds on 8d9f9a8c2, the median launch bounds for an
+edited Tide Clock were 1028–1076 ms for the first build and 202–254 ms
+after reboot. The service control's bounds were 1014–1081 ms and
+194–237 ms respectively.
+
+In a separate retest of the halt fix on 00aa31d8a, the replacement
+compiler built the edit once. The clock reopened in 196–250 ms after
+a clean restart and 209–259 ms after restoring the original compiler.
+Both launches reused saved builds.
 [Dec 29, Pi installation grants](../pi5-installation-grant.md)
 
 ## What to build for one test

@@ -1,9 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
-Over three rounds bypassing the selector, median time to Home's first
-flip on the Pi's monotonic clock was 2.304 s with the Linux service
-and 2.319 s with a direct grant. A saved run added about 0.32 s on
-both images. [Dec 29, paired warm restarts](../pi5-installation-grant.md)
+Over three rounds bypassing the selector, the median first KMS flip
+on Linux's monotonic clock took 2.304 s with the service (ae23c3ed5)
+and 2.319 s with the direct grant (8d9f9a8c2) on a fresh store. With a
+saved run the medians were 2.616 s and 2.641 s. Both differences fell
+within the control ranges. [Dec 29, paired warm restarts](../pi5-installation-grant.md)
 
 Skipping camera discovery saved about 620 ms in firmware. A protected
 restart reached the first KMS frame at 11.294 s and responded to
