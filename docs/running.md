@@ -100,7 +100,7 @@ tools/build-app.sh tests.hello.main    # _build/tests/hello.g.bin
 
 `tools/build-app.sh` reads the toolchain and flags from `_build/app.env`.
 A personal program such as `rsms.pong.main` builds to
-`_build/programs/rsms/pong.g.bin`. The full build includes it in the image.
+`_build/programs/rsms/pong.g.bin`, and the full build builds it too.
 Existing `apps.paint.main` and `tests.hello.main` keep their paths in
 `_build/apps` and `_build/tests`. A binary’s path supplies its default cell
 name and private store when loaded. The vault, `sys.vault.main`, builds
@@ -198,8 +198,9 @@ source tree and `lang` commands are in the [G primer](lang-primer.md).
 `sealed=1` boots the same line with the share detached. `run.sh` adds
 the named binaries, and each program their selection starts, to a copy
 of the image that it removes after the run. They keep their names under
-`/garden`. The build port refuses the copy, whose digest is not the
-[runner's](source-build.md#the-private-compiler-endpoint).
+`/garden`. It refuses `input=` and `frames=`, which use the share, and
+the VM ends with the script. The build port refuses the copy, whose
+digest is not the [runner's](source-build.md#the-private-compiler-endpoint).
 
 ```sh
 ./run.sh sealed=1 _build/tests/hello.bin

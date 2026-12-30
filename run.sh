@@ -191,7 +191,9 @@ set -- "$mem" 4 ${share:+"share=$PWD"} disk=_build/store.img $display $vzrun_opt
 [ -z "$share" ] || exec _build/vzrun _build/linux/Image _build/initramfs.cpio "$cmdline" "$@"
 
 # Every file the line names, a selection's children among them, in a second
-# archive after the image's own. Linux unpacks both.
+# archive after the image's own. Linux unpacks both. The VM ends with this
+# script, which stays to remove the archive.
+case "$options" in *" input="* | *" frames="*) _err "sealed=1: input= and frames= use the share" ;; esac
 sealed=$(mktemp -d _build/sealed.XXXXXX)
 trap 'rm -rf "$sealed"' EXIT
 printf '%s\n' "$cmdline" | grep -oE '/garden/[^ ,:]+' | sort -u | awk '{
@@ -200,4 +202,4 @@ printf '%s\n' "$cmdline" | grep -oE '/garden/[^ ,:]+' | sort -u | awk '{
   print "file " $0 " " substr($0, 9) " 0644 0 0" }' > "$sealed/list"
 _build/linux/gen_init_cpio "$sealed/list" > "$sealed/programs.cpio"
 cat _build/initramfs.cpio "$sealed/programs.cpio" > "$sealed/image.cpio"
-_build/vzrun _build/linux/Image "$sealed/image.cpio" "$cmdline" "$@"
+GARDEN_BOOT_PARENT=$$ _build/vzrun _build/linux/Image "$sealed/image.cpio" "$cmdline" "$@"
