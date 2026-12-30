@@ -67,14 +67,24 @@ binary stays as it was until one of these builds it again.
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 The Tests workflow checks formatting and runs `gmake test-host test-lang-docs`.
 Pushes to main, default manual runs and same-repository pull requests use Garden's
-`playbit-mac` runners with GNU make, LLVM and lld preinstalled. Pull requests
+`playbit-mac` runners with GNU make, LLVM and lld preinstalled. When none of
+those is online as the run starts, its `plan` job chooses the
+`playbit-mac-secondary` runners, and when none of those is either, GitHub-hosted
+macOS. A busy runner is online. A run already queued stays with its pool:
+cancel it and choose **Re-run all jobs**, which plans again. `plan` lists the
+runners with the secret `CI_RUNNERS_TOKEN`, a fine-grained token with
+**Administration: read** on this repository. Without it, or once it has
+expired, `plan` warns and uses `playbit-mac`. Pull requests
 from forks use GitHub-hosted macOS and the Homebrew toolchain cache.
+GitHub-hosted runs skip the minimal compiler VM, which needs virtualization.
+A new commit on a pull request cancels the run of the one before it.
 A separate [Bedrock conformance workflow](#bedrock-conformance-and-proofs)
 runs on GitHub-hosted macOS when its inputs change.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
-`gh workflow run tests.yml --ref main -f pool=secondary`. The default
-**primary** pool uses the two slots on `pbmini2`. Each slot runs the host
+`gh workflow run tests.yml --ref main -f pool=secondary`. `pool=hosted` uses
+GitHub-hosted macOS. The
+**primary** pool is the two slots on `pbmini2`. Each slot runs the host
 tests with `gmake -j5` and limits each parallel group in `lang/test.sh` to
 five workers. That leaves room on the 14-core Mac for a four-vCPU Garden
 VM. Make and the script count workers independently.

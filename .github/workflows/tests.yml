@@ -12,21 +12,66 @@ on:
       pool:
         description: Runner pool
         type: choice
-        default: primary
+        default: automatic
         options:
+          - automatic
           - primary
           - secondary
+          - hosted
 
 permissions:
   contents: read
 
+concurrency:
+  # A newer commit of a pull request replaces its older run. Other runs stand alone.
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  plan:
+    # A queued job never moves to another pool, so the pool is chosen before
+    # the tests are queued (docs/running.md, "Build and boot").
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runner: ${{ steps.pool.outputs.runner }}
+    steps:
+      - id: pool
+        env:
+          # Administration: read on this repository, which listing its runners
+          # needs and GITHUB_TOKEN cannot have.
+          GH_TOKEN: ${{ secrets.CI_RUNNERS_TOKEN }}
+          POOL: ${{ inputs.pool || 'automatic' }}
+        run: |
+          online() {
+            jq -e --arg label "$1" 'any(.runners[]; .status == "online" and any(.labels[]; .name == $label))' \
+              "$RUNNER_TEMP/runners.json" > /dev/null
+          }
+          runner=playbit-mac
+          case "$POOL" in
+            primary) ;;
+            secondary) runner=playbit-mac-secondary ;;
+            hosted) runner=macos-latest ;;
+            automatic)
+              if [[ -z "$GH_TOKEN" ]]; then
+                echo "::warning::CI_RUNNERS_TOKEN is not set. Using $runner without knowing whether it is online."
+              elif ! gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" > "$RUNNER_TEMP/runners.json"; then
+                echo "::warning::Cannot list the runners. Using $runner without knowing whether it is online."
+              elif ! online playbit-mac; then
+                if online playbit-mac-secondary; then runner=playbit-mac-secondary; else runner=macos-latest; fi
+                echo "::warning::No playbit-mac runner is online. Using $runner."
+              fi ;;
+          esac
+          echo "runner=$runner" | tee -a "$GITHUB_OUTPUT"
   tests:
+    needs: plan
+    # Also when the plan failed or was skipped, as it is for a fork.
+    if: ${{ !cancelled() }}
     # Run fork contributions on a fresh VM. The Playbit Macs also serve private repositories.
     runs-on: >-
       ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-latest'
-          || github.event_name == 'workflow_dispatch' && inputs.pool == 'secondary' && 'playbit-mac-secondary'
-          || 'playbit-mac' }}
+          || needs.plan.outputs.runner || 'playbit-mac' }}
     timeout-minutes: 30
     env:
       # Build every program of the checkout here. A Mac that builds many
@@ -103,5 +148,5 @@ jobs:
         # pbmini2 shares 14 cores between two runners and a four-vCPU Garden VM.
         # lang/test.sh also fans out independently of make.
         env:
-          GARDEN_TEST_JOBS: ${{ runner.environment == 'self-hosted' && inputs.pool != 'secondary' && '5' || '' }}
+          GARDEN_TEST_JOBS: ${{ runner.environment == 'self-hosted' && needs.plan.outputs.runner != 'playbit-mac-secondary' && '5' || '' }}
         run: gmake -j"${GARDEN_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" test-host test-lang-docs
