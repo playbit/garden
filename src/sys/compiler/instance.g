@@ -2679,9 +2679,11 @@ fn pinned t ref types.Table, tree ref types.Source, ty u32, origin Origin -> boo
 -- A view borrows its backing part without copying the elements.
 fn copy_use t ref types.Table, value u32, destination u32, access Access, node u32, context u32 = {
   if !t.recording_body then return
-  link_use t value access node context
   let origin = if destination != 0 && reference t destination then access.origin else copied access
-  if origin == Whole then return
+  if origin == Whole then {
+    link_use t value access node context
+    return
+  }
   let kind = if origin == Component then PartCopy else BoundCopy
   let target = if kind == PartCopy && payload_kind t value != types.Tuple then referent t value else value
   push t.uses Use { t.statement, u16 target, kind, false, node, context, 0 }

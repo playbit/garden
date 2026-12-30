@@ -1810,7 +1810,7 @@ fn repeats prior types.Issue, item types.Issue -> bool = {
   let before = prior.message[0..prior.message.len]
   let message = item.message[0..item.message.len]
   let same = lex.same before message
-  if item.code == 23 then return same && prior.subject == item.subject
+  if item.code == 23 then return same && prior.subject == item.subject && prior.expected == item.expected
   if !same && lex.same before "a shrinkable global needs a single root" then return false
   let outlives = "reference outlives its block"
   if same && lex.same message outlives && item.subject != 0 && prior.subject != item.subject then return false
