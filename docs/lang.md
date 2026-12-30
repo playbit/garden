@@ -1622,7 +1622,9 @@ single owners. Assignment to another binding, passing by value, returning,
 storing and sending transfer ownership. A moved or dropped binding is
 unusable (`E027`). Scope exit drops remaining owned values in reverse
 binding order. `drop h` drops a named local that owns handles early. Overwriting a place
-drops the handles it held.
+drops the handles it held. If an operand leaves its form with `return`, `break`
+or `continue`, the values that the form's earlier operands own are dropped,
+whether or not they had a name.
 
 | Operation | Ownership effect |
 |---|---|

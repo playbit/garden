@@ -149,6 +149,7 @@ type Builder = rec
   ordinals arr 256 int,
   pending arr 256 int,
   origin arr 256 int,
+  owner arr 256 u32,
   top int,
   frames buffer Frame
 
@@ -196,6 +197,7 @@ fn put s ref Builder, id int = {
     return
   }
   s.origin[s.count] = 0
+  s.owner[s.count] = 0
   s.stack[s.count] = id
   s.extra[s.count] = 0
   s.count = s.count + 1

@@ -1,6 +1,6 @@
 -- run: built with the old one closed, from a function closed, in a block closed, kept 3
 -- run: left a construction closed, a spawn closed, a turn closed, a try closed
--- run: replaced from a late field closed, in a loop closed closed, kept 3 open
+-- run: replaced with the old one closed, in a loop closed closed, kept 3 open
 -- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
 -- run: given a new owner closed closed, by address closed closed, in a loop closed closed, kept used closed
 -- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
@@ -90,17 +90,21 @@ fn leave = {
   print ", a try " (state was_d) "\n"
 }
 
--- A record with a field on the data stack is built aside when it replaces
--- another. The owner it replaces closes, and the new one stays.
+-- A record with a field on the data stack closes the owner of the record
+-- that it replaces before that field is built. The new owner stays.
 fn name n int -> Name = Name { (if n == 0 then "none" else "a text past fifteen bytes"), n }
+fn named old rchan int, n int -> Name = {
+  print (state old)
+  name n
+}
 fn swap = {
   let a, was_a = channel int 1
   let b, was_b = channel int 1
   let c, was_c = channel int 1
   let d, was_d = channel int 1
   var held = Held { a, (name 0), 0 }
-  held = Held { b, (name 1), held.n + 1 }
-  print "replaced from a late field " (state was_a)
+  print "replaced with the old one "
+  held = Held { b, (named was_a 1), held.n + 1 }
   let txs, given = channel wchan int 2
   try send txs c
   try send txs d
