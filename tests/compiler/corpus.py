@@ -191,7 +191,7 @@ def run(names, stages, edited=()):
     if catalog.CASES <= frozen.keys():
         catalog.prepare()
         # The catalog checks program dependencies against the C control.
-        subprocess.run([*source.MAKE, test.BUILD / "export"], check=True)
+        subprocess.run([*source.MAKE, "_build/lang"], check=True)
     if not names:
         assert suite.MIGRATIONS.keys() <= frozen.keys()
         assert catalog.CASES <= frozen.keys()
