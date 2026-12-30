@@ -1,8 +1,8 @@
 -- A buffer whose elements have handles owns them. The handles move with the
 -- buffer when a function or a block gives it, also by an early return, an arm
--- chooses it or another variable is set to it. They stay when a block or a choice is only read.
--- Every handle is dropped once: a missed drop runs the cell out of handles in
--- the last three loops.
+-- chooses it or another variable is set to it. They stay when a block or a
+-- choice is only read. Every handle is dropped once: a missed drop runs the
+-- cell out of handles in the last three loops.
 
 type Held = rec name str, m cap Memory
 
