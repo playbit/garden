@@ -134,12 +134,14 @@ type Frame = rec
   ty int,
   header int,
   index int,
-  exit int
+  exit int,
+  filled u64
 
 type Builder = rec
   globals int,
   places int,
   homes int,
+  filled u64,
   path Path,
   site int,
   failed int,
@@ -321,6 +323,7 @@ fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref a
   finish f s JUMP 0 h 0
   enter f s h
   frame.header = h
+  frame.filled = s.filled
   frame.depth = s.count
   frame.index = index
   for i in 0..s.path.slots.len {
@@ -910,7 +913,8 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       if !aggregate.stack f s p op.ty op.id (if k == input.ZERO then -1 else op.imm) then return "stack placement"
     } else if k == input.STACK_IDLE then {
       put s (aggregate.home f s (op.imm - 1))
-      if !invoke f s p.idle 1 input.UNIT then return "stack offer"
+      put s (aggregate.literal f s 1)
+      if !invoke f s p.idle 2 input.UNIT then return "stack offer"
     } else if k == input.TUPLE_COPY then {
       if !aggregate.tuple_copy f s p op.ty (input.slots op.imm) 0 then return "tuple placement"
     } else if k == input.EXTEND || k == input.TRIM then {
