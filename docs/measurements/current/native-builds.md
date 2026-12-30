@@ -8,7 +8,8 @@ worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 An edited Tide Clock appeared in 1015–1074 ms on the first launch
 with a direct installation grant, then 202–254 ms after reboot.
 A replacement compiler reused its build in the same session but
-rebuilt after reboot. [Dec 29, Pi installation grants](../pi5-installation-grant.md)
+rebuilt after reboot. The likely cause is fixed, but not yet measured
+on the Pi. [Dec 29, Pi installation grants](../pi5-installation-grant.md)
 
 ## What to build for one test
 

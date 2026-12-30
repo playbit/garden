@@ -115,6 +115,12 @@ establish which rows were live or explain the miss. There was no
 replacement run on the service control, so the role of service removal
 is unknown.
 
+A test on the Mac later the same day gave a likely cause. A desktop whose
+gateway init does not recognise, as after a compiler change, halted
+without committing the binary cache. `tests/kept-build.py` rebuilds after
+a halt on 8d9f9a8c2 and on 46b4f4423, which still had the Linux service,
+and does not with 8e64e5118. The fix has not run on a Pi.
+
 ## Automatic fallback
 
 Use two isolated banks with distinct desktop identities and identical
