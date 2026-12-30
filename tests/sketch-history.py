@@ -14,8 +14,8 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     with disk.open("xb") as f:
         f.truncate(256 << 20)
     cmd = [build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
-           "console=hvc0 driver_async_probe=virtio-pci -- /tests/sketch_history.g.bin",
-           "2048", "4", f"disk={disk}"]
+           "console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/_build/tests/sketch_history.g.bin",
+           "2048", "4", f"share={root}", f"disk={disk}"]
     sizes = [0, 256, 4096, 32768, 65280, 65536]
     for i, count in enumerate(sizes):
         log = subprocess.check_output(cmd, cwd=root, stderr=subprocess.STDOUT, timeout=60, text=True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hash sys.ui_gallery's frames at every display scale and its pages at rest, in two boots.
 
-From the repository root after gmake:
+From the repository root after gmake full:
     python3 tests/ui-gallery.py [--out DIR] [--whole-layout GALLERY_BIN]
 
 Each boot is a disposable offscreen instance with the standalone

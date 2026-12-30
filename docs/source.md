@@ -1129,7 +1129,7 @@ A successful PUT returns the tree hash for the next request.
   new words, and `garden src import src` with the new build takes the
   tree. Its commits from before the change stay readable only by a
   build that reads their words.
-- **The round trip is tested on every build.** `make` imports
+- **The round trip is a host test.** `make test-host` imports
   `src/` into an empty graph, exports it, compares every `.g` file's
   bytes with `src/`'s and the two lists of them, and imports the
   export into a second empty graph for the same root hash. The compiler and
@@ -1678,7 +1678,7 @@ flowchart LR
 Keep these Mac acceptance checks when changing the system. The numbers
 are cited by the build and tests. [Remaining work](source_plan.md)
 
-1. [Round-trip](../lang/roundtrip.sh) `src/` on every build. Import,
+1. [Round-trip](../lang/roundtrip.sh) `src/` in the host tests. Import,
    export byte for byte and reimport for the same root.
    [L3c](measurements/l3c-source-graph.md)
 2. Rename a type across the tree. Text hashes change and code hashes
@@ -1887,7 +1887,7 @@ Decisions 11–53 can be revisited.
     by one placeholder hash, which is no function of structure.
 36. **A write is an import of the tree in memory**, over operations
     that each edit the stored objects in their own way. One path
-    writes definitions, the one `make` tests on every build, and what
+    writes definitions, the one `make test-host` tests, and what
     a put means is what the same edit of a file means. It costs a read
     of the whole tree for every write, and for every other operation
     that reads a tree but a `show`, `find`, `list` or `hash` of a root

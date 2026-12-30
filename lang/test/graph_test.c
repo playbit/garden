@@ -1,6 +1,6 @@
 /* lang/test/graph_test.c: the source graph's model test (docs/source_plan.md
- * L3c), built with the host clang under ASan and UBSan and run by the
- * Makefile on every build. A model of namespaces, each a comment and a
+ * L3c), built with the host clang under ASan and UBSan and run by
+ * `gmake test-host`. A model of namespaces, each a comment and a
  * list of entries in their order, definitions with their full forms and
  * free comments, is the truth; random puts, replace-alls, deletes, moves,
  * places and commits go to the graph and to the model and must agree; a
@@ -3073,6 +3073,61 @@ static void versions_case(void) {
     graph_end(&ga, 0);
 }
 
+static int never(void) {
+    return 0;
+}
+
+/* Read the session's tree and find in it the function whose code hash is
+ * want. How many functions the search hashed. */
+static uint32_t find_program(const uint8_t want[32], char name[DEF_STR_MAX]) {
+    struct session s;
+    name[0] = 0;
+    need(
+        graph_begin(&ga) && graph_session_get(&ga, "find", &s) > 0
+            && !graph_tree_read(&ga, s.root, 0),
+        "read the tree to search");
+    int found = run_find_program(ga.ck, ga.passes, want, name, never);
+    need(found == (name[0] != 0), "a match has a name");
+    uint32_t hashed = 0;
+    for (uint32_t d = 1; d < ga.ck->def_count; d++)
+        hashed += memcmp(ga.ck->program_hash[d], graph_zero_hash, 32) != 0;
+    graph_end(&ga, 0);
+    return hashed;
+}
+
+/* Source starts a program by its code hash alone, and keeps what the search
+ * for it hashed: every main of a tree that checks, and no more than leads to
+ * the match in one that does not. */
+static void find_program_case(void) {
+    uint8_t key[32] = { 47 }, code[4][32];
+    char    name[DEF_STR_MAX];
+    garden_new(&kv_a, buf_a, &ga, key, 1);
+    expect(graph_open(&ga, "main", "find"), 0, "open find");
+    const char first[] = "fn other = exit 7\nfn unused = exit 8\nfn main = exit 1\n";
+    const char second[] = "fn main = exit 2\n";
+    const char third[] = "fn main = exit 3\n";
+    expect(graph_put(&ga, "find", "a", first, sizeof first - 1, NULL), 0, "put a");
+    expect(graph_put(&ga, "find", "b", second, sizeof second - 1, NULL), 0, "put b");
+    expect(graph_put(&ga, "find", "c", third, sizeof third - 1, NULL), 0, "put c");
+    static const char* const names[] = { "a.main", "b.main", "c.main", "a.other" };
+    for (uint32_t i = 0; i < 4; i++) {
+        source_hash("find", names[i], code[i]);
+        serial_a[129] = 0;
+        need(graph_unhex(serial_a + 65, code[i]), "code hash reads");
+    }
+    for (uint32_t i = 0; i < 3; i++) {
+        need(find_program(code[i], name) == 3, "one search hashes every main, and only those");
+        need(!strcmp(name, names[i]), "find each main");
+    }
+    need(find_program(code[3], name) == 4 && !strcmp(name, names[3]), "find another function last");
+    need(find_program(graph_zero_hash, name) == 5 && !name[0], "no such program");
+    const char broken[] = "fn part = missing 1\n";
+    expect(graph_put(&ga, "find", "a.draft", broken, sizeof broken - 1, NULL), 0, "put a draft");
+    need(
+        find_program(code[0], name) == 1 && !strcmp(name, names[0]),
+        "an unfinished definition ends the search at the match");
+}
+
 /* A recursive pair uses one group. Its member identities are stable across
  * a namespace reorder, and an edit to one member changes both identities. */
 static void recursive_source_case(void) {
@@ -3493,6 +3548,7 @@ int main(void) {
     recursive_source_case();
     sourceof_case();
     versions_case();
+    find_program_case();
     declaration_case();
     nearer_name_case();
     clock_source_case();

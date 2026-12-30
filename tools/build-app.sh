@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/build-app.sh <app>: build one app and, for G, its direct requirements
+# tools/build-app.sh <app>: build one app and, for G, the programs it can start
 # (AGENTS.md section 4). An app is a C source relative to the
 # repository, apps/<name>.c for a cell the system runs or tests/<name>.c
 # for a test, or a program of the app language's source tree named as lang
@@ -78,6 +78,38 @@ program_paths() {
     }'
 }
 
+# A boot of a program needs the ones it can start too (tools/selection.py).
+# Build those that are missing, are another version's or were linked before
+# the compiler or runtime there is now, which their code hash does not say.
+build_children() {
+  PATHS=$paths python3 - "$b" "$binary" "$APP_BACKEND" "$APP_LANG" $APP_OBJS cell/cell.ld <<'PYTHON'
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+build, root, *inputs = map(Path, sys.argv[1:])
+since = max(path.stat().st_mtime_ns for path in inputs)
+paths = dict(line.split() for line in os.environ["PATHS"].splitlines())
+todo = [root]
+for binary in todo:
+    for line in binary.with_suffix(".deps").read_text().splitlines()[1:]:
+        kind, code, name = line.split()
+        if kind != "prog" or name not in paths:
+            continue
+        child = build / paths[name]
+        # The program's code hash in its trailer (struct sys_program, cell/sys.h).
+        if (not child.is_file() or not child.with_suffix(".deps").is_file()
+                or child.stat().st_mtime_ns < since
+                or child.read_bytes()[-132:-100].hex() != code):
+            made = subprocess.run(["tools/build-app.sh", name], stdout=subprocess.DEVNULL)
+            if made.returncode:
+                sys.exit(f"tools/build-app.sh: {name}, which {root} can start, does not build")
+        if child not in todo:
+            todo.append(child)
+PYTHON
+}
+
 if [ "$#" -eq 3 ] && [ "$1" = --list ]; then
   program_paths "$2" "$3"
   exit 0
@@ -140,7 +172,7 @@ done
 # A directory is looked at with its files: a file that left it or was
 # renamed in it changes no file's time. Not the files of an editor or of
 # the Finder, whose names begin with a dot.
-cure="run make, or make $record, which builds the compiler, the runtime and their tests and no app"
+cure="run make, or make $record, which builds the compiler and the runtime and no app"
 for input in $APP_WATCH; do
   [ -e "$input" ] || die "$input is missing from the sources named by $record: $cure"
 done
@@ -216,4 +248,5 @@ fi
 # would not see: without the executable make links and copies again.
 elf=$b/elf_app/${binary#"$b"/}
 rm -f "${elf%.bin}.elf"
+[ -z "$program" ] || build_children
 echo "$binary"
