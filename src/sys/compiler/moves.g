@@ -127,6 +127,7 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
     t.subject = local.token
     t.actual = local.effect.consumed
     types.reject t 27 "handle already moved or dropped"
+    let _ = types.collect t
     return
   }
   if !local.effect.replaced then local.effect.read = true

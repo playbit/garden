@@ -1119,13 +1119,14 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out "_ stands for "
     if t.subject == 0 then parse.put out "Some" else parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out ", whose handle no arm takes: give it an arm"
-  } else if lex.same message "move from a field" then {
-    let name = instance.local_name tree t.subject
-    parse.put out name
-    push out 46
-    parse.put out (parse.spelling tree.input (int t.actual))
+  } else if lex.same message "move from a part" then {
+    place out tree t.subject
     parse.put out " is part of "
-    parse.put out name
+    var base = t.subject
+    while tree.nodes[int base].kind == parse.Field || tree.nodes[int base].kind == parse.Index || tree.nodes[int base].kind == parse.Prefix {
+      base = tree.nodes[int base].a
+    }
+    if tree.nodes[int base].kind == parse.Name then parse.put out (types.spelling tree tree.nodes[int base]) else parse.put out "a value"
     if t.expected != 0 then parse.put out ", which is no var"
   } else if t.code == 17 then {
     for member in cycles[int t.subject..int t.actual] {
