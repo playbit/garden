@@ -3,24 +3,18 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 
 
-def run(tree, out, variant):
-    out.mkdir()
-    source = out / "client.c"
-    with source.open("wb") as generated:
-        subprocess.run([BUILD / "lang", "build", tree, f"tests.branch_identity.{variant}"],
-                       stdout=generated, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out],
-                   cwd=ROOT, check=True)
-    disk = out / "disk"
+def run(out, variant):
+    disk = out / (variant + ".disk")
     with disk.open("xb") as f:
         f.truncate(512 << 20)
-    binary = (out / "app.bin").relative_to(ROOT)
+    binary = (out / (variant + ".bin")).relative_to(ROOT)
     line = f"console=hvc0 driver_async_probe=virtio-pci share=garden cellshare=1 -- /garden/{binary}"
     for stage in range(4):
         vm = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
@@ -41,5 +35,9 @@ if __name__ == "__main__":
         shutil.copytree(ROOT / "src", tree)
         shutil.copyfile(ROOT / "tests/fixtures/branch_identity.g", tree / "tests/branch_identity.g")
         shutil.copyfile(ROOT / "tests/fixtures/fs-store/fs_prefix_fork.g", tree / "tests/fs_prefix_fork.g")
-        for variant in ("explicit", "named"):
-            run(tree, Path(tmp) / variant, variant)
+        variants = "explicit", "named"
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", BUILD / "native",
+                        "--tree", tree, *(f"tests.branch_identity.{v}={v}.bin" for v in variants)],
+                       cwd=ROOT, check=True)
+        for variant in variants:
+            run(Path(tmp), variant)

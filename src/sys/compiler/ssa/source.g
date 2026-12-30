@@ -2169,7 +2169,8 @@ fn lends_place tree ref types.Source, node u32 -> bool = {
 fn discover_projection tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, n parse.Node = {
   let id_base = int n.a
   let base = tree.nodes[id_base]
-  if n.kind == parse.Field && owns_fields t (instance.outer t inferred[id_base]) then lend_owners tree writes n.a
+  let whole = instance.outer t inferred[id_base]
+  if n.kind == parse.Field && owns_fields t whole || handle_buffer t whole then lend_owners tree writes n.a
   let call = (base.kind == parse.Call || base.kind == parse.Prefix && tree.input.tokens[int base.token].kind == lex.Copy) && instance.stack_sequence (instance.outer t inferred[id_base]).kind
   if call && base.kind == parse.Prefix then {
     targets[id_base] = TEMPORARY
@@ -3895,18 +3896,6 @@ fn moves_array tree ref types.Source, stack slice Step, id u32 -> bool = {
   true
 }
 
--- Whether a field or an element is all that is read of the value that the
--- blocks and choices on the stack give.
-fn only_read tree ref types.Source, stack slice Step -> bool = {
-  for i in 0..stack.len {
-    let step = stack[stack.len - 1 - i]
-    let kind = tree.nodes[int step.node].kind
-    let gives = kind == parse.If || kind == parse.IfLet || kind == parse.Match || kind == parse.Block || step.phase == tree.nodes.len
-    if step.node != 0 && !gives then return kind == parse.Field || kind == parse.Index
-  }
-  false
-}
-
 -- A guard narrows an immutable option without changing its storage.
 -- A handle lies behind its tag. Moving it ends the option's life.
 -- An option of an option that owns something is refused.
@@ -3918,6 +3907,7 @@ fn only_read tree ref types.Source, stack slice Step -> bool = {
 -- owner slot. Transfer the handle, never the slot, into Some.
 -- Standalone runtime bodies have no ownership or placement tables.
 -- A result and an arm of a choice take a buffer's handles along.
+-- settle_value's step takes no handles. Who takes them is below it.
 fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, id u32, value u32, locals int, stack slice Step, targets slice u32, writes slice u32 -> str = {
   let n = types.operand tree id
   let discarded = stack.len > 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase < 0
@@ -3943,13 +3933,15 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     if !address && parent.kind != parse.Index && parent.kind != parse.Field && !indexing then return "unsupported owner array use"
   }
   if handle_buffer t (instance.outer t value) then {
-    if stack.len == 0 then return "unsupported handle buffer result"
-    let next = stack[stack.len - 1]
+    let settles = stack.len != 0 && stack[stack.len - 1].node == id && stack[stack.len - 1].phase == tree.nodes.len + 2
+    let depth = if settles then stack.len - 1 else stack.len
+    if depth == 0 then return "unsupported handle buffer result"
+    let next = stack[depth - 1]
     let parent = tree.nodes[int next.node]
     if parent.kind != parse.Index && parent.kind != parse.Field && !split_buffer t (instance.outer t value) then return "unsupported handle buffer use"
     let result = next.node == 0 && next.phase >= 0 || parent.kind == parse.Return
     let chosen = (parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match) && parent.a != id
-    if writes[int id] != BORROW_HANDLE && (result || chosen) && !only_read tree stack then consume_owner f s tree n
+    if writes[int id] & BORROW_HANDLE == 0 && (result || chosen) then consume_owner f s tree n
   }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
