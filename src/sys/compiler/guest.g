@@ -74,7 +74,6 @@ fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t r
   instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred[0..inferred.len])
   if t.error.len != 0 || t.excess_store then return
   if let refused = t.output then { if refused.len != 0 then return }
-  if late.whole errors t tree != 0 then return
   var called = buffer u32
   for _ in tree.nodes { push called 0 }
   late.check errors t tree s bindings q fields messages edges[0..edges.len] inferred[0..inferred.len] called[0..called.len]

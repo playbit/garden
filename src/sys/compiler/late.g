@@ -1191,7 +1191,8 @@ fn carry out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
 
 -- Two limits of an executable. A blob has one slot however many constants
 -- name it, and the default store has one writer: its private records or
--- the persistent roots. The status, 2 for a program refused whole.
+-- the persistent roots. The status, 2 for a program refused whole. The
+-- native compile finds both where it reads the records and lays out storage.
 fn whole out ref buffer byte, t ref types.Table, tree ref types.Source -> int = {
   var blobs = buffer u32
   var records = false
