@@ -26,7 +26,7 @@ type Type = rec
 -- Keep the type IDs and the current signature's type variable names
 -- until the driver renders the diagnostics.
 type Issue = rec
-  order u32,
+  function u32,
   code byte,
   member u32,
   statement u32,
@@ -72,6 +72,7 @@ type Table = rec
   first_type u32,
   excess_store bool,
   store_limit u32,
+  function u32,
   member u32,
   statement u32,
   variables buffer 8 u32,
@@ -108,7 +109,7 @@ fn collect t ref Table -> bool = {
   if t.error.len == 0 || t.code == 0 then return false
   if let issues = t.issues then {
     if issues.len >= 1024 then return false
-    push issues Issue { 0, t.code, t.member, t.statement, t.subject, t.expected, t.actual, t.variables, t.error }
+    push issues Issue { t.function, t.code, t.member, t.statement, t.subject, t.expected, t.actual, t.variables, t.error }
     t.error = buffer 128 byte
     t.code = 0
     t.expected = 0
@@ -117,6 +118,21 @@ fn collect t ref Table -> bool = {
     return true
   }
   false
+}
+
+-- lang/run.c stops after the first pass that reports anything: names
+-- and types, then what suspends, then storage and references. The body
+-- walk reports for all three. A limit and a type that contains itself are reported beside any.
+fn stage item Issue -> int = {
+  let message = item.message[0..item.message.len]
+  match item.code {
+    4 => 0
+    13 => if lex.same message "unbound temporary handle" then 3 else 1
+    20 => if lex.same message "global initializer suspends" then 2 else 1
+    25 => if lex.same message "type contains itself" then 0 else 3
+    21 | 22 | 23 | 24 | 26 | 27 | 29 | 33 => 3
+    _ => 1
+  }
 }
 
 fn detail t ref Table, code byte, message str, subject u32, expected u32, actual u32 = {

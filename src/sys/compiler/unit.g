@@ -561,13 +561,25 @@ fn place out ref buffer byte, tree ref types.Source, id u32 = {
     if node.kind != parse.Prefix then depth = depth + 1
     node = tree.nodes[int node.a]
   }
-  if node.kind == parse.Name then parse.put out (types.spelling tree node) else parse.put out "the value"
+  if node.kind == parse.Name || node.kind == parse.Global then parse.put out (types.spelling tree node) else parse.put out "the value"
   while depth > 0 {
     depth = depth - 1
     if path[depth] == 0 then parse.put out "[]" else {
       push out 46
       parse.put out (parse.spelling tree.input (int path[depth]))
     }
+  }
+}
+
+-- Where a value is copied to (instance.copy_use).
+fn copied_place out ref buffer byte, tree ref types.Source, node u32, context u32 = {
+  match context {
+    1 => parse.put out "the result"
+    2 => parse.put out "the message"
+    3 => parse.put out "the program argument"
+    4 => parse.put out "the child initializer"
+    5 => parse.put out "the block's result"
+    _ => place out tree node
   }
 }
 
@@ -637,11 +649,19 @@ fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table
     parse.put out ", not "
     parse.put out (instance.local_name tree t.actual)
   } else if lex.same message "constructed link" then {
+    if t.actual == 1 || t.actual == 5 then {
+      copied_place out tree 0 t.actual
+      parse.put out " holds a link into "
+      parse.put out (instance.local_name tree t.expected)
+      return true
+    }
     parse.put out "a link into "
     parse.put out (instance.local_name tree t.expected)
-    parse.put out (if t.actual != 0 then " in the value built aside for " else " is stored in ")
-    if tree.nodes[int t.subject].kind == parse.Name || tree.nodes[int t.subject].kind == parse.Index || tree.nodes[int t.subject].kind == parse.Field then place out tree t.subject else parse.put out (types.spelling tree tree.nodes[int t.subject])
-    if t.actual != 0 then parse.put out ", which its copy would break"
+    parse.put out (if t.actual == 6 then " in the value built aside for " else " is stored in ")
+    copied_place out tree t.subject t.actual
+    if t.actual == 6 then parse.put out ", which its copy would break"
+  } else if lex.same message "links into two roots" then {
+    parse.put out "links into two roots in one value"
   } else return false
   true
 }
@@ -716,10 +736,10 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
       type_name out t tree t.actual
     }
   } else if lex.same message "block return escapes" then {
-    parse.put out (instance.local_name tree t.subject)
+    parse.put out (if t.subject == 0 then "a temporary" else instance.local_name tree t.subject)
     parse.put out " -> the block's result"
   } else if lex.same message "escape to place" then {
-    parse.put out (instance.local_name tree t.subject)
+    if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
     parse.put out " -> "
     place out tree t.expected
   } else if lex.same message "shrink through place" then {
@@ -1000,7 +1020,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
     parse.put out " -> the coroutine"
   } else if lex.same message "copy holds links" then {
-    if t.expected == 1 then parse.put out "the result" else if t.expected == 2 then parse.put out "the message" else if t.expected == 3 then parse.put out "the program argument" else if t.expected == 4 then parse.put out "the child initializer" else place out tree t.subject
+    copied_place out tree t.subject t.expected
     parse.put out " is a copy of "
     type_name out t tree t.actual
     parse.put out ", which holds links"
@@ -1099,13 +1119,14 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out "_ stands for "
     if t.subject == 0 then parse.put out "Some" else parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out ", whose handle no arm takes: give it an arm"
-  } else if lex.same message "move from a field" then {
-    let name = instance.local_name tree t.subject
-    parse.put out name
-    push out 46
-    parse.put out (parse.spelling tree.input (int t.actual))
+  } else if lex.same message "move from a part" then {
+    place out tree t.subject
     parse.put out " is part of "
-    parse.put out name
+    var base = t.subject
+    while tree.nodes[int base].kind == parse.Field || tree.nodes[int base].kind == parse.Index || tree.nodes[int base].kind == parse.Prefix {
+      base = tree.nodes[int base].a
+    }
+    if tree.nodes[int base].kind == parse.Name then parse.put out (types.spelling tree tree.nodes[int base]) else parse.put out "a value"
     if t.expected != 0 then parse.put out ", which is no var"
   } else if t.code == 17 then {
     for member in cycles[int t.subject..int t.actual] {
@@ -1156,8 +1177,8 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out (if lex.same message "decimal needs a floating point type" then " is not " else " does not fit ")
     type_name out t tree t.actual
-  } else if lex.same message "None needs an optional context" then parse.put out "None fits no context" else if lex.same message "expected a boolean condition" || lex.same message "try needs a boolean or option" || lex.same message "expected an array, buffer, view or slice" then {
-    parse.put out (if lex.same message "expected a boolean condition" then "expected bool or opt, got " else if lex.same message "try needs a boolean or option" then "try takes a bool or opt, got " else "cannot index ")
+  } else if lex.same message "None needs an optional context" then parse.put out "None fits no context" else if lex.same message "expected a boolean condition" || lex.same message "try needs a boolean or option" || lex.same message "copy needs a reference, view or slice" || lex.same message "expected an array, buffer, view or slice" then {
+    parse.put out (if lex.same message "expected a boolean condition" then "expected bool or opt, got " else if lex.same message "try needs a boolean or option" then "try takes a bool or opt, got " else if lex.same message "copy needs a reference, view or slice" then "copy takes a reference, got " else "cannot index ")
     type_name out t tree t.actual
   } else value_diagnostic out s tree t message
 }
@@ -1178,6 +1199,15 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "binding has no value" && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " has no value"
+  } else if lex.same message "name already bound" && t.subject != 0 then {
+    parse.put out (instance.local_name tree t.subject)
+    parse.put out " is already bound"
+  } else if lex.same message "expected a range, collection or receive channel" then {
+    parse.put out "for over "
+    type_name out t tree t.actual
+  } else if lex.same message "if let needs an option" then {
+    parse.put out "if let needs an opt, got "
+    type_name out t tree t.actual
   } else if lex.same message "expected a value argument" then {
     parse.put out "expected "
     type_name out t tree t.actual
@@ -1296,6 +1326,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if (lex.same message "immutable binding" || lex.same message "element is read-only") && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out (if t.actual != 0 then " is a parameter" else " is a let")
+  } else if lex.same message "static data changes root" || lex.same message "no reference changes root" then {
+    parse.put out (if lex.same message "static data changes root" then "static data -> " else "nothing -> ")
+    parse.put out (instance.local_name tree t.expected)
   } else if lex.same message "stored borrow of a shrinkable global" || lex.same message "reference changes root" then {
     let def = if lex.same message "reference changes root" then t.actual else t.subject
     if def != 0 then {
@@ -1319,7 +1352,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
       parse.put out (instance.local_name tree t.expected)
       return
     }
-    parse.put out (if lex.same message "reference outlives its storage" then " -> the result" else if t.actual == 2 then " -> the arm's value" else if t.actual == 1 then " -> the block's value" else " -> the branch's value")
+    parse.put out (if lex.same message "reference outlives its storage" then " -> the result" else if t.actual == 3 then " -> the case's value" else if t.actual == 2 then " -> the arm's value" else if t.actual == 1 then " -> the block's value" else " -> the branch's value")
   } else if (lex.same message "shrink under argument" || lex.same message "shrink under held reference" || lex.same message "shrink under live reference") && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " under "
@@ -1507,6 +1540,65 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
   }
 }
 
+-- The token past an argument: a group, a name or a literal, and what is
+-- read from it.
+fn past_argument input ref parse.Input, first int -> int = {
+  var i = first
+  while input.tokens[i].kind == lex.Full || !parse.starts input.tokens[i].kind && input.tokens[i].kind != lex.Lbrace && parse.starts_expression input i parse.Normal {
+    i = parse.after input i
+  }
+  loop {
+    var depth = 0
+    loop {
+      match input.tokens[i].kind {
+        lex.Lparen | lex.Lbrace | lex.Lbracket => depth = depth + 1
+        lex.Rparen | lex.Rbrace | lex.Rbracket => depth = depth - 1
+        lex.End => return i
+        _ => { }
+      }
+      i = parse.after input i
+      if depth <= 0 then break
+    }
+    if input.tokens[i].kind == lex.Dot then i = parse.after input i else if input.tokens[i].kind != lex.Lbracket then return i
+  }
+}
+
+-- The checker reads no argument of a call with too few or too many, nor
+-- one that stands where a block belongs. Their names stay unreported.
+fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse.Node, first_param u32, caller int = {
+  var params = 0
+  var args = 0
+  var id = first_param
+  while id != 0 {
+    params = params + 1
+    id = p.nodes[int id].next
+  }
+  id = call.b
+  while id != 0 {
+    args = args + 1
+    id = p.nodes[int id].next
+  }
+  var at_token = parse.after input (int p.nodes[int call.a].token)
+  while input.tokens[at_token].kind == lex.Dot {
+    at_token = parse.after input (parse.after input at_token)
+  }
+  var param = first_param
+  id = call.b
+  while id != 0 {
+    let next = past_argument input at_token
+    let blocks = param != 0 && p.nodes[int p.nodes[int param].a].kind == parse.FunctionType
+    if params != args || blocks && p.nodes[int id].kind != parse.Block then {
+      for j in 0..names.issues.len {
+        let issue = names.issues[j]
+        if issue.member == caller && issue.token >= at_token && issue.token < next && !issue.dependent then names.issues[j].end = issue.start
+      }
+    }
+    at_token = next
+    id = p.nodes[int id].next
+    if param != 0 then param = p.nodes[int param].next
+  }
+}
+
 -- In argument position an empty block or one assignment can denote
 -- a record. Resolve the nominal type in the callee's namespace. A use
 -- of the field name as the left side was provisional during the walk.
@@ -1530,6 +1622,7 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
       push names.issues Issue { member = caller, token = int call.token, dependent = true }
       break
     }
+    if names.issues.len != 0 then unread names p input call fnc.a (types.member s.definitions[0..s.definitions.len] call.token)
     var param = fnc.a
     var arg = call.b
     while param != 0 && arg != 0 {
@@ -1741,20 +1834,20 @@ fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
   false
 }
 
+-- References are checked in each function after those it calls, and in
+-- the globals after every function.
+fn rank q ref instance.Queue, item types.Issue -> u32 = if item.function != 0 then q.functions[int item.function - 1].rank else 0x100000 + item.member
+
 -- Limits from expanding concrete instances follow declaration checks.
-fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> bool = {
+fn issue_after tree ref types.Source, q ref instance.Queue, prior types.Issue, item types.Issue -> bool = {
   if prior.code == 4 || item.code == 4 then return prior.code == 4 && item.code != 4
   if layout_issue tree prior != layout_issue tree item then {
     if prior.code == 8 || item.code == 8 then return prior.member > item.member
     return layout_issue tree item
   }
-  if prior.code >= 21 && prior.code <= 22 && item.code >= 21 && item.code <= 22 then {
-    let p = tree.nodes[int tree.definitions[int prior.member].node].kind
-    let n = tree.nodes[int tree.definitions[int item.member].node].kind
-    if p != n then return p == parse.Global
-  }
-  let a = if prior.order != 0 then prior.order else prior.member
-  let b = if item.order != 0 then item.order else item.member
+  let placed = types.stage prior == 3 && types.stage item == 3
+  let a = if placed then rank q prior else prior.member
+  let b = if placed then rank q item else item.member
   if a == b && prior.code == 38 && item.code != 38 && outer_binding tree prior then return true
   if a == b && prior.code != 38 && item.code == 38 && outer_binding tree item then return false
   if a == b then return prior.statement > item.statement
@@ -1763,16 +1856,35 @@ fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> boo
 
 -- The body and placement passes run in dependency order. A
 -- standalone check presents errors in declaration order.
-fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
+-- Whether a report about a reference follows from an earlier one of its
+-- statement. A clash of roots says nothing of the reports after it. Two
+-- values that outlive a block or copy links are two reports.
+fn repeats prior types.Issue, item types.Issue -> bool = {
+  if prior.function != item.function || prior.member != item.member || prior.statement != item.statement || prior.code != item.code then return false
+  let before = prior.message[0..prior.message.len]
+  let message = item.message[0..item.message.len]
+  let same = lex.same before message
+  if item.code == 23 then return same && prior.subject == item.subject && prior.expected == item.expected
+  if !same && lex.same before "a shrinkable global needs a single root" then return false
+  let outlives = "reference outlives its block"
+  if same && lex.same message outlives && item.subject != 0 && prior.subject != item.subject then return false
+  prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same before outlives
+}
+
+-- The binding pass named it. An initializer has just the one statement.
+fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue = {
   var merge = false
+  var last = 3
   for diagnostic in diagnostics {
-    if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || diagnostic.code == 21 || diagnostic.code == 22 || diagnostic.code == 27 then merge = true
+    let stage = types.stage diagnostic
+    if stage != 0 && stage < last then last = stage
+    if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || stage == 3 then merge = true
   }
   if merge then {
     for i in 1..diagnostics.len {
       let issue_data = diagnostics[i]
       var j = i
-      while j > 0 && issue_after tree diagnostics[j - 1] issue_data {
+      while j > 0 && issue_after tree q diagnostics[j - 1] issue_data {
         diagnostics[j] = diagnostics[j - 1]
         j = j - 1
       }
@@ -1785,6 +1897,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       parse.put out names.messages[int item.subject..int item.actual]
       continue
     }
+    if types.stage item > last then continue
     if i > 0 && (item.code == 8 && lex.same item.message[0..item.message.len] "duplicate enum tag" || item.code == 10 && item.statement == 0) then {
       var repeated_tag = false
       for j in 0..i {
@@ -1792,18 +1905,23 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       }
       if repeated_tag then continue
     }
-    if item.code == 7 && lex.same item.message[0..item.message.len] "expected a local" && i > 0 && diagnostics[i - 1].member == item.member then continue
-    if item.code == 21 || item.code == 23 then {
-      var duplicate = false
-      for j in 0..i {
-        let prior = diagnostics[j]
-        if prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
+    if item.code == 7 && lex.same item.message[0..item.message.len] "unresolved name" then {
+      var named = false
+      for prior in diagnostics {
+        if prior.code == 0 && prior.member == item.member then named = true
       }
+      if named then continue
+    }
+    if item.code == 7 && lex.same item.message[0..item.message.len] "expected a local" && i > 0 && diagnostics[i - 1].member == item.member then continue
+    let joined = item.code == 21 && item.actual == 1 && lex.same item.message[0..item.message.len] "a shrinkable global needs a single root"
+    if (item.code == 21 || item.code == 23) && !joined then {
+      var duplicate = false
+      for prior in diagnostics[0..i] { if repeats prior item then duplicate = true }
       if duplicate then continue
     }
     if item.code == 22 && i != 0 then {
       let previous = diagnostics[i - 1]
-      if item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
+      if item.function == previous.function && item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
     }
     if item.code == 38 then {
       var repeated = false
@@ -2021,7 +2139,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   }
   if diagnostics.len != 0 then {
     let _ = types.collect_type t
-    emit out diagnostics names cycles[0..cycles.len] s tree t
+    emit out diagnostics names cycles[0..cycles.len] s tree t q
     return 1
   }
   if t.error.len != 0 then {

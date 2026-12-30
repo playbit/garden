@@ -406,8 +406,7 @@ fn signatures t ref types.Table, tree ref types.Source, q ref instance.Queue, fi
   }
 }
 
-fn waits t ref types.Table, f instance.Function, owner u32 = {
-  let start = if let issues = t.issues then issues.len else 0
+fn waits t ref types.Table, f instance.Function = {
   for i in int f.first_use - 1..t.uses.len {
     let item = t.uses[i]
     if item.kind == instance.Suspension then {
@@ -437,7 +436,16 @@ fn waits t ref types.Table, f instance.Function, owner u32 = {
     }
     if item.last then break
   }
-  if let issues = t.issues then { for j in start..issues.len { issues[j].order = owner } }
+}
+
+-- The function a call is in. The vertex of a block names no function,
+-- so take the first of those that the block is written in.
+fn caller q ref instance.Queue, edge instance.Call, member u32 -> u32 = {
+  for i in 0..q.functions.len { if q.functions[i].vertex == u32 edge.caller then return u32 i + 1 }
+  for i in 0..q.functions.len {
+    if q.functions[i].live && q.functions[i].member == member then return u32 i + 1
+  }
+  0
 }
 
 fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call = {
@@ -449,6 +457,7 @@ fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, e
       if target.shrinking && target.definition != 0 then {
         let index = types.member tree.definitions n.token
         t.member = u32 index
+        t.function = caller q edge t.member
         t.statement = u32 (unit.statement tree.input tree.definitions[index] (int n.token))
         types.detail t 21 "coroutine result" target.definition 0 0
         let _ = types.collect t
@@ -457,18 +466,11 @@ fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, e
     }
   }
   if concurrent then {
-    for f in q.functions {
-      if !f.live || f.first_use == 0 then continue
-      var owner = f.member
-      if f.blocks[0] != 0 then {
-        for call in edges {
-          if u32 call.destination == f.vertex && call.node != 0 then {
-            owner = u32 (types.member tree.definitions tree.nodes[int call.node].token)
-            break
-          }
-        }
-      }
-      waits t f owner
+    for i in 0..q.functions.len {
+      let f = q.functions[i]
+      t.function = u32 i + 1
+      if f.live && f.first_use != 0 then waits t f
     }
+    t.function = 0
   }
 }
