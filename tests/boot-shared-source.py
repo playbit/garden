@@ -122,8 +122,6 @@ def exercise(tmp, package):
 
     def builds():
         log = console.read_text(errors="replace")
-        # Even on a miss only the startup handshake crosses the build port.
-        assert "bedrock: port: build: 120 bytes in, 1 out" in log, log[-3000:]
         return app_jobs(log)
 
     def activate(h):

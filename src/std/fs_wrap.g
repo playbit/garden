@@ -1,6 +1,7 @@
--- Filesystem envelope v1: RFC 9180 base mode, draft-ietf-hpke-pq-05
+-- Envelope v1: RFC 9180 base mode, draft-ietf-hpke-pq-05
 -- MLKEM768-X25519 (draft-connolly-cfrg-xwing-kem-11), HKDF-SHA256,
--- AES-256-GCM. One fresh encapsulation protects one 32-byte epoch secret.
+-- AES-256-GCM. One fresh encapsulation protects one 32-byte secret: an epoch's in
+-- a filesystem, or one end's in a handshake (std.pair).
 const VERSION byte = 1
 
 const EPOCH_SECRET byte = 1
@@ -113,6 +114,13 @@ fn sealchallenge recipientkey str, context ref Context, coins str, nonce str, ou
 }
 
 scrub fn sealbound recipientkey str, context ref Context, coins str, secret str, out view byte -> bool = {
+  let info = binding context
+  sealinfo recipientkey info coins secret out
+}
+
+-- Info says what the envelope is for, in at most 118 bytes (extract). It starts
+-- with a domain of its own, so an envelope for one purpose never opens as another.
+scrub fn sealinfo recipientkey str, info str, coins str, secret str, out view byte -> bool = {
   if recipientkey.len != 1216 || coins.len != 64 || secret.len != 32 || out.len != 1169 then return false
   var xsecret = arr 32 byte
   var xenc = arr 32 byte
@@ -121,7 +129,6 @@ scrub fn sealbound recipientkey str, context ref Context, coins str, secret str,
   var mlsecret = arr 32 byte
   if !mlkem.encapsulate recipientkey[0..1184] coins[0..32] out[1..1089] mlsecret then return false
   let shared = combine mlsecret xsecret xenc recipientkey[1184..1216]
-  let info = binding context
   let keys = cipher shared info
   var body = arr 48 byte
   blit body[0..32] secret
@@ -143,6 +150,11 @@ fn openchallenge seed str, context ref Context, wrapped str, out view byte -> bo
 }
 
 scrub fn openbound seed str, context ref Context, wrapped str, out view byte -> bool = {
+  let info = binding context
+  openinfo seed info wrapped out
+}
+
+scrub fn openinfo seed str, info str, wrapped str, out view byte -> bool = {
   if seed.len != 32 || wrapped.len != 1169 || out.len != 32 then return false
   if wrapped[0] != VERSION then return false
   var expanded = arr 96 byte
@@ -157,7 +169,6 @@ scrub fn openbound seed str, context ref Context, wrapped str, out view byte -> 
   var mlsecret = arr 32 byte
   if !mlkem.decapsulate key wrapped[1..1089] mlsecret then return false
   let shared = combine mlsecret xsecret wrapped[1089..1121] xrecipient
-  let info = binding context
   let keys = cipher shared info
   var body = arr 48 byte
   blit body wrapped[1121..1169]

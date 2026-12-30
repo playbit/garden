@@ -30,10 +30,7 @@ def seed(directory, installed):
     if installed:
         disk.symlink_to(image)
     try:
-        # Checking all of sys.garden.main and its children outgrows
-        # Source's share of the default 2 GiB bootstrap.
-        memory = ["mem=4096"] if installed else []
-        garden("boot", *memory, "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         try:
             garden("src", "import", tree)
@@ -59,7 +56,7 @@ def seed(directory, installed):
         if installed:
             key = directory / "build-cache.key"
             if key.stat().st_mode & 0o077 or key.stat().st_size != 32:
-                raise RuntimeError("expected a private compiler key")
+                raise RuntimeError("expected a private installation key")
         else:
             image.replace(build / "pi-gpu/initial.store")
     finally:
