@@ -1,0 +1,42 @@
+# Device 0 fills the journal with 32 saves. A delete is none of the 28 changes,
+# so those are not used up. Then nothing can be saved, moved, deleted or closed
+# there, and what is there stays, also after a restart.
+0 save Main a 0
+0 look Main r0
+0 fork Anna r0
+0 save Main b 2
+0 remove Main b
+0 save Main b 4
+0 remove Main b
+0 save Main b 6
+0 remove Main b
+0 save Main b 8
+0 remove Main b
+0 save Main b 10
+0 remove Main b
+0 save Main b 12
+0 remove Main b
+0 save Main b 14
+0 remove Main b
+0 save Main b 16
+0 remove Main b
+0 save Main b 18
+0 remove Main b
+0 save Main b 20
+0 remove Main b
+0 save Main b 22
+0 remove Main b
+0 save Main b 24
+0 remove Main b
+0 save Main b 26
+0 remove Main b
+0 save Main b 28
+0 remove Main b
+0 save Main b 30
+0 remove Main b
+0 save Main a 70
+0 move Main a c
+0 remove Main a
+0 close Anna
+0 restart
+0 save Main a 76

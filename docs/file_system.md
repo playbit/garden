@@ -1520,7 +1520,7 @@ sequenceDiagram
   use it. Everything else returns `Full` until enough is given back. A write that
   finds the disk full removes what it needs before it returns, and the
   project's other sessions wait meanwhile. The
-  1,024 saves and 9,216 file changes that a project's journal can hold are
+  1,024 saves and 11,268 file changes that a project's journal can hold are
   a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on, and
@@ -1540,13 +1540,16 @@ sequenceDiagram
   that were given back. A save there returns `Missing`, or `Unavailable` over a file
   that was given back. After the close it returns the same.
 - **Sessions on the same view share it.** Exact views take no `wait` or
-  `recover`. A branch holds up to 4,096 files and folders, and all open views
-  together the same number. The catalogue has room of its own for 1,024 entries
+  `recover`. A branch holds up to 4,096 files and folders with its root, and
+  all open views together the same number. The catalogue has room of its own for 1,024 entries
   besides Main, closed ones included. Opening a view returns `Full` when its
   files do not fit beside the others. A save that adds files can also return
   `Full` while somebody else's view is open, and its handle is then gone. So
   can a new branch, once merges have moved some thousand files in open views. Two different views of a
   project with more than about 2,000 files cannot be open together.
+- **Devices that filled a branch apart keep their own files.** Where the files
+  of both do not fit into one branch, neither device takes the other's saves. It
+  asks for them again later, and takes them once enough files are deleted on both.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
 [Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
