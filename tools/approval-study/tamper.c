@@ -85,8 +85,8 @@ static uint32_t count_keys(uint8_t prefix, uint32_t len) {
     return n;
 }
 
-static void approval_put(const uint8_t binding[32], const uint8_t tag[32]) {
-    uint8_t key[APPROVAL_KEY] = { 'a' };
+static void approval_put(uint8_t kind, const uint8_t binding[32], const uint8_t tag[32]) {
+    uint8_t key[APPROVAL_KEY] = { kind };
     memcpy(key + 1, binding, 32);
     cell_assert(!cache_write(key, sizeof key, tag, 32));
 }
@@ -105,7 +105,7 @@ void cell_main(const struct sys_boot_info* boot) {
     if (op("rows")) {
         n = drop_keys('i', COMPILED_KEY);
     } else if (op("unseal")) {
-        n = drop_keys('a', APPROVAL_KEY);
+        n = drop_keys('a', APPROVAL_KEY) + drop_keys('c', APPROVAL_KEY);
     } else if (op("child")) {
         n = change(current, "home: on screen", true);
     } else if (op("gateway")) {
@@ -116,21 +116,34 @@ void cell_main(const struct sys_boot_info* boot) {
         cell_assert(n && !(current->direct[n] & 1));
         current->direct[n] |= 1;
     } else if (op("forge") || op("transplant")) {
+        n = change(current, "home: on screen", true);
+        boot_binding(current, current->binding);
+        for (uint32_t i = 0; i < 2; i++) {
+            uint8_t        key[APPROVAL_KEY] = { "ac"[i] };
+            const uint8_t* value = NULL;
+            memcpy(key + 1, before, 32);
+            int64_t t = cache_read();
+            cell_assert(t >= 0 && kv_get(cache, t, key, sizeof key, &value) == 32);
+            memcpy(tag, value, 32);
+            cell_assert(kv_end_read(cache, t) == 0);
+            /* The best a digest beside the selection can do is this one. */
+            if (op("forge"))
+                approval_statement(current->binding, tag);
+            approval_put("ac"[i], current->binding, tag);
+        }
+    } else if (op("promote")) {
+        /* Call a prepared selection chosen, with the tag that says prepared. */
         uint8_t        key[APPROVAL_KEY] = { 'a' };
         const uint8_t* value = NULL;
-        n = change(current, "home: on screen", true);
-        memcpy(key + 1, before, 32);
+        memcpy(current, slot_at(SYS_BOOT_SLOT_TRIAL), SYS_BLOCK_SIZE);
+        memcpy(key + 1, current->binding, 32);
         int64_t t = cache_read();
         cell_assert(t >= 0 && kv_get(cache, t, key, sizeof key, &value) == 32);
         memcpy(tag, value, 32);
         cell_assert(kv_end_read(cache, t) == 0);
-        boot_binding(current, current->binding);
-        /* The best a digest beside the selection can do is this one. */
-        if (op("forge"))
-            approval_statement(current->binding, tag);
-        approval_put(current->binding, tag);
+        approval_put('c', current->binding, tag);
     } else if (op("swap")) {
-        /* A selection that was approved for staging and never chosen. */
+        /* A selection that was staged and never chosen. */
         memcpy(current, slot_at(SYS_BOOT_SLOT_TRIAL), SYS_BLOCK_SIZE);
     } else if (!op("show")) {
         fail("unknown edit");
@@ -168,9 +181,11 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY(" bytes ");
         put_u64(row_bytes);
         SAY(" approvals ");
-        put_u64(count_keys('a', APPROVAL_KEY));
+        uint32_t prepared = count_keys('a', APPROVAL_KEY);
+        uint64_t bytes = row_bytes;
+        put_u64(prepared + count_keys('c', APPROVAL_KEY));
         SAY(" bytes ");
-        put_u64(row_bytes);
+        put_u64(bytes + row_bytes);
         SAY("\n");
     }
 }

@@ -747,15 +747,16 @@ proceed independently.
    remembers on the owner's behalf.
 
    **Result.** [Keep the dedicated key](measurements/approval-study.md) and
-   let it vouch for the approved selection instead of three compiler rows.
-   One tag, committed with the slot at stage, kept every service through a
-   restart, fallback, return and power cut with all rows deleted. It
-   withheld them after a changed child or edge, which the rows allow.
-   A digest outside the store needs a second durable record and an update
-   order on each target. The Pi and hosted installation were simulated.
+   let it vouch for the chosen selection instead of three compiler rows.
+   With the rows deleted, tags committed with the slot kept every service
+   through a restart, an interrupted confirmation and a fallback, and
+   restored them at the restart after a return. They withheld services
+   after a changed child or edge, which the rows allow. A digest outside
+   the store needs a second durable record and an update order on each
+   target. The Pi and hosted installation were simulated.
 
-**Decision.** Require all three results before removing the dedicated
-key. Show the cost of rebuilding is acceptable, offline and recovery
+**Decision.** Require all three results before removing the build tags
+or their rows. The third found no cheaper replacement for the key. Show the cost of rebuilding is acceptable, offline and recovery
 promises hold, and service admission is at least as strict with an empty
 cache. Keep the existing mechanism if the alternative only moves its
 complexity elsewhere. Track separately what can disappear sooner.

@@ -289,12 +289,12 @@ def observe(g, *words, study=None):
     wait(lambda: "ome: on screen" in g.log(), "the desktop's first frame")
     log = g.log()
     last = log[log.rindex("study: booted "):]
-    build, seal, expect, t1, t2 = re.match(
-        r"study: booted ([0-9a-f]{64}) seal (\S+) expect (\S+) ns (\d+) (\d+)", last).groups()
+    build, seal, choice, expect, t1, t2 = re.match(
+        r"study: booted ([0-9a-f]{64}) seal (\S+) choice (\S+) expect (\S+) ns (\d+) (\d+)", last).groups()
     services = re.findall(r"study: (\S+) rows (\w+) (granted|withheld) ns (\d+)", last)
     granted = [s[0] for s in services if s[2] == "granted"]
     answers = management(g, "#gateway" in granted)
-    return dict(build=build, seal=seal, expect=expect,
+    return dict(build=build, seal=seal, choice=choice, expect=expect,
                 rows="approved" if all(s[1] == "approved" for s in services) else "refused",
                 granted=granted, answers=answers, confirmed="current copied to good" in log,
                 child="changed" if "Home: on screen" in log else "same",
@@ -330,42 +330,64 @@ def cases(only):
             try:
                 if edit:
                     g.tamper(edit)
-                if edit == "child":  # let the changed selection confirm itself first
-                    assert observe(g, study="seal")["confirmed"]
+                if edit == "child":  # a boot without the key cannot check, and confirms it
+                    seen = observe(g, *OFFLINE, study="choice")
+                    assert seen["confirmed"] and seen["child"] == "changed", seen
                     g.halt()
-                first = observe(g, "system=previous", study="seal")
+                first = observe(g, "system=previous", study="choice")
                 g.halt()
-                return dict(before=first, after=observe(g, study="seal"))
+                return dict(before=first, after=observe(g, study="choice"))
             finally:
                 g.close()
         return run
 
-    def fallback(label):
+    def fallback(label, edit=None):
         g = Garden(label, "chosen", key)
         try:
+            if edit:
+                g.tamper(edit)
             out = g.direct("")  # no GPU: both attempts of B end before readiness
             assert "attempt 2" in out and "booting good" in out, out[-3000:]
-            return observe(g, study="seal")
+            return observe(g, study="choice")
         finally:
             g.close()
 
-    def unconfirmed(label):
-        g = Garden(label, "chosen", key)
+    def altered(label):
+        """A changed selection with the key present runs out of attempts."""
+        g = Garden(label, "confirmed", key)
         try:
-            g.cli("boot", "offscreen=1", "network=0", "service=0", study="seal")
-            assert "init: G root ready" not in g.log(), "too late to interrupt"
-            g.cut()
-            seen = observe(g, study="seal")
-            assert seen["attempt"][1] == "2", seen
-            return seen
+            g.tamper("child")
+            for attempt in "12":
+                seen = observe(g, study="choice")
+                assert seen["child"] == "changed" and not seen["confirmed"] and not seen["granted"], seen
+                assert seen["attempt"] == ("current", attempt), seen
+                g.halt()
+            return observe(g, study="choice")
         finally:
             g.close()
+
+    def unconfirmed(label, edit=None):
+        for again in range(5):  # a clone that was ready before the cut proves nothing
+            g = Garden(f"{label}-{again}", "chosen", key)
+            try:
+                if edit:
+                    g.tamper(edit)
+                g.cli("boot", "offscreen=1", "network=0", "service=0", study="choice")
+                g.cut()
+                if "init: G root ready" in g.log():
+                    continue
+                seen = observe(g, study="choice")
+                assert seen["attempt"][1] == "2", seen
+                return seen
+            finally:
+                g.close()
+        raise RuntimeError("never interrupted before readiness")
 
     def cut_choice(delay):
         def run(label):
             g = Garden(label, "pending", key)
             try:
-                g.boot(study="seal")
+                g.boot(study="choice")
                 chosen, approval = choice(g)
                 record = struct.pack("<II", 37, 64) + bytes.fromhex(chosen + approval[3:])
                 with socket.socket(socket.AF_UNIX) as s:
@@ -373,7 +395,7 @@ def cases(only):
                     s.sendall(record)
                     time.sleep(delay / 1000)
                     g.cut()
-                return observe(g, study="seal")
+                return observe(g, study="choice")
             finally:
                 g.close()
         return run
@@ -404,7 +426,7 @@ def cases(only):
         """A disk without its key: the person's files, then a way back to management."""
         g = Garden(label, "confirmed", None)
         try:
-            first = observe(g, study="seal")
+            first = observe(g, study="choice")
             g.halt()
             began = time.monotonic()
             g.manage(True)
@@ -413,7 +435,7 @@ def cases(only):
             wait(lambda: "init: G root ready" in g.log(), "restored B", 400)
             seconds = round(time.monotonic() - began, 1)
             g.halt()
-            return dict(before=first, after=observe(g, study="seal"), recovery_seconds=seconds)
+            return dict(before=first, after=observe(g, study="choice"), recovery_seconds=seconds)
         finally:
             g.close()
 
@@ -434,7 +456,7 @@ def cases(only):
         finally:
             g.close()
 
-    ways = ("rows", "seal", told("b", "a"))
+    ways = ("rows", "seal", "choice", told("b", "a"))
     table = {}
     for study in ways:
         short = study.split(":")[0]
@@ -447,19 +469,23 @@ def cases(only):
         table["disk copied without key, " + short] = simple("confirmed", None, study, held=None)
         table["staged but not chosen, " + short] = simple("pending", "swap", study)
     table.update({
-        "chosen edit": simple("chosen", None, "seal"),
-        "approved trial": simple("pending", None, "seal", "system=" + root["c"]),
+        "chosen edit": simple("chosen", None, "choice"),
+        "approved trial": simple("pending", None, "choice", "system=" + root["c"]),
         "authorized rollback": rollback(None),
         "rollback without rows": rollback("rows"),
         "return after a changed child": rollback("child"),
         "edited gateway, rows": simple("other", None, "rows"),
-        "edited gateway, seal": simple("other", None, "seal"),
+        "edited gateway, choice": simple("other", None, "choice"),
+        "prepared tag used as chosen": simple("pending", "promote", "choice"),
+        "changed child, key present": altered,
+        "fallback without rows": lambda label: fallback(label, "rows"),
+        "interrupted confirmation without rows": lambda label: unconfirmed(label, "rows"),
         "fallback to good": fallback,
         "interrupted confirmation": unconfirmed,
-        "missing approval": simple("confirmed", "unseal", "seal"),
-        "digest beside the slot": simple("confirmed", "forge", "seal"),
-        "approval moved": simple("confirmed", "transplant", "seal"),
-        "no key grant": simple("confirmed", None, "seal", *OFFLINE),
+        "missing approval": simple("confirmed", "unseal", "choice"),
+        "digest beside the slot": simple("confirmed", "forge", "choice"),
+        "approval moved": simple("confirmed", "transplant", "choice"),
+        "no key grant": simple("confirmed", None, "choice", *OFFLINE),
         "runner told late": simple("chosen", None, told("a")),
         "runner told early": simple("staged", None, told("b", "a")),
         "older disk, runner past it": simple("a", None, told("c", "b")),
@@ -477,22 +503,42 @@ def cases(only):
              "disk copied without key": "refused", "staged but not chosen": "approved"}
     grants = {"rows": {"compiled rows gone": [], "changed gateway": clip, "disk copied without key": []},
               "seal": {k: [] for k, v in seals.items() if v != "approved"},
+              "choice": {k: [] for k, v in seals.items() if v != "approved" or k == "staged but not chosen"},
               "expect": {k: [] for k in ("changed child", "added edge", "changed gateway", "staged but not chosen")}}
     want = {f"{k}, {m}": dict(seal=v, granted=grants[m].get(k, all3)) for m in grants for k, v in seals.items()}
+    for name, who in want.items():  # what the person sees, and what was made good
+        who["child"] = "changed" if name.startswith("changed child") else "same"
+        held = name.startswith(("control", "compiled", "older", "disk"))
+        who["confirmed"] = not held and not (name.endswith("choice") and who["granted"] == [])
+    offline = dict(granted=[], confirmed=True, choice="no-key", answers="nothing")
     want.update({
-        "chosen edit": dict(build="B", granted=all3, confirmed=True), "approved trial": dict(build="C", granted=all3),
-        "authorized rollback": dict(build="A", granted=all3), "rollback without rows": dict(build="A", granted=all3, rows="refused"),
-        "return after a changed child": dict(build="B", granted=all3),
-        "edited gateway, rows": dict(build="D", granted=clip), "edited gateway, seal": dict(build="D", seal="approved", granted=clip),
-        "fallback to good": dict(build="A", granted=all3), "interrupted confirmation": dict(build="B", granted=all3, confirmed=True),
-        "missing approval": dict(seal="missing", granted=[]), "digest beside the slot": dict(seal="refused", granted=[]),
-        "approval moved": dict(seal="refused", granted=[]), "no key grant": dict(seal="no-key", granted=[]),
-        "runner told late": dict(build="B", granted=[]), "runner told early": dict(build="A", granted=all3),
-        "older disk, runner past it": dict(build="A", granted=[]), "disk without key": dict(granted=all3)})
+        "chosen edit": dict(build="B", granted=all3, confirmed=True),
+        "approved trial": dict(build="C", choice="missing", granted=all3, confirmed=False, answers="cells"),
+        "authorized rollback": dict(build="A", granted=all3, before=offline),
+        "rollback without rows": dict(build="A", granted=all3, rows="refused", before=offline),
+        "return after a changed child": dict(build="B", granted=all3, before=offline),
+        "edited gateway, rows": dict(build="D", granted=clip),
+        "edited gateway, choice": dict(build="D", choice="approved", granted=clip),
+        "prepared tag used as chosen": dict(build="C", seal="approved", choice="refused", granted=[], confirmed=False),
+        "changed child, key present": dict(build="B", granted=all3, child="same"),
+        "fallback to good": dict(build="A", granted=all3, confirmed=False),
+        "fallback without rows": dict(build="A", granted=all3, rows="refused", confirmed=False),
+        "interrupted confirmation": dict(build="B", granted=all3, confirmed=True),
+        "interrupted confirmation without rows": dict(build="B", granted=all3, rows="refused", confirmed=True),
+        "missing approval": dict(seal="missing", choice="missing", granted=[]),
+        "digest beside the slot": dict(seal="refused", choice="refused", granted=[], child="changed", confirmed=False),
+        "approval moved": dict(seal="refused", choice="refused", granted=[], child="changed", confirmed=False),
+        "no key grant": dict(seal="no-key", granted=[]),
+        "runner told late": dict(build="B", granted=[], confirmed=True),
+        "runner told early": dict(build="A", granted=all3),
+        "older disk, runner past it": dict(build="A", granted=[]),
+        "disk without key": dict(granted=all3, before=dict(seal="refused", granted=[]))})
+    want.update({k: dict(choice="approved", granted=all3) for k in table if k.endswith("after choose")})
     if only:
         table = {k: v for k, v in table.items() if any(o in k for o in only)}
     results = OUT / "results.jsonl"
-    assert set(want) >= {k for k in table if not k.startswith("power cut") and k != "keyless worker"}
+    # A stage cut and the worker check themselves.
+    assert set(want) >= {k for k in table if not k.endswith("into a stage") and k != "keyless worker"}
     names = {v: k.upper() for k, v in build.items()}
 
     def one(item):
@@ -506,8 +552,13 @@ def cases(only):
                     assert part["jobs"] == 0, part  # nothing was compiled to start it
                     assert (part["answers"] == "nothing") == ("#gateway" not in part["granted"]), part
             last = r.get("after", r)
-            wrong = {k: last[k] for k, v in want.get(name, {}).items() if last[k] != v}
-            assert not wrong, (wrong, want[name], r)
+            expected = dict(want.get(name, {}))
+            first = expected.pop("before", {})
+            wrong = {k: last[k] for k, v in expected.items() if last[k] != v}
+            wrong.update({"first " + k: r["before"][k] for k, v in first.items() if r["before"][k] != v})
+            if name.endswith("after choose") and last["build"] not in "BC":
+                wrong["build"] = last["build"]
+            assert not wrong, (wrong, r)
         except Exception as e:  # keep the other questions running
             r = dict(error=repr(e)[-3000:])
         with results.open("a") as f:

@@ -18,16 +18,18 @@ guests at a time. The boots take about two minutes, the build much longer.
 No case opens a profile, disk or key it did not make. Remove the directory
 after inspecting it.
 
-- [guest.diff](guest.diff) is the experiment. Init writes an approval of the
-  whole selection when it stages one, in the same commit. On every boot it
-  prints what the build rows, the approval and an expectation from the
-  runner each say. A `study=` word chooses which of them the grants follow.
-  Without the word they follow the build rows, as in Garden today.
+- [guest.diff](guest.diff) is the experiment. Init tags the whole selection
+  as prepared when it stages one and as chosen when the owner chooses it,
+  each in the slot's own commit. On every boot it prints what the build
+  rows, the tags and an expectation from the runner each say. A `study=`
+  word chooses which of them the grants follow. Without the word they
+  follow the build rows, as in Garden today.
 - [tamper.c](tamper.c) is a foreign first cell for a stopped disk. It has
   what anyone who can write the disk has, and no key.
 - [exercise.py](exercise.py) edits, stages, chooses and confirms a real
   desktop, keeps a copy of the disk at each step, and boots a fresh clone
-  for each question. It checks every answer against the table it expects.
+  for each question. It checks the services, build, confirmation and files
+  of each boot against the table it expects.
 
 Name some cases to run only those, for example
 `tools/approval-study/exercise.py cases DISKS "changed child"`. Run
