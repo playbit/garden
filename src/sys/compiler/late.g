@@ -738,8 +738,21 @@ fn spawn_site out ref buffer byte, t ref types.Table, tree ref types.Source, s r
     add w { op = Spawned, node = call.b, want = t.items[int signature].a, in_place = n.flags == 1 }
     return
   }
-  let argument = t.items[int (type_of t tree inferred call.a)].a
+  let argument = t.items[int (type_of t tree inferred (instance.program_head tree call))].a
   if call.b != 0 && !transferable out t tree s fields w argument true then return
+  var count = 0
+  var binding = n.b
+  while binding != 0 {
+    let item = tree.nodes[int binding]
+    count = count + 1
+    if count == 32 || (types.spelling tree item).len > 64 then {
+      var line = begin t tree 4
+      parse.put line "a spawn takes at most 31 bindings of at most 64 bytes"
+      finish out line false
+      return
+    }
+    binding = item.next
+  }
   value w call.a 0 false
   if call.b != 0 then {
     value w call.b (if varies out t tree s fields w argument then u32 0 else argument) false
@@ -931,6 +944,13 @@ fn waits out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
     return
   }
   let n = tree.nodes[int step.node]
+  if n.d != 0 && earlier tree step == CASES then {
+    var line = begin t tree 4
+    parse.put line "more than 32 cases"
+    finish out line false
+    w.held_count = step.mark
+    return
+  }
   value w n.a 0 false
   if n.b != 0 then {
     let elem = (channel_type t tree inferred n.a).a
@@ -951,17 +971,6 @@ fn earlier tree ref types.Source, step Step -> int = {
     c = int n.next
   }
   count
-}
-
-fn case out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, fields ref buffer u32, inferred view u32, w ref Walk, step Step = {
-  if step.node != 0 && tree.nodes[int step.node].d != 0 && earlier tree step == CASES then {
-    var line = begin t tree 4
-    parse.put line "more than 32 cases"
-    finish out line false
-    w.held_count = step.mark
-    return
-  }
-  waits out t tree s fields inferred w step
 }
 
 fn received out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, fields ref buffer u32, inferred view u32, w ref Walk, step Step = {
@@ -1097,7 +1106,7 @@ fn act out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snap
   }
   Started => started out t tree s fields messages inferred w step
   Arms => arms t tree fields inferred w step
-  Case => case out t tree s fields inferred w step
+  Case => waits out t tree s fields inferred w step
   Received => received out t tree s fields inferred w step
   Enqueue => enqueue q w step.node
   Global => global_value out t tree s fields w step.node
@@ -1178,6 +1187,38 @@ fn carry out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
     }
     _ => { }
   }
+}
+
+-- Two limits of an executable. A blob has one slot however many constants
+-- name it, and the default store has one writer: its private records or
+-- the persistent roots. The status, 2 for a program refused whole.
+fn whole out ref buffer byte, t ref types.Table, tree ref types.Source -> int = {
+  var blobs = buffer u32
+  var records = false
+  var roots = false
+  for member in tree.program {
+    let d = tree.definitions[int member]
+    if d.roles & resolve.LIVE == 0 then continue
+    let decl = tree.nodes[int d.node]
+    if decl.kind == parse.Persist then roots = true else if decl.kind == parse.Constant && tree.nodes[int decl.b].kind == parse.Blob then {
+      var known = false
+      for prior in blobs {
+        if lex.same (types.spelling tree tree.nodes[int prior]) (types.spelling tree tree.nodes[int decl.b]) then known = true
+      }
+      if !known then push blobs decl.b
+    } else if decl.kind == parse.Function && !records then {
+      for node in tree.nodes[int d.node..validate.end tree (int member)] {
+        if validate.record_call tree node then records = true
+      }
+    }
+  }
+  let full = blobs.len > 60
+  if !full && !(records && roots) then return 0
+  t.statement = unit.NOWHERE
+  var line = begin t tree (if full then 4 else 30)
+  parse.put line (if full then "more than 60 blobs in a program" else "private records and persistent roots need separate stores")
+  finish out line false
+  if full then 1 else 2
 }
 
 -- Check the program rooted at the source's root, each refusal printed in

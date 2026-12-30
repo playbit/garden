@@ -22,12 +22,23 @@ fn child tree ref types.Source, b ref bind.Bindings, root int, seen view bool, p
   }
 }
 
+-- Whether a call works on the private records of the default store.
+fn record_call tree ref types.Source, node parse.Node -> bool = {
+  if node.kind != parse.Call then return false
+  let callee = tree.nodes[int node.a]
+  if callee.kind != parse.Name || tree.refs[int callee.token] != 0 then return false
+  let op = types.spelling tree callee
+  op.len >= 6 && lex.same op[0..6] "record" && bind.declarable op
+}
+
 -- Frozen definitions are parsed in namespace order, which may
 -- differ from their order in the input token stream.
 -- Whether the cell has the name it needs. A binding can still be wrong.
 fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n parse.Node, d snapshot.Definition -> bool = {
   let call = resolve.invocation tree.nodes n
-  let head = if n.flags == 3 then tree.nodes[int call.a].b else call.a
+  var head = if n.flags == 3 then tree.nodes[int call.a].b else call.a
+  let given_program = types.operand tree head
+  if n.flags == 3 && given_program.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int given_program.a]) "prog" && tree.refs[int tree.nodes[int given_program.a].token] == 0 then head = given_program.b
   let root = fold.declaration tree (types.operand tree head)
   if root < 0 then return true
   let fnc = tree.definitions[root]
@@ -45,11 +56,7 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
       for node in tree.nodes[first..tree.nodes.len] {
         if node.kind == parse.Function || node.kind == parse.Global || node.kind == parse.Type || node.kind == parse.Constant || node.kind == parse.Persist then break
         if node.kind == parse.Prefix && node.flags == 3 then stored = true
-        if node.kind != parse.Call then continue
-        let callee = tree.nodes[int node.a]
-        if callee.kind != parse.Name then continue
-        let op = types.spelling tree callee
-        if op.len >= 6 && lex.same op[0..6] "record" && bind.declarable op && tree.refs[int callee.token] == 0 then stored = true
+        if record_call tree node then stored = true
       }
     }
     if decl.kind != parse.Persist then continue

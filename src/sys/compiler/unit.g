@@ -1985,6 +1985,8 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     validate.spawned_programs out tree b q
     if out.len != 0 then return 1
     if executable.len != 0 then tree.program = executable[0..executable.len]
+    let refused = late.whole out t tree
+    if refused != 0 then return refused
     late.check out t tree s b q fields messages edges[0..edges.len] inferred[0..inferred.len] calls[0..calls.len]
     if out.len != 0 then return 1
   }

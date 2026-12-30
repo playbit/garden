@@ -30,6 +30,10 @@ const NESTED_LINKS byte = 8
 -- the entire record, just like a reference or handle does.
 const NONPLAIN byte = 128
 
+-- In Value.laid, beside the marks of the last checks: a message type that
+-- was refused, once.
+const REFUSED byte = 4
+
 type Value = rec
   size u32,
   alignment byte,
@@ -185,7 +189,12 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
         if k == types.Bound && item.shape != FIXED then types.reject t 25 "element has no inline size"
         out.size = extent t (array_bytes ty item.size)
         if k == types.Bound then out.alignment = 8
-        if item.shape >= SIZED then types.reject t 26 "variable-size array elements"
+        if k == types.Bound || item.shape >= SIZED then out.shape = FIXED
+        if item.shape >= SIZED then {
+          types.reject t 26 "variable-size array elements"
+          out.size = 0
+          out.alignment = 1
+        }
       } else {
         if item.shape >= SIZED then types.reject t 26 "variable-size elements"
         out.flags = item.flags & (REFERENCE | HANDLE | SLICE | OBJECT | CAPABILITY | ADDRESS)
@@ -430,6 +439,7 @@ fn first_reference t ref types.Table, tree ref types.Source, fields ref buffer u
 
 fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, message u32 = {
   for prior in seen { if prior == message then return }
+  if int message < values.len && values[int message].laid & REFUSED != 0 then return
   loop {
     layout t tree fields values message
     if t.error.len == 0 then break
@@ -444,7 +454,7 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
   let refused = item.flags & ADDRESS != 0 || !held && item.flags & SLICE != 0
   let id = if refused || t.refused_holder then first_reference t tree fields message (!held) else 0
   if refused || id != 0 then {
-    if seen.len < 256 then push seen message
+    values[int message].laid = values[int message].laid | REFUSED
     types.detail t 24 "message holds a reference" message 0 id
     return
   }
@@ -461,11 +471,10 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
 fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   var pending = buffer u32
   var visited = buffer byte
-  push pending root
-  var next = 0
-  while next < pending.len && t.error.len == 0 {
-    let id = pending[next]
-    next = next + 1
+  var depth = instance.save pending 0 root
+  while depth != 0 && t.error.len == 0 {
+    depth = depth - 1
+    let id = pending[depth]
     while visited.len <= int id { push visited 0 }
     if visited[int id] != 0 then continue
     visited[int id] = 1
@@ -486,9 +495,11 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
       }
       types.Program | types.Cell => { }
       types.Named | types.Tuple => {
-        for i in 0..int ty.count { push pending fields[int ty.first + i] }
+        for i in 0..int ty.count {
+          depth = instance.save pending depth fields[int (ty.first + ty.count) - 1 - i]
+        }
       }
-      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => push pending ty.a
+      types.Fixed | types.Bound | types.Optional | types.Packed | types.Send | types.Receive => depth = instance.save pending depth ty.a
       _ => types.reject t 25 "handle stays in its cell"
     }
     if t.error.len != 0 then {
@@ -1057,13 +1068,14 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       }
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
-        if t.error.len != 0 then return
-        let item = values[int id]
-        if site.kind == instance.Spawned then {
-          if item.shape != FIXED then types.detail t 26 "a cell's first message is fixed-size" 0 0 id
-        } else if item.flags & HANDLE != 0 then types.detail t 25 "bytes cannot carry a handle" 0 0 id else if site.kind == instance.Stored && item.shape != FIXED then {
-          t.actual = id
-          types.reject t 26 "store needs a fixed-size value"
+        if t.error.len == 0 then {
+          let item = values[int id]
+          if site.kind == instance.Spawned then {
+            if item.shape != FIXED then types.detail t 26 "a cell's first message is fixed-size" 0 0 id
+          } else if item.flags & HANDLE != 0 then types.detail t 25 "bytes cannot carry a handle" 0 0 id else if site.kind == instance.Stored && item.shape != FIXED then {
+            t.actual = id
+            types.reject t 26 "store needs a fixed-size value"
+          }
         }
       }
     }
