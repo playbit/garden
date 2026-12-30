@@ -7447,7 +7447,7 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
           if !release_value f s imports tree t lhs (aggregate.read f s previous PTR) then return "global release capacity"
         }
         if held then {
-          if !wraps && built_there tree t n.b lhs then return ""
+          if !wraps && writes[int n.b] == 0 && built_there tree t n.b lhs then return ""
           let base, _ = global_place f s g false
           return if replace_holder f s imports t lhs wraps (aggregate.read f s base PTR) (take s) then "" else "global record copy capacity"
         }

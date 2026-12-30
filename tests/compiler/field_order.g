@@ -5,6 +5,7 @@
 -- run: named count 2 part 3 part 1, sum 6
 -- run: nested count 2 count 4 part 1 text 5, sum 7
 -- run: assigned count 2 part 1 part 3, sum 6
+-- run: global count 2 part 1 part 3 part 4, read 3 2 4
 -- run: field count 2 part 1, sum 9
 -- run: left count 2 part 1, sum 0
 -- run: replaced closed closed, kept open
@@ -13,6 +14,7 @@
 type Part = rec n int, name str
 type Pair = rec a Part, n int, b Part
 type Outer = rec pair Pair, n int
+global saved Pair
 type Own = rec n int, name str, tx wchan int
 type Owners = rec a Own, b Own
 
@@ -96,6 +98,12 @@ fn main = {
   var pair = Pair { }
   pair = Pair { part 1, count 2, part 3 }
   print ", sum " (sum pair) "\n"
+  print "global"
+  saved = Pair { part 1, count 2, part 3 }
+  let kept = part 4
+  saved = Pair { saved.b, saved.a.n + 1, kept }
+  assert saved.a.name[0] == 51 && saved.b.name[0] == 52
+  print ", read " saved.a.n " " saved.n " " saved.b.n "\n"
   print "field"
   var held = Outer { pair, 6 }
   held.pair = Pair { part 1, count 2, (Part { 0, "0" }) }
