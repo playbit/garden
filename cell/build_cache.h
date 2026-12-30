@@ -1,12 +1,9 @@
 /* Init and its checked source role share one build at a time. The job
  * endpoint is private. A per-request reply endpoint retires on timeout.
  * The source cell answers a request there with a struct build_result or
- * a struct build_error_reply. After a result init takes the binary a
- * piece at a time through the Memory object the two share, which holds
- * INIT_TRANSFER_SIZE bytes: init sends the piece's offset, a uint64_t,
- * the pieces in order from 0, each INIT_TRANSFER_SIZE bytes but the
- * last, and the source cell sends the offset back once the piece is in
- * the object. Init's drop of its end gives the rest up. */
+ * a struct build_error_reply. A result carries the Memory that the
+ * compiler wrote the binary in, with READ. Init reads it only while
+ * nothing can write it, which SYS_MAP_FROZEN checks, and keeps a copy. */
 #ifndef CELL_BUILD_CACHE_H
 #define CELL_BUILD_CACHE_H
 #include "cell/build.h"
@@ -27,8 +24,9 @@ static inline void build_toolchain(
     sha256_final(&h, id);
 }
 
-/* Source's explicit builds on the private channel. A runtime fits in
- * the shared transfer buffer. EXPORT_PROGRAM returns verified bytes.
+/* Source's explicit builds on the private channel. The reply end is the
+ * first capability. EXPORT_RUNTIME brings its Memory as the second.
+ * EXPORT_PROGRAM returns verified bytes.
  * EXPORT_HASH and EXPORT_LINK return just their digest for START. Only
  * EXPORT_LINK needs verified runtime addresses on a miss. */
 enum export_kind { EXPORT_PROGRAM, EXPORT_RUNTIME, EXPORT_LINK, EXPORT_HASH };

@@ -181,22 +181,10 @@ proceed independently of the Bedrock port.
 
 The Linux service is gone. A [verified installation](source-build.md#verified-installations)
 gets its key and manifest from Bedrock, and its kept builds start without a
-compiler. One piece of the old path is left inside Source, the chunked
-transfer to init.
+compiler. Source and init read a result from the compiler's own Memory
+[in place](source-build.md#a-build). One experiment is left.
 
-**Result.** Source maps the compiler's Memory frozen and checks it
-[in place](source-build.md#a-build). Next, give init read access
-to those same bytes. Init independently verifies the bytes and direct
-requirements it admits and commits a private durable entry. Release
-temporary references on every path, including cancellation and late
-replies. An export may need its own reader until delivery completes.
-
-Remove the staging buffer and offset requests between Source and init
-once every consumer of that buffer has moved. Keep external streaming
-where a transport requires it. Measure copied bytes, mapped address space,
-peak charged memory and how long exports hold the owner's resources.
-
-**Experiment after transfer.** A capability transfer leaves the charge
+**First launch from the result.** A capability transfer leaves the charge
 with its owner. [Program admission](../bedrock/program.c) checks ownership
 and absence of writers. Try letting init allocate the output, keep read
 access and supply the compiler the sole writer. After successful checks,

@@ -82,11 +82,9 @@ suspension in native G. [Retire the C expansion](native_compiler_plan.md#4-accou
 with the backend. Do not design another coroutine representation for C.
 
 Each independent owner [takes a stack when its storage is
-made](stacks.md#5-which-stack-a-value-takes). In native G, release
-temporaries and arrays at their protected lifetime ends. Some now last
-until the function returns, including across a wait. In C, release a
-tuple result's stacks as soon as the caller has finished copying the
-fields and their borrows permit it. Check [all exits](../src/tests/live_lifetimes.g)
+made](stacks.md#5-which-stack-a-value-takes) and gives it back when its
+statement, condition or scope ends, also when another part of the
+function waits later. Check [all exits](../src/tests/live_lifetimes.g)
 and [values held across a wait](../src/tests/held_stacks.g).
 
 ### Passing and returning values
@@ -147,25 +145,25 @@ the caller's use, transfer that responsibility exactly once. Preserve
 the cleanup of handles inside the value independently. Reuse the
 existing copy operation when a value needs new backing or a new layout.
 
-**Next, results.** Let an eligible result become a binding, argument
-or enclosing result directly. In `let xs = make 7`, let `xs` take the
-stack of the buffer built inside `make`. Skip the claim for an empty
-`xs`, the copy and the release after copying. Native G can already
-take over a returned stack when its destination is empty. Use the
-[C results](measurements/live-data-stacks.md#loops) as a control.
-Prioritize native lifetime fixes over new C-only optimizations.
-Preserve old borrows, self-assignment, option tags and each tuple field.
-A successful `await` already [takes over a same-cell task's
-result](stacks.md#5-which-stack-a-value-takes). Use its owner record for
-ordinary results too. Keep spawn and cross-cell transfer rules unchanged
-during the ordinary-call work.
+**Results.** In native G a fresh result
+[reaches its consumer on one stack](measurements/native-results.md).
+A return, each arm of a choice and a `let` leave the value where it lies.
+[One free stack](../tests/compiler/one_stack.g) is enough for a loop over
+several helpers. An assignment copies, since a `ref` to the variable must
+see the new value. Three copies are left to remove. `if let`, `match` and
+`try` copy the payload out of a returned option, a block copies the
+variable it ends with, and a constructor copies a result into its field
+or option. Preserve old borrows, self-assignment, option
+tags and each tuple field.
+An `await` already [takes over a same-cell task's
+result](stacks.md#5-which-stack-a-value-takes). Keep spawn and cross-cell
+transfer rules unchanged during the ordinary-call work.
 
 Delete redundant copies, claims, moves between temporary
 homes and matching cleanup as each case lands. Require the read-only
-chain to stay copy-free, the alias example to need one snapshot, and a
-fresh buffer returned through helpers to reach its consumer in one
-stack. Count bytes copied, peak live slots, binary size and time in
-both compilers. Treat [Channel packing](file_system_plan.md#waiting-for-a-file-to-change)
+chain to stay copy-free and the alias example to need one snapshot.
+Count bytes copied, peak live slots, binary size and time in both
+compilers. Treat [Channel packing](file_system_plan.md#waiting-for-a-file-to-change)
 as a separate cost.
 
 ### Zero initialization

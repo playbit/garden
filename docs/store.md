@@ -2020,9 +2020,9 @@ whose binary is damaged, another size or another program's is deleted,
 with the entry when the bytes are not the hash's. The pin survives. A
 tag mismatch, and a row whose binary the cache holds no longer, take the
 build-on-miss path. The compiler's binary is at most 4 MiB
-(`SYS_PROGRAM_SIZE_MAX`). The exchange between Source and init allows
-16,777,184 bytes (`BUILD_BINARY_MAX`). Neither is the cache's bound. Init takes the binary from the source cell
-in pieces of a megabyte, as a push comes, and stores it in one commit.
+(`SYS_PROGRAM_SIZE_MAX`), and init refuses a result over 16,777,184 bytes
+(`BUILD_BINARY_MAX`). Neither is the cache's bound. Init copies the binary
+from the Memory that the compiler wrote it in and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, the previous header indexed by

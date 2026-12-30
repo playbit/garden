@@ -180,13 +180,20 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
                 return "invalid native reply";
             memcpy(&size, reply->payload, sizeof size);
             /* The compiler's handles went before its status came. A writer
-             * still there could change the bytes after they are checked. */
+             * still there could change the bytes after they are checked.
+             * Source's own handle is one that it can pass on to init. */
             struct sys_mem_info info;
-            const uint8_t*      bytes = cell_mem_frozen((int64_t)reply->caps[0], &info);
-            if (!bytes || !size || size > SYS_PROGRAM_SIZE_MAX || size > info.size)
+            int64_t             mem = cell_cap_clone(
+                (int64_t)reply->caps[0], SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+            const uint8_t* bytes = mem < 0 ? NULL : cell_mem_frozen(mem, &info);
+            if (!bytes || !size || size > SYS_PROGRAM_SIZE_MAX || size > info.size) {
+                if (mem > 0)
+                    cell_cap_drop(mem);
                 return "invalid native result";
+            }
             cell_assert(!job_memory);
-            job_memory = (int64_t)reply->caps[0];
+            cell_cap_drop((int64_t)reply->caps[0]);
+            job_memory = mem;
             job_binary = bytes;
             job.meta.size = size;
             cell_event_remove(at);

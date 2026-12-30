@@ -1386,9 +1386,9 @@
  * GPU's cell holds the other end, from a CLIENT message that names the
  * compositor's cell. A compositor that does not draw with the GPU drops
  * both. */
-#define SYS_BOOT_BUILD                                                                    \
-    19 /* init to Source: its private job Channel, then the Memory a build's bytes cross. \
-          path has the toolchain identity (cell/build_cache.h) */
+#define SYS_BOOT_BUILD                                                             \
+    19 /* init to Source: its private job Channel. path has the toolchain identity \
+          (cell/build_cache.h) */
 /* Optional grants for init's filesystem mount, in path. */
 #define SYS_BOOT_FS_MOUNT                                                  \
     20 /* path: fresh 16-byte boot nonce, then the operator's fsids= value \
