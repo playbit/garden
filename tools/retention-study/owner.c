@@ -22,6 +22,11 @@ static void cut(uint32_t point) {
 }
 
 static void study_batch(void) {
+    if (cut_at != CUT_BATCH)
+        return;
+    /* A batch commits without SYNC. Make it durable, then cut. */
+    int64_t store = cell_store_handle();
+    cell_assert(cell_commit(&store, 1, SYS_COMMIT_SYNC) >= 0);
     cut(CUT_BATCH);
 }
 
@@ -191,11 +196,12 @@ static int64_t mark_pins(struct kv* s, int64_t t) {
     return 0;
 }
 
-/* The production walk's last step, except that a runtime neither embedded
- * nor held refuses the sweep: nothing could start those bytes. */
-static int64_t mark_runtimes(struct kv* s, int64_t t) {
+/* The production walk's last step over the marks from first on. For a named
+ * owner a runtime neither embedded nor held refuses the sweep: nothing here
+ * could start those bytes. A slot may name one its own Bedrock embeds. */
+static int64_t mark_runtimes(struct kv* s, int64_t t, uint32_t first, bool required) {
     const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA + SYS_BINARY_RUNTIME;
-    for (uint32_t i = 0, count = mark_count; i < count; i++) {
+    for (uint32_t i = first, count = mark_count; i < count; i++) {
         if (marks[i].len != BINARY_KEY)
             continue;
         uint8_t prefix[CACHE_PREFIX], key[BINARY_KEY];
@@ -206,7 +212,7 @@ static int64_t mark_runtimes(struct kv* s, int64_t t) {
         int64_t        r = mark_runtime(s, t, id);
         if (r < 0)
             return r;
-        if (!id || !memcmp(id, boot, 32))
+        if (!required || !id || !memcmp(id, boot, 32))
             continue;
         binary_key(key, id);
         if (!marked(key, BINARY_KEY))
@@ -217,15 +223,18 @@ static int64_t mark_runtimes(struct kv* s, int64_t t) {
 
 static int64_t mark_selections(struct kv* s, int64_t t) {
     mark_count = 0;
-    int64_t r = mark_slots(s, t);
-    if (!r)
-        r = mark_holds(s, t);
+    int64_t r = mark_holds(s, t);
     if (!r)
         r = mark_pins(s, t);
     for (uint32_t i = 0; !r && i < sizeof uses / sizeof uses[0]; i++)
         if (uses[i].used && !(uses[i].running && mode == IGNORE_LIVE))
             r = mark_choice(s, t, &uses[i].choice);
-    return r < 0 ? r : mark_runtimes(s, t);
+    if (!r)
+        r = mark_runtimes(s, t, 0, true);
+    uint32_t named = mark_count;
+    if (!r)
+        r = mark_slots(s, t);
+    return r < 0 ? r : mark_runtimes(s, t, named, false);
 }
 
 static int64_t study_mark(struct kv* s, int64_t t) {
@@ -288,9 +297,13 @@ static int64_t publish(const char* name, const struct sys_boot_slot* h) {
 }
 
 /* The complete selection the rows of one toolchain give code: every edge
- * authenticated, all bytes held. Its public blobs travel with it. */
+ * authenticated, all bytes held. Or those bytes alone, with no edge. Its
+ * public blobs travel with it. */
 static int64_t historical(
-    const uint8_t code[32], const uint8_t toolchain[32], struct sys_boot_slot* h) {
+    const uint8_t         code[32],
+    const uint8_t*        toolchain,
+    const uint8_t*        alone,
+    struct sys_boot_slot* h) {
     static struct prepared_selection s;
     static struct build_result       build;
     struct boot_blobs                blobs = { 0 };
@@ -307,8 +320,14 @@ static int64_t historical(
                 return r;
             continue;
         }
-        compiled_key(key, s.entries[i].code, toolchain);
-        r = compiled_row(key, &build);
+        if (alone) {
+            memset(&build.meta, 0, sizeof build.meta);
+            memcpy(build.meta.binary, alone, 32);
+            r = 0;
+        } else {
+            compiled_key(key, s.entries[i].code, toolchain);
+            r = compiled_row(key, &build);
+        }
         if (!r)
             r = selection_bind(&s, i, build.meta.binary, build.edges, build.meta.count);
         int64_t size, mem = r < 0 ? r : cell_cached_program(build.meta.binary, &size);
@@ -375,6 +394,7 @@ static int64_t choice_of(const struct pin* p, struct sys_boot_slot* out) {
     uint8_t at[COMPILED_KEY];
     binary_key(at, code);
     uint32_t found = 0;
+    bool     unclear = false;
     for (bool first = true;; first = false) {
         int64_t r = next_toolchain(code, at, first);
         if (r == KV_E_NOTFOUND)
@@ -382,8 +402,11 @@ static int64_t choice_of(const struct pin* p, struct sys_boot_slot* out) {
         if (r < 0)
             return r;
         struct sys_boot_slot h;
-        if (historical(code, at + BINARY_KEY, &h) < 0
-            || (by_bytes && memcmp(h.programs[0].binary, p->hash, 32)))
+        if (historical(code, at + BINARY_KEY, NULL, &h) < 0) {
+            unclear = true;
+            continue;
+        }
+        if (by_bytes && memcmp(h.programs[0].binary, p->hash, 32))
             continue;
         bool active = !memcmp(at + BINARY_KEY, active_toolchain, 32);
         if (active || !found || memcmp(h.binding, out->binding, 32))
@@ -392,6 +415,9 @@ static int64_t choice_of(const struct pin* p, struct sys_boot_slot* out) {
         if (active)
             return 0;
     }
+    /* A start by bytes binds no child, so those bytes are the whole choice. */
+    if (!found && !unclear && by_bytes)
+        return historical(code, NULL, p->hash, out);
     return found == 1 ? 0 : found ? SYS_E_BUSY : INIT_E_NOBINARY;
 }
 

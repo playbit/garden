@@ -66,5 +66,5 @@ the existing 1,280-byte v4 record in Python, and init validates them.
 | `interruptions` | Power lost around publication and between batches of a collection |
 | `refusals` | Seven damaged or incomplete roots, and how each one is resolved |
 | `conversion` | Pins by P and by B under an active, replaced, ambiguous or missing compiler |
-| `requirements` | A runtime Bedrock does not embed, and the rows service admission reads |
-| `installed` | A disk written by Source, the compiler and production init |
+| `requirements` | A runtime Bedrock does not embed, for an app and for a slot, and the rows service admission reads |
+| `installed` | A disk written by Source, the compiler and production init, with an app loaded by its bytes |

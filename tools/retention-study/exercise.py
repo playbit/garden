@@ -408,6 +408,7 @@ def comparison(lab):
             # The slot names the shared children, so they stay. The apps' own workers go.
             ("today, compiler replaced", pins, collect(CONTROL, t2), fixed),
             ("today, no compiler", pins, collect(CONTROL), everything),
+            ("idle, converted", records, Plan().grant(None), everything),
             ("candidate, P pins", pins, collect(CANDIDATE), everything),
             ("candidate, no compiler", records, collect(CANDIDATE), kept)], one
 
@@ -615,6 +616,9 @@ def conversion(lab):
         plan = Plan().grant(t1).put(*s.images).row(t1, entry, (lab.tone,)).row(t1, lab.tone)
         plan.named("pin", "app/second", digest(entry)).step("inventory")
         lab.boot(disk, plan, tag="seed")
+        # Its row exists but nothing can check it. The bytes alone would lose the child.
+        run = lab.boot(lab.clone(disk, "convert-linked-bare"), Plan().step("convert").collect(), tag="bare")
+        assert run.collections[0][1] < 0 and run.held() == s.bytes() - {digest(s.catalog)}
         today = lab.clone(disk, "convert-linked-today")
         run = lab.boot(today, Plan().grant(t1).collect(CONTROL), tag="today")
         equal(run.held(), {digest(entry)}, "today keeps the entry alone")
@@ -623,6 +627,25 @@ def conversion(lab):
                        "second: tone 440, font 78776", tag="convert")
         assert run.held() > {digest(entry), digest(lab.tone)} and len(run.held()) == 3
         return "linked B pin: today loses its child, conversion keeps child and asset and starts offline"
+
+    def bytes_choice():
+        """Two rows of one P. The pinned bytes say which of them ran."""
+        disk = lab.disk("convert-by-bytes")
+        c = Choice((lab.worker("B"), lab.tone, lab.gain), (0b110, 0, 0))
+        plan = Plan().grant(t1).put(*a.images, *b.images)
+        rows(rows(plan, t1, a), t3, b).named("pin", "app/worker", digest(c.images[0]))
+        run = lab.boot(disk, plan.grant(t2).step("convert").grant(None).collect(), tag="convert")
+        equal(run.held(), c.bytes(), "by bytes")
+        return "B pin, two older compilers: the selection with those bytes"
+
+    def alone(tag, image):
+        """An app loaded by its bytes. No row ever named it and it binds no child."""
+        disk = lab.disk("convert-" + tag)
+        plan = Plan().put(image, *lab.garbage(3)).named("pin", "app/tone", digest(image)).step("convert")
+        run = lab.boot(disk, plan.collect().named("unhold", "app/tone").collect(), tag="alone")
+        equal(run.held(0), {digest(image)}, tag)
+        assert ("record", "app/tone") in run.inventories[0][1] and not run.held(1)
+        return "B pin, no row and no compiler: those bytes alone"
 
     def downgrade():
         disk = lab.disk("downgrade")
@@ -636,8 +659,9 @@ def conversion(lab):
         lambda: case("active compiler", t1, a, (t1, a), (t3, b)),
         lambda: case("one older compiler", t2, a, (t1, a)),
         lambda: case("two older compilers", t2, None, (t1, a), (t3, b)),
+        lambda: case("two older compilers that agree", t2, a, (t1, a), (t3, a)),
         lambda: case("no compiler grant", None, None, (t1, a)),
-        bytes_pin, downgrade]
+        bytes_pin, bytes_choice, lambda: alone("loaded", lab.tone), downgrade]
 
 
 def requirements(lab):
@@ -658,6 +682,20 @@ def requirements(lab):
         assert run.collections[1][1] < 0 and run.refused == ["a runtime is missing"]
         return "a runtime Bedrock does not embed is kept with its app, and refused when missing"
 
+    def foundation():
+        """A slot carries its own Bedrock, so its programs may need that one's runtime."""
+        def other(image):
+            return image[:24] + digest(b"another runtime") + image[56:]
+        c = Choice((other(lab.player), other(lab.tone)), (0b10, 0))
+        disk = lab.disk("foundation")
+        plan = Plan().put(lab.rock, lab.init, *c.images, *lab.garbage(2))
+        plan.step("stage", c.header(lab, b"other")).collect()
+        plan.named("hold", "app/other", c.header(lab)).collect()
+        run = lab.boot(disk, plan, tag="foundation")
+        equal(run.held(0), c.bytes() | {digest(lab.rock), digest(lab.init)}, "foundation")
+        assert run.collections[1][1] < 0 and run.refused == ["a runtime is missing"]
+        return "a slot may need the runtime of its own Bedrock, a named app may not"
+
     def admission():
         gateway = (BUILD / "apps/gateway.g.bin").read_bytes()
         t = digest(b"T1")
@@ -673,7 +711,7 @@ def requirements(lab):
     text = Path("cell/runtime/mem.c").read_text()
     assert text.count("? -1 : 1;")
     (lab.tmp / "mem.c").write_text(text.replace("? -1 : 1;", "? -1 : 7;"))
-    return [runtime, admission]
+    return [runtime, foundation, admission]
 
 
 def installed(lab):
@@ -696,12 +734,16 @@ def installed(lab):
             gain = tree / "gain.g"
             gain.write_text(gain.read_text().replace("reply 2", "reply 3"))
             header, images = share.prepare(a, tree)
+            # An app a person loads. Production pins its bytes as app/<label>.
+            share.garden(a, "load", BUILD / "tests/hello.g.bin")
         copy = lab.clone(a.disk, "installed-copy")
         with a.services():
             share.garden(a, "collect")
             today, _ = share.inventory(a)
         before = lab.boot(copy, Plan().step("inventory"), tag="before").inventories[-1]
-        run = lab.boot(copy, Plan().collect(), tag="collect")
+        run = lab.boot(copy, Plan().collect().step("convert").collect(), tag="collect")
+        assert run.collections[0][1] < 0 and run.refused == ["a pin names no selection"]
+        assert any(k == "record" for k, _ in run.inventories[-1][1])
         held, _, rows = run.inventories[-1]
         equal(set(held), set(today), "the disk production collected")
         assert {digest(i) for i in images.values()} < set(held) and before[2] > rows == 0
