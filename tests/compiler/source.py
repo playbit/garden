@@ -199,6 +199,8 @@ def identities(runtime, build, profile):
                 before = jobs()
                 answer = action()
                 after = before + ([(key.encode(), tool.hex().encode())] if miss else [])
+                if miss:
+                    runtime["wait"](lambda: len(jobs()) > len(before), "the job on the console")
                 assert jobs() == after, (jobs(), after)
                 return answer
 

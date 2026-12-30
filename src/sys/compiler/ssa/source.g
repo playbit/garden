@@ -5522,6 +5522,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
+-- A try leaves a received record in its data stack, where the record's
+-- slices are relative to it. Other owners move to this function's frame.
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, flags u32 -> str = {
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
@@ -5583,7 +5585,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
     }
   } else {
     let item = instance.outer t inferred[int n.a]
-    if item.kind == types.Optional && (owns_fields t (instance.outer t item.a) || handle_role (instance.outer t item.a) != 0 || optional_handle t (instance.outer t item.a)) && receive_port tree tree.nodes[int n.a] != 0 then {
+    if item.kind == types.Optional && !stack_record t (instance.outer t item.a) && (owns_fields t (instance.outer t item.a) || handle_role (instance.outer t item.a) != 0 || optional_handle t (instance.outer t item.a)) && receive_port tree tree.nodes[int n.a] != 0 then {
       let size = int t.layouts[int (instance.outer t item.a).plain].size + 8
       let dst = aggregate.slot f s size
       if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "receive capacity"
@@ -7397,6 +7399,7 @@ fn replace_array f ref Func, s ref Builder, imports ref Imports, tree ref types.
 -- stack when a receive replaces the previous value in a loop.
 -- The RHS can read or replace this global. Drop the current
 -- owners only after the entire replacement has been captured.
+-- A constructor assigned to a local record drops them itself.
 fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, locals int, homes slice byte -> str = {
   let n = tree.nodes[int step.node]
   let place = types.operand tree n.a
@@ -7414,7 +7417,6 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
   if stack_record t lhs then {
     let held = t.layouts[int lhs.plain].shape == placement.HELD
     let wraps = optional_record_stack t lhs && (instance.outer t inferred[int n.b]).plain == (instance.outer t lhs.a).plain
-    if owns_fields t lhs && tree.refs[int place.token] > ADDRESS && tree.nodes[int n.b].kind != parse.Construct then return "unsupported owner assignment"
     let slot = tree.refs[int place.token]
     if slot <= ADDRESS then {
       let member = compiler.fold.declaration tree place
@@ -7456,8 +7458,9 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
       depth = instance.save stack (copy depth) Step { (if port != 0 then port else n.b), 0 }
       return ""
     }
-    let owned = owning_option t lhs
-    if owned && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
+    let owned = owns_fields t lhs || owning_option t lhs
+    let released = owns_fields t lhs && tree.nodes[int n.b].kind == parse.Construct
+    if owned && !released && !release_fields f s imports tree t local s.path.slots[local] s.path.slots[local + input.LOCALS] then return "owner release capacity"
     if port != 0 then {
       if !optional_array t lhs || homes[local] == 0 then return "unsupported receive destination"
       let issue = receive_array f s pool imports tree t (instance.outer t lhs.a) (imports.base + int homes[local]) 8
@@ -7465,14 +7468,12 @@ fn assign_name f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tr
       s.path.slots[local] = take s
     } else if held then {
       if tree.nodes[int n.b].kind == parse.Construct && !wraps then s.path.slots[local] = take s else if !replace_holder f s imports t lhs wraps s.path.slots[local] (take s) then return "record assignment capacity"
-      if owns_fields t lhs then retain f s imports local lhs.plain
     } else if wraps then {
       if !wrap_record f s imports t lhs (int homes[local]) (take s) then return "option payload capacity"
       s.path.slots[local] = take s
     } else {
       if tree.nodes[int n.b].kind != parse.Construct && !place_record f s imports lhs (int homes[local]) (take s) then return "record assignment capacity"
       s.path.slots[local] = take s
-      if owns_fields t lhs then retain f s imports local lhs.plain
     }
     if owned then retain f s imports local lhs.plain
     return ""

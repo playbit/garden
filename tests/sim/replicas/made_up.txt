@@ -1,0 +1,11 @@
+# Device 1 is sent a save, a branch and an edit that nobody made, after many that it
+# refuses. It keeps the three and passes them on.
+0 save Main d/a 0
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 1
+1 sync 0 0
+1 lie 0 0 81
+1 lie 0 1 82
+1 lie 0 2 83
+2 sync 1 0
