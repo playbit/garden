@@ -9,6 +9,13 @@ On the M5 Max, a directly named G Hello ran with a 544 KiB initramfs
 and 128 MiB configured RAM. The full development archive listed
 129.31 MiB of tests. [Dec 29, small images and concurrent builds](../hosted-builds.md)
 
+## Many worktrees, M5 Max
+
+A second worktree takes all 370 programs from the first in 9.5 to 11.6 s
+with no compiler VM, where it compiled them in 31 to 52 s. With nothing
+changed a run takes 0.7 to 0.9 s, and after an edit in one test 1.9 to 2.3 s.
+[Dec 29, programs shared between worktrees](../program-cache.md)
+
 ## Outside Garden, M4 Pro
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
