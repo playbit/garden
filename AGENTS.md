@@ -155,7 +155,8 @@ The Mac runner returns zero on guest power-off once console output drains.
 A console shutdown or drain failure returns 1. During app development,
 `tools/build-app.sh tests.hello.main` builds just the G test,
 `tools/build-app.sh tests/hello.c` its C twin. Run `gmake` first in a fresh
-checkout or after the script reports stale prerequisites.
+checkout or after the script reports stale prerequisites. `gmake` builds no G
+test and runs no host test. `gmake full` does both. CI runs the host tests.
 
 For a particular test, VM option, store, or source graph operation, use the
 [build and run guide](docs/running.md). Keep new recipes with their tests.
