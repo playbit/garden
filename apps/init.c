@@ -7528,9 +7528,10 @@ static int64_t link_runtime(const uint8_t id[32], struct build_link* link) {
     return 0;
 }
 
-/* Source has selected a program in a snapshot. A hit returns a
- * read-only copy for export or its digest for START. On a miss keep this cache key held through
- * admission and acknowledge only after the authenticated row is committed. */
+/* Source has selected a program in a snapshot. A hit returns the pool's
+ * frozen object, read-only, for export or its digest for START. On a miss
+ * keep this cache key held through admission and acknowledge only after the
+ * authenticated row is committed. */
 static int export_request(const struct sys_event* e) {
     if (compiler_start(e)) {
         cell_event_done();
