@@ -824,6 +824,14 @@ fn schedule_tail tree ref types.Source, t ref types.Table, inferred slice u32, s
 -- enum field offset. Only the last written field can be a tail.
 -- A later operand can change the source of a fixed field
 -- before we place the enclosing record on its stack.
+-- A construction leaves a handle that it takes by name with the name until
+-- its fixed operands are evaluated. A later one can still map that Memory.
+fn kept_handle tree ref types.Source, t ref types.Table, inferred slice u32, form parse.Node, item types.Type, node u32 -> bool = {
+  let source = raw_operand tree node
+  let value = instance.outer t inferred[int source]
+  form.kind == parse.Construct && owns_fields t item && (cap_handle value || endpoint value) && tree.nodes[int source].kind == parse.Name
+}
+
 fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32, fresh bool -> str = {
   var count = 0
   var arg = n.a
@@ -848,7 +856,7 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
       stack[resume].phase = int operand + 1
     } else {
       let part = instance.outer t want
-      depth = schedule_owner t stack (copy depth) want
+      if !kept_handle tree t inferred n item operand then depth = schedule_owner t stack (copy depth) want
       if stack_record t item && inline_value t part && !stack_record t part && !relative_link t part then depth = instance.save stack (copy depth) Step { 0, -3 - t.items.len - int want }
       depth = schedule_field tree t inferred stack (copy depth) operand want
     }
@@ -893,7 +901,7 @@ fn move_field f ref Func, s ref Builder, tree ref types.Source, arg u32 -> bool 
   true
 }
 
-fn store_part f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, dst int, offset int, ordinal u32, arg u32, i int -> str = {
+fn store_part f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, dst int, offset int, ordinal u32, arg u32, i int, placed bool -> str = {
   let addr = aggregate.address f s dst offset
   let part = int imports.fields[int (t.items[int item.plain].first + ordinal - 1)]
   if item.kind == types.Tuple && t.layouts[part].shape >= placement.SIZED then {
@@ -915,8 +923,10 @@ fn store_part f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty addr s.stack[i] then return "nested record capacity"
   } else if inline_value t t.items[part] then {
     if !aggregate.transfer_bytes f s addr s.stack[i] (int t.layouts[part].size) imports.clear imports.move then return "nested field capacity"
+    if placed && optional_handle t t.items[part] && !move_field f s tree arg then return "expected local handle"
   } else {
     aggregate.store_value f s addr s.stack[i]
+    if placed && (cap_handle t.items[part] || endpoint t.items[part]) && !move_field f s tree arg then return "expected local handle"
     if representation t (u32 part) == input.STR then {
       if s.extra[i] == 0 then return "missing field length"
       aggregate.store_value f s (aggregate.address f s addr 8) s.extra[i]
@@ -931,6 +941,19 @@ fn store_part f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- destination after evaluating the fixed operands.
 fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, n parse.Node, start u32, home int -> str = {
   let head = if n.kind == parse.Name || item.kind == types.Tuple then u32 0 else n.a
+  if owns_fields t item && !stack_record t item then {
+    let plain = t.items[int item.plain]
+    var field = head
+    var ordinal = u32 0
+    while field != 0 {
+      let arg = tree.nodes[int field]
+      ordinal = if arg.kind == parse.Named then targets[int field] else ordinal + 1
+      if ordinal == 0 || ordinal > plain.count then return "missing handle field"
+      let part = t.items[int imports.fields[int (plain.first + ordinal - 1)]]
+      if (cap_handle part || endpoint part || optional_handle t part) && !move_field f s tree field then return "expected local handle"
+      field = arg.next
+    }
+  }
   var dst = 0
   if stack_record t item then {
     if home > int ADDRESS then {
@@ -967,7 +990,7 @@ fn construct f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     let ordinal = if field.kind == parse.Named then targets[int arg] else u32 (i - first + 1)
     let size, offset, _ = field_layout imports tree t item (position + ordinal)
     if ordinal == 0 || size == 0 then return "missing field position"
-    let why = store_part f s imports tree t item dst offset (position + ordinal) arg i
+    let why = store_part f s imports tree t item dst offset (position + ordinal) arg i (home != 0)
     if why.len != 0 then return why
     arg = field.next
   }
@@ -2022,6 +2045,7 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
         if !sequence_source tree t inferred targets writes child then return 0, "unsupported block tail"
       }
     }
+    if kept_handle tree t inferred n record child then push writes Write { (raw_operand tree child), BORROW_HANDLE }
     if n.kind == parse.Construct && record.kind == types.Named && enum_tag tree record == 0 then {
       ordinal = if field.kind == parse.Named then targets[int arg] else ordinal + 1
       let plain = t.items[int record.plain]
@@ -5834,7 +5858,7 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
       let value = s.count - 1
       let size, offset, _ = field_layout imports tree t item ordinal
       if value == 0 || size == 0 then return "missing nested value"
-      let why = store_part f s imports tree t item s.stack[value - 1] offset ordinal 0 value
+      let why = store_part f s imports tree t item s.stack[value - 1] offset ordinal 0 value true
       if why.len != 0 then return why
       s.count = value
     }
@@ -5862,7 +5886,7 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
     let size, offset, _ = field_layout imports tree t item ordinal
     let i = s.ordinals[slot]
     if ordinal == 0 || size == 0 || i >= slot then return "missing nested value"
-    let why = store_part f s imports tree t item dst offset ordinal arg i
+    let why = store_part f s imports tree t item dst offset ordinal arg i true
     if why.len != 0 then return why
     s.owner[i] = 0
     s.ordinals[slot] = i + 1

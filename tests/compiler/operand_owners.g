@@ -4,10 +4,12 @@
 -- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
 -- run: given a new owner closed closed, by address closed closed, in a loop closed closed, kept used closed
 -- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
+-- run: mapped by a later operand 1 4103
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
 type Loose = rec tx wchan int, n int
+type Region = rec memory cap Memory, data view byte in memory
 type Name = rec text str, n int
 type Held = rec tx wchan int, name Name, n int
 
@@ -256,6 +258,14 @@ fn assigned = {
   print ", in a loop " (state was_e) " " (state was_g) "\n"
 }
 
+-- A construction can map a Memory that it has taken by name.
+fn region n int -> int = {
+  let m = try memcreate 4096
+  let r = Region { m, (if n == 0 then return 1 else try map m) }
+  r.data[0] = 7
+  r.data.len + int r.data[0]
+}
+
 fn main = {
   replace ()
   leave ()
@@ -263,4 +273,5 @@ fn main = {
   headers ()
   renewed ()
   assigned ()
+  print "mapped by a later operand " (region 0) " " (region 1) "\n"
 }
