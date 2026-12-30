@@ -243,7 +243,7 @@ func shotPath(_ instance: String, _ s: Shot) -> String {
     f.locale = Locale(identifier: "en_US_POSIX")
     f.dateFormat = "yyyyMMdd-HHmmss"
     let whole = s.x == 0 && s.y == 0 && s.w == s.displayW && s.h == s.displayH
-    return "\(shots)/\(instance)-\(f.string(from: Date()))-\(s.frame)" + (whole ? "" : "-\(s.x)-\(s.y)-\(s.w)x\(s.h)") + ".png"
+    return "\(shots)/\(instance.replacingOccurrences(of: "/", with: "-"))-\(f.string(from: Date()))-\(s.frame)" + (whole ? "" : "-\(s.x)-\(s.y)-\(s.w)x\(s.h)") + ".png"
 }
 
 // The file of a picture an agent asked to be kept under a name of its

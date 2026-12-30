@@ -7,6 +7,7 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -213,10 +214,8 @@ def guest(tmp):
 
     def directory_binary():
         with tempfile.TemporaryDirectory() as work:
-            c = Path(work) / "creator.c"
-            c.write_text(lang("build", tree, "creator.main"))
-            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", c, work],
-                           cwd=ROOT, check=True)
+            subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", work, "--inputs", BUILD / "native",
+                            "--tree", tree, "creator.main=app.bin"], cwd=ROOT, check=True)
             return (Path(work) / "app.bin").read_bytes()
 
     def start(code, label, digest):
