@@ -1288,6 +1288,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if (lex.same message "immutable binding" || lex.same message "element is read-only") && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out (if t.actual != 0 then " is a parameter" else " is a let")
+  } else if lex.same message "static data changes root" || lex.same message "no reference changes root" then {
+    parse.put out (if lex.same message "static data changes root" then "static data -> " else "nothing -> ")
+    parse.put out (instance.local_name tree t.expected)
   } else if lex.same message "stored borrow of a shrinkable global" || lex.same message "reference changes root" then {
     let def = if lex.same message "reference changes root" then t.actual else t.subject
     if def != 0 then {
@@ -1777,7 +1780,8 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       if repeated_tag then continue
     }
     if item.code == 7 && lex.same item.message[0..item.message.len] "expected a local" && i > 0 && diagnostics[i - 1].member == item.member then continue
-    if item.code == 21 || item.code == 23 then {
+    let joined = item.code == 21 && item.actual == 1 && lex.same item.message[0..item.message.len] "a shrinkable global needs a single root"
+    if (item.code == 21 || item.code == 23) && !joined then {
       var duplicate = false
       for j in 0..i {
         let prior = diagnostics[j]

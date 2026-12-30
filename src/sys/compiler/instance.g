@@ -106,6 +106,8 @@ fn use_site statement u32, value u32, kind UseKind -> Use = Use { statement, u16
 -- Callers are checked before callees. Record the possible sources
 -- as we visit operands and filter each argument in callee order.
 -- A direct join has no callee. A return carries its diagnostic site.
+-- A join of a shrinkable global with another root is a clash, told where
+-- the arms join. What reads the joined value does not tell it again.
 type Loan = rec
   root_name u32,
   caller_name u32,
@@ -115,6 +117,9 @@ type Loan = rec
   retarget u32,
   link_store bool,
   link_join bool,
+  arm_join bool,
+  clash bool,
+  told bool,
   to_coroutine bool,
   first_closed u16,
   shrink u16,
@@ -3329,7 +3334,12 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
       let first = if prior == 0 then source else earlier
       let form = tree.nodes[int frame.node].kind
       let whole = form == parse.Match || form == parse.Select || first == 0 || t.loans[int first - 1].undivided
-      frame.access.loan = loan t { prior = earlier, source = source, undivided = whole }
+      let joined = types.recovering t && earlier != 0
+      frame.access.loan = loan t { prior = earlier, source = source, undivided = whole, told = joined }
+      if joined then {
+        let site = loan t { source = frame.access.loan, statement = t.statement, joining = true, arm_join = true }
+        push t.uses (use_site site value LoanCheck)
+      }
     }
     if access.expires && frame.access.token == 0 then frame.access.token = access.token
     frame.access.expires = frame.access.expires || access.expires

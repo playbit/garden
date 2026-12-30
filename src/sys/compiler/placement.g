@@ -977,7 +977,15 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.to_coroutine then {
+        if loan.arm_join then {
+          let join = t.loans[int loan.source - 1]
+          if join.clash then {
+            let arm = t.loans[int join.source - 1]
+            let prior = t.loans[int join.prior - 1]
+            let global_last = arm.shrinking && !prior.shrinking
+            types.detail t 21 "a shrinkable global needs a single root" (if global_last then arm.root_name else prior.root_name) (if global_last then prior.root_name else arm.root_name) 1
+          }
+        } else if loan.to_coroutine then {
           -- A coroutine outlives what its caller holds. It borrows
           -- only from what never ends.
           if loan.local != 0 || loan.sources != 0 || loan.last_temp != 0 || loan.shrinking then types.detail t 21 "borrowed coroutine argument" (if loan.local == instance.PARTIAL then 0 else loan.root_name) 0 0
@@ -991,7 +999,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         } else if loan.operation != 0 && loan.retarget != 0 then {
           let target = t.loans[int loan.retarget - 1]
           if !loan.shrinking && loan.definition == 0 && (target.definition != 0 || target.callback || target.far || target.wide || target.sources != 0 || target.block_result != 0 || loan.last_local > target.local && target.local != 0 && loan.last_local != instance.PARTIAL && loan.rank > target.rank) && loan.root_name != 0 then types.detail t 21 "escape to place" loan.root_name loan.operation 0
-        } else if loan.conflict then types.detail t 21 "a shrinkable global needs a single root" loan.root_name loan.other_name 0 else if loan.mapping_owner != 0 then {
+        } else if loan.conflict && loan.told then { } else if loan.conflict then types.detail t 21 "a shrinkable global needs a single root" loan.root_name loan.other_name 0 else if loan.mapping_owner != 0 then {
           if loan.wide || loan.local != loan.mapping_owner then types.detail t 21 "mapped view requires its owning handle" (if loan.wide then 0 else loan.root_name) loan.token loan.caller_name
         } else if loan.link_store && loan.stored then {
           if loan.root_name != 0 then {
@@ -1028,10 +1036,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           let original = t.loans[int loan.retarget - 1]
           let local = loan.local != 0 || loan.sources != 0
           let absent = !local && !loan.static_data && loan.definition == 0 && !loan.wide
+          let nothing = absent && !loan.far && loan.last_temp == 0
           if loan.link_store && loan.wide && types.recovering t then types.detail t 23 "ambiguous link" loan.token loan.caller_name 0 else if loan.link_store && local && (original.wide || original.far) then {
             types.reject t 21 "link destination may reach another root"
           } else if loan.wide || !loan.link_store && loan.far && !original.far || loan.sources != original.sources || loan.local != original.local || loan.last_temp != original.last_temp || loan.definition != original.definition || loan.static_data != original.static_data then {
-            if !loan.link_store then types.detail t 21 "reference changes root" loan.root_name loan.token loan.definition else if !absent then types.detail t 23 "link points outside its storage" loan.token loan.root_name original.root_name
+            if !loan.link_store then types.detail t 21 (if loan.static_data && !local && !loan.wide then "static data changes root" else if nothing then "no reference changes root" else "reference changes root") loan.root_name loan.token loan.definition else if !absent then types.detail t 23 "link points outside its storage" loan.token loan.root_name original.root_name
           }
         } else if !loan.joining && loan.local != 0 then types.detail t 21 "reference outlives its storage" loan.root_name 0 0
       }
@@ -1298,6 +1307,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       item.definition = source.definition
       item.shrinking = source.shrinking
       item.conflict = source.conflict
+      item.told = item.told || source.told
       item.other_name = source.other_name
       item.static_data = item.static_data || source.static_data
       item.wide = item.wide || source.wide
@@ -1305,7 +1315,20 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
     if item.through_parameter && item.source != 0 && item.sources != 0 && t.loans[int item.source - 1].local == 0 then item.last_local = 0
     if item.prior != 0 then {
       let prior = t.loans[int item.prior - 1]
-      if prior.shrinking && (item.shrinking && prior.definition != item.definition || item.local != 0 || item.sources != 0) then {
+      item.told = item.told || prior.told
+      item.clash = prior.shrinking && (if item.shrinking then prior.definition != item.definition else item.local != 0 || item.sources != 0) || item.shrinking && !prior.shrinking && (prior.local != 0 || prior.sources != 0)
+      if item.told && item.clash then {
+        -- The other root goes on, which ends first, or the first of two globals.
+        item.conflict = true
+        if item.shrinking then {
+          item.definition = prior.definition
+          item.shrinking = prior.shrinking
+          item.root_name = prior.root_name
+          item.local = prior.local
+          item.sources = prior.sources
+          item.rank = prior.rank
+        }
+      } else if prior.shrinking && (item.shrinking && prior.definition != item.definition || item.local != 0 || item.sources != 0) then {
         item.other_name = item.root_name
         item.root_name = prior.root_name
       } else if item.shrinking && (prior.local != 0 || prior.sources != 0) then item.other_name = prior.root_name
@@ -1349,6 +1372,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       if item.shrinking then item.conflict = true
       item.definition = 0
       item.static_data = false
+      if item.told && item.clash then item.shrinking = false
     }
     if item.complete then {
       let callee = q.functions[int item.callee - 1]
