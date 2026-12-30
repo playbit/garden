@@ -1523,10 +1523,10 @@ func startVM() {
     }
     runLock.withLock { guestRuns = true }
     vmQueue.async {
-        let downBefore = network ? vmenetsDown() : []
+        let silentBefore = network ? silentVmenets() : []
         vm.start { result in
             if network, case .success = result {
-                watchNetwork(vm, queue: vmQueue, downBefore: downBefore, tries: 3)
+                watchNetwork(vm, queue: vmQueue, before: silentBefore, tries: 3)
             }
             didStart(result)
         }
