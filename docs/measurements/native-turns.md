@@ -109,7 +109,7 @@ sleeping task:
   that never reads it, so the clock is not the cause. Without a sleeping task
   the difference is 2%. The cause is not known.
 
-The other rows differ by up to 6%, with quartiles that overlap. The largest
+The other rows cost up to 6% more, with quartiles that overlap. The largest
 is the stream with a buffer of 1, which was 5% faster than before in the series
 for the clock. Reader and writer fall in and out of step in such a stream.
 
