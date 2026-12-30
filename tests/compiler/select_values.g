@@ -8,6 +8,7 @@
 -- run: x kept v
 -- run: 2 3 5 9 3 6
 -- run: rounds 1436250
+-- run: read 580000
 
 type Held = rec name str, m cap Memory
 
@@ -19,6 +20,10 @@ fn main = {
   var all = 0
   for i in 0..3000 { all = all + round (i % 4) }
   print "rounds " all "\n"
+  let none = sent_none ()
+  var read = 0
+  for i in 0..20000 { read = read + only_read (clone none) (1 + i % 2) }
+  print "read " read "\n"
 }
 
 fn text s str -> arr byte = copy s
@@ -159,6 +164,29 @@ fn moved rx rchan int, n int -> buffer Held = {
     default => b
   }
   c
+}
+
+type One = rec n int, m cap Memory
+
+-- A select that is only read leaves the handles with their variables.
+fn only_read rx rchan int, n int -> int = {
+  let a = held n
+  let b = held (n + 1)
+  let one = One { n, try memcreate 4096 }
+  let two = One { n + 1, try memcreate 4096 }
+  let len = (select {
+    recv rx _ => a
+    default => b
+  }).len
+  let name = (select {
+    recv rx _ => a
+    default => if n > 1 then a else b
+  })[0].name.len
+  let record = (select {
+    recv rx _ => one
+    default => two
+  }).n
+  len + name + record
 }
 
 fn handles = {

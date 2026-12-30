@@ -2026,27 +2026,37 @@ fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializ
   if initializing then catalog.initial = catalog.initial | mask
 }
 
--- What a choice can end in: the arms of a match, the last expressions of
--- blocks and those of the choices within them.
+-- Save the values that a choice gives, one for each arm. A node that is not
+-- a choice saves none.
+fn save_arms tree ref types.Source, rest ref buffer u32, top int, node u32 -> int = {
+  let n = tree.nodes[int node]
+  var next = top
+  if n.kind == parse.If || n.kind == parse.IfLet then {
+    next = instance.save rest next n.b
+    next = instance.save rest next n.c
+  } else if n.kind == parse.Match || n.kind == parse.Select then {
+    var arm = if n.kind == parse.Match then n.b else n.a
+    while arm != 0 {
+      let a = tree.nodes[int arm]
+      next = instance.save rest next (if n.kind == parse.Match then a.b else a.c)
+      arm = a.next
+    }
+  }
+  next
+}
+
+-- What a choice can end in: its arms, the last expressions of blocks and
+-- those of the choices within them.
 fn choice_ends tree ref types.Source, node u32 -> buffer u32 = {
   var ends = buffer u32
-  var waiting = buffer u32
-  push waiting node
-  var i = 0
-  while i < waiting.len {
-    let id = sequence_tail tree waiting[i]
-    let n = tree.nodes[int id]
-    if n.kind == parse.If || n.kind == parse.IfLet then {
-      push waiting n.b
-      push waiting n.c
-    } else if n.kind == parse.Match then {
-      var arm = n.b
-      while arm != 0 {
-        push waiting tree.nodes[int arm].b
-        arm = tree.nodes[int arm].next
-      }
-    } else push ends id
-    i = i + 1
+  var rest = buffer u32
+  var waiting = instance.save rest 0 node
+  while waiting > 0 {
+    waiting = waiting - 1
+    let id = sequence_tail tree rest[waiting]
+    let next = save_arms tree rest waiting id
+    if next == waiting then push ends id
+    waiting = next
   }
   ends
 }
@@ -7936,19 +7946,9 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   while waiting > 0 {
     waiting = waiting - 1
     let node = lend_home tree targets rest[waiting] home
-    let n = tree.nodes[int node]
-    if n.kind == parse.Match || n.kind == parse.Select then {
-      var arm = if n.kind == parse.Match then n.b else n.a
-      while arm != 0 {
-        let a = tree.nodes[int arm]
-        waiting = instance.save rest waiting (if n.kind == parse.Match then a.b else a.c)
-        arm = a.next
-      }
-      continue
-    }
-    if n.kind == parse.If || n.kind == parse.IfLet then {
-      waiting = instance.save rest waiting n.b
-      waiting = instance.save rest waiting n.c
+    let next = save_arms tree rest waiting node
+    if next != waiting then {
+      waiting = next
       continue
     }
     if (instance.outer t inferred[int node]).kind == types.Never then continue
