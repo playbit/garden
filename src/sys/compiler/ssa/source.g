@@ -29,7 +29,7 @@ fn mark_owner s ref Builder, t ref types.Table, depth int, want u32 = {
 
 fn owner t ref types.Table, id u32 -> bool = {
   let item = instance.outer t id
-  representation t id == input.CAP || owns_fields t item || owning_option t item
+  representation t id == input.CAP || owns_fields t item || owning_option t item || nested_owner t item || owned_array t item
 }
 
 fn scalar kind types.Kind -> int = match kind {
