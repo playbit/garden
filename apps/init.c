@@ -2099,12 +2099,11 @@ static void start_display(void) {
  * every Garden, which is what the replicator pairs (cell_store_tree_key).
  * Under a replicator it is an owner, as every cell is: its sync Channel is
  * where the replicator's notice arrives (docs/kvr.md 5). */
-static int64_t        build_jobs;
-static int64_t        home_prepare; /* loaned to each direct Home incarnation */
-static bool           home_prepare_away;
-static int64_t        preparations; /* read end of the explicit preparation service */
-static const uint8_t* build_bytes;
-static uint8_t        cache_secret[32], active_toolchain[32];
+static int64_t build_jobs;
+static int64_t home_prepare; /* loaned to each direct Home incarnation */
+static bool    home_prepare_away;
+static int64_t preparations; /* read end of the explicit preparation service */
+static uint8_t cache_secret[32], active_toolchain[32];
 
 static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
@@ -2291,25 +2290,18 @@ static int64_t start_source(void) {
                 struct sys_boot_message m = { .kind = SYS_BOOT_BUILD };
                 memcpy(m.path, digest, 32);
                 memcpy(m.path + 32, compiler_digest, 32);
-                int64_t jobs, writer = cell_mem_create(INIT_TRANSFER_SIZE);
+                int64_t jobs;
                 pair_or_fail(&build_jobs, &jobs);
                 cell_msg_recv(build_jobs, 1);
-                int64_t reader = writer < 0 ? writer : cell_cap_clone(writer, SYS_RIGHT_READ);
-                build_bytes = reader < 0 ? NULL : cell_mem_map(reader, NULL);
-                if (!build_bytes)
-                    fail("build result memory");
                 struct sys_attachment caps[] = {
                     { .handle = (uint64_t)build_port,
                       .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
                       .disposition = SYS_CAP_MOVE },
                     { .handle = (uint64_t)jobs,
                       .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV,
-                      .disposition = SYS_CAP_MOVE },
-                    { .handle = (uint64_t)writer,
-                      .rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE,
                       .disposition = SYS_CAP_MOVE }
                 };
-                if (cell_msg_send_attached(source_end, &m, sizeof m, caps, 3, 0) < 0)
+                if (cell_msg_send_attached(source_end, &m, sizeof m, caps, 2, 0) < 0)
                     fail("could not grant the build port");
                 build_port = 0;
             }
@@ -3454,7 +3446,7 @@ static void wire_session(void) {
 
 struct object {
     uint8_t  hash[SHA256_SIZE]; /* the binary it holds */
-    int64_t  mem;               /* READ only, frozen; 0 for an empty slot */
+    int64_t  mem;               /* no WRITE, frozen; 0 for an empty slot */
     uint64_t size;              /* the binary's bytes; 0 for an empty slot */
     uint64_t last_use;          /* the start that last took it */
 };
@@ -3473,10 +3465,9 @@ static struct pin pins[PINS_MAX];
 static uint32_t   pin_count;
 static uint32_t   unpins;
 
-static const uint8_t* transfer;                /* the gateway's object, READ, from the first PUSH */
-static uint8_t*       listing;                 /* init's object for BINARIES, mapped with WRITE */
-static int64_t        listing_clone;           /* its READ clone, until a reply carries it */
-static uint8_t        chunk[SYS_MEM_COPY_MAX]; /* copy between binary objects */
+static const uint8_t* transfer;      /* the gateway's object, READ, from the first PUSH */
+static uint8_t*       listing;       /* init's object for BINARIES, mapped with WRITE */
+static int64_t        listing_clone; /* its READ clone, until a reply carries it */
 
 /* Durability. A binary stored is committed there and then, its entry and
  * its Space in one COMMIT without SYNC, since a Space exists from the
@@ -4551,10 +4542,10 @@ static int64_t own_walk(bool count_own) {
  * after it has a parent that ran then, from the same object. Init's own
  * capabilities to a binary object change only by init's ops, none of
  * which runs between the pages, so the second walk counts them as they
- * were then: init hands a binary object's capability to nobody, and were
- * one in another table or inside a message, the object would count as
- * held, which is right: it would not be init's alone to drop. Nothing to
- * walk while the pool is empty. */
+ * were then. Source gets a clone for an explicit build (export_request).
+ * While that is in its table or inside a message the object counts as
+ * held, which is right: it is not init's alone to drop. Nothing to walk
+ * while the pool is empty. */
 static int64_t objects_held(void) {
     bool filled = false;
     for (uint32_t o = 0; o < OBJECTS_MAX; o++) {
@@ -4679,8 +4670,9 @@ static int64_t binary_memory(uint64_t size, int64_t keep) {
 
 /* A frozen copy of the binary hash that entry e names: a new Memory
  * object of its size filled from the entry's Space, its bytes hashed on
- * the way (cell_binary_read), and a READ capability kept while the one that
- * writes is dropped. The capability, or the error. */
+ * the way (cell_binary_read), and a READ capability kept, which can be
+ * cloned and sent, while the one that writes is dropped. The capability, or
+ * the error. */
 static int64_t frozen_copy(
     const uint8_t hash[SHA256_SIZE], const struct binary_entry* e, int64_t keep) {
     int64_t writer = binary_memory(e->size, keep);
@@ -4688,29 +4680,7 @@ static int64_t frozen_copy(
         return writer;
     }
     int64_t r = cell_binary_read(e, hash, writer, NULL);
-    int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ);
-    drop(writer);
-    return frozen;
-}
-
-/* A copy of pool object o's binary in a Memory object of its own, 64 KiB
- * at a time through chunk: a capability to it with rights, which lack
- * WRITE, or the error. */
-static int64_t object_copy(int64_t o, uint32_t rights) {
-    int64_t writer = binary_memory(objects[o].size, o);
-    if (writer < 0) {
-        return writer;
-    }
-    for (uint64_t at = 0; at < objects[o].size; at += sizeof chunk) { /* Bound: INIT_BINARY_MAX */
-        uint64_t left = objects[o].size - at;
-        int64_t  n = (int64_t)(left < sizeof chunk ? left : sizeof chunk);
-        if (!cell_mem_copy(objects[o].mem, (int64_t)at, chunk, n, SYS_RIGHT_READ)
-            || !cell_mem_copy(writer, (int64_t)at, chunk, n, SYS_RIGHT_WRITE))
-        {
-            fail("bug: MEM_COPY between binary objects init holds refused");
-        }
-    }
-    int64_t frozen = cell_cap_clone(writer, rights);
+    int64_t frozen = r < 0 ? r : cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
     drop(writer);
     return frozen;
 }
@@ -5028,10 +4998,11 @@ _Static_assert(
 
 /* The next message of a build's reply Channel, on which init has a credit,
  * into msg, of at most max bytes: its size, or INIT_E_BUILD for what is no
- * such message. What else arrives is served as between requests. Once the
- * deadline has passed or the source cell has gone the credit is taken
- * back: INIT_E_BUILD with a diagnostic, or INIT_E_COMPILER. */
-static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t max) {
+ * such message. It can bring one capability if there is a mem to put it
+ * in. What else arrives is served as between requests. Once the deadline
+ * has passed or the source cell has gone the credit is taken back:
+ * INIT_E_BUILD with a diagnostic, or INIT_E_COMPILER. */
+static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t max, int64_t* mem) {
     bool full = false;
     for (;;) {
         int source_gone = !cell_of(source_cell);
@@ -5064,9 +5035,14 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
                 break;
             }
             int64_t n = INIT_E_BUILD;
-            if (e->kind == SYS_EVENT_MESSAGE && !e->ncaps && e->size <= max) {
+            if (e->kind == SYS_EVENT_MESSAGE && e->ncaps <= (mem ? 1u : 0u) && e->size <= max) {
                 memcpy(msg, e->payload, e->size);
                 n = e->size;
+                if (e->ncaps)
+                    *mem = (int64_t)e->caps[0];
+            } else {
+                for (uint32_t c = 0; c < e->ncaps; c++)
+                    drop((int64_t)e->caps[c]);
             }
             cell_event_remove(i);
             return n;
@@ -5086,43 +5062,17 @@ static int64_t build_await(int64_t mine, uint64_t deadline, void* msg, uint32_t 
     }
 }
 
-/* A built binary of size bytes into the cache under its hash, digest: the
- * source cell puts each piece init asks for in the object the two share
- * (cell/build_cache.h), and the whole is stored as a push stores one. 0,
- * or INIT_E_BUILD for bytes that are not the build's, or a refusal. */
-static int64_t built_store(
-    int64_t                      mine,
-    const struct build_request*  q,
-    const struct build_metadata* meta,
-    uint8_t                      digest[32]) {
-    struct draft* d = &built_draft;
-    int64_t       r = draft_begin(d, meta->size);
-    for (uint64_t at = 0; r == 0 && at < meta->size;) { /* Bound: the binary's pieces */
-        uint64_t got = UINT64_MAX, n = meta->size - at;
-        if (n > INIT_TRANSFER_SIZE)
-            n = INIT_TRANSFER_SIZE;
-        /* The credit follows the send: a pull on a Channel the source cell
-         * has let go of would leave a CLOSED here that nothing takes. The
-         * answer waits in the Channel's one slot until the credit. */
-        if (cell_msg_send(mine, &at, sizeof at, NULL, 0, SYS_MSG_NOW) != 0) {
-            r = INIT_E_BUILD;
-            break;
-        }
-        cell_msg_recv(mine, 1);
-        r = build_await(mine, q->deadline, &got, sizeof got);
-        if (r >= 0)
-            r = r == sizeof got && got == at ? draft_write(d, build_bytes, n) : INIT_E_BUILD;
-        at += n;
-    }
-    if (r == 0) {
-        sha256_final(&d->sum, digest);
-        if (memcmp(digest, meta->binary, 32)
-            || !program_matches(d->base, meta->size, q->identity.program))
-            r = INIT_E_BUILD;
-    }
-    if (r == 0)
-        r = draft_store(d, digest);
-    draft_drop(d);
+/* A build's bytes into the cache under hash, from the Memory that Source
+ * checked them in. Read them only if no capability can write them any more.
+ * program is the code hash that their trailer has to name, or NULL. Drops mem. */
+static int64_t store_memory(
+    int64_t mem, uint64_t size, const uint8_t hash[32], const uint8_t* program) {
+    struct sys_mem_info info;
+    const uint8_t*      bytes = cell_mem_frozen(mem, &info);
+    int64_t             r = INIT_E_BUILD;
+    if (bytes && size <= info.size && (!program || program_matches(bytes, (uint32_t)size, program)))
+        r = store_artifact(bytes, size, hash);
+    drop(mem);
     return r;
 }
 
@@ -5134,8 +5084,8 @@ static int64_t store_build(
     int64_t mine, const struct build_request* q, const uint8_t key[COMPILED_KEY], bool starting) {
     int64_t             r;
     struct build_result built = { 0 };
-    uint8_t             digest[32];
-    r = build_await(mine, q->deadline, &built, sizeof built);
+    int64_t             mem = 0;
+    r = build_await(mine, q->deadline, &built, sizeof built, &mem);
     if (r >= (int64_t)sizeof r && r <= (int64_t)sizeof build_failure) {
         memcpy(&build_failure, &built, (size_t)r);
         diagnostic_size = (uint32_t)r - sizeof r;
@@ -5145,7 +5095,7 @@ static int64_t store_build(
     }
     uint32_t n = r < 0 ? 0 : metadata_size(&built.meta);
     if (r >= 0)
-        r = n ? 0 : INIT_E_BUILD;
+        r = n && mem ? 0 : INIT_E_BUILD;
     if (r == 0 && built.meta.size > BUILD_BINARY_MAX)
         r = INIT_E_TOOBIG; /* more than a build's result carries */
     if (r == 0 && memcmp(&q->identity, &built.identity, sizeof q->identity))
@@ -5156,7 +5106,9 @@ static int64_t store_build(
     /* The executable is the cache's binary under its own hash, and the row
      * is what names it for P and T. */
     if (r == 0)
-        r = built_store(mine, q, &built.meta, digest);
+        r = store_memory(mem, built.meta.size, built.meta.binary, q->identity.program);
+    else if (mem)
+        drop(mem);
     if (r < 0)
         return r;
     static uint8_t row[BUILD_TAG_SIZE + sizeof built.meta + sizeof built.edges];
@@ -5166,7 +5118,7 @@ static int64_t store_build(
     /* Until its row is there nothing names the binary but this: a write at
      * the cap collects. */
     const uint8_t* asked = held;
-    held = digest;
+    held = built.meta.binary;
     r = cache_write(key, COMPILED_KEY, row, BUILD_TAG_SIZE + n);
     held = asked;
     garbage |= r >= 0;
@@ -5899,7 +5851,7 @@ static int64_t ask_source(const void* request, uint32_t size, void* answer, uint
         /* Allow the source lookup its receipt budget plus time to check
          * the graph, commit the pin and reply. */
         uint64_t until = build_now() + (30 + BUILD_RECEIPT_SECONDS) * UINT64_C(1000000000);
-        r = build_await(mine, until, answer, capacity);
+        r = build_await(mine, until, answer, capacity, NULL);
     }
     drop(mine);
     if (r == sizeof(int64_t)) {
@@ -7648,14 +7600,17 @@ static int export_request(const struct sys_event* e) {
     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
     struct build_export x;
-    if (e->size != sizeof x || e->ncaps != 1)
+    if (e->size != sizeof x)
         fail("invalid private cache lookup");
     memcpy(&x, e->payload, sizeof x);
+    if (e->ncaps != (x.kind == EXPORT_RUNTIME ? 2u : 1u))
+        fail("invalid private cache lookup");
     struct build_request q = { 0 };
     memcpy(q.identity.program, x.program, 32);
     memcpy(q.identity.toolchain, active_toolchain, 32);
     q.deadline = build_now() + BUILD_REQUEST_NS;
     int64_t reply = (int64_t)e->caps[0];
+    int64_t made = e->ncaps == 2 ? (int64_t)e->caps[1] : 0;
     cell_event_done();
     cell_msg_recv(build_jobs, 1);
     int64_t             r, cap = 0;
@@ -7665,9 +7620,12 @@ static int export_request(const struct sys_event* e) {
     const void*         answer = &r;
     uint32_t            size = sizeof r;
     if (x.kind == EXPORT_RUNTIME) {
-        r = x.size < SYS_RUNTIME_HEADER + 4 || x.size > SYS_RUNTIME_MAX
-              ? SYS_E_INVALID
-              : store_artifact(build_bytes, x.size, x.runtime);
+        if (x.size < SYS_RUNTIME_HEADER + 4 || x.size > SYS_RUNTIME_MAX) {
+            drop(made);
+            r = SYS_E_INVALID;
+        } else {
+            r = store_memory(made, x.size, x.runtime, NULL);
+        }
         goto done;
     }
     if (x.kind == EXPORT_LINK) {
@@ -7697,7 +7655,7 @@ static int export_request(const struct sys_event* e) {
         answer = built.meta.binary;
         size = sizeof built.meta.binary;
     } else if (o >= 0) {
-        cap = object_copy(o, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
+        cap = cell_cap_clone(objects[o].mem, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
         r = cap < 0 ? cap : (int64_t)built.meta.size;
     } else {
         r = o;
@@ -7733,9 +7691,11 @@ static void lifecycle(const struct sys_event* e) {
     if (compiler_start(e)) /* for the build that init awaits, or a runtime's */
         return;
     if (build_jobs && e->endpoint == (uint64_t)build_jobs && e->kind == SYS_EVENT_MESSAGE) {
-        if (e->size != sizeof(struct build_export) || e->ncaps != 1)
+        if (e->size != sizeof(struct build_export) || !e->ncaps || e->ncaps > 2)
             fail("invalid competing cache lookup");
         int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
+        if (e->ncaps == 2)
+            drop((int64_t)e->caps[1]);
         (void)cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
         drop(reply);
         cell_msg_recv(build_jobs, 1);

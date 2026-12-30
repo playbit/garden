@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A motion costs its client no turn, and the Display rests when it does.
 
-From the repository root after gmake:
+From the repository root after gmake full:
     python3 tests/scene-motion.py
 
 Boots a disposable offscreen instance with the standalone compositor and

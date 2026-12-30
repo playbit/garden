@@ -86,6 +86,13 @@ files in `src/`, or run `_build/garden src export src` to copy edits from the gr
 back to the checkout. Stop the instance with `_build/garden halt` before starting a
 standalone demo.
 
+The next two are tests, which `gmake` leaves out. Build them first:
+
+```sh
+tools/build-app.sh tests.text_wave.main
+tools/build-app.sh tests.world_text.main
+```
+
 **Animated type.** Each letter in “Waveform” changes weight independently. Press
 Space to switch between one and sixteen specimens, or Escape to quit.
 
