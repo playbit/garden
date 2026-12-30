@@ -476,6 +476,9 @@ def main():
             # The filesystem alone serves a start: no source cell is on its path.
             boot(source=False)
             success("start", cached, "no-source")
+            # What names source is refused with the reason.
+            for words in (("run", installed), ("run", "plain.main"), ("build", "plain.main", "main")):
+                assert "has no source cell" in refused(*words), words
             garden("halt")
             # A bare run has no source at all.
             solo = subprocess.run(["./run.sh", "incognito=1", app.relative_to(ROOT)], cwd=ROOT,
