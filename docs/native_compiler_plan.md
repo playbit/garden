@@ -86,6 +86,7 @@ These still emit C. Keep each until its replacement lands:
 |---|---|---|---|
 | [Compiler driver](../lang/native/native.mk) linked into Source | `sys.compiler.guest.compile_job` | Worker extraction | The worker is [a program of its own](source-build.md#selecting-the-compiler), built from the compiler's sources before `sys.platform` |
 | [Test drivers of the compiler](../tests/compiler/source.mk) | `tests.compiler.guest.main` linked into a test copy of Source | Worker extraction | The tests start the extracted worker |
+| [Probe of a replaced compiler](../tests/compiler/source.mk), `guest-control` | One program built through C to push and start | Compiler bootstrap | The emitter goes, and with it the probe's lines in the replacement test |
 | [Signed comparison compiler](source-build.md#linux-service-and-llvm-control) and [the tests that boot it](../tests/source-build.py) | C and Clang inside Garden | Bootstrap for the image and its tests, [service retirement](#retiring-the-linux-compiler-service) for the service and the guest LLVM package | Native recovery passes with an approved, a changed and a broken compiler |
 | [Native comparison suites](../tests/compiler/) | C's output as the expected result | Compiler qualification | Each case states what it prints. A case then needs no second compiler |
 | [Host language suite](../lang/test.sh), [source test](../tests/sourceof.py) and [entry refusals](../tests/entry.py) | Emitted C that Clang accepts | Compiler qualification | The cases run on native G, and refusals come from `lang check` |
