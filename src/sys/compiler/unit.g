@@ -130,6 +130,7 @@ type Issue = rec
   bare bool,
   dependent bool,
   required bool,
+  dotted bool,
   cause u32
 
 type Names = rec
@@ -295,7 +296,7 @@ fn missing names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input 
     parse.put names.messages name
     parse.put names.messages (if pending then " (pending)\n" else " (final)\n")
   }
-  push names.issues Issue { member, start, names.messages.len, token, false, false, false, 0 }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, false, false, 0 }
 }
 
 fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, input ref parse.Input, token int, label str, required bool = {
@@ -306,7 +307,7 @@ fn duplicate names ref Names, r ref resolve.Scope, s ref snapshot.Snapshot, inpu
   parse.put names.messages "Duplicate "
   parse.put names.messages label
   parse.put names.messages " is already bound\n"
-  push names.issues Issue { member, start, names.messages.len, token, false, false, required, 0 }
+  push names.issues Issue { member, start, names.messages.len, token, false, false, required, false, 0 }
 }
 
 -- The local a use can collide with, or 0. A nameless block that takes no
@@ -457,7 +458,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
           parse.put names.messages "Arity "
           parse.put names.messages word
           parse.put names.messages " takes no type arguments\n"
-          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false, false, 0 }
+          push names.issues Issue { int r.current - 1, begin, names.messages.len, token, false, false, false, false, 0 }
         }
         return
       }
@@ -480,6 +481,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       missing names r s input token label[0..label.len] pending unknown
       names.issues[names.issues.len - 1].bare = plain && !unknown
       names.issues[names.issues.len - 1].required = importing
+      names.issues[names.issues.len - 1].dotted = absolute || label.len != word.len
       if alias && !importing then push names.aliases Import { u32 first, alias_space }
       return
     }
@@ -1628,14 +1630,15 @@ fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse
 
 -- Names in the count arguments from token first are not read where the
 -- checker refuses what is at token cause. Only that refusal drops them, and
--- never a full name or the path of a use, which are looked up before.
+-- never a dotted or full name or the path of a use, which are looked up
+-- before. The outermost refusal comes last and is the one that counts.
 fn unread_arguments names ref Names, input ref parse.Input, first int, count int, cause u32 = {
   var end = first
   for _ in 0..count { end = past_argument input end }
   for j in 0..names.issues.len {
     let issue = names.issues[j]
-    if issue.token < first || issue.token >= end || issue.dependent || issue.required || issue.cause != 0 then continue
-    if input.tokens[issue.token - 1].kind != lex.Full then names.issues[j].cause = cause
+    if issue.token < first || issue.token >= end || issue.dependent || issue.required || issue.dotted then continue
+    names.issues[j].cause = cause
   }
 }
 
@@ -1663,6 +1666,8 @@ fn type_words names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p r
         args = arity p p.nodes[int id].b
         id = p.nodes[int id].a
       }
+      let owner = resolve.declaration b s p input p.nodes[int id]
+      if owner != 0 && p.nodes[int s.definitions[int owner - 1].node].kind == parse.Function then continue
     } else if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Field && resolve.declaration b s p input p.nodes[int n.a] == 0 then {
       refused = true
       args = arity p n.b
@@ -2070,7 +2075,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
     if i > 0 && (item.code == 8 && lex.same item.message[0..item.message.len] "duplicate enum tag" || item.code == 10 && item.statement == 0) then {
       var repeated_tag = false
       for j in 0..i {
-        if diagnostics[j].member == item.member && diagnostics[j].subject == item.subject then repeated_tag = true
+        if diagnostics[j].code != 0 && diagnostics[j].member == item.member && diagnostics[j].subject == item.subject then repeated_tag = true
       }
       if repeated_tag then continue
     }
