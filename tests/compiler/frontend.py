@@ -111,6 +111,8 @@ def regressions():
         ("bare_variant", "type Text = enum Words s arr byte | Blank\nfn empty -> Text = { yield (); Blank }\n"
                          "fn now -> Text = Blank\nfn main = { let w, r = channel Text 1; let _ = send w Blank; let _ = r; "
                          "let t = spawn coro empty; let _ = await t; let _ = now () }", None, False),
+        # The default store has one writer.
+        ("two_stores", "persist p int\nfn main = { print p (recordstage 1) }", "app.main", True),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),

@@ -205,7 +205,7 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
 The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 231 check reports,
+directory trees in a G cell. The pinned fixtures match 230 check reports,
 145 accepted build inputs and 285 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in

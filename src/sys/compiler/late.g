@@ -1191,8 +1191,8 @@ fn carry out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
 
 -- Two limits of an executable. A blob has one slot however many constants
 -- name it, and the default store has one writer: its private records or
--- the persistent roots.
-fn whole out ref buffer byte, t ref types.Table, tree ref types.Source -> bool = {
+-- the persistent roots. The status, 2 for a program refused whole.
+fn whole out ref buffer byte, t ref types.Table, tree ref types.Source -> int = {
   var blobs = buffer u32
   var records = false
   var roots = false
@@ -1213,12 +1213,12 @@ fn whole out ref buffer byte, t ref types.Table, tree ref types.Source -> bool =
     }
   }
   let full = blobs.len > 60
-  if !full && !(records && roots) then return true
+  if !full && !(records && roots) then return 0
   t.statement = unit.NOWHERE
   var line = begin t tree (if full then 4 else 30)
   parse.put line (if full then "more than 60 blobs in a program" else "private records and persistent roots need separate stores")
   finish out line false
-  false
+  if full then 1 else 2
 }
 
 -- Check the program rooted at the source's root, each refusal printed in
@@ -1230,7 +1230,6 @@ fn check out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
   for i in 0..targets.len { targets[i] = 0 }
   for edge in edges { if edge.node != 0 then targets[int edge.node] = edge.target }
   var w = Walk { initializer = true }
-  if !whole out t tree then return
   t.member = u32 s.root
   t.statement = 0
   let declared = types.declared t tree tree.nodes[int s.definitions[s.root].node]
