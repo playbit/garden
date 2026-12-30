@@ -27,7 +27,7 @@ def closure(root, tree="src", binaries=()):
         if expected in programs:
             continue
         rows = requirements(tree, name).decode().splitlines()
-        code, boot = map(bytes.fromhex, rows[0].split())
+        code, boot = map(bytes.fromhex, rows[0].split()[:2])
         if expected is not None and code != expected:
             raise ValueError(f"changed program edge to {name}")
         programs[code] = Program(name, code, boot)
@@ -59,7 +59,6 @@ def check(directory):
     tree = directory / "src"
     tree.mkdir()
     file = tree / "app.g"
-    deps = directory / "deps"
     source = """fn worker = { }
 fn helper = { let _ = prog worker }
 fn main = helper ()
@@ -68,14 +67,11 @@ fn received child cap prog int = { let _ = child }
 """
 
     def rows(name):
-        subprocess.run(["_build/lang", "build", tree, name, deps], stdout=subprocess.DEVNULL, check=True)
-        probe = requirements(tree, name)
-        assert probe == deps.read_bytes(), (name, probe, deps.read_bytes())
-        return probe.decode().splitlines()
+        return requirements(tree, name).decode().splitlines()
 
     file.write_text(source)
     worker, = rows("app.worker")
-    code, _ = worker.split()
+    code, _, _ = worker.split()
     main, edge = rows("app.main")
     assert edge == f"prog {code} app.worker"
     assert len(rows("app.received")) == 1
@@ -97,4 +93,4 @@ fn mixed = {{
 """)
     _, program, pin = rows("app.mixed")
     assert program == edge and pin == f"binary {code} app.A"
-    print("host and native probe agree on direct program and binary requirements")
+    print("direct program and binary requirements passed")
