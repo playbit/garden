@@ -28,7 +28,8 @@ static uint32_t change(struct sys_boot_slot* s, const char* text, bool bytes) {
         const uint8_t*           from = mem < 0 ? NULL : cell_mem_frozen(mem, NULL);
         uint32_t                 at = from ? find(from, (uint64_t)size, text) : 0;
         if (at && bytes) {
-            int64_t  copy = cell_mem_create(((uint64_t)size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
+            int64_t copy = cell_mem_create(
+                ((uint64_t)size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
             uint8_t* to = copy < 0 ? NULL : cell_mem_map(copy, NULL);
             cell_assert(to != NULL);
             memcpy(to, from, (uint64_t)size);
