@@ -133,6 +133,7 @@ type Loan = rec
   affected u64,
   invalidated bool,
   callback bool,
+  given bool,
   shrink_root u32,
   operation u32,
   checked_place u32,
@@ -240,7 +241,7 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
 -- A record that holds references is rooted in the binding it lies in.
 -- A new one is rooted where they point, which its loan says if any does.
 fn held_loan t ref types.Table, tree ref types.Source, value u32, target u32, access Access -> u32 = {
-  if access.loan == 0 && access.temporary && !reference t target && contains t tree value Roots then return 0
+  if access.loan == 0 && access.temporary && !reference t target && contains t tree value TupleRoots then return 0
   stored_loan t tree value access
 }
 
@@ -255,9 +256,10 @@ fn stored_in t ref types.Table, target u32, source u32, token u32, place u32, li
 }
 
 -- A block's result is read after the block and its parameters are gone.
+-- What the caller gave it is not (block_parameters).
 fn leaves_block t ref types.Table, tree ref types.Source, value u32, result u32, access Access, scope u32 = {
-  if !borrows t result && !contains t tree result Roots then return
-  stored_in t result (held_loan t tree value result access) 0 0 (3 * (scope + 1)) 0
+  if !borrows t result && !contains t tree result TupleRoots then return
+  stored_in t result (held_loan t tree value result access) 0 0 (3 * (scope + 1) + 1) 0
 }
 
 -- An array can be lent after leaving this block. Move its
@@ -1476,10 +1478,10 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           access.temporary = false
         }
         access.root = part_root t tree field (copy access)
+        let given = access.loan != 0 && t.loans[int access.loan - 1].given && !borrows t base
+        if given && contains t tree field Roots then access.loan = 0
         if t.recording_body && borrows t declared then {
-          var held = copy access
-          if held.loan != 0 && !borrows t base && t.loans[int held.loan - 1].callback && t.loans[int held.loan - 1].rank == 0 then held.loan = 0
-          let source = stored_loan t tree field held
+          let source = stored_loan t tree field (copy access)
           access.loan = loan t { source = source, far = true }
         }
         access.part = copied_part t tree field
@@ -4700,9 +4702,10 @@ fn finish_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
 }
 
 -- A parameter outlives no block. One of a type variable is a value that the
--- block's caller got from its own, so what it reaches does. What is read out
--- of its fields is in the parameter all the same.
-fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, node u32, parent ref Frame -> int = {
+-- block's caller got from its own. So what it reaches outlives the block, but
+-- no place outside: its rank is between theirs. What is read out of its
+-- fields is in the parameter all the same. The parameters' scope is within.
+fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, count int, narrowed int, node u32, parent ref Frame, within u32 -> int = {
   let n = tree.nodes[int node]
   let params = parent.fields
   var declared = (outer t t.items[int parent.param].a).a
@@ -4723,8 +4726,8 @@ fn block_parameters t ref types.Table, tree ref types.Source, scope view Local, 
     let formal = t.items[int declared].a
     let own = borrows t formal || contains t tree formal Roots
     let holds = !borrows t item.a && contains t tree item.a Roots
-    if own || holds then scope[end].scope = t.scope + 1
-    if t.recording_body && (borrows t item.a || holds && !own) then scope[end].loan = loan t { root_name = token, local = u16 (end + 1), callback = true, rank = (if own then 3 * (t.scope + 1) + 2 else 0) }
+    scope[end].scope = within
+    if t.recording_body && (borrows t item.a || holds && !own) then scope[end].loan = loan t { root_name = token, local = u16 (end + 1), callback = true, given = !own, rank = 3 * within + (if own then u32 2 else 0) }
     scope[end].target = u16 t.items[int declared].a
     declared = t.items[int declared].b
     scope[end].origin = BoundValue
@@ -5040,7 +5043,7 @@ fn tuple_item t ref types.Table, tree ref types.Source, frame ref Frame, n parse
     item = awaited t tree frame.arg single value
     if single then {
       frame.arg = 0
-      access = Access { }
+      access = call_access t tree item 0
       return used, item
     }
   }
@@ -5635,7 +5638,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       }
       var stored = access
       stored.linked = 0
-      stored_use t tree value frame.param stored 0 0 tree.nodes[int tree.nodes[int frame.node].b].next 0
+      stored_use t tree value frame.param stored 0 tree.nodes[int frame.node].b tree.nodes[int tree.nodes[int frame.node].b].next 0
     }
     return result
   }
@@ -6224,7 +6227,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           frame.mark = count
           if depth != 0 && stack[depth - 1].callbacks then {
             stack[depth - 1].mark = count
-            count = block_parameters t tree locals[0..locals.len] count narrowed frame.node stack[depth - 1]
+            count = block_parameters t tree locals[0..locals.len] count narrowed frame.node stack[depth - 1] (u32 depth + 1)
             frame.mark = count
           } else if n.a != 0 then {
             types.reject t 15 "parameterized block outside call"

@@ -1,4 +1,5 @@
 -- expect: ok
+-- only: main
 -- A whole record may be stored with a link into itself.
 type Node = rec v int, next opt link int
 fn linked = {

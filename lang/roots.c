@@ -202,7 +202,14 @@ static struct root root_join(const struct stacks* st, struct root a, struct root
     /* A binding and a temporary of one rank: the binding's scope opened
      * inside the statement the temporary dies with, so it ends first. Of
      * two bindings of one rank, one scope's, the fixed-size one, a C local
-     * its scope's end refuses (scope_end), over one whose stack it holds. */
+     * its scope's end refuses (scope_end), over one whose stack it holds.
+     * Of two parameters, one passed by value over a reference, whose target
+     * is the caller's and may be returned (return_check). */
+    if (rank_of(st, a) == rank_of(st, b) && a.kind == R_BIND && b.kind == R_BIND
+        && (st->binds[a.id].kind == WB_PARAM_REF) != (st->binds[b.id].kind == WB_PARAM_REF))
+    {
+        return st->binds[a.id].kind == WB_PARAM_REF ? b : a;
+    }
     if (rank_of(st, a) == rank_of(st, b) && b.kind == R_BIND
         && (a.kind == R_TEMP
             || (a.kind == R_BIND && st->binds[a.id].stack != NO_STACK
@@ -2074,6 +2081,7 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
         }
         out->is_place = 1;
         out->pinned = wb->pinned;
+        int given = 0;
         if (wb->bparam && ty(st, wb->type)->has_var) {
             /* The concrete value may copy links even when declared T.
              * As in place_join, inspecting an option tag does not need
@@ -2082,8 +2090,9 @@ static void walk_name(struct stacks* st, uint32_t n, struct xr* out) {
             while (ty(st, t)->kind == TY_OPT)
                 t = ty(st, t)->a;
             out->pinned |= !is_ref_type(st, t) && has_link(st, t);
+            given = !is_ref_type(st, t) && !reaches_out(st, t);
         }
-        out->root = wb->root;
+        out->root = given ? root_of(R_NONE, 0) : wb->root; /* it reaches nothing (block_given) */
         out->place = is_ref_type(st, wb->type) ? wb->root : root_of(R_BIND, b);
         out->top = is_ref_type(st, wb->type) ? wb->rtop : 1; /* a value is its own whole */
         out->rtop = wb->rtop;
@@ -2210,6 +2219,16 @@ static void copied_check(struct stacks* st, const struct xr* v, int part, const 
     }
 }
 
+/* Parameter b of a block, declared of a type variable: what its value
+ * reaches is rooted in the binding given (walk_block_arg). */
+static void block_given(struct stacks* st, uint32_t b, uint32_t given) {
+    if (b != 0 && ty(st, st->binds[b].type)->has_var && !has_root(st, st->binds[b].type)
+        && !is_ref_type(st, st->binds[b].type))
+    {
+        st->binds[b].root = root_of(R_BIND, given);
+    }
+}
+
 /* A block filling a fn-typed parameter, walked where it is written: its
  * parameters are bindings one scope in, its locals go on the block's own
  * stacks (its graph node's base is above the callee's), and its result may
@@ -2245,6 +2264,17 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
     st->used = 0;
     st->temps = 0;
     st->need = gi->need;
+    /* A parameter of a type variable is a value that the block's caller got
+     * from its own. The block may return it, since what it reaches outlives
+     * the block, but not store it outside: the caller's storage may not
+     * outlive that place. So its root is a scope of its own, between them. */
+    uint32_t given = wscope_push(st);
+    uint32_t names = b->a;
+    for (uint32_t l = ty(st, fn)->a; l != 0; l = ty(st, l)->b) {
+        const char* it = b->a == 0 ? "it" : NULL;
+        bind_new(st, WB_BLOCK_VAL, names ? at(st, names)->tok : 0, it, block, TY_INT, NULL);
+        names = names ? at(st, names)->next : 0;
+    }
     uint32_t mark = wscope_push(st);
     uint32_t floor = st->depth;
     st->repeat_floor = floor;
@@ -2260,12 +2290,15 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
         uint32_t pb = bind_new(st, WB_BLOCK_VAL, 0, "it", block, t, NULL);
         st->binds[pb].bparam = pb != 0;
         st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
+        block_given(st, pb, given);
     } else {
+        uint32_t k = given;
         for (uint32_t p = b->a; p != 0 && l != 0; p = at(st, p)->next, l = ty(st, l)->b) {
             uint32_t t = ty(st, l)->a;
             uint32_t pb = bind_new(st, WB_BLOCK_VAL, at(st, p)->tok, NULL, p, t, NULL);
             st->binds[pb].bparam = pb != 0; /* the caller's storage (escape_check) */
             st->binds[pb].pinned = pb != 0 && has_link(st, ty(st, l)->a);
+            block_given(st, pb, k++);
         }
     }
     uint32_t bresult = type_results(st->ck, ty(st, fn)->b);
@@ -2282,6 +2315,7 @@ static void walk_block_arg(struct stacks* st, uint32_t block, uint32_t fn, struc
         return_check(st, out, floor, block, "the block's result");
     }
     wscope_pop(st, mark);
+    wscope_pop(st, given);
     st->repeat_floor = saved_floor;
     st->repeat_node = saved_node;
     st->block_floor = saved_bfloor;

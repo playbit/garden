@@ -1,5 +1,7 @@
 -- expect: E021 result:3 RootEscapes v -> the result
 -- expect: E021 returned:2 RootEscapes v -> the result
+-- expect: E021 either:1 RootEscapes q -> the result
+-- expect: E021 or_other:1 RootEscapes q -> the result
 -- expect: E021 pair:2 RootEscapes o -> the result
 -- expect: E021 blocks:2 RootEscapes it -> v.name
 -- expect: E021 blocks:3 RootEscapes it -> v
@@ -30,65 +32,111 @@ type Item = rec n int, name view byte
 type R = rec n int, r ref int
 global base arr 4 byte
 global gb buffer byte
-global made Item = { let s = txt (); wrap s }
+global made Item = {
+  let s = txt ()
+  wrap s
+}
 fn txt -> arr byte = copy "past fifteen bytes"
 fn cond -> bool = true
 fn wrap s view byte -> Item = Item { 1, s }
-fn maybe s view byte -> opt Item = Some (Item { 1, s })
+fn maybe s view byte -> opt Item = Some Item { 1, s }
 fn some -> opt arr byte = Some (txt ())
 fn see x T = 0
 fn seer x R = print x.r
 fn pick a view byte, b view byte -> view byte = if cond () then a else b
-fn result -> Item = { let s = txt (); let v = Item { 1, s }; v }
+fn result -> Item = {
+  let s = txt ()
+  let v = Item { 1, s }
+  v
+}
 fn returned -> Item = {
   let v = wrap base
   return v
 }
+fn either p view byte, q Item -> view byte = if cond () then p else q.name
+fn or_other p view byte, q Item -> view byte = if cond () then q.name else p
 fn same x T -> T = x
-fn pair -> Item, int = { let o = wrap base; o, 1 }
-fn lent body (fn view byte) = { let s = txt (); body s }
-fn lent_item body (fn Item) = { let s = txt (); body (Item { 1, s }) }
+fn pair -> Item, int = {
+  let o = wrap base
+  o, 1
+}
+fn lent body (fn view byte) = {
+  let s = txt ()
+  body s
+}
+fn lent_item body (fn Item) = {
+  let s = txt ()
+  body Item { 1, s }
+}
 fn mapped body (fn ref int -> ref int) = {
-  let w = { var s = 1; body s }
+  let w = {
+    var s = 1
+    body s
+  }
   print w
 }
-fn viewed body (fn view byte -> view byte) = { let s = txt (); print (body s) }
+fn viewed body (fn view byte -> view byte) = {
+  let s = txt ()
+  print (body s)
+}
 fn passed x T, body (fn T -> T) = { let _ = body x }
 fn blocks = {
   var v = Item { 1, base }
   lent { v.name = it }
-  lent { let w = it; v = Item { 2, w } }
+  lent {
+    let w = it
+    v = Item { 2, w }
+  }
   lent_item { v = it }
   mapped { it }
-  viewed { let o = txt (); o }
+  viewed {
+    let o = txt ()
+    o
+  }
   viewed { return it }
   let k = wrap base
-  passed k { let c = txt (); let _ = it; Item { 1, c } }
+  passed k {
+    let c = txt ()
+    let _ = it
+    Item { 1, c }
+  }
   see v
 }
 fn pushed = {
   var xs = buffer Item
-  if cond () then { let s = txt (); push xs (Item { 1, s }) }
-  lent { push xs (Item { 1, it }) }
-  push xs (Item { 1, txt () })
+  if cond () then {
+    let s = txt ()
+    push xs Item { 1, s }
+  }
+  lent { push xs Item { 1, it } }
+  push xs Item { 1, txt () }
   print xs[0].name
 }
 fn spawned = {
   var k = 1
   let o = R { 1, ref k }
   let t = spawn coro seer o
-  let u = spawn coro seer (R { 1, ref k })
+  let u = spawn coro seer R { 1, ref k }
   let _ = await t
   let _ = await u
 }
 fn several = {
   let a, b = { wrap (txt ()), 1 }
-  let c, d = { var k = 1; { R { 1, ref k }, 1 } }
-  see a; see b; see c; see d
+  let c, d = {
+    var k = 1
+    { R { 1, ref k }, 1 }
+  }
+  see a
+  see b
+  see c
+  see d
 }
 fn branches = {
   see (if let s = some () then wrap s else wrap base)
-  see (match some () { Some s => wrap s; None => wrap base })
+  see (match some () {
+    Some s => wrap s
+    None => wrap base
+  })
   see (if cond () then Item { 1, txt () } else wrap base)
   if let x = maybe (txt ()) then see x
 }
@@ -98,8 +146,18 @@ fn clash p view byte = {
   print v
 }
 fn main = {
-  see (result ()); see (returned ()); see (same (wrap base)); clash base
+  see (result ())
+  see (returned ())
+  see (same (wrap base))
+  clash base
+  print (either base (wrap base)) (or_other base (wrap base))
   let a, b = pair ()
-  see a; see b
-  blocks (); pushed (); spawned (); several (); branches (); see made
+  see a
+  see b
+  blocks ()
+  pushed ()
+  spawned ()
+  several ()
+  branches ()
+  see made
 }
