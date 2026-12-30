@@ -110,7 +110,9 @@ def exercise(profile, build=BUILD, *, native=True, checked=False):
         assert before["edit"] == first_edit and "witness" in before
         garden("pin", "rollback", rollback)
         garden("src", "put", "trial", "sys.runtime", stdin=EDIT)
+        before_runtime = jobs()
         changed = garden("src", "runtime", "trial")
+        wait(lambda: jobs() == before_runtime + 1, "the changed runtime's job on the console")
         assert re.fullmatch(HASH, changed) and original != changed, changed
         assert re.findall(HASH, garden("src", "hash", "trial", app))[1] == code
         selected = "runtime=" + changed
