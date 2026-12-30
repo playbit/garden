@@ -35,12 +35,12 @@ Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
 `deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
 Publish the tested archive and replace the local URL with its download URL.
 
-To update the Linux service or LLVM control, run `gmake linux-worker-package`
+To update the Linux service, run `gmake linux-worker-package`
 on the build Mac. Set `MUSL_CROSS_ROOT` to the Playbit toolchain's
 `build-target/aarch64-linux` directory, or supply an equivalent `TOOLCHAIN`.
 The archive is `_build/deps/garden-llvm-<version>-aarch64-linux.tar.xz`.
 Test its local file URL and SHA-256 in `deps/llvm/guest-package` with
-`gmake test-compiler-parity` and `python3 tests/source-build.py --llvm`.
+`gmake test-compiler-parity` and `python3 tests/source-build.py`.
 Publish the archive on blob.garden under the Base58 spelling of its raw
 SHA-256 and commit the HTTPS pin. Mac development images use the pinned service, including after edits
 to its sources. Rebuilding the control package requires CMake, Ninja,
@@ -113,11 +113,14 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `_build/apps/quicprovider.g.bin`.
 
 The host build also writes a sibling `.g.deps` file. For a separate
-build use `_build/lang build src tests.prog_spawn.main parent.deps > parent.c`.
-The first line gives the program and structural boot hashes. Each subsequent
-line names a direct requirement as `prog <code hash> <name>` or
-`binary <content hash> <name>`. These are build outputs for host preparation.
-The executable and its trailer stay unchanged.
+build use `python3 tools/programs.py --build DIR --inputs _build/native
+tests.prog_spawn.main=parent.bin`. It compiles in a
+[minimal Garden VM](source-build.md#building-outside-garden) and writes
+`DIR/parent.bin` and `DIR/parent.deps`. The first line gives the program
+and structural boot hashes, then 1 if the program writes its one store.
+Each subsequent line names a direct requirement as `prog <code hash> <name>` or
+`binary <content hash> <name>`. These are build outputs for host
+preparation. The executable and its trailer stay unchanged.
 
 ### Bare starts
 
@@ -156,9 +159,7 @@ With a running instance whose source graph contains the program,
 Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
-retry and boot without the port. Add `--llvm` to exercise the former
-worker's diagnostics, deadlines and filesystem boundary in a signed
-control image. Run `gmake test-compiler-parity` on Apple silicon to
+retry and boot without the port. Run `gmake test-compiler-parity` on Apple silicon to
 compare Hello and Home with the Mac helper. Check the ISA, runtime,
 assets and program metadata across compilers and the exact native
 bytes on a cache hit, including after a reboot.
@@ -1488,6 +1489,10 @@ namespaces and runs their callers to check that each reaches its original functi
 `gmake test-mirror-root-macos` exercises host writeback after renaming the
 locked directory.
 
+Run `python3 tests/remote-instances.py` for [instances of another machine](m6.md#an-instance-on-another-machine).
+It plays both machines on this Mac. To use a second one, build this
+checkout there and name it, as in `--host me@studio.local:/Users/me/garden`.
+
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
@@ -2266,7 +2271,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Native QUIC vectors (M13) | After a Garden build, run `gmake quic-vectors`. The [vector cells](../tests/quic/vectors) run in two boots and cover SHA-3, ML-KEM-768, RFC 10024 hybrid handshakes, RFC 9001 Initial packets, RFC 8448 secrets, certificate paths, an independent Go TLS transcript, RFC 9002 recovery on a simulated clock, reordered and unidirectional streams, DNS A queries, HTTP/3 settings and headers, provider-bound read origins, and HTTP response status. The target checks every cell’s exit and saves each boot’s console to its own `_build/quic-vectors-*` file. Use `ls -t _build/quic-vectors-*` to find the latest pair. After a change to the ClientHello, regenerate the Go transcripts with `go -C tests/quic/peer run ./transcripts ../vectors write`. [Transcript tool](../tests/quic/peer/transcripts/main.go) |
 | Time and wake | `./run.sh pause=5 _build/tests/time.bin` pauses the VM for five seconds. The console shows the host clock step. [Wall clock](time.md) |
 | Compositor, input and GPU | `rects`, `slide`, `board`, `scenebench`, `badring`, `framebuffer`, `typer`, `list`, `inputbench`. Use the scripts in `tests/*.input`. [Linear P3 pixel and capture checks](../tests/edr.py) · [Concurrent, stalled and disconnected screenshot clients](../tests/shot.py) with the EDR scene running (`python3 -B tests/shot.py _build/edr.sock`) · [Embedded clients](../src/tests/embed.g) · [Raw GPU ring](../tests/gpu_ring.c) · [Three GPU clients](../tests/gpu_client.c) · [A GPU stream at a client's word](../tests/gpumint.c) · [A compositor's client asks for its GPU stream](../src/tests/gpu_ask.g) · [A client that does not take the answer to its ask](../tests/gpudeaf.c) · [A canvas shows a texture its client draws](../src/tests/gpu_share.g) · [A texture shows the texels another stream drew](../src/tests/gpu_show.g) · [WebGPU compute and readback](../src/tests/wgpu_test.g) |
-| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `live_full` runs out and has its expected fault in its header. |
+| Data stacks | `live_chain` (65 functions, one stack), `live_parked` (65 waiting workers), `live_lifetimes` (every way a lifetime ends, 100 times), `held_stacks` (values held across waits), `result_stacks` (values that functions return), `await_results` (ways to take, replace and drop an awaited result, 100 turns each), `await_numbers` (an awaited number or enum tag of each size), `keep_slices` (slices borrowed from a record that is replaced) and `live_tails` (what Bedrock takes back). `tests/compiler/entry.py` runs `one_stack.g`, native G's helpers with one free stack, and `source_stacks.g`, results the checked exporter cannot describe. `live_full` runs out and has its expected fault in its header. |
 | G data and channels | `tree`, `grow`, `names`, `record_append`, `fetch`, `actors`, `room`, `ping_pong`, `co_grow`, `ride_share`, `ride_two`, `timer`. Run `ask` with `answer`. `panic`, `closed`, `stacks_out`, `start_fail` and `timer` have expected faults in their headers. |
 | [Linked Channels](concurrency.md#the-link-on-one-instance) | `./run.sh incognito=1 _build/tests/link.g.bin` runs two link cells on a seeded byte path. Look for the replay checksum, pause and close checks, lease expiry after one-way and two-way cuts, 1,000 round trips and `link: ok`. |
 | Direct Channels on two Macs | [Run the isolated cable test](measurements/direct-link.md#reproduce) with fresh guests and no AP. The fixture measures reachability before pairing. |
@@ -2295,6 +2300,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| A window in the compositor's cell | `./run.sh incognito=1 compositor=0 gpu=1 input=tests/own_window.input _build/tests/own_window.g.bin _build/apps/gpu.g.bin` takes the Display as a Home that owns it does, sends to the compositor while it leaves what the compositor sends untaken, and counts the input it gets. It prints `own_window: replies ok`, `own_window: input ok` and `own_window: picks ok`. A compositor that waited for its window would leave every coroutine asleep. [Test](../src/tests/own_window.g) |
 | G select | Run `./run.sh incognito=1 _build/tests/select_recv.g.bin` for drain, EOF, disabled cases, cancellation and ownership, `select_send.g.bin` for competing sends and backpressure. For Home after service loss, whose fonts init loads, run `./run.sh incognito=1 fs=0 first=2 _build/apps/fs.g.bin _build/tests/home_services.g.bin _build/apps/init.bin`. Each prints its name followed by `ok`. |
 | G scheduler with unread messages | Run `./run.sh incognito=1 _build/tests/queued_wait.g.bin`. The [test](../src/tests/queued_wait.g) fills all 16 completion slots, waits for a pending sender’s close, a report carrying a fresh reader, a deadline, a child start and end and two loan returns, then checks the Memory grants in order. Look for `queued_wait: ok` and cell 0 exiting 0. |
 | Channel admission | Run `./run.sh incognito=1 _build/tests/channel_admission.g.bin`. The [test](../src/tests/channel_admission.g) checks full-sized slots through wrap, terminal refusals before a competing ready case, present attachments, writer clones, self-reference and confined endpoints. Look for `channel_admission: ok` and exit 0. |
@@ -2346,6 +2352,7 @@ python3 -Bu tests/compiler/runtime.py
 python3 -Bu tests/compiler/program.py
 python3 -Bu tests/compiler/linker.py
 python3 -Bu tests/compiler/source.py
+python3 -Bu tests/compiler/replacement.py
 python3 -Bu tests/compiler/jobs.py
 python3 -Bu tests/source-runtime.py
 ```
@@ -2381,27 +2388,41 @@ python3 -Bu tests/source-runtime.py
    equal program and binary digests and a comment edit under `sourceof`.
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
-   `jobs.py` has compiler jobs succeed, fail and hang and checks that no
-   cell or Space stays. It also boots images whose compiler is missing or
+   `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
+   `jobs.py` has compiler jobs succeed, fail, hang, answer wrongly and lose
+   their client and checks that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
 signed controls. Source independently checks admission data. The child
 gets a program root or three runtime roots, their stored records and
-link inputs. Check that changing the compiler causes one miss and that
+link inputs. Check that changing Source and its compiler causes one miss and that
 verified hits launch no jobs. Build Home and the compiler with the full
 graph resident. Compare with the checked-stream control and repeat
-runtime edit and rollback with the LLVM control.
+runtime edit and rollback.
 
-For N8.7 import a program on a disposable disk, remove its input tree
-and switch from LLVM to the installed G compiler. Edit the stored
-program and restart. Reorder just the support objects and require one
-new job, then a verified hit. Pair the reader with an incompatible
-compiler and check that failure leaves the previous launch pin intact.
-Restore the LLVM compiler and its reader, rebuild the edit, roll back
-to the original program and restart with the build port off. The
-same label must reopen its counter at each step.
+#### Replacing the installed compiler
+
+`python3 -Bu tests/compiler/replacement.py` boots signed images in turn
+on one offline disk with one cache key. A program keeps its count under
+one label through all of them.
+
+| Image | Differs from A in | Expect |
+|---|---|---|
+| A | | Build a program, save work, edit it, build again. |
+| B | `/compiler` alone | One job for each program and form, exported or linked with a runtime. None on repeat or after a restart. |
+| Reordered | The support objects in Source alone | The same, with other bytes. |
+| Substituted | `/compiler` works, but the manifest names A's | No boot. The next image finds the disk as it was. |
+| C | `/compiler` cannot read Source's request | Each build fails. No binary, pin or edit changes. |
+| A | | No job for earlier builds, one for the edit made under C. |
+
+Then it collects, builds a collected program again to the same bytes and
+starts the pinned original with no compiler. The [minimal
+VM](source-build.md#building-outside-garden) says which bytes A, B and
+the reordered image must produce. A copy of the program from the host's
+Clang shares the saved count, as a check on the native code that does
+not depend on the G compiler.
 
 On another disk, stage the G4 root and a persistent child using the
 G compiler. Boot that trial twice with an empty share, no network
@@ -2511,9 +2532,10 @@ disposable store after the exercise.
 
 After `gmake`, run `python3 -Bu tests/compiler/preparation.py` to exercise
 all four C and source-compiled [typed starts](../tests/start/typed.g)
-and all nine [explicit preparation](system.md#preparing-and-starting-software)
-pairings of C, checked-stream and frozen-source builds. Source builds
-each editor and its worker together. Each pairing gets a fresh store and checks cold builds,
+and [explicit preparation](system.md#preparing-and-starting-software) by
+C, checked-stream and frozen-source launchers of editors from the
+checked-stream and frozen-source compilers. Source builds each editor
+and its worker together. Each pairing gets a fresh store and checks cold builds,
 warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake` for N8.0.
@@ -2610,7 +2632,9 @@ with a record, byte array or mailbox argument. Build a caller and children
 for every scalar argument type for Mac and web. On the Mac, check the value
 each child receives in its first message. Where the checked-stream control
 supports the program, compare complete flat images including program identity
-for Mac and web. Run both profiles in a disposable Mac instance with their matching
+for Mac and web. The control has the C compiler's stack releases, so the
+programs named in `RELEASES` must differ from it and are checked by running
+the Mac image. The image of `tests.compiler.guest.main` is not run. Run both profiles in a disposable Mac instance with their matching
 runtime pages. Check early return, integer ranges, short-circuit branches,
 nested arguments, shared callees and fault sites in caller and callee.
 Check binary32 rounding at a midpoint and in the subnormal range, signed
@@ -2644,9 +2668,10 @@ record containing a Memory and its mapped view, read the view and check
 replacement of a live owner before passing its successor to a helper.
 Start the source-built compiler job worker with Memory and a reply
 channel in its first message. Check the mapping, reply and both exits.
-Compare the complete `tests.compiler.guest.main` executable on both
-profiles. Exercise a mailbox reply with a short record string and a
-read-only Memory clone against the packet receiver on Mac.
+Give the source-built compiler cell, `tests.compiler.rebuild.main`, a whole
+program and compare the images it returns for both profiles. Exercise a mailbox reply with a short
+record string and a read-only Memory clone against the packet receiver on
+Mac.
 In `tests.entry.worker`, receive a record with two endpoints. Drop
 the input in a helper, then reply and wait on the transferred endpoints.
 Construct nested records containing strings in their enclosing storage,
@@ -2771,20 +2796,9 @@ The private checked input used to bootstrap the test compiler fits
 393,216 records of 16 bytes (6 MiB plus the eight-byte header).
 
 Use `python3 -Bu tests/compiler/measure.py` for paired local builds and
-verified hits. Run `python3 -Bu tests/compiler/compare.py` for the
-installed G compiler and LLVM control on the same Hello and Home
-snapshots. Sample zero warms the two images and seeds their separate
-authenticated caches. Each compiler gets ten cold builds, ten first
-hits after reboot and ten immediate repeats per program. Time the runtime
-build separately on each cold disk. The installed runner needs a
-profile outside the shared checkout.
-
-Run `python3 -Bu tests/compiler/execution.py --installed` after the
-comparison. It runs the verified Hello and Home outputs saved in
-`_build/native/qualification`, using identical companion cells. Measure
-Hello's ring loops and the boot request through Home's first frame.
-Read Home's memory charge after the frame. The [qualification results](measurements/native-installed.md)
-include the compiler payloads and the runtime loop comparison.
+verified hits. The [qualification results](measurements/native-installed.md)
+compare the installed G compiler with Clang, which the image carried
+until then.
 
 After the program suite, `python3 -Bu tests/compiler/execution.py`
 compares Hello, Home startup and opening Sketch. After the source

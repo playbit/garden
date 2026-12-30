@@ -105,17 +105,13 @@ def main():
     with tempfile.TemporaryDirectory(dir=fs_replicas.BUILD, prefix="fstogether-") as path:
         tmp = Path(path)
 
-        def part(n):
-            tree = fs_replicas.copy_source(tmp, f"src-{n}", [("tests/replica_together.g", "const PART int = 0", f"const PART int = {n}")])
-            return fs_replicas.compile_program(tmp, tree, f"together-{n}", "tests.replica_together.main")
-
+        tree = fs_replicas.copy_source(tmp, "src", [])
         shuffled = fs_replicas.copy_source(tmp, "src-shuffled", fs_replicas.SHUFFLE)
         stopping = fs_replicas.copy_source(tmp, "src-stopping", fs_replicas.STOP)
-        *programs, transport, owner, stops = together(
-            *[(part, n) for n in range(7)],
-            (fs_replicas.compile_program, tmp, shuffled, "shuffled", "sys.fs.transport.main"),
-            (fs_replicas.compile_program, tmp, shuffled, "busy", "sys.fs.peer.main"),
-            (fs_replicas.compile_program, tmp, stopping, "stopping", "sys.fs.peer.main"))
+        programs, (transport, owner), (stops,) = together(
+            (fs_replicas.compile_programs, tmp, tree, *fs_replicas.parts(tree, "replica_together", 7)),
+            (fs_replicas.compile_programs, tmp, shuffled, "sys.fs.transport.main", "sys.fs.peer.main"),
+            (fs_replicas.compile_programs, tmp, stopping, "sys.fs.peer.main"))
         ends = together(
             (lambda: story(tmp / "story-plain", programs),),
             (lambda: story(tmp / "story-cut", programs, stops=stops),),
