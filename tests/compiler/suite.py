@@ -459,7 +459,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
         "begun": (9 if control else 12,),
-        "kept: true true 42": (2 if control else 4,),
+        "kept: true true 42": (2 if control else 6,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
