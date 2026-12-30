@@ -87,18 +87,17 @@ class Cache:
                     held[entry.name] = about.st_mtime_ns, about.st_blocks * 512
                 elif entry.name.startswith(".part"):
                     os.unlink(entry.path)  # of a writer that was stopped, since this one has the lock
-            old = sorted(held, key=held.get, reverse=True)
+            held = dict(sorted(held.items(), key=lambda entry: entry[1]))  # the longest unused first
             room = self.budget - sum(size for _, size in held.values())
             for key, image in images.items():
                 size = -(-(32 + len(image)) // BLOCK) * BLOCK
                 if size > self.budget:
                     continue
-                if key in held:  # a damaged one, or another build's just now
-                    old.remove(key)
-                    room += held.pop(key)[1]
-                while room < size and old:
-                    os.unlink(self.path / old[-1])
-                    room += held[old.pop()][1]
+                room += held.pop(key, (0, 0))[1]  # a damaged one, or another build's just now
+                while room < size and held:
+                    name = next(iter(held))
+                    os.unlink(self.path / name)
+                    room += held.pop(name)[1]
                 if room < size:
                     break  # the rest is this batch's own
                 part = self.path / ".part"

@@ -399,8 +399,8 @@ flowchart TD
   A turn is a file lock, which the kernel ends with its holder. A batch takes
   the turn that its smallest missing key picks, so two worktrees that miss the
   same programs take the same one. The second looks in the cache again and
-  compiles only what is still missing. Batches of different programs wait for
-  each other half of the time. One at a time took as much CPU and up to three times as long.
+  compiles only what is still missing. Batches with nothing in common wait for
+  each other half of the time. One turn for all took the same CPU and longer.
   A build of one program does not wait, nor does a build without the cache or
   `tools/native-build.py` run by itself.
 - **Trust** stays within one person's account. The directory is closed to others

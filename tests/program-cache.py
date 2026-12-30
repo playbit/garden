@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import random
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -83,10 +84,14 @@ def entries(tmp):
     held = [i for i, name in enumerate(keys) if small.get(name)]
     assert held == [0, 4, 5, 6, 7, 8, 9, 10, 11], held
     assert used(small.path) == small.budget
-    # One that is replaced makes its own room and is the newest.
-    os.utime(small.path / keys[4], (4, 4))
-    small.put({keys[4]: b"q", keys[13]: b"p"})
-    assert small.get(keys[4]) == b"q" and small.get(keys[13]) == b"p" and not small.get(keys[0])
+    # One that is replaced takes no more room, so all four fit.
+    four = Cache(tmp / "four", 4 * 4096)
+    four.path.mkdir(mode=0o700)
+    for i, name in enumerate(keys[:3]):
+        four.put({name: b"p"})
+        os.utime(four.path / name, (i, i))
+    four.put({keys[0]: b"q", keys[3]: b"p"})
+    assert [four.get(name) for name in keys[:4]] == [b"q", b"p", b"p", b"p"]
 
     # A place that others can open, or that is not there to be made, is none.
     for name, mode in (("open", 0o755), ("none", None)):
@@ -133,7 +138,7 @@ def races(tmp):
 
     def stop(writer):
         writer.kill()
-        writer.wait()
+        assert writer.wait() == -signal.SIGKILL, "a publisher failed"
         writer.stdout.close()
 
     # One that is killed in the middle of its write.
