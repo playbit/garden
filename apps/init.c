@@ -87,6 +87,7 @@ struct binary {
     uint8_t object;        /* a root's: 1 + the binary object it is in, or 0 (root_binaries) */
     bool    private_store; /* Bound to the binary before a dynamic launch assigns cell indices. */
     uint8_t gpu_client;    /* its cell will be a client of the GPU's cell (start_gpu) */
+    bool    started;       /* a role that ends during the wiring leaves no plain binary */
     char    path[SYS_BOOT_PATH_MAX];
 };
 
@@ -1364,6 +1365,7 @@ static int64_t start_binary(int64_t k, uint32_t flags, int64_t boot, uint8_t rol
     if (c == NULL) {
         fail("bug: no record for a binary of the line");
     }
+    binaries[k].started = true;
     struct boot_program* program = binaries[k].program;
     if (program && !program->restartable) {
         drop(program->handle);
@@ -1952,10 +1954,10 @@ static void start_replicator(void) {
 
 /* Is k a binary without a role? */
 static int plain(int64_t k) {
-    return !system_root.ready && binaries[k].present && k != display_owner && k != gateway
-        && k != peer_cell && k != replicator && k != gpu_cell && k != source_cell && k != quic
-        && k != quic_client && k != clipboard && k != fs && k != fs_client && k != vault
-        && k != store_owner && k != llm_cell;
+    return !system_root.ready && binaries[k].present && !binaries[k].started && k != display_owner
+        && k != gateway && k != peer_cell && k != replicator && k != gpu_cell && k != source_cell
+        && k != quic && k != quic_client && k != clipboard && k != fs && k != fs_client
+        && k != vault && k != store_owner && k != llm_cell;
 }
 
 /* The display's owner runs before its grants are sent. SYS_E_CLOSED says
@@ -2886,12 +2888,13 @@ static void vault_writer_grant(int64_t kind, int64_t end) {
         fail("the vault's writer grant");
 }
 
-/* The vault starts before AP. Init sends the unlock source first, followed
- * by any store selection, AP compartment and Home control grants. */
+/* The vault starts before AP. Its boot Channel holds the unlock source first,
+ * followed by any store selection, AP compartment and Home control grants.
+ * All are queued before the start: the run goes on without a vault, and one
+ * that ends at once takes them with it as one that ends later does. */
 static void start_vault(void) {
     int64_t child, end;
     to_vault = boot_channel(&child);
-    vault = start_binary(vault, 0, child, ROLE_VAULT);
     if (vault_grant(VAULT_GRANT_PORT, vault_port, NULL, 0) < 0)
         fail("the vault's unlock source");
     vault_port = 0;
@@ -2916,6 +2919,7 @@ static void start_vault(void) {
     }
     if (home_cell != NONE && vault_control() < 0)
         fail("the vault's initial control grant");
+    vault = start_binary(vault, 0, child, ROLE_VAULT);
     say_cell(vault, "is the vault: the unlock source and compartment Channels");
 }
 
@@ -2932,23 +2936,16 @@ static void llm_client(void) {
 
 /* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
  * (start_gpu) and the reader of the conversations opened with it, in one
- * struct llm_grant, before Home starts. Its model is a blob constant, which
- * the start places as any program's (place_blobs): a store without the
- * blob, or a start Bedrock refuses as busy, starts no cell, as start_binary
- * says, and the role is gone, as after role_ended: Home starts with no
- * Channel to it, and the outside agent answers its threads. wire forgets
- * the role's slot once the plain binaries have started. */
+ * struct llm_grant queued before the cell starts (start_vault). Its model
+ * is a blob constant, which the start places as any program's
+ * (place_blobs): a store without the blob, or a start Bedrock refuses as
+ * busy, starts no cell, as start_binary says, and the role is gone, as
+ * after role_ended: Home starts with no Channel to it, and the outside
+ * agent answers its threads. wire forgets the role's slot once the plain
+ * binaries have started. */
 static void start_llm(void) {
-    int64_t child;
+    int64_t child, opens;
     int64_t mine = boot_channel(&child);
-    start_binary(llm_cell, 0, child, ROLE_LLM);
-    if (cell_of(llm_cell) == NULL) {
-        drop(mine);
-        drop(llm_gpu);
-        llm_gpu = 0;
-        return;
-    }
-    int64_t opens;
     llm_models = cell_channel_create(
         LLM_OPENS_DEPTH,
         SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
@@ -2967,6 +2964,12 @@ static void start_llm(void) {
     drop(mine);
     drop(llm_gpu);
     llm_gpu = 0;
+    start_binary(llm_cell, 0, child, ROLE_LLM);
+    if (cell_of(llm_cell) == NULL) { /* start_binary dropped the grant with child */
+        drop(llm_models);
+        llm_models = 0;
+        return;
+    }
     if (home_cell != NONE)
         llm_client();
     say_cell(llm_cell, "is the llm cell: the GPU and the Channel for conversations");
@@ -3015,6 +3018,8 @@ static void ap_compartment(int64_t boot) {
     ap_vault = 0;
 }
 
+/* The QUIC provider, then its client. Each one's grants are queued before it
+ * starts (start_vault). */
 static void start_quic(void) {
     int64_t child, service, client;
     int64_t boot = boot_channel(&child);
@@ -3026,7 +3031,6 @@ static void start_quic(void) {
     if (service < 0) {
         fail("the QUIC service Channel");
     }
-    start_binary(quic, 0, child, ROLE_QUIC);
     const struct quic_grants m = { 0 };
     int64_t                  caps[] = {
         cell_cap_clone(udp, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
@@ -3039,6 +3043,7 @@ static void start_quic(void) {
     drop(udp);
     udp = 0;
     drop(boot);
+    start_binary(quic, 0, child, ROLE_QUIC);
     if (!ap_source) {
         start_binary(quic_client, 0, client, ROLE_GARDENAP);
         return;
@@ -3046,7 +3051,6 @@ static void start_quic(void) {
     /* Account provisioning is independent of desktop clipboard access. */
     int64_t inbox;
     boot = boot_channel(&inbox);
-    start_binary(quic_client, 0, inbox, ROLE_GARDENAP);
     struct sys_cap_slot slots[AP_BOOT_SLOTS] = { { .tag = 1 }, { .tag = 1 }, { .tag = 1 } };
     int64_t             grants[AP_FIRST_GRANTS] = {
         client,
@@ -3086,11 +3090,12 @@ static void start_quic(void) {
         fail("AP client boot");
     ap_compartment(boot);
     drop(ap_source);
+    ap_source = 0;
+    start_binary(quic_client, 0, inbox, ROLE_GARDENAP);
     if (home_cell != NONE)
         to_ap = boot;
     else
         drop(boot);
-    ap_source = 0;
 }
 
 /* An eager Home can already have queued its first cell-list request.
@@ -6463,7 +6468,8 @@ static void role_ended(const struct cell* c, int64_t code) {
         if (ap_client)
             end_vault_client(0);
         drop(to_ap);
-        to_ap = 0;
+        drop(home_account); /* a Home not started yet gets no Channel to it */
+        to_ap = home_account = 0;
         quic_client = NONE;
     } else if (role == ROLE_CLIPBOARD) {
         drop(clipboard_admin);
@@ -6739,7 +6745,8 @@ static int64_t restart_cell(struct restart* r) {
 }
 
 /* Rebind Home to the surviving AP session. Its profile, key and current
- * transport stay with that cell; only the two client grants change. */
+ * transport stay with that cell; only the two client grants change. An AP
+ * client whose boot endpoint is closed gives Home none, as after role_ended. */
 static void rebind_account(void) {
     if (!to_ap)
         return;
@@ -6748,8 +6755,17 @@ static void rebind_account(void) {
     struct sys_cap_slot slots[AP_BOOT_SLOTS] = { [4].tag = 1, [5].tag = 1 };
     int64_t             ends[] = { cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE),
                                    cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE) };
-    if (ends[0] < 0 || ends[1] < 0 || cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0) < 0)
+    if (ends[0] < 0 || ends[1] < 0)
         fail("AP Home rebind");
+    int64_t r = cell_msg_send(to_ap, slots, sizeof slots, ends, 2, 0);
+    if (r == SYS_E_CLOSED) {
+        drop(ends[0]);
+        drop(ends[1]);
+        drop(home_account);
+        home_account = 0;
+    } else if (r < 0) {
+        fail("AP Home rebind");
+    }
     drop(account);
 }
 

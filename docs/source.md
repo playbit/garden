@@ -1181,7 +1181,9 @@ roleless cells directly. With roles or a peer, `first=<cell>` selects
 init in the last slot. It receives the other binaries as Memory and
 starts them in line order to preserve test indices. Keep `fork=`,
 `snapshot=` and `discard=` on bare runs. Development loads use gateway
-discard. Init wires the roles and peer ports. Frames, input and port
+discard. Init wires the roles and peer ports. It queues the grants of the
+vault, llm cell, QUIC provider and AP client before starting each, since
+the run goes on without them whenever they end. Frames, input and port
 wakes follow the actual holders. The replicator still needs an explicit
 flag for [writer exclusion](kvr.md).
 
