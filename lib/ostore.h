@@ -1,6 +1,6 @@
 /* lib/ostore.h: the object store, format version 7: the core Bedrock keeps its
  * store with (bedrock/store.c embeds it), and that lib/test/ostore_test.c tests
- * against a model on the Mac in every build. docs/store.md is the format's
+ * against a model on the Mac (`gmake test-host`). docs/store.md is the format's
  * contract. Freestanding and without I/O: the embedder owns the struct
  * ostore and defines the ostore_host_* functions below, the device among
  * them. The volume's tables are reserved once for the largest volume and

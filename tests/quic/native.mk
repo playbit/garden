@@ -20,9 +20,6 @@ $(QUIC_VECTOR_TREE)/.ready: tests/quic/native.mk
 $(QUIC_VECTOR_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(QUIC_VECTOR_TREE)
 $(QUIC_VECTOR_APPS:%=$(B)/obj/%.c.stamp): $(QUIC_VECTOR_TREE)/.ready $(SRC_TREE) $(wildcard tests/quic/vectors/*.g)
 
-# The list above determines which vector executables enter the developer image.
-$(B)/initramfs.cpio: tests/quic/native.mk
-
 .PHONY: quic-vectors
 quic-vectors: $(QUIC_VECTOR_BINS)
 	@set -eu; run() { \

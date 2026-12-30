@@ -26,8 +26,8 @@ def exercise(tmp):
         return subprocess.check_output([BUILD / "garden", op, "-n", name, *args], cwd=ROOT, text=True, timeout=90)
 
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci compositor=0 gateway=1 source=2 home=3 gpu=4 fs=5 "
-            "first=6 -- /apps/compositor.g.bin /apps/gateway.g.bin /apps/source.bin "
-            "/garden/_build/tests/review_run.g.bin /apps/gpu.g.bin /apps/fs.g.bin /apps/init.bin")
+            "first=6 -- /garden/_build/apps/compositor.g.bin /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin "
+            "/garden/_build/tests/review_run.g.bin /garden/_build/apps/gpu.g.bin /garden/_build/apps/fs.g.bin /garden/_build/apps/init.bin")
     with log.open("wb") as out:
         vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line, "4096", "4",
                                f"share={ROOT}", f"disk={disk}", f"agent={socket}", "gpu=1"],

@@ -1880,7 +1880,7 @@ The guest exercises B1/B2/A2/C and both
 [ambiguous histories](../src/tests/fs_resolver/forks.g) in opposite orders.
 It checks withdrawal, open evidence, body heads and rebuilt indexes, and
 reconstructs the view from the received inputs. Run it with
-`./run.sh _build/tests/fs_resolver.g.bin` after `gmake`.
+`./run.sh _build/tests/fs_resolver.g.bin` after `gmake full`.
 
 The mounted service archives these verified inputs, fences current access
 while a close waits, and installs the completed view and its tokens in one

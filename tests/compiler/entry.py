@@ -2519,6 +2519,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
         ("source_stacks", Path("tests/compiler/source_stacks.g").read_text()),
+        ("select_values", Path("tests/compiler/select_values.g").read_text()),
         # One call gives all 64 stacks back.
         ("all_stacks", "fn fill n int -> buffer int = { var b = buffer int; push b n; b }\n"
                        "fn main = for i in 0..3 { if i >= 0 then { print i; continue }; " +
@@ -2551,6 +2552,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
                         'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
+        ("replaced_owners", Path("tests/compiler/replaced_owners.g").read_text()),
+        ("tried_records", Path("tests/compiler/tried_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2808,6 +2811,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "one_stack": b"one stack\n", "source_stacks": b"source stacks\n", "all_stacks": b"012",
+                          "select_values": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/select_values.g"), "run")).encode(),
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
                           "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n"
                                            b"1318 2427 1338 2447 1348 35512000\n",
@@ -2843,6 +2847,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
                                               b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
                                               b"handles 4096 8192 4, a global's 8192 12288 2\n",
+                          "replaced_owners": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/replaced_owners.g"), "run")).encode(),
+                          "tried_records": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/tried_records.g"), "run")).encode(),
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",

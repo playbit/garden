@@ -1,6 +1,6 @@
 /* lib/test/ostore_test.c: the object store's model test (lib/ostore.h),
- * built with the host clang under ASan and UBSan and run by the Makefile
- * on every build. A buffer of 256 MiB is the device; the model is each
+ * built with the host clang under ASan and UBSan and run by
+ * `gmake test-host`. A buffer of 256 MiB is the device; the model is each
  * object's size, flags, family, owner, whether it is new or being deleted
  * and whether the embedder holds it, and the seeds of the pages of a few
  * of its blocks, from which an object's hash follows. Random operations
