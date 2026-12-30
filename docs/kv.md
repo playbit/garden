@@ -439,8 +439,8 @@ flowchart LR
   `lib/sha256.c`, leaves it out of Bedrock's, since Bedrock never reads a store
   (the `Makefile` names the files it takes from `lib/` per program), and
   compiles it once more with the host clang, ASan and UBSan, with
-  `lib/test/kv_test.c`, into `_build/kvtest`, which it runs on every
-  build as it runs `lang/test.sh`: a library that fails it builds no app.
+  `lib/test/kv_test.c`, into `_build/kvtest`, which `gmake test-host`
+  runs with `lang/test.sh`.
   The test is under `lib/test/` as the language's are under `lang/test/`,
   out of the glob.
 

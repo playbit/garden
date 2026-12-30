@@ -8,7 +8,8 @@ binary already there is left alone, so an unchanged file keeps its time. The
 others go to tools/native-build.py in one batch. A result is published, with
 its .g.deps, only if it is the program lang checked. Exit 1 if any root was
 refused, with its diagnostic. The files it had stay, out of date. Exit 2 if
-the VM failed. Nothing falls back to C.
+the VM failed. --children also builds what the roots can start, and reads
+"ROOT PATH" for every program of the tree from standard input. Nothing falls back to C.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -67,6 +68,11 @@ class Program:
         self.want = out.read_bytes() if run.returncode == 0 else None
         return run.stderr or f"{self.root}: lang ended with status {run.returncode}"
 
+    def children(self):
+        """The programs it can start, by name."""
+        lines = map(str.split, self.want.decode().splitlines()[1:]) if self.want is not None else ()
+        return [name for kind, _, name in lines if kind == "prog"]
+
     def key(self, tools):
         return sha256(tools + self.root.encode() + b"\n" + self.want).hexdigest()
 
@@ -123,6 +129,7 @@ def run():
     parser.add_argument("--build", type=Path, default=Path("_build"))
     parser.add_argument("--tree", type=Path, default=Path("src"))
     parser.add_argument("--inputs", type=Path, help="target inputs, BUILD/native if not given")
+    parser.add_argument("--children", action="store_true", help="also build what the programs can start")
     parser.add_argument("program", nargs="+", metavar="ROOT=PATH")
     args = parser.parse_args()
     if not all("=" in text for text in args.program):
@@ -130,11 +137,18 @@ def run():
     args.build.mkdir(parents=True, exist_ok=True)
     inputs = args.inputs or args.build / "native"
     programs = [Program(args.build, *text.split("=", 1)) for text in args.program]
+    paths = dict(line.split() for line in sys.stdin) if args.children else {}
     tools = toolchain(inputs)
     with tempfile.TemporaryDirectory(dir=args.build, prefix="programs.") as tmp:
         directory = Path(tmp)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
-            reports = list(pool.map(lambda p: p.check(args.tree, directory), programs))
+            reports = []
+            while len(reports) < len(programs):
+                new = programs[len(reports):]
+                reports += pool.map(lambda p: p.check(args.tree, directory), new)
+                known = {p.root for p in programs}
+                found = dict.fromkeys(name for p in new for name in p.children())
+                programs += [Program(args.build, name, paths[name]) for name in found if name in paths and name not in known]
             # An error in a file that many programs reach is one error.
             for report in dict.fromkeys(r for p, r in zip(programs, reports) if p.want is None):
                 print(report.rstrip(), file=sys.stderr)

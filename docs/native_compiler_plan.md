@@ -48,15 +48,13 @@ starting another compiler. Changing the test recompiles the affected
 roots. A change to Bedrock boots the changed foundation. Keep the
 whole suite available as an explicit build and in CI.
 
-1. **Build what runs.** Separate assembly of the development image
-   from building every test. Both `build` and `initramfs.cpio` currently
-   require all `APP_BINS`, and `build` runs `test-host`. Check both the
-   build trace and the archive. Make the [boot selection](system.md#reusable-boot-media)
-   determine what to include. For a named test include its children,
-   fixtures, assets and grants. Use the existing share for explicit
-   inputs where available. Audit absolute guest paths and prove a sealed
-   run with no share. Avoid a second list of dependencies. Count which
-   targets still generate C, including indirect prerequisites.
+1. **Build what runs.** The development image holds no program. A boot
+   reads the ones it names from the share, or from a
+   [sealed image](running.md#build-and-boot) of just those. The default
+   build makes Garden and no G test, and
+   [one test](running.md#build-and-boot) builds with the programs it
+   starts. Test programs in C and the store fixtures still come in groups.
+   Count which targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
    across trusted worktrees on one machine. This cache can outlive a
    boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/build-app.sh <app>: build one app and, for G, its direct requirements
+# tools/build-app.sh <app>: build one app and, for G, the programs it can start
 # (AGENTS.md section 4). An app is a C source relative to the
 # repository, apps/<name>.c for a cell the system runs or tests/<name>.c
 # for a test, or a program of the app language's source tree named as lang
@@ -184,7 +184,8 @@ if [ -n "$program" ]; then
   # Make checks this binary again: a source put back later with its old time
   # would not tell it to. The check costs lang's reading, not a compile.
   rm -f "$b/src.programs" "$b/tests.programs"
-  python3 -B tools/programs.py --build "$b" --tree "$tree" "$program=$path" >&2
+  # A boot of it needs the programs it can start too (tools/selection.py).
+  printf '%s\n' "$paths" | python3 -B tools/programs.py --build "$b" --tree "$tree" --children "$program=$path" >&2
   echo "$binary"
   exit 0
 fi

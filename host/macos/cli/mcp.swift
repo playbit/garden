@@ -138,7 +138,7 @@ let tools: [Tool] = [
                  ? "This Garden.app opens on its profile disk. Its only boot option is buildport, which defaults to true. The following binary and display options apply to a repository. "
                  : "")
              + "Boot an instance of Garden through vzrun and wait for its gateway's first pong. binaries are the cells, "
-             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make); gateway is "
+             + "by index from 0, as paths relative to the repository (_build/apps/<name>.bin or _build/tests/<name>.bin, built by make, or by garden_build for a test in G); gateway is "
              + "the index of the cell that serves this port. Home holds the Display when home is set and compositor is omitted. The gpu is the "
              + "index of the GPU cell. For the standalone compositor, use binaries "
              + "[\"_build/apps/compositor.g.bin\",\"_build/apps/gateway.g.bin\",\"_build/apps/gpu.g.bin\"], compositor 0, gateway 1, "
@@ -200,16 +200,16 @@ let tools: [Tool] = [
              + "The result text names the binary; a build that failed is an error result with the compiler's and "
              + "the linker's lines. Then garden_load that binary: no reboot. Commit a change with garden_src first: the build "
              + "reads main's head."
-             : "Build one app and nothing else: tools/build-app.sh, which writes _build/apps/<name>.bin from "
+             : "Build one app and the programs it can start: tools/build-app.sh, which writes _build/apps/<name>.bin from "
              + "apps/<name>.c, or _build/programs/rsms/pong.g.bin from the program rsms.pong.main in the app language, which is the function "
              + "main of src/rsms/pong.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
              + "or tests.<name>.main the same way, with the whole build's flags and link, in about "
              + "two seconds, a G program in a VM of its own, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
              + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
-             + "the Mac: no reboot. It builds nothing but the binary: not the compiler, not the cell runtime. When the "
+             + "the Mac: no reboot. It builds neither the compiler nor the cell runtime. When the "
              + "Makefile or a source under cell/, lib/ or lang/ changed since the whole build, make, it refuses and says "
-             + "to run make, which is for work on Garden itself and builds every binary.")
+             + "to run make, which is for work on Garden itself.")
              + " With where, a ref or a session of the instance's source graph (a thread's, thread-2 or thread-2-work), the "
              + "program is built from the tree there, its work not committed included, written to a directory of garden's own, "
              + "and the binary goes beside it, under \(home)/at/<where>, where the next build at that where, of any instance, "

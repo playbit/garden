@@ -1,6 +1,6 @@
 /* lang/test/graph_test.c: the source graph's model test (docs/source_plan.md
- * L3c), built with the host clang under ASan and UBSan and run by the
- * Makefile on every build. A model of namespaces, each a comment and a
+ * L3c), built with the host clang under ASan and UBSan and run by
+ * `gmake test-host`. A model of namespaces, each a comment and a
  * list of entries in their order, definitions with their full forms and
  * free comments, is the truth; random puts, replace-alls, deletes, moves,
  * places and commits go to the graph and to the model and must agree; a
