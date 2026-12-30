@@ -51,10 +51,8 @@ def faulting_home(private):
     subprocess.run(["sh", "-ec", '''
         . ./_build/app.env
         $APP_CC -c tests/desktop/fault.c -o "$1/fault.o"
-        "$APP_LANG" build src sys.home.main > "$1/home.c"
-        $APP_CC -c "$1/home.c" -o "$1/home.o"
-        $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS "$1/home.o" "$1/fault.o" -o "$1/home.elf"
-        $APP_OBJCOPY -O binary "$1/home.elf" "$1/home.bin"
+        python3 -B tools/native-sdk.py --wrap cell_event_next _build/native "$1/native" "$1/fault.o"
+        python3 -B tools/programs.py --build "$1" --inputs "$1/native" sys.home.main=home.bin
     ''', "build", str(private)], cwd=pong.REPO, check=True)
     return str((private / "home.bin").relative_to(pong.REPO))
 

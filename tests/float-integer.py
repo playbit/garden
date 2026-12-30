@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check that rejected G float-to-integer conversions fault on Garden."""
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,15 +18,16 @@ CASES = [
 
 with tempfile.TemporaryDirectory(dir=BUILD) as tmp:
     directory = Path(tmp)
-    source = directory / "case.g"
-    emitted = directory / "case.c"
-    binary = (directory / "app.bin").relative_to(ROOT)
+    tree = directory / "src"
+    tree.mkdir()
+    shutil.copyfile(ROOT / "src/prelude.g", tree / "prelude.g")
     for target, value in CASES:
-        source.write_text(f"fn main = {{ let _ = {target} ({value}) }}\n")
-        with emitted.open("w") as output:
-            subprocess.run([BUILD / "lang", "build", source], cwd=ROOT, stdout=output, check=True)
-        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", emitted, directory],
-                       cwd=ROOT, check=True)
+        (tree / f"to_{target}.g").write_text(f"fn main = {{ let _ = {target} ({value}) }}\n")
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", directory, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"to_{target}.main={target}.bin" for target, _ in CASES)],
+                   cwd=ROOT, check=True)
+    for target, value in CASES:
+        binary = (directory / (target + ".bin")).relative_to(ROOT)
         run = subprocess.run([ROOT / "run.sh", "incognito=1", binary], cwd=ROOT, text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60, check=True)
         diagnostic = f" {target} out of range\n"
