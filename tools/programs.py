@@ -2,15 +2,16 @@
 
 python3 tools/programs.py --build _build --tree src ROOT=PATH...
 
-PATH is the binary under --build, such as tests/hello.g.bin. lang checks every
-root, and a root whose source and compiler are those of the binary already
-there is left alone, so an unchanged file keeps its time. What another tree of
-this person built from the same source and compiler is taken from
-tools/program_cache.py. The others go to tools/native-build.py in one batch, two
-batches at a time. A result is published, with its .g.deps, only if
-it is the program lang checked. Exit 1 if any root was refused, with its
-diagnostic. The files it had stay, out of date. Exit 2 if the VM failed.
-Nothing falls back to C.
+PATH is the binary under --build, such as tests/hello.g.bin. The source is
+copied first, and all below is of the copy. lang checks every root, and a root
+whose source and compiler are those of the binary already there is left alone,
+so an unchanged file keeps its time. What another tree of this person built
+from the same source and compiler is taken from tools/program_cache.py. The
+others go to tools/native-build.py in one batch, two batches at a time. A
+result is published, with its .g.deps, only if it is the program lang checked.
+Exit 1 if any root was refused, with its diagnostic. The files it had stay,
+out of date. Exit 2 if the VM failed or the source cannot be read. Nothing
+falls back to C.
 
 A binary is a development build's, wherever it came from. Its receipt gives no
 installed Garden a reason to run it. Set GARDEN_PROGRAM_CACHE to nothing to
@@ -70,7 +71,10 @@ def freeze(tree, copy):
     text, whatever becomes of the tree during the build."""
     def others(parent, names):
         return [name for name in names if name[0] == "." or not (name.endswith(".g") or os.path.isdir(os.path.join(parent, name)))]
-    shutil.copytree(tree, copy, ignore=others, copy_function=shutil.copyfile, ignore_dangling_symlinks=True)
+    try:
+        shutil.copytree(tree, copy, ignore=others, copy_function=shutil.copyfile)
+    except shutil.Error as error:
+        raise Failure("the source cannot be read\n" + "\n".join(f"{name}: {why}" for name, _, why in error.args[0])) from None
     return copy
 
 

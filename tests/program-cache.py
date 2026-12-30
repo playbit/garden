@@ -402,6 +402,19 @@ def shared(tmp):
     (one.out / "obj/plain.native").write_bytes(b"\xff\xfe")
     assert one.build("plain") == 0 and one.build("plain") == 0
 
+    # A linked file or directory is source as well. One that leads nowhere is
+    # an error.
+    (tmp / "one/linked").mkdir()
+    one.write("../linked/far", 'const WORD str = "linked"\n')
+    (one.src / "near").symlink_to("../linked")
+    (one.src / "word.g").symlink_to("../linked/far.g")
+    one.write("plain", 'fn main = print near.far.WORD word.WORD "\\n"\n')
+    assert one.build("plain") == 1 and b"linked" in one.read("plain")
+    (tmp / "one/linked/far.g").rename(tmp / "one/linked/gone.g")
+    assert one.build("plain", status=2) == 0
+    (one.src / "near").unlink()
+    (one.src / "word.g").unlink()
+
     # A root that does not exist, or that uses one, costs the others nothing.
     one.write("bad", "fn main = {\n  use std.nosuch\n  nosuch.run ()\n}\n")
     one.write("plain", text % "bad")
