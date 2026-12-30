@@ -125,7 +125,7 @@ func strings(_ description: String) -> [String: Any] {
     return ["type": "array", "items": ["type": "string"], "description": description]
 }
 
-let instanceProperty = prop("string", "the instance, \"garden\" by default; another name is another vzrun, its own console and socket")
+let instanceProperty = prop("string", "the instance, \"garden\" by default; another name is another vzrun, its own console and socket. <host>/<name> is an instance of another machine, by the host's name in ssh")
 
 // What a path in a tool's arguments is read against: the repository, which
 // garden enters at its start, or by itself the directory garden mcp was
@@ -160,7 +160,7 @@ let tools: [Tool] = [
                       "home": prop("integer", "the home cell with its gateway Channel; it holds the Display unless compositor is set"),
                       "frames": prop("integer", "write the first n presented frames to _build/frames/<n>.png"),
                       "input": prop("string", "an input script, replayed from Bedrock's start at its times"),
-                      "offscreen": prop("boolean", "no window: the compositor's frames go to Bedrock's Display, in memory; false by default"),
+                      "offscreen": prop("boolean", "no window: the compositor's frames go to Bedrock's Display, in memory; false by default, true on another machine"),
                       "background": prop("boolean", "the window without the keyboard: vzrun is not activated; false by default"),
                       "incognito": prop("boolean", "the store on a clone of _build/store.img that the run throws away; false by default")],
          required: [], readOnly: false),
@@ -174,8 +174,9 @@ let tools: [Tool] = [
     Tool(name: "garden_instances",
          description: servedInstance != nil
              ? "The instance this server serves: whether its vzrun runs and whether its gateway answers a ping."
-             : "Every instance with a pid file: whether its vzrun runs and whether its gateway answers a ping.",
-         properties: [:], required: [], readOnly: true),
+             : "Every instance, stopped ones with a store included: whether its vzrun runs and whether its gateway answers a ping.",
+         properties: servedInstance != nil ? [:] : ["host": prop("string", "another machine, by its name in ssh: its instances, each named for the other tools")],
+         required: [], readOnly: true),
     Tool(name: "garden_input",
          description: "Live input to the instance, in the words of an input= script: \"move X Y\" puts the pointer at X,Y in display "
              + "pixels (the display is 1280x800), \"down left|middle|right\" and \"up ...\" press and release a button, "
@@ -924,7 +925,8 @@ func rootJSON(_ r: RootInfo) -> [String: Any] {
 }
 
 func instanceJSON(_ i: InstanceInfo) -> [String: Any] {
-    var out: [String: Any] = ["name": i.name, "pid": Int(i.pid), "running": i.running]
+    var out: [String: Any] = ["name": i.name, "running": i.running]
+    if let pid = i.pid { out["pid"] = Int(pid) }
     if let us = i.pongUs { out["pong_us"] = Int(us) }
     return out
 }
@@ -1051,10 +1053,29 @@ func followStart(_ c: Connection, cell: UInt32, incarnation: UInt64, client: Boo
     return ToolResult(lines: lines, structured: structured)
 }
 
+// An instance of another machine boots the system it holds, and stays up
+// when this server ends: it belongs to its host.
+func bootRemote(_ host: String, _ instance: Instance, _ a: Arguments) throws -> ToolResult {
+    var words: [String] = []
+    if let root = try a.string("system") { words.append("system=" + root) }
+    for key in ["offscreen", "background", "incognito"] where try a.bool(key) ?? false { words.append(key + "=1") }
+    // A host shows no window unless asked.
+    if try a.bool("offscreen") == false, try a.bool("background") != true { words.append("display=1") }
+    if try a.bool("buildport") == false { words.append("buildport=0") }
+    let taken = ["instance", "system", "offscreen", "background", "incognito", "buildport"]
+    if let k = a.values.keys.sorted().first(where: { !taken.contains($0) }) {
+        throw RPCError(-32602, "\(k): a boot on another machine starts the system its instance holds")
+    }
+    let lines = try askHost(host, ["boot", instance.there] + words)
+    if let old = held.removeValue(forKey: instance.name) { close(old.fd) }
+    return ToolResult(lines: lines, structured: ["instance": instance.name])
+}
+
 func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     switch name {
     case "garden_boot":
         let instance = try Instance(try a.instance)
+        if let host = instance.host { return try bootRemote(host, instance, a) }
         let binaries = try a.strings("binaries") ?? []
         var spec = BootSpec()
         spec.binaries = binaries
@@ -1081,6 +1102,10 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
                           structured: ["instance": instance.name, "pid": Int(r.pid), "boot_ms": Int(r.ms), "pong_us": Int(r.us)])
     case "garden_halt":
         let name = try a.instance
+        if let host = try Instance(name).host {
+            if let c = held.removeValue(forKey: name) { close(c.fd) }
+            return ToolResult(lines: try askHost(host, ["halt", Instance(name).there]))
+        }
         let c = try connection(name)
         held.removeValue(forKey: name) // halt closes it, whatever happens
         booted.remove(name)
@@ -1092,8 +1117,9 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
                           structured: ["apps": list.map { ["source": $0.source, "description": $0.description,
                                                            "binary": $0.binary, "built": $0.bytes != nil, "bytes": $0.bytes ?? 0] as [String: Any] }])
     case "garden_instances":
+        if let host = try a.string("host") { return ToolResult(lines: try remoteInstances(host)) }
         let list = try instances(held: held).filter { servedInstance == nil || $0.name == servedInstance }
-        return ToolResult(lines: list.isEmpty ? ["no instances: no pid file under \(home)"] : list.map { $0.line },
+        return ToolResult(lines: list.isEmpty ? ["no instances under \(home)"] : list.map { $0.line },
                           structured: ["instances": list.map(instanceJSON)])
     case "garden_input":
         let c = try connection(try a.instance)
@@ -1324,6 +1350,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
     case "garden_try":
         let instance = try Instance(try a.instance)
         guard let root = try a.string("root") else { throw RPCError(-32602, "root: 64 hexadecimal digits") }
+        guard instance.host == nil else { throw Failure("garden_try is for an instance of this machine, not \(instance.name)") }
         let trial = try Instance(instance.name + "-try")
         var spec = BootSpec()
         spec.options = ["system=" + hashHex(try parseHash(root)[0..<32])]
@@ -1349,10 +1376,10 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         do {
             switch try activate(c, root: root) {
             case .sent(let digest):
-                return ToolResult(lines: ["sent activation for \(digest); commit unconfirmed. See \(c.instance.consolePath) for the boot"],
+                return ToolResult(lines: ["sent activation for \(digest); commit unconfirmed. See \(c.instance.consoleHint) for the boot"],
                                   structured: ["root": digest, "sent": true])
             case .committed(let digest):
-                return ToolResult(lines: ["committed \(digest) to current for restart; see \(c.instance.consolePath) for the boot"],
+                return ToolResult(lines: ["committed \(digest) to current for restart; see \(c.instance.consoleHint) for the boot"],
                                   structured: ["root": digest, "committed": true])
             case .restarted(let result): r = result
             }
@@ -1422,8 +1449,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let instance = try Instance(try a.instance)
         let n = try a.int("lines") ?? 50
         if n <= 0 { throw RPCError(-32602, "lines: a count") }
-        let tail = consoleTail(instance, n)
-        return ToolResult(lines: tail.isEmpty ? ["no console at \(instance.consolePath)"] : tail)
+        let tail = try console(instance, n)
+        return ToolResult(lines: tail.isEmpty ? ["no console: \(instance.consoleHint)"] : tail)
     default:
         throw RPCError(-32602, "no tool named \(name)")
     }
@@ -1478,7 +1505,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
     var text: String
     do {
         switch parts[1] {
-        case "console": text = consoleTail(try Instance(name), 200).joined(separator: "\n")
+        case "console": text = try console(try Instance(name), 200).joined(separator: "\n")
         case "tree": text = (try tree(try connection(name))).lines().joined(separator: "\n")
         default: throw RPCError(-32002, "no resource at \(uri): garden://<instance>/console or /tree")
         }
