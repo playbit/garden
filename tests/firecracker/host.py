@@ -22,7 +22,7 @@ import sys
 import tempfile
 import time
 
-from test import ROOT, STORE, build_standin, check
+from test import ROOT, SCRIPTED, STORE, build_standin, check, wait_for
 
 BUNDLE = ROOT / "_build/firecracker/bundle"
 OPENED = struct.pack("<III", 200, 4, 0)
@@ -151,9 +151,35 @@ async def turns():
     kind, marker = await read(guest)
     to_guest.write(record(101, marker))
     check("and then the next request", kind == 1 and await read(guest) == (5, b""), "")
-    for writer in (to_guest, to_a, to_b):
-        writer.close()
-    await asyncio.sleep(.1)
+    to_guest.write(record(102, bytes(1 << 20)) * 8 + done(5, 1))
+    to_guest.close()
+    await asyncio.sleep(.5)
+    check("the end of the guest waits for a slow client", not port.done.is_set(), "")
+    got = [await read(b) for _ in range(9)]
+    await asyncio.wait_for(port.done.wait(), 5)
+    check("which gets its whole answer", got[-1] == (107, done(5, 1)[8:]), got[-1])
+    to_a.close()
+    to_b.close()
+
+
+def cut(tmp, bundle):
+    """A gateway that does nothing about a halt, and somebody in a hurry."""
+    vmm = tmp / "stuck"
+    vmm.write_text(SCRIPTED.replace("_7002", "_7001"))
+    vmm.chmod(0o755)
+    with (tmp / "stuck.store").open("xb") as f:
+        f.truncate(STORE)
+    runner = subprocess.Popen(
+        [sys.executable, bundle / "run.py", "--dir", tmp / "stuck.run", "--store", tmp / "stuck.store", "--timeout", "0",
+         "--firecracker", vmm, bundle / "Image", bundle / "hello.cpio", json.dumps(["bedrock: x\n", 60, 1, False])],
+        stdout=subprocess.PIPE, text=True)
+    wait_for(tmp / "stuck.run/state.json", "agent")
+    runner.send_signal(signal.SIGTERM)
+    time.sleep(.5)
+    waited, began = runner.poll() is None, time.monotonic()
+    runner.send_signal(signal.SIGUSR1)
+    out, _ = runner.communicate(timeout=30)
+    check("SIGUSR1 ends a halt that hangs", waited and "killed" in out and time.monotonic() - began < 5, out)
 
 
 def drive(bench):
@@ -242,9 +268,11 @@ def drive(bench):
     code, _, err = bench.host("boot", "dev")
     check("a VM without its runner is seen and not booted twice", "dev: running, r3, without its runner" in out
           and code == 2 and "halt it first" in err, out + err)
-    code, out, err = bench.host("halt", "dev")
+    both = [subprocess.Popen([bench.garden, "host", "halt", "dev"], env=bench.env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True) for _ in range(2)]
+    out, code, err = "".join(p.communicate(timeout=40)[0] for p in both), max(p.returncode for p in both), ""
     _, listed, _ = bench.host("instances")
-    check("and halt ends it", code == 0 and "dev: stopped, r3" in listed, out + err + listed)
+    check("and halt ends it, also when two ask", code == 0 and "dev: stopped, r3" in listed, out + err + listed)
 
 
 def main():
@@ -255,6 +283,7 @@ def main():
     args.vmm = args.vmm or build_standin()
     asyncio.run(turns())
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="gfh-") as tmp:
+        cut(Path(tmp), BUNDLE)
         bench = Bench(Path(tmp), args)
         try:
             drive(bench)

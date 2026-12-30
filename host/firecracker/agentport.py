@@ -87,6 +87,9 @@ class AgentPort:
         self.turn = None
         self.markers = 0
         self.halting = False
+        self.leaving = []  # writers of dropped clients, which may still have bytes to go
+        self.done = asyncio.Event()  # no guest's stream is on, and its clients have the rest
+        self.done.set()
 
     # ---- the guest ----
 
@@ -98,6 +101,7 @@ class AgentPort:
             self.drop_clients()
         self.guest, self.turn = writer, None
         self.own.clear()
+        self.done.clear()
         self.on_open()
         self.pump()
         try:
@@ -110,9 +114,15 @@ class AgentPort:
             pass
         finally:
             writer.close()
-            if self.guest is writer:
+            last = self.guest is writer
+            if last:
                 self.guest = None
                 self.drop_clients()
+        # Not in the finally: a runner that ends waits for nobody here.
+        if last:
+            await asyncio.gather(*(w.wait_closed() for w in self.leaving), return_exceptions=True)
+            self.leaving.clear()
+            self.done.set()
 
     def route(self, kind, data):
         if kind == COMPLETED:
@@ -201,6 +211,7 @@ class AgentPort:
         for client in self.clients:
             client.room.set()
             client.writer.close()
+            self.leaving.append(client.writer)
         self.clients.clear()
 
     # ---- the turns ----

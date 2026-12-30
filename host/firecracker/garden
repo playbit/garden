@@ -154,24 +154,26 @@ def boot(home, words):
 def halt(home, run, words):
     if words not in ([], ["cut=1"]):
         raise Failure("garden host halt <name> [cut=1]")
-    vm = orphan(run)
-    if vm:
-        os.kill(vm, signal.SIGKILL)
-        while orphan(run):
-            time.sleep(.02)
-        print(f"{home.name} had lost its runner: its VM was killed")
-        return
+    end = time.monotonic() + HALT_SECONDS
     try:
-        os.kill(state(run)["runner_pid"], signal.SIGUSR1 if words else signal.SIGTERM)
+        if running(run):
+            os.kill(state(run)["runner_pid"], signal.SIGUSR1 if words else signal.SIGTERM)
+        while running(run):
+            if time.monotonic() > end:
+                raise Failure(f"{home.name} has not ended in {HALT_SECONDS} s")
+            time.sleep(.02)
+        while vm := orphan(run):
+            os.kill(vm, signal.SIGKILL)
+            if time.monotonic() > end:
+                raise Failure(f"{home.name}: its VM {vm} does not end")
+            time.sleep(.1)
     except ProcessLookupError:
         pass  # it has just ended
-    end = time.monotonic() + HALT_SECONDS
-    while running(run):
-        if time.monotonic() > end:
-            raise Failure(f"{home.name} has not ended in {HALT_SECONDS} s")
-        time.sleep(.02)
-    tail(run, 5)
     outcome = state(run).get("outcome")
+    if not outcome:
+        print(f"{home.name} had lost its runner: its VM was killed")
+        return
+    tail(run, 5)
     if not words and outcome not in ("halted", "completed"):
         raise Failure(f"{home.name} did not halt in order: {outcome}")
 

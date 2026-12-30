@@ -32,12 +32,19 @@ GATEWAY = "gateway=0 first=1 -- /gateway /start"
 SCRIPTED = """#!%s
 import json, signal, socket, sys, time
 config = json.load(open(sys.argv[-1]))
-said, stays, last = json.loads(config["boot-source"]["boot_args"].split("async_probe=virtio-pci ", 1)[1])
+said, stays, last, agent = json.loads(config["boot-source"]["boot_args"].split("async_probe=virtio-pci ", 1)[1])
 peer = socket.socket(socket.AF_UNIX)
 if last:
+    time.sleep(1)  # a client may come first
     peer.connect(config["vsock"]["uds_path"] + "_7002")
     peer.sendall(b"x" * last)
 sys.stdout.write(said); sys.stdout.flush()
+if agent:
+    port = socket.socket(socket.AF_UNIX)
+    port.connect(config["vsock"]["uds_path"] + "_7001")
+    if port.recv(8, socket.MSG_WAITALL) == b"\\x08" + bytes(7):
+        print("bedrock: halt", flush=True)
+        sys.exit()
 time.sleep(stays)
 """ % sys.executable
 
@@ -134,8 +141,8 @@ def outcomes(bench):
     vmm.chmod(0o755)
     store = bench.store("scripted.store")
 
-    def command(said, stays=0, last=0, timeout=30):
-        run, words = bench.command(store, "hello.cpio", json.dumps([said, stays, last]), timeout=timeout)
+    def command(said, stays=0, last=0, timeout=30, agent=False):
+        run, words = bench.command(store, "hello.cpio", json.dumps([said, stays, last, agent]), timeout=timeout)
         words[words.index("--firecracker") + 1] = vmm
         return run, words
 
@@ -154,8 +161,13 @@ def outcomes(bench):
             ("Bedrock ends a cell", up + good + "bedrock: cell 1: ended at a store to 0x1\n" + everyone, 0,
              "a cell failed", 1),
             ("init ends the run and leaves a cell", init + good + ended, 0, "completed", 0),
-            ("the same, and a cell had failed", init + good + second.replace("exit 0", "exit 1") + ended, 0,
-             "a cell failed", 1),
+            ("the same after a cell failed, which was init's to judge",
+             init + good + second.replace("exit 0", "exit 1") + ended, 0, "completed", 0),
+            ("init exits 1", init + good.replace("exit 0", "exit 1") + ended, 0, "a cell failed", 1),
+            ("a last flush that fails", up + good + second + everyone + "bedrock: store: write failed\n", 0,
+             "Bedrock ended before its cells did", 2),
+            ("the same in a halt", up + "bedrock: halt\nbedrock: store: write failed\n", 0,
+             "Bedrock ended before its cells did", 2),
             ("Bedrock ends init", init + "bedrock: cell 0: terminated: x\n" + ended, 0, "a cell failed", 1),
             ("a deadlock", up + good + "bedrock: deadlock: every live cell is waiting\n", 0,
              "Bedrock ended before its cells did", 2),
@@ -173,16 +185,31 @@ def outcomes(bench):
         state = json.loads((run / "state.json").read_text())
         check(f"{what}: {outcome}, {code}", (state.get("outcome"), done.returncode) == (outcome, code), done)
 
-    run, words = command(up + good + second + everyone, last=3_000_000)
+    # More than a socket holds and less than the runner does, so that the VM is
+    # gone while its last bytes are still in the runner.
+    run, words = command(up + good + second + everyone, stays=2, last=150_000)
     vm = subprocess.Popen(words, stdout=subprocess.DEVNULL)
     wait_for(run / "state.json", "peer")
     got = 0
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as slow:
         slow.connect(str(run / "peer.sock"))
+        wait_for(run / "state.json", "ended")
         time.sleep(1)
         while data := slow.recv(65536):
             got += len(data)
-    check("a slow client gets the peer's last bytes", got == 3_000_000 and vm.wait(timeout=30) == 0, got)
+    check("a slow client gets the peer's last bytes", got == 150_000 and vm.wait(timeout=30) == 0, got)
+
+    run, words = command(up)
+    words[words.index("--firecracker") + 1] = "./none"
+    done = subprocess.run(words, capture_output=True, text=True, timeout=40)
+    check("a missing Firecracker is refused and leaves no RUN", done.returncode == 2 and not run.exists(), done)
+
+    run, words = command(up, stays=60, last=3_000_000, timeout=3)
+    vm = subprocess.Popen(words, stdout=subprocess.DEVNULL)
+    wait_for(run / "state.json", "started")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stuck:
+        stuck.connect(str(run / "peer.sock"))
+        check("a client that never reads does not keep the runner", vm.wait(timeout=30) == 3, "")
 
     run, words = command(up, stays=60, timeout=0)
     vm = subprocess.Popen(words, stdout=subprocess.DEVNULL)
@@ -194,11 +221,11 @@ def outcomes(bench):
     os.kill(pid, signal.SIGKILL)
     check("a VM keeps its store when its runner is killed", done.returncode == 2 and "in use by another boot" in done.stderr, done)
 
-    run, words = command(up, stays=60, timeout=0)
+    run, words = command(up, stays=60, timeout=0, agent=True)
     vm = subprocess.Popen(words, stdout=subprocess.PIPE, text=True, start_new_session=True)
-    wait_for(run / "state.json", "bedrock")
+    wait_for(run / "state.json", "agent")
     os.killpg(vm.pid, signal.SIGTERM)
-    check("a signal to the runner's group is the runner's alone", "killed" in vm.communicate(timeout=30)[0], "")
+    check("a signal to the runner's group is the runner's alone", "halted" in vm.communicate(timeout=30)[0], "")
 
 
 def service(bench):

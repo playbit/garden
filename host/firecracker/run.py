@@ -33,6 +33,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -109,24 +110,16 @@ class PeerPort:
             pass
         finally:
             writer.close()
-            if self.guest is writer:
+            last, client = self.guest is writer, self.client
+            if last:
                 self.guest = None
-                client = self.client
                 if client:
                     client.close()
-                    try:
-                        await client.wait_closed()
-                    except ConnectionError:
-                        pass
-                self.done.set()
-
-    async def drain(self):
-        """What the guest sent last is still on its way to a slow client."""
-        if self.client:
-            try:
-                await asyncio.wait_for(self.done.wait(), DRAIN_SECONDS)
-            except asyncio.TimeoutError:
-                pass
+        # Not in the finally: a runner that ends waits for nobody here.
+        if last:
+            if client:
+                await asyncio.gather(client.wait_closed(), return_exceptions=True)
+            self.done.set()
 
     async def from_client(self, reader, writer):
         if self.client:
@@ -151,6 +144,16 @@ class PeerPort:
             writer.close()
             if self.client is writer:
                 self.client = None
+
+
+async def drain(port):
+    """What the guest sent last is still on its way to a slow client."""
+    if isinstance(port, PeerPort) and not port.client:
+        return  # what nobody has read, nobody will
+    try:
+        await asyncio.wait_for(port.done.wait(), DRAIN_SECONDS)
+    except asyncio.TimeoutError:
+        pass
 
 
 def open_store(path):
@@ -246,6 +249,8 @@ class Boot:
         if b"bedrock: " not in text:
             return
         self.stage("bedrock")
+        if self.end != "reset":
+            self.end = None  # a line after the last one tells of a flush that failed
         cells = self.state["cells"]
         if start := CELL_START.search(text):
             cells[start[1].decode()] = "started"
@@ -283,6 +288,8 @@ class Boot:
         for path in (args.kernel, args.initramfs):
             if not path.is_file():
                 raise Failure(f"{path}: no such file")
+        if not shutil.which(args.firecracker):
+            raise Failure(f"{args.firecracker}: no such program")
         store = open_store(args.store)
         try:
             run.mkdir(mode=0o700)
@@ -328,8 +335,8 @@ class Boot:
                 loop.call_later(self.args.timeout, self.stop, "timeout")
             # A console that cannot be kept ends the boot too.
             _, status = await asyncio.gather(self.console(self.vm.stdout), self.vm.wait())
-            await self.peer.drain()
             self.stage("ended")
+            await asyncio.gather(drain(self.agent), drain(self.peer))
             outcome, code = self.judge(status)
             self.state.update(outcome=outcome, vmm_status=status)
             self.save()
@@ -344,8 +351,8 @@ class Boot:
         powers off after a failure too. Only its own last line says that the
         cells had their end."""
         cells = self.state["cells"]
-        if self.end and self.end.startswith("init "):  # it may leave others alive
-            cells = {name: end for name, end in cells.items() if end != "started" or name == self.init}
+        if self.end and self.end.startswith("init "):  # its word alone, as in Bedrock's own code
+            cells = {name: end for name, end in cells.items() if name == self.init}
         if self.stopping == "timeout":
             return "timeout", 3
         if self.state.get("killed") and self.stopping != "reset":

@@ -83,6 +83,8 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
 - **Shutdown.** On SIGTERM the runner ends its clients and sends the gateway
   `AGENT_HALT`. It kills the VM ten seconds later if it still runs, and at
   once if there is no agent stream. SIGUSR1 kills it at once, also during a halt.
+  A systemd unit needs `KillMode=mixed`, or systemd ends Firecracker before
+  the guest can halt.
 
 `state.json` gets a stage as the guest reaches it: `started`, `kernel`,
 `bedrock`, `peer`, `agent`, `ended`. `agent` means that the guest opened the
@@ -91,8 +93,8 @@ running service without one has `bedrock` and no `agent`. When a boot ends it ge
 
 | Exit | Outcome |
 |---:|---|
-| 0 | `completed`: every cell exited 0, or init did and ended the run. `halted`: an orderly stop, whoever asked. |
-| 1 | `a cell failed`: its exit was not 0, or Bedrock ended it. |
+| 0 | `completed`: every cell exited 0. Where init ends the run, init did. `halted`: an orderly stop, whoever asked. |
+| 1 | `a cell failed`: its exit was not 0, or Bedrock ended it. Where init ends the run, only init counts. |
 | 2 | `Bedrock never started`, `Bedrock ended before its cells did`, as in a deadlock, `Firecracker failed`, `the guest reset itself`, `killed`. A refused start says why and has no RUN. |
 | 3 | `timeout` |
 
