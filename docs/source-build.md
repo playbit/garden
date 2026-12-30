@@ -305,6 +305,56 @@ and `src/c` files that a full image adds to the source tree.
 Run [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check the
 image along with faults, hangs, refusals and a killed VM.
 
+### Programs shared between worktrees
+
+[`tools/programs.py`](../tools/programs.py) builds the programs of the tests.
+A second worktree at the same source boots no compiler. It takes what the
+first one built from `~/Library/Caches/garden-programs`.
+
+```mermaid
+flowchart TD
+    S["Copy of the G files,<br/>lang sources: one source hash per program"] --> K["Key: source hash, compiler, target,<br/>objects, runtime page, driver"]
+    K --> L{"Receipt beside<br/>the binary?"}
+    L -->|same| Done["Left alone"]
+    L -->|other| C["lang check: identity, requirements"]
+    C --> H{"Entry in<br/>the cache?"}
+    H -->|"whole, and the program lang checked"| P["Published in this tree"]
+    H -->|no| T["Wait for a build turn, look again"]
+    T --> V["One VM for all that is missing"]
+    V -->|"admitted, compiler unchanged"| E["Added to the cache"]
+    V --> P
+```
+
+- **The key** holds the [bound source hash](lang.md#source-identity), which
+  covers names, comments and `sourceof`. A code hash is not enough. Renaming
+  the type of a persistent root keeps the code hash and changes the binary.
+  So a comment rebuilds the programs that reach it, once for all worktrees.
+  The driver reads the tree and the compiler prepares the source, so both are
+  in the key. `lang sources` must give the hash that the compiler finds.
+- **An entry** is one file, a digest and the image, that appears whole. A
+  reader checks the digest, and `programs.py` that the image is the program
+  `lang check` found. Anything else is a miss, and is built and replaced.
+- **The cache** takes at most 1 GiB. A writer first removes the entries that
+  were unused for longest. It can be deleted at any time.
+- **An edit during a build** waits for the next run. The key, the check and the
+  program all come from one copy of the G files that the run makes first.
+- **Two batches** of these programs at most compile at a time for each person.
+  A turn is a file lock, which the kernel ends with its holder. A batch takes
+  the turn that its smallest missing key picks, so two worktrees that miss the
+  same programs take the same one. The second looks in the cache again and
+  compiles only what is still missing. Batches with nothing in common wait for
+  each other half of the time. One turn for all took the same CPU and longer.
+  A build of one program does not wait, nor does a build without the cache or
+  `tools/native-build.py` run by itself.
+- **Trust** stays within one person's account. The directory is closed to others
+  and is refused if it is not. A receipt is a development build's. It gives an
+  installed Garden no reason to run a program, which init still
+  [checks and publishes](#compiling-without-a-linux-service) by itself.
+
+Set `GARDEN_PROGRAM_CACHE` to a directory to use that one, or to nothing for a
+build from this tree alone. Programs that came from the cache are then built
+again. CI does this. [Measurements](measurements/program-cache.md)
+
 ### The retained seed
 
 The compiler is written in G, so a clean checkout needs a compiler

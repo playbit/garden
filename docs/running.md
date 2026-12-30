@@ -114,7 +114,8 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 The host build also writes a sibling `.g.deps` file. For a separate
 build use `python3 tools/programs.py --build DIR --inputs _build/native
 tests.prog_spawn.main=parent.bin`. It compiles in a
-[minimal Garden VM](source-build.md#building-outside-garden) and writes
+[minimal Garden VM](source-build.md#building-outside-garden), or takes what
+[another worktree built](source-build.md#programs-shared-between-worktrees), and writes
 `DIR/parent.bin` and `DIR/parent.deps`. The first line gives the program
 and structural boot hashes, then 1 if the program writes its one store.
 Each subsequent line names a direct requirement as `prog <code hash> <name>` or
@@ -2352,6 +2353,10 @@ edit and check [which results it changes](source-build.md#what-determines-a-resu
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
 with itself and undoes the edit.
+`python3 tests/program-cache.py` checks the [programs shared between
+worktrees](source-build.md#programs-shared-between-worktrees): damaged and
+evicted entries, killed and simultaneous publishers, a changed compiler,
+`sourceof` and an edit during a build. `--host` leaves the VM out.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.

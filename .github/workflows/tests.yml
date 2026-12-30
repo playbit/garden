@@ -28,6 +28,10 @@ jobs:
           || github.event_name == 'workflow_dispatch' && inputs.pool == 'secondary' && 'playbit-mac-secondary'
           || 'playbit-mac' }}
     timeout-minutes: 30
+    env:
+      # Build every program of the checkout here. A Mac that builds many
+      # branches must not pass one's programs to another.
+      GARDEN_PROGRAM_CACHE: ''
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,6 +98,7 @@ jobs:
           python3 tests/compiler/prepare.py
           python3 tests/compiler/edit.py
           python3 tests/compiler/seed.py
+          python3 tests/program-cache.py
       - name: Run host tests
         # pbmini2 shares 14 cores between two runners and a four-vCPU Garden VM.
         # lang/test.sh also fans out independently of make.
