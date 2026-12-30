@@ -994,7 +994,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   heading out tree t message
   if transfer out tree t message then return
   if t.code == 25 && lex.same message "type contains itself" then {
-    parse.put out (parse.spelling tree.input d.token)
+    if t.actual != 0 then type_name out t tree t.actual else parse.put out (parse.spelling tree.input d.token)
     parse.put out " contains itself"
     return
   }
@@ -1100,7 +1100,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out " bytes, more than an entry holds beside its schema, "
     parse.decimal out (int t.expected)
   } else if lex.same message "layout exceeds 4294967295 bytes" then {
-    parse.put out tree.input.source[d.name..d.end]
+    type_name out t tree t.actual
     parse.put out " has a layout larger than 4294967295 bytes"
   } else if lex.same message "message holds a reference" || lex.same message "persistent root holds a reference or handle" then {
     type_name out t tree t.subject

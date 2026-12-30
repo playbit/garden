@@ -84,7 +84,7 @@ type Queue = rec
 -- Keep only the typed operands that placement must revisit.
 -- Type IDs fit in 16 bits. Zero first_use means no sites in
 -- this body, including any block literals written in it.
-type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | MailboxMessage#19 | Suspension#20 | Inplace#21 | EnterBlock#22 | LeaveBlock#23 | CopyStack#24
+type UseKind = enum#byte Layout#0 | Message#1 | Encoded#2 | Stored#3 | Spawned#4 | Mapped#5 | BoundCopy#6 | PartCopy#7 | ExplicitCopy#8 | ReadLink#9 | EscapingResult#10 | LoanCheck#11 | GlobalMove#12 | BindingStack#13 | ReleaseStack#14 | HoldStack#15 | NextArm#16 | JoinArms#17 | EndStatement#18 | Suspension#19 | Inplace#20 | EnterBlock#21 | LeaveBlock#22 | CopyStack#23
 
 -- For LoanCheck the statement indexes the loan that carries
 -- the actual statement. CopyStack claims and holds a copy that a call's
@@ -1669,10 +1669,7 @@ fn typed_signature q ref Queue, t ref types.Table, tree ref types.Source, frame 
     if lex.same word "std.atomic.load" then {
       if fold.maximum (outer t ty).kind == 0 then types.detail t 8 "atomic load takes an integer type" 0 0 ty
       if rest == 0 || tree.nodes[int rest].next == 0 then types.reject t 9 "wrong number of arguments to std.atomic.load"
-    } else if t.recording_body then {
-      let kind = if lex.same word "std.mailbox.split" then MailboxMessage else Message
-      push t.uses (use_site t.statement ty kind)
-    }
+    } else if t.recording_body then push t.uses (use_site t.statement ty Message)
     frame.call.bindings[0] = ty
     return frame.call.signature
   }

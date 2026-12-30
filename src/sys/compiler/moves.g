@@ -226,7 +226,7 @@ fn offer t ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     if n.kind == parse.Construct then continue
     if n.kind != parse.Call then break
     if frame.send && !frame.device then {
-      if t.recording_body then push t.uses (instance.use_site t.statement frame.call.bindings[0] instance.MailboxMessage)
+      if t.recording_body then push t.uses (instance.use_site t.statement frame.call.bindings[0] instance.Message)
       instance.shrink t tree locals (slot + 1) 0 0 held 0 0
       locals[slot].effect.lent = true
       locals[slot].offered = frame.node

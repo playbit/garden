@@ -4,10 +4,19 @@ fn end tree ref types.Source, member int -> int = if member + 1 == tree.definiti
 
 -- A cell spawn has the requirements of the selected child. Traverse
 -- ordinary dependencies, including the printers selected by resolution.
--- A prog operand starts another program and has its own storage.
-fn child tree ref types.Source, b ref bind.Bindings, root int, seen view bool, pending ref buffer int = {
+-- A prog operand starts another program and has its own storage. A cell
+-- of this program also runs the initializer of each of its globals.
+fn child tree ref types.Source, b ref bind.Bindings, root int, cell bool, seen view bool, pending ref buffer int = {
   push pending root
   seen[root] = true
+  if cell then {
+    for member in tree.program {
+      let d = tree.definitions[int member]
+      if seen[int member] || d.roles & resolve.LIVE == 0 || tree.nodes[int d.node].kind != parse.Global then continue
+      push pending (int member)
+      seen[int member] = true
+    }
+  }
   var i = 0
   while i < pending.len {
     let d = tree.definitions[pending[i]]
@@ -31,22 +40,30 @@ fn record_call tree ref types.Source, node parse.Node -> bool = {
   op.len >= 6 && lex.same op[0..6] "record" && bind.declarable op
 }
 
+-- The definition that a spawn starts, or -1.
+fn spawned tree ref types.Source, n parse.Node -> int = {
+  let call = resolve.invocation tree.nodes n
+  var head = if n.flags == 3 then tree.nodes[int call.a].b else call.a
+  let given_program = types.operand tree head
+  if n.flags == 3 && given_program.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int given_program.a]) "prog" && tree.refs[int tree.nodes[int given_program.a].token] == 0 then head = given_program.b
+  fold.declaration tree (types.operand tree head)
+}
+
+type Site = rec node int, owner int, target int
+
 -- Frozen definitions are parsed in namespace order, which may
 -- differ from their order in the input token stream.
 -- Whether the cell has the name it needs. A binding can still be wrong.
 fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n parse.Node, d snapshot.Definition -> bool = {
   let call = resolve.invocation tree.nodes n
-  var head = if n.flags == 3 then tree.nodes[int call.a].b else call.a
-  let given_program = types.operand tree head
-  if n.flags == 3 && given_program.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int given_program.a]) "prog" && tree.refs[int tree.nodes[int given_program.a].token] == 0 then head = given_program.b
-  let root = fold.declaration tree (types.operand tree head)
+  let root = spawned tree n
   if root < 0 then return true
   let fnc = tree.definitions[root]
   if tree.nodes[int fnc.node].kind != parse.Function then return true
   var seen = buffer bool
   for _ in tree.definitions { push seen false }
   var pending = buffer int
-  child tree b root seen[0..seen.len] pending
+  child tree b root (n.flags == 2) seen[0..seen.len] pending
   var stored = false
   var spaces = buffer u32
   for index in pending {
@@ -156,17 +173,29 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
 }
 
 -- A program that a spawn names is another executable. Its storage is
--- settled before the last checks of the one that spawns it.
+-- settled before the last checks of the one that spawns it. Take the
+-- programs as they are defined, and stop after the first that a spawn is
+-- wrong about.
 fn spawned_programs out ref buffer byte, tree ref types.Source, b ref bind.Bindings, q ref instance.Queue = {
   var live = buffer bool
   for _ in tree.definitions { push live false }
   for f in q.functions { if f.live then live[int f.member] = true }
+  var sites = buffer Site
   for owner in 0..live.len {
     if !live[owner] then continue
-    let d = tree.definitions[owner]
-    for n in tree.nodes[int d.node..end tree owner] {
-      if n.kind == parse.Prefix && n.flags == 3 then { let _ = spawn_site out tree b n d }
+    let first = int tree.definitions[owner].node
+    for i in first..end tree owner {
+      if tree.nodes[i].kind == parse.Prefix && tree.nodes[i].flags == 3 then push sites Site { i, owner, spawned tree tree.nodes[i] }
     }
+  }
+  for target in 0..live.len {
+    for i in 0..sites.len {
+      let site = sites[sites.len - 1 - i]
+      if site.target == target then {
+        let _ = spawn_site out tree b tree.nodes[site.node] tree.definitions[site.owner]
+      }
+    }
+    if out.len != 0 then return
   }
 }
 
