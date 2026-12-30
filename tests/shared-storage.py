@@ -291,12 +291,10 @@ class Guest:
         return blob.capacity(self.disk) * 4096
 
     def close(self):
-        try:
-            self.halt()
-        finally:
-            for path in BUILD.glob(self.name + ".*"):
-                if path.suffix != ".console":
-                    path.unlink()
+        self.halt()  # When this fails the guest may still run, and garden halt cut=1 needs its files.
+        for path in BUILD.glob(self.name + ".*"):
+            if path.suffix != ".console":
+                path.unlink()
 
 
 class Bench:
@@ -451,6 +449,7 @@ def cache_faults(b):
     for g in (one, two):
         g.finish(p)
         g.halt()
+    assert s.transfers("asked").count((p.chunks[0], 0)) == 2, "one guest asked twice"
     upstream = s.transfers("upstream")
     assert len(upstream) == len(set(upstream)) == len(p.chunks) + 2, upstream
     print("two guests miss the same object together: one fetch, and one for each other object", flush=True)

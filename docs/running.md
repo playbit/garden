@@ -2016,9 +2016,9 @@ each fetches it through a host cache of verified objects, or each boots
 an APFS clone of a store that holds just the input. It prints the disk
 bytes held by all layers, counting an extent that several files name once,
 with each guest's writes, reads, CPU time and memory and the bytes taken
-from the origin. Both guests then restart with no network and read
-together. Last, one store and the shared layer are deleted and the other
-guest reads again. `--payload FILE` reads an existing public file in place
+from the origin. Both guests then restart with no network and read again,
+started one after the other. Last, one store and the shared layer are
+deleted and the other guest reads again. `--payload FILE` reads an existing public file in place
 of the generated one, and `--only` picks the arrangements, which run one
 after another and delete their stores as they end.
 
