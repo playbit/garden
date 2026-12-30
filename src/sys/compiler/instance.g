@@ -236,11 +236,12 @@ fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Acces
   var out = access
   let composite = types.recovering t && !reference t value && contains t tree value Roots
   var source = access.loan
-  if composite && access.expires && !access.temporary then source = stored_loan t tree value access
+  let varies = types.recovering t && !reference t value && contains t tree value VariableSize
+  if (composite || varies) && access.expires && !access.temporary then source = stored_loan t tree value access
   if reference t value || composite then {
     if types.recovering t && source == 0 && access.expires && access.token != 0 && reference t value then source = stored_loan t tree value access
     out.loan = close_loan t value source mark true before_scope
-  } else if types.recovering t && source != 0 && contains t tree value VariableSize then {
+  } else if varies && source != 0 then {
     -- The value's stack stays, but the binding's name ends here.
     out.loan = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), scope_end = true, rank = 3 * t.scope, undivided = t.loans[int source - 1].undivided }
   }
