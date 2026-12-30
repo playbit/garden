@@ -48,6 +48,14 @@ or init's pool of 16 keeps it. The outputs kept in the run were still held
 after their programs had been replaced. Init is also charged for the output
 during every build, which the compiler's own share pays today.
 
+## What a running program holds
+
+Whichever way the object is filled, the program keeps verified bytes of its
+own and does not need the record of which source they were built from. The
+[preparation test](../../tests/prepare.py) collects six stored builds before
+their programs are first launched. All of them start, and the next boot has
+to build them again. [Charge while such a build is in use](build-result-memory.md#a-result-used-once-and-discarded)
+
 ## Conclusion
 
 The handoff needs no new ownership operation: init owns the output, so Bedrock
