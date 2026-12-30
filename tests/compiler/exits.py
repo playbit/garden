@@ -91,6 +91,8 @@ COMPUTED = {
     "dropped": "var c = held t; drop c; c = held_at t Q; assert c.n == 5",
     "dropped_sized": "var c = box_at t 1; drop c; c = box_at t Q; assert c.xs.len == 5",
     "argument": "var c = held t; let v = whole c (if true then { c = held_at t 7; Q } else 0); assert v == 6",
+    "referred": "let x, _ = channel int; var c = Some (held t); let u = ref c; u = Some Held { clone x, (name (if true then { c = Some (held_at t 7); Q } else 0)), 3 }; let v = maybe c 2; assert v == 7",
+    "referred_call": "var c = Some (held t); let u = ref c; u = Some (held_at t (if true then { c = Some (held_at t 7); Q } else 0)); let v = maybe c 2; assert v == 7",
     "tried": "let a, b = channel Held 1; try send a (held t); let v = whole (try recv b) Q; assert v == 6",
     "tried_given": "let a, b = channel Held 1; try send a (held t); var c = held_at t 7; let v = whole c (if true then { c = try recv b; Q } else 0); assert v == 12",
 }

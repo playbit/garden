@@ -4729,6 +4729,8 @@ fn replace_value f ref Func, s ref Builder, imports ref Imports, t ref types.Tab
 -- the entry body. Initializer locals can use the same slot.
 -- A block cursor and a constructor field offset can exceed
 -- one without denoting a branch that must rejoin the path.
+-- An option behind a reference was dropped before its value, which may have
+-- given it another. Drop that one here.
 fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, n parse.Node, place parse.Node, locals int -> str = {
   let slot = tree.refs[int place.token]
   let value = take s
@@ -4813,6 +4815,7 @@ fn store_name f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
       if tree.nodes[int n.b].kind == parse.Construct && writes[int n.b] > ADDRESS then return ""
       if int item.plain >= imports.descriptors.len then return "missing record descriptor"
       let ty = int imports.descriptors[int item.plain]
+      if owning_option t item && !release_value f s imports tree t item s.path.slots[local] then return "owner release capacity"
       if ty < layout.FIRST || !holder.assign_with f s imports.desc imports.assign ty s.path.slots[local] value then return "record assignment capacity"
       return ""
     }
