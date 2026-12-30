@@ -13,6 +13,8 @@
 -- expect: E021 through:2 RootEscapes s -> r
 -- expect: E021 through_part:2 RootEscapes s -> r.item
 -- expect: E021 looped:2 RootEscapes s -> v
+-- expect: E021 nested:1 RootEscapes a temporary -> the block's result
+-- expect: E021 returned:1 RootEscapes a temporary -> the block's result
 -- A place outlives the statement, and the block, that stores to it. So a
 -- record cannot take a view of a temporary or of a binding of an inner
 -- scope. The names that an if let, a match or a for binds are inner too.
@@ -81,3 +83,10 @@ fn main = {
   through_part b
   looped ()
 }
+
+-- A block that gives a fixed array gives a copy, also of a global. A view of
+-- the copy ends with the block it was made in.
+global shared arr 2 byte
+fn viewed body (fn -> str) -> int = (body ()).len
+fn nested = print (viewed { { shared } })
+fn returned = print (viewed { return { print 1; shared } })
