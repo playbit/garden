@@ -8,7 +8,7 @@
 -- run: x kept v
 -- run: 2 3 5 9 3 6
 -- run: rounds 1436250
--- run: read 580000
+-- run: read 570000
 
 type Held = rec name str, m cap Memory
 
