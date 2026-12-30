@@ -977,7 +977,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.LoanCheck => {
         let loan = t.loans[int site.statement - 1]
         t.statement = loan.statement
-        if loan.link_join then {
+        if loan.to_coroutine then {
+          -- A coroutine outlives what its caller holds. It borrows
+          -- only from what never ends.
+          if loan.local != 0 || loan.sources != 0 || loan.last_temp != 0 || loan.shrinking then types.detail t 21 "borrowed coroutine argument" (if loan.local == instance.PARTIAL then 0 else loan.root_name) 0 0
+        } else if loan.link_join then {
           if loan.wide || loan.retarget != 0 && !same_root t.loans[int loan.retarget - 1] loan then types.detail t 23 "links into two roots" 0 0 0
         } else if loan.handle_event then holds.check t tree loan else if loan.checked_place != 0 then {
           if loan.invalidated then {
@@ -1327,6 +1331,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           item.static_data = prior.static_data
           item.definition = prior.definition
           item.shrinking = prior.shrinking
+          if item.local == 0 && item.sources == 0 && prior.root_name != 0 then item.root_name = prior.root_name
         }
       }
       item.conflict = item.conflict || prior.conflict
@@ -1334,6 +1339,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       if prior.sources != 0 then {
         if item.sources != 0 && item.sources != prior.sources then item.wide = true
         item.sources = prior.sources
+        if item.local == 0 && !item.shrinking && prior.root_name != 0 then item.root_name = prior.root_name
       }
     }
     if !item.static_data && item.definition == 0 && item.local == 0 && item.sources == 0 then item.wide = false

@@ -1161,6 +1161,15 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "binding has no value" && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " has no value"
+  } else if lex.same message "name already bound" && t.subject != 0 then {
+    parse.put out (instance.local_name tree t.subject)
+    parse.put out " is already bound"
+  } else if lex.same message "cannot loop over" then {
+    parse.put out "for over "
+    type_name out t tree t.actual
+  } else if lex.same message "if let needs an option" then {
+    parse.put out "if let needs an opt, got "
+    type_name out t tree t.actual
   } else if lex.same message "expected a value argument" then {
     parse.put out "expected "
     type_name out t tree t.actual

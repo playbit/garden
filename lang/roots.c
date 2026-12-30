@@ -82,6 +82,12 @@ static int is_link_type(const struct stacks* st, uint32_t t) {
     return x->kind == TY_LINK;
 }
 
+/* Whether a value of type t given to a link field may hold a reference: a
+ * reference, or a choice between one and None, which has the field's type. */
+static int links(const struct stacks* st, uint32_t t) {
+    return is_ref_type(st, t) || is_link_type(st, t);
+}
+
 /* Whether a pinned value of type t reads links from the copy it is of: a
  * value that holds one at any depth, a buffer's or an arr's elements' too,
  * or a reference to what does (has_any_link). */
@@ -1115,7 +1121,7 @@ static void store_check(
         check_error(st->ck, E_ROOT, "RootEscapes", "%s -> %s", root_name(st, v->root, x), where);
         return;
     }
-    if (is_link_type(st, decl) && is_ref_type(st, v->type) && v->root.kind != R_NONE) {
+    if (is_link_type(st, decl) && links(st, v->type) && v->root.kind != R_NONE) {
         if (v->wide) {
             check_error(st->ck, E_LINK, "Link", "%s may be in another root than %s", what, where);
             return;
@@ -1818,7 +1824,7 @@ static struct root ref_root(const struct stacks* st, const struct xr* v) {
  * held to its root as a reference read from it is. */
 static void as_borrow(struct stacks* st, uint32_t want, struct xr* v) {
     if (want == 0 || want == TY_ERR || v->type == TY_NEVER || v->type == TY_UNIT
-        || v->type == TY_ERR)
+        || v->type == TY_ERR || is_link_type(st, v->type)) /* None beside a reference */
     {
         return;
     }
@@ -3482,7 +3488,7 @@ static void walk_cons(struct stacks* st, uint32_t n, uint32_t pos, struct xr* ou
                     tok_text(st->ck, f));
                 continue;
             }
-            if (is_link_type(st, ft) && is_ref_type(st, v.type) && v.root.kind != R_NONE) {
+            if (is_link_type(st, ft) && links(st, v.type) && v.root.kind != R_NONE) {
                 if (v.wide || (out->link.kind != R_NONE && !root_eq(out->link, v.root))) {
                     check_error(st->ck, E_LINK, "Link", "links into two roots in one value");
                 }

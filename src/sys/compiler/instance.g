@@ -114,6 +114,7 @@ type Loan = rec
   retarget u32,
   link_store bool,
   link_join bool,
+  to_coroutine bool,
   first_closed u16,
   shrink u16,
   field byte,
@@ -2360,7 +2361,7 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
     let name = local_name tree token
     for local in scope {
       if lex.same name (local_name tree local.token) then {
-        types.reject t 6 "name already bound"
+        types.detail t 6 "name already bound" token 0 0
         break
       }
     }
@@ -2441,7 +2442,7 @@ fn tuple_borrows t ref types.Table, value u32 -> bool = {
 fn bind_results t ref types.Table, tree ref types.Source, locals view Local, start int, narrowed int, stack slice Frame, n parse.Node, value u32, access Access, before_scope u32, first int -> int = {
   var count = start
   if t.items[int value].kind == types.Unit || t.items[int value].kind == types.Never then {
-    types.reject t 8 "binding has no value"
+    types.detail t 8 "binding has no value" tree.nodes[int n.a].token 0 0
     return count
   }
   if t.items[int value].kind == types.Range then {
@@ -3829,7 +3830,7 @@ fn loop_element t ref types.Table, value u32, mutable bool, origin Origin -> u32
   if source.kind == types.Range then return types.intern t types.Int 0 0
   let base = through t value
   if sized base.kind then return read_type t base.a origin parse.For
-  types.reject t 8 "expected a range, collection or receive channel"
+  types.mismatch t "cannot loop over" 0 value
   0
 }
 
@@ -4139,13 +4140,10 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       return
     }
     let call = tree.nodes[int frame.node]
-    if call.kind == parse.Prefix && call.flags == 1 && t.items[int value].kind != types.Never && borrows t (subst t frame.call item.a) && access.root != STATIC then {
-      var root = access.token
-      if access.loan != 0 && t.loans[int access.loan - 1].root_name != 0 then root = t.loans[int access.loan - 1].root_name
-      if access.loan == 0 || !t.loans[int access.loan - 1].callback && (t.loans[int access.loan - 1].definition == 0 || t.loans[int access.loan - 1].shrinking) then {
-        types.detail t 21 "borrowed coroutine argument" root 0 0
-        let _ = types.collect t
-      }
+    if t.recording_body && call.kind == parse.Prefix && call.flags == 1 && t.items[int value].kind != types.Never && borrows t (subst t frame.call item.a) then {
+      let source = stored_loan t tree value access
+      let site = loan t { source = source, to_coroutine = true, stored = true, statement = t.statement }
+      if source != 0 then push t.uses (use_site site value LoanCheck)
     }
     if frame.mapping && frame.param == t.items[int frame.call.signature].a then {
       frame.access.loan = stored_loan t tree value access
@@ -5573,7 +5571,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
 fn option_binding t ref types.Table, tree ref types.Source, n parse.Node, value u32, access Access, locals view Local, count int, narrowed int, before_scope u32 = {
   let condition = outer t value
   if condition.kind != types.Optional then {
-    types.reject t 8 "if let needs an option"
+    types.mismatch t "if let needs an option" 0 value
     return
   }
   let _ = reserve_value t value t.uses.len
@@ -6607,6 +6605,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !start then place_output t tree stack[0..depth] frame value global_init body_result
           dropped = dropped | finish_device q t tree frame n calls peer stack[0..depth] locals[0..count]
           access = call_access t tree value frame.access.loan
+          if frame.local_call && access.expires then access.token = tree.nodes[int n.a].token
         }
       }
       _ => types.fail t "invalid expression frame"
