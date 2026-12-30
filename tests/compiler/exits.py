@@ -29,6 +29,7 @@ fn take t Tap, n int -> int = t.n + n
 fn lent tx wchan int, n int -> int = n
 fn whole t Held, n int -> int = t.name.n + n
 fn given t opt Tap, n int -> int = if let v = t then v.n + n else n
+fn maybe t opt Held, n int -> int = if let v = t then v.name.n + n else n
 fn see tx ref wchan int = { print "" }
 fn seen tx ref wchan int, n int = { print n }
 fn again t ref opt Tap, n int = { print n }
@@ -61,6 +62,9 @@ CALLS = {
     "gift": "let o, _ = channel arr byte 8; let _ = sendraw o (encode Q) (clone t.tx)",
     "start": "let b = spawn coro hold (tap t) Q; let _ = await b",
     "awaited": "let b = spawn coro later (clone t.tx); let _ = take (try await b) Q",
+}
+# A later operand gives the variable a new value. The argument keeps the old one.
+RENEWED = {
     "renewed": "var c = tap t; let _ = take c (if true then { c = tap t; Q } else 0)",
     "renewed_handle": "var c = clone t.tx; let _ = lent c (if true then { c = clone t.tx; Q } else 0)",
     "renewed_lent": "var c = clone t.tx; see (ref c); let _ = lent c (if true then { c = clone t.tx; Q } else 0)",
@@ -69,6 +73,8 @@ CALLS = {
     "renewed_choice": "var c = held t; let v = whole (if n > 9 then held t else c) (if true then { c = Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_either": "var c = Some (held t); let v = whole (try (if n > 9 then Some (held t) else c)) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_found": "var c = Some (held t); let v = whole (if let z = c then z else held t) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
+    "renewed_maybe": "var c = Some (held t); let v = maybe c (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
+    "renewed_chosen": "var c = Some (held t); let v = maybe (if n > 9 then Some (held t) else c) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_option": "var c = may t; let _ = take (try c) (if true then { c = may t; Q } else 0)",
 }
 # These calls never run. A borrowed operand stays with its variable then.

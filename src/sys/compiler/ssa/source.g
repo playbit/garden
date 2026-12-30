@@ -4021,7 +4021,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     }
     if owning_option t item then {
       if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then return "unsupported nested option"
-      if writes[int id] != BORROW_HANDLE && (stack.len == 0 || stack[stack.len - 1].node == 0 && stack[stack.len - 1].phase >= 0 || tree.nodes[int stack[stack.len - 1].node].kind == parse.Return) then {
+      if writes[int id] != BORROW_HANDLE && (stack.len == 0 || writes[int id] & SETTLED_VALUE != 0 || stack[stack.len - 1].node == 0 && stack[stack.len - 1].phase >= 0 || tree.nodes[int stack[stack.len - 1].node].kind == parse.Return) then {
         put s s.path.slots[local]
         consume_owner f s tree n
         return ""
@@ -8349,12 +8349,13 @@ fn names_place tree ref types.Source, t ref types.Table, inferred slice u32, id 
 -- aside then. The alternatives of a choice share a stack.
 fn settle_owners tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, active ref u64, need ref int, arg u32 -> bool = {
   let item = instance.outer t inferred[int arg]
-  if tree.nodes[int arg].next == 0 || !stack_record t item || !owns_fields t item then return true
+  let part = if item.kind == types.Optional then instance.outer t item.a else item
+  if tree.nodes[int arg].next == 0 || !stack_record t item || !owns_fields t part then return true
   var stack = u32 0
   var room = true
   lending.places tree lending.Place { arg, false } { place =>
     let choice = holds_choice tree place.node
-    if !choice && replaced tree t inferred place.node item.plain then {
+    if !choice && replaced tree t inferred place.node part.plain then {
       if stack == 0 then stack = stack_run 1 active need
       if stack == 0 then room = false else push writes Write { place.node, stack | SETTLED_VALUE }
     }
