@@ -1097,7 +1097,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     if item.kind != types.Tuple && later == 1 && intrinsic tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
-      if target == 0 then capture = owns_fields t item || owned_array t item else {
+      if target == 0 then capture = owner t item.plain else {
         if target < 2 || target > imports.signatures.len then return "missing array callee"
         let signature = imports.signatures[target - 1].ty
         var param = t.items[int signature].a

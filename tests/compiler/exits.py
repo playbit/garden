@@ -30,6 +30,7 @@ fn lent tx wchan int, n int -> int = n
 fn whole t Held, n int -> int = t.name.n + n
 fn given t opt Tap, n int -> int = if let v = t then v.n + n else n
 fn maybe t opt Held, n int -> int = if let v = t then v.name.n + n else n
+fn chosen t opt Tap, m int, n int -> int = given t (m + n)
 fn see tx ref wchan int = { print "" }
 fn seen tx ref wchan int, n int = { print n }
 fn again t ref opt Tap, n int = { print n }
@@ -90,6 +91,7 @@ UNREACHED = {
     "nested": "let _ = deep (Some (Some (tap t))) A",
     "array": "let _ = halves (halved t) A",
     "renewed": "let x, _ = channel int; var c = tap t; kept c (if n < 9 then { c = Tap { 3, clone x }; 3 } else 4) A",
+    "renewed_choice": "let x, _ = channel int; var c = may t; let _ = chosen (if n > 9 then may t else c) (if n < 9 then { c = Some Tap { 3, clone x }; 3 } else 4) A",
     "renewed_last": "let x, _ = channel int; var c = tap t; kept c 3 (if how == 1 then { c = Tap { 3, clone x }; return 1 } else if how == 2 then { c = Tap { 3, clone x }; break } else if how == 3 then continue else return 5)",
 }
 FIELDS = {
