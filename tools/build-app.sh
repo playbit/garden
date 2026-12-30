@@ -1,5 +1,5 @@
 #!/bin/sh
-# tools/build-app.sh <app>: build one app and, for G, its direct requirements
+# tools/build-app.sh <app>: build one app and, for G, the programs it can start
 # (AGENTS.md section 4). An app is a C source relative to the
 # repository, apps/<name>.c for a cell the system runs or tests/<name>.c
 # for a test, or a program of the app language's source tree named as lang
@@ -76,6 +76,32 @@ program_paths() {
         print ns ".main", path ".g.bin"
       }
     }'
+}
+
+# A boot of a program needs the ones it can start too (tools/selection.py).
+# Build those whose binary is missing or is another version's.
+build_children() {
+  PATHS=$paths python3 - "$b" "$binary" <<'PYTHON'
+from pathlib import Path
+import os
+import subprocess
+import sys
+
+build, root = map(Path, sys.argv[1:])
+paths = dict(line.split() for line in os.environ["PATHS"].splitlines())
+todo = [root]
+for binary in todo:
+    for line in binary.with_suffix(".deps").read_text().splitlines()[1:]:
+        kind, code, name = line.split()
+        if kind != "prog" or name not in paths:
+            continue
+        child = build / paths[name]
+        # The program's code hash in its trailer (struct sys_program, cell/sys.h).
+        if not child.is_file() or child.read_bytes()[-132:-100].hex() != code:
+            subprocess.run(["tools/build-app.sh", name], stdout=subprocess.DEVNULL, check=True)
+        if child not in todo:
+            todo.append(child)
+PYTHON
 }
 
 if [ "$#" -eq 3 ] && [ "$1" = --list ]; then
@@ -216,4 +242,5 @@ fi
 # would not see: without the executable make links and copies again.
 elf=$b/elf_app/${binary#"$b"/}
 rm -f "${elf%.bin}.elf"
+[ -z "$program" ] || build_children
 echo "$binary"
