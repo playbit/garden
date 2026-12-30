@@ -24,10 +24,10 @@ def exercise(tmp):
                                        cwd=ROOT, text=True, timeout=120)
 
     for phase in ("install", "save", "cut", "recover"):
-        gateway = "/apps/gateway.g.bin" if phase == "install" else "/garden/_build/tests/sketch_files.g.bin"
-        fs = "/garden/_build/installed-blobs/fs.g.bin" if phase == "save" else "/apps/fs.g.bin"
+        gateway = "/garden/_build/apps/gateway.g.bin" if phase == "install" else "/garden/_build/tests/sketch_files.g.bin"
+        fs = "/garden/_build/installed-blobs/fs.g.bin" if phase == "save" else "/garden/_build/apps/fs.g.bin"
         line = ("console=hvc0 share=garden driver_async_probe=virtio-pci gateway=0 source=1 fs=2 first=3 -- "
-                + gateway + f" /apps/source.bin {fs} /apps/init.bin")
+                + gateway + f" /garden/_build/apps/source.bin {fs} /garden/_build/apps/init.bin")
         log = tmp / phase
         with log.open("wb") as out:
             vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",

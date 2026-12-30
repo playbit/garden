@@ -1,0 +1,12 @@
+# Device 1 has Anna open when it hears that Anna is closed. It saves over a file
+# whose contents device 0 gave up. That answers Unavailable, as before the close.
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+0 save Anna b 1
+0 close Anna
+0 collect
+1 send 0 0
+1 hold s0 Anna
+1 sync 0 0
+1 write s0 b 2

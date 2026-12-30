@@ -96,10 +96,24 @@ void app_own(uint64_t place, const void* value) {
     *own = (uint8_t)(__builtin_ctzll(bit) + 1);
 }
 
+/* Only the pinned compiler seed calls this. Remove it when the pin advances
+ * to a compiler that calls app_stacks_idle. */
 void app_stack_idle(uint8_t* own) {
     if (*own)
         app_stack_give(UINT64_C(1) << (*own - 1));
     *own = 0;
+}
+
+/* The values in these places are dead, one bit for each from own on. */
+void app_stacks_idle(uint8_t* own, uint64_t places) {
+    uint64_t gone = 0;
+    for (; places; places &= places - 1) {
+        uint8_t* place = own + __builtin_ctzll(places);
+        if (*place)
+            gone |= UINT64_C(1) << (*place - 1);
+        *place = 0;
+    }
+    app_stack_give(gone);
 }
 
 /* A function returns. Its n places give their stacks back, except those
@@ -153,7 +167,10 @@ void* app_fill(
     const uint8_t* name,
     uint64_t       where) {
     const int64_t* base = header ? src : src - 1;
-    int64_t* dst = adopt(place, base) ? (int64_t*)(uintptr_t)base : app_stack(place, name, where);
+    bool           own = adopt(place, base);
+    if (own && header)
+        return (void*)(uintptr_t)base;
+    int64_t* dst = own ? (int64_t*)(uintptr_t)base : app_stack(place, name, where);
     return app_stack_copy(dst, src, n, stride, header);
 }
 

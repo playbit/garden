@@ -12,6 +12,7 @@ import secrets
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -57,7 +58,7 @@ def publish(public, seed):
     return parts, list(map(blob.blob_key, keys)), blob.blob_key(manifest), blob.blob_key(descriptor)
 
 
-def program(tree, out, name, ident, offsets, parts):
+def program(tree, name, ident, offsets, parts):
     lines = [f'const B str = blob "{ident}"', 'fn main = {',
              f'    print "{name} started " B.len "\\n"',
              f'    assert B.len == {4 * CHUNK + 97}']
@@ -71,19 +72,14 @@ def program(tree, out, name, ident, offsets, parts):
                       f'    assert v{i} == {parts[off // CHUNK][off % CHUNK]}',
                       f'    print "{name} byte {off} " (int v{i}) " ns " elapsed{i} "\\n"'])
     lines.extend([f'    print "{name} complete\\n"', '}', ''])
-    return compile_reader(tree, out, name, "\n".join(lines))
+    (tree / (name + ".g")).write_text("\n".join(lines))
 
 
-def compile_reader(tree, out, name, source_text):
-    (tree / "reader.g").write_text(source_text)
-    dest = out / name
-    dest.mkdir()
-    source = dest / "reader.c"
-    with source.open("wb") as f:
-        subprocess.run([BUILD / "lang", "build", tree, "reader.main"], stdout=f, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, dest],
-                   cwd=ROOT, check=True)
-    return dest / "app.bin"
+def compile_readers(tree, out):
+    names = [path.stem for path in tree.glob("*.g") if path.stem != "prelude"]
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", out, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"{name}.main={name}.bin" for name in names)], cwd=ROOT, check=True)
+    return {name: out / (name + ".bin") for name in names}
 
 
 def exercise(host, tmp, public, publication, port, name):
@@ -96,15 +92,14 @@ def exercise(host, tmp, public, publication, port, name):
     shutil.copy(ROOT / "src/prelude.g", tree)
     (tree / "std").symlink_to(ROOT / "src/std")
     offsets = [7, CHUNK - 1, CHUNK, 4 * CHUNK + 96]
-    readers = {}
-    readers["slowmeta"] = program(tree, tmp, "slowmeta", thirdid, [], third)
+    program(tree, "slowmeta", thirdid, [], third)
     # These v1 IDs bracket the range ID in the compiler's sorted asset table.
     remote = hashlib.sha256((public / ident).read_bytes()).digest()
     local = ["local4", "local0"]
     assert whole.blob_id(local[0].encode()) < remote < whole.blob_id(local[1].encode())
     for s in local:
         localid = whole.base58(whole.blob_id(s.encode()))
-        readers[s] = compile_reader(tree, tmp, s, f'''const A str = blob "{localid}"
+        (tree / (s + ".g")).write_text(f'''const A str = blob "{localid}"
 const B str = blob "{ident}"
 fn main = {{
     let expected = "{s}"
@@ -116,11 +111,11 @@ fn main = {{
 ''')
     for prog, indexes in [("edges", offsets), ("together", [2 * CHUNK + 3]),
                           ("cachedread", [CHUNK]), ("missing", [3 * CHUNK + 5])]:
-        readers[prog] = program(tree, tmp, prog, ident, indexes, parts)
+        program(tree, prog, ident, indexes, parts)
     for prog, indexes in [("length", []), ("replacement", [2 * CHUNK + 3]),
                           ("late", [3 * CHUNK + 8]), ("tail", [4 * CHUNK])]:
-        readers[prog] = program(tree, tmp, prog, otherid, indexes, other)
-    readers["lease"] = compile_reader(tree, tmp, "lease", f'''const B str = blob "{ident}"
+        program(tree, prog, otherid, indexes, other)
+    (tree / "lease.g").write_text(f'''const B str = blob "{ident}"
 fn main = {{
     print "lease ready " B.len "\\n"
     select {{ until (monotime () + 120sec) => {{ }} }}
@@ -129,7 +124,7 @@ fn main = {{
 
     # Two different misses race for one free worker queue entry. Each child
     # moves its sole sender so an admission fault wakes its own watcher.
-    readers["family"] = compile_reader(tree, tmp, "family", f'''const B str = blob "{otherid}"
+    (tree / "family.g").write_text(f'''const B str = blob "{otherid}"
 fn child off int, expected int, answer wchan bool = {{
     assert int B[off] == expected
     try send answer true
@@ -156,6 +151,7 @@ fn main = {{
     print "family complete\\n"
 }}
 ''')
+    readers = compile_readers(tree, tmp)
     observed = tmp / "read-log"
     observed.touch()
     arrivals = tmp / "read-starts"

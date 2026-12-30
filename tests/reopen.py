@@ -1,4 +1,4 @@
-"""Run two local Sketch displays on the Garden image after gmake."""
+"""Run two local Sketch displays on the Garden image after gmake full."""
 import hashlib
 import re
 import subprocess

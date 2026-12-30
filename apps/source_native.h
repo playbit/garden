@@ -131,6 +131,8 @@ static int64_t native_start(int64_t mem, int64_t tx, uint64_t deadline) {
     return child;
 }
 
+/* Take the compiler's binary as job_binary, or say why there is none. A
+ * capability left on the queue goes with rx. */
 static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
     /* Wait for the writer to end before reading the returned Memory. Ask the
      * Cell: init may have got the event if the compiler ended at once. */
@@ -138,6 +140,7 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
     while (build_now() < deadline) {
         uint32_t                head = cell_event_head();
         const struct sys_event* reply = NULL;
+        uint32_t                at = 0;
         if (!ended) {
             int64_t r = hcall(SYS_OP_CELL_TAKE, (uint64_t)child, 0, 0, 0, 0, 0);
             if (r != SYS_E_AGAIN) {
@@ -150,40 +153,49 @@ static const char* native_reply(int64_t rx, int64_t child, uint64_t deadline) {
             const struct sys_event* e = cell_event_peek(i);
             if (!e)
                 break;
-            if (e->endpoint == (uint64_t)rx)
+            if (e->endpoint == (uint64_t)rx) {
                 reply = e;
+                at = i;
+            }
         }
         if (ended && reply) {
-            const struct sys_event* e = reply;
-            if (e->kind != SYS_EVENT_MESSAGE)
+            if (reply->kind != SYS_EVENT_MESSAGE)
                 return "native compiler stopped";
-            if (e->ncaps == 0 && e->size && e->size <= BUILD_DIAG_MAX) {
+            if (!reply->ncaps && reply->size) {
                 /* compile_job returns a single NUL for a program over the slot limit. */
-                if (e->size == 1 && !e->payload[0]) {
+                if (reply->size == 1 && !reply->payload[0]) {
                     if (private_build)
                         build_failure.status = INIT_E_TOOBIG;
                     return "program exceeds 4 MiB";
                 }
-                struct build_error err = { BUILD_COMPILE, 1, 0 };
-                memcpy(build_buffer, &err, sizeof err);
-                memcpy(build_buffer + sizeof err, e->payload, e->size);
-                build_reply.kind = BUILD_ERROR;
-                build_reply.size = sizeof err + e->size;
-                return NULL;
+                /* Printing can wait for the gateway, after the event is gone. */
+                static char diagnostic[SYS_MSG_MAX + 1];
+                memcpy(diagnostic, reply->payload, reply->size);
+                diagnostic[reply->size] = 0;
+                return diagnostic;
             }
-            if (e->ncaps != 1 || e->size != 4)
-                return "invalid native reply";
             uint32_t size;
-            memcpy(&size, e->payload, 4);
+            if (reply->ncaps != 1 || reply->size != sizeof size)
+                return "invalid native reply";
+            memcpy(&size, reply->payload, sizeof size);
+            /* The compiler's handles went before its status came. A writer
+             * still there could change the bytes after they are checked.
+             * Source's own handle is one that it can pass on to init. */
             struct sys_mem_info info;
-            void*               bytes = cell_mem_map((int64_t)e->caps[0], &info);
-            if (!size || size > SYS_PROGRAM_SIZE_MAX || size > BUILD_BINARY_MAX || !bytes
-                || size > info.size || info.rights & SYS_RIGHT_WRITE)
+            int64_t             mem = cell_cap_clone(
+                (int64_t)reply->caps[0], SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
+            const uint8_t* bytes = mem < 0 ? NULL : cell_mem_frozen(mem, &info);
+            if (!bytes || !size || size > SYS_PROGRAM_SIZE_MAX || size > info.size) {
+                if (mem > 0)
+                    cell_cap_drop(mem);
                 return "invalid native result";
-            memcpy(build_buffer + 32, bytes, size);
-            sha256(build_buffer + 32, size, build_buffer);
-            build_reply.kind = BUILD_BINARY;
-            build_reply.size = size + 32;
+            }
+            cell_assert(!job_memory);
+            cell_cap_drop((int64_t)reply->caps[0]);
+            job_memory = mem;
+            job_binary = bytes;
+            job.meta.size = size;
+            cell_event_remove(at);
             return NULL;
         }
         if (cell_wait_after(head, deadline) == SYS_E_FULL)
