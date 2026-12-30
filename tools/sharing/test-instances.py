@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import time
 
+from home_account import account, select_window
+
 ap = importlib.import_module("test-ap")
 garden = ap.pong.garden
 store = importlib.import_module("test-account-store")
@@ -24,8 +26,12 @@ def wait(check, seconds=30):
     raise RuntimeError(f"timeout waiting for {check}")
 
 
+def cli(name):
+    return lambda op, *words: garden(op, name, *words).stdout
+
+
 def tree(name):
-    return garden("tree", name).stdout
+    return cli(name)("tree")
 
 
 def click(name, text):
@@ -177,9 +183,12 @@ def run(host, private):
         assert agree(live) == views
         assert len(routes() - before) >= 5
         print("Same boots on fresh routes, ms", round(1000 * (time.monotonic() - start)))
+        # The sidebar names each instance once. A selected one is named by
+        # the breadcrumb and its page's title too. With the selection gone,
+        # Home shows the Instances page, which lists each one once.
         old, = views[0] - four[0]
         click(a, "Instance " + old)
-        wait(lambda: tree(a).count('"Instance ' + old + '"') >= 2)
+        wait(lambda: tree(a).count('"Instance ' + old + '"') == 3)
         start = time.monotonic()
         ap.halt_guests([e])
         live.remove(e)
@@ -190,19 +199,20 @@ def run(host, private):
         for i in range(2):
             assert fresh[i] & views[i] == four[i]
         new, = fresh[0] - four[0]
-        assert tree(a).count('"Instance ' + new + '"') == 1
+        assert tree(a).count('"Instance ' + new + '"') == 2
         print("Reboot", old, "->", new, "with selection cleared", flush=True)
         profile(e, "bob")
         assert agree([a, b, c, d]) == four
         agree([e])
         profile(e, "alice")
         assert agree(live) == fresh
-        click(b, "alice")
+        select_window(cli(b), "alice")
         start = time.monotonic()
         click(b, "Sign out")
-        wait(lambda: '"Sign in"' in tree(b) and rows(b) == set())
+        wait(lambda: rows(b) == set())
         agree([a, c, d, e])
         print("Sign-out to four rows, ms", round(1000 * (time.monotonic() - start)))
+        account(cli(b), "Sign in")
         print("Account switch, return and Home sign-out passed", flush=True)
     finally:
         relay.terminate()

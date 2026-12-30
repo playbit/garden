@@ -100,7 +100,7 @@ tools/build-app.sh tests.hello.main    # _build/tests/hello.g.bin
 
 `tools/build-app.sh` reads the toolchain and flags from `_build/app.env`.
 A personal program such as `rsms.pong.main` builds to
-`_build/programs/rsms/pong.g.bin`. The full build includes it in the image.
+`_build/programs/rsms/pong.g.bin`, and the full build builds it too.
 Existing `apps.paint.main` and `tests.hello.main` keep their paths in
 `_build/apps` and `_build/tests`. A binary’s path supplies its default cell
 name and private store when loaded. The vault, `sys.vault.main`, builds
@@ -195,12 +195,15 @@ Only the full build builds `apps/source.c`. A run reads binaries from the
 repository over virtio-fs, so an app edit needs no new initramfs. The
 source tree and `lang` commands are in the [G primer](lang-primer.md).
 
-The runner can also boot hello from the initramfs, with the share detached.
+`sealed=1` boots the same line with the share detached. `run.sh` adds
+the named binaries, and each program their selection starts, to a copy
+of the image that it removes after the run. They keep their names under
+`/garden`. It refuses `input=` and `frames=`, which use the share, and
+the VM ends with the script. The build port refuses the copy, whose
+digest is not the [runner's](source-build.md#the-private-compiler-endpoint).
 
 ```sh
-_build/vzrun _build/linux/Image _build/initramfs.cpio \
-  "console=hvc0 driver_async_probe=virtio-pci -- /tests/hello.bin" \
-  2048 4 disk=_build/store.img
+./run.sh sealed=1 _build/tests/hello.bin
 ```
 
 Read the console for the cell's exit and expected output. For hello, look
@@ -2297,6 +2300,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G independent start | After `gmake`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
 | Explicit preparation | After `gmake`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
 | Retained boot | `python3 -B tests/start/retained.py` after `gmake` exercises two worker choices, collection, offline return and refusal of altered edges on disposable disks. Add `--measure` for [device traffic and verification](measurements/retained-boot.md). |
+| Collection from selections | `python3 -u tools/retention-study/exercise.py` after `gmake` compares [a prototype](../tools/retention-study/README.md) that reads exact selections with today's collector, on disposable disks. Add `--measure` for [keys, bytes and store pages](measurements/retained-selections.md), or name groups to run only those. |
 | Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
@@ -2336,6 +2340,8 @@ Run `python3 tests/compiler/prepare.py` to compare the
 [source records](source-build.md#preparing-source-in-g) that this VM makes
 with the C graph's. Give `--tree DIR ROOT` for the first differences of one
 program.
+Run `python3 tests/compiler/edit.py` to build twelve programs before and after an
+edit and check [which results it changes](source-build.md#what-determines-a-result).
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
@@ -2389,8 +2395,8 @@ python3 -Bu tests/source-runtime.py
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
-   `jobs.py` has compiler jobs succeed, fail, hang and answer wrongly and checks
-   that no cell, Space or result stays. It also boots images whose compiler is missing or
+   `jobs.py` has compiler jobs succeed, fail, hang, answer wrongly and lose
+   their client and checks that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    The tests use disposable profiles.
 
@@ -2864,10 +2870,10 @@ segment. [Save measurements](measurements/sketch-sessions.md)
 
 ```sh
 truncate -s 256M _build/home_clock.img
-words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/home_clock.g.bin /apps/init.bin"
-boot="console=hvc0 driver_async_probe=virtio-pci"
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/home_clock.img
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/home_clock.img
+words="fs=0 fsclient=1 first=2 -- /garden/_build/apps/fs.g.bin /garden/_build/tests/home_clock.g.bin /garden/_build/apps/init.bin"
+boot="console=hvc0 share=garden driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 share=. disk=_build/home_clock.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 share=. disk=_build/home_clock.img
 ```
 
 Two named desktops keep separate [Clock
@@ -3719,10 +3725,10 @@ ends. Each later boot prints the time of every step.
 
 ```sh
 truncate -s 1G _build/fs_map.img
-words="fs=0 fsclient=1 first=2 -- /apps/fs.g.bin /tests/fs_map.g.bin /apps/init.bin"
-boot="console=hvc0 driver_async_probe=virtio-pci"
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 disk=_build/fs_map.img
-_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 disk=_build/fs_map.img
+words="fs=0 fsclient=1 first=2 -- /garden/_build/apps/fs.g.bin /garden/_build/tests/fs_map.g.bin /garden/_build/apps/init.bin"
+boot="console=hvc0 share=garden driver_async_probe=virtio-pci"
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot fsids=1000-1999 $words" 2048 4 share=. disk=_build/fs_map.img
+_build/vzrun _build/linux/Image _build/initramfs.cpio "$boot $words" 2048 4 share=. disk=_build/fs_map.img
 ```
 
 [Mapping a whole body](file_system.md#mapping-a-whole-body) · [Measured](measurements/blob-map.md)
@@ -4168,8 +4174,8 @@ The rest of `tests/fs-peer.py` seeds a 256 MiB disk, forks it, and boots the
 two writable branches without a link. The cross-filesystem copy fixture boots with 2.5 GiB
 so its two owners fit in one program's RAM allowance. The paired guests each
 use 2 GiB. For each connection the harness boots both disks with the paired
-filesystem owner (`fs=0 /apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
-transport (`peer=1 /apps/fstransport.g.bin`, `sys.fs.transport.main`).
+filesystem owner (`fs=0 _build/apps/fspeer.g.bin`, `sys.fs.peer.main`) and the
+transport (`peer=1 _build/apps/fstransport.g.bin`, `sys.fs.transport.main`).
 It connects their private Unix sockets and
 forwards bytes. The [link](kvts.md#paired-filesystem-link) stays open and
 carries each new edit until a guest stops.
@@ -4212,7 +4218,7 @@ the missing-role diagnostic and local client admission on a damaged archive.
 
 ### Projects with branches
 
-Pass `fsids=project:PROJECT:branches:first-last` with `/apps/fs.g.bin` to
+Pass `fsids=project:PROJECT:branches:first-last` with `_build/apps/fs.g.bin` to
 mount a project's catalogue. Without `:branches` the same project shows
 just the files of its branch Main, and no session there reaches another
 branch. Any boot can use either selector, for a new project and for one
@@ -4236,11 +4242,11 @@ sweeps a project that an older local branch shares files with.
 [fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
 what refused saves and copies leave behind.
 `tests/fs-peer.py` mounts an existing project through Init. For one
-fixture alone, build and boot its `/tests/NAME.g.bin` with a fresh `disk=`.
+fixture alone, build and boot its `_build/tests/NAME.g.bin` with a fresh `disk=`.
 
 ### Local project branches
 
-To open a branch that an older Garden forked, use `/apps/fsbranch.g.bin`
+To open a branch that an older Garden forked, use `_build/apps/fsbranch.g.bin`
 as the filesystem owner and pass
 `fsids=project:PROJECT:branch:BRANCH:first-last`. Omit the last colon and
 interval for a boot without births. Use one disjoint File ID ledger for

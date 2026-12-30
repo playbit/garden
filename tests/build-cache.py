@@ -12,6 +12,7 @@ import time
 import uuid
 
 from compiler_checks import app_jobs, check_program
+from desktop.recovery import program_output, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -45,8 +46,10 @@ def main(measure):
             return re.findall(HEX, garden("src", "hash", where, program))[1]
 
         def start(p, label):
+            begin = console.stat().st_size
             out = garden("start", "-w", "100", p, label)
             assert "exited with 0" in out, out
+            program_output(console, begin, label)
             print(label, out.splitlines()[0], flush=True)
 
         def port_bytes():
@@ -130,7 +133,7 @@ def main(measure):
             before = jobs()
             exported = Path(garden("src", "build", "tests.hello.main").splitlines()[-1])
             check_program(exported.read_bytes(), (BUILD / "tests/hello.g.bin").read_bytes())
-            assert jobs() == before + 1
+            wait(lambda: jobs() == before + 1, "the build's job on the console")
             start(hello, "after-explicit-build")
             assert jobs() == before + 1
             garden("pin", "g2-corrupt-bytes", hello)

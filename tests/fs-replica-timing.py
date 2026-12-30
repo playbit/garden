@@ -163,7 +163,7 @@ def turn(tmp, programs, count, burst, role, run, wire, control):
         vm, sock, console = fs_peer.start_peer(
             stack, Path(sockets) / "peer", disk,
             f"console=hvc0 share=garden fs=0 peer=1 fsclient=2 first=3 fsids={PROJECT}:{write}-{write + 9} "
-            f"fspeer={grants} -- {programs[3]} {programs[4]} {programs[role]} /apps/init.bin")
+            f"fspeer={grants} -- {programs[3]} {programs[4]} {programs[role]} /garden/_build/apps/init.bin")
         until, sent, theirs = time.monotonic() + 15, False, None
         log = ""
         checked = 0
