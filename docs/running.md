@@ -2336,6 +2336,8 @@ Run `python3 tests/compiler/prepare.py` to compare the
 [source records](source-build.md#preparing-source-in-g) that this VM makes
 with the C graph's. Give `--tree DIR ROOT` for the first differences of one
 program.
+Run `python3 tests/compiler/edit.py` to build twelve programs before and after an
+edit and check [which results it changes](source-build.md#what-determines-a-result).
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
