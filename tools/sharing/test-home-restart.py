@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import time
 
+from home_account import account, select_window
+
 here = Path(__file__).parent
 spec = importlib.util.spec_from_file_location("vault", here / "test-vault.py")
 vault = importlib.util.module_from_spec(spec)
@@ -51,10 +53,8 @@ def faulting_home(private):
     subprocess.run(["sh", "-ec", '''
         . ./_build/app.env
         $APP_CC -c tests/desktop/fault.c -o "$1/fault.o"
-        "$APP_LANG" build src sys.home.main > "$1/home.c"
-        $APP_CC -c "$1/home.c" -o "$1/home.o"
-        $APP_LD -Wl,--wrap=cell_event_next $APP_OBJS "$1/home.o" "$1/fault.o" -o "$1/home.elf"
-        $APP_OBJCOPY -O binary "$1/home.elf" "$1/home.bin"
+        python3 -B tools/native-sdk.py --wrap cell_event_next _build/native "$1/native" "$1/fault.o"
+        python3 -B tools/programs.py --build "$1" --inputs "$1/native" sys.home.main=home.bin
     ''', "build", str(private)], cwd=pong.REPO, check=True)
     return str((private / "home.bin").relative_to(pong.REPO))
 
@@ -84,7 +84,9 @@ def run(host):
     live = False
 
     def cli(op, *words):
-        return pong.garden(op, name, *words).stdout
+        out = pong.garden(op, name, *words).stdout
+        assert op != "tree" or typed not in out, "account key in the scene"
+        return out
 
     def boot():
         nonlocal live
@@ -107,7 +109,6 @@ def run(host):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             tree = cli("tree")
-            assert typed not in tree, "account key in the scene"
             found = re.findall(r'glyph-run at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', tree)
             if found:
                 return tuple(round(float(v)) for v in found[0])
@@ -119,7 +120,6 @@ def run(host):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             tree = cli("tree")
-            assert typed not in tree, "account key in the scene"
             if len(re.findall(r"box at \S+ 5x5 [^\n]*radius 2\.5", tree)) == count:
                 return
             time.sleep(.1)
@@ -129,21 +129,20 @@ def run(host):
         (private / "device.secret").write_bytes(secrets.token_bytes(32))
         boot()
         for restart in range(RESTARTS):
-            label("Sign in")
+            account(cli, "Sign in")
             cli("input", f"key {F12} down")
             adapter.wait_log(name, b"home: on screen", seconds=30, count=restart + 2)
         console = (BUILD / (name + ".console")).read_bytes()
         assert console.count(b"vault.g.bin") == 1, "the vault's cell did not outlive Home"
         assert console.count(b"gardenap.g.bin") == 1, "the AP client's cell did not outlive Home"
-        x, y = label("Sign in")
-        cli("input", f"move {x + 3} {y + 4}", "down left", "up left")
+        select_window(cli, "Sign in")
         label("Email")
         press(strokes("alice@example.invalid"))
         label("alice@example.invalid")
         press([f"key {TAB} down", f"key {TAB} up"] + strokes(typed))
         dots(23)
         cli("input", f"key {ENTER} down", f"key {ENTER} up")
-        label("alice")
+        account(cli, "alice")
         print("A restarted Home deposited the typed key with the vault and signed in", flush=True)
         cli("halt")
         live = False
@@ -158,7 +157,7 @@ def run(host):
         assert typed.encode() not in console and seed.hex().encode() not in console
         print(f"{image.name} and the console hold neither the typed key nor the email", flush=True)
         boot()
-        label("alice")
+        account(cli, "alice")
         print("The next boot opened signed in", flush=True)
     finally:
         relay.terminate()

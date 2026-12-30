@@ -82,12 +82,12 @@ const struct sys_event* __wrap_cell_event_next(void) {
     return e;
 }
 
-/* The G runtime can take notices out of order, past queued messages. */
-void __real_cell_event_remove(uint32_t k);
+/* Look again once the notice is gone, so that the next change gives another. */
+void __real_cell_event_done(void);
 
-void __wrap_cell_event_remove(uint32_t k) {
-    bool changed = cell_event_peek(k)->kind == SYS_EVENT_CELLS;
-    __real_cell_event_remove(k);
+void __wrap_cell_event_done(void) {
+    bool changed = cell_event_peek(0)->kind == SYS_EVENT_CELLS;
+    __real_cell_event_done();
     if (instance && changed)
         inspect_owner();
 }

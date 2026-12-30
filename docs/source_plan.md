@@ -698,6 +698,70 @@ disconnect the network and compiler endpoint and return to A. Preserve
 C and the newer work. Exercise recovery without Home, a gateway or
 a host-supplied installer. Test incompatible data on an isolated copy.
 
+#### Making build results disposable
+
+**Proposed G4 change, toward M14.** The [selection and approval model](system.md#keeping-software-independently-of-the-compiler-cache)
+must let us discard the compiler cache without changing what will
+start offline, which grants it receives or what we can recover.
+Run these studies in parallel on disposable copies. Keep the current
+installation checks as the control. The Linux service retirement and
+[hosted workers](machines_plan.md#hosted-garden-for-development) can
+proceed independently.
+
+1. **Cost of a restart.** Compare today's persistent hits, reuse only
+   within one boot and the latter with explicitly retained selections.
+   Use the same native compiler, inputs and edit trace. Boot Home, edit
+   and reopen Sketch, run a small preview, change an unrelated definition,
+   restart and repeat. Separate reopening a selection from a fresh
+   source request. Count actual compiler starts, first useful output,
+   repeat latency, CPU, peak RAM and durable bytes. Report any lost
+   offline behavior. Measure an empty cache as well as a warm one.
+   Start with the [cache suite](../tests/build-cache.py). Count hits
+   from retained software separately from repeat compilation avoided
+   within a boot.
+2. **Collection from selections.** Use two roots sharing a worker and
+   two selections with the same entry bytes but different children.
+   Keep current, good, previous and trial choices, saved applications,
+   named pins, live entries and pending starts. Mark exact content and
+   follow runtime and asset references. Collect unrelated content with
+   no lookup of historical compiler rows. Replace or omit the compiler,
+   reboot offline, start a delayed child and roll back. Release each
+   owner in turn. Verify reclamation only after the last hold. Interrupt
+   publication and collection. If a retention root cannot be validated,
+   refuse the sweep. Account for the [stored-data contract](store.md)
+   and existing pins that name P alone before proposing any cutover.
+   Reuse [Music Box](../tools/share-study/README.md) for the two child
+   choices and the [boot tests](../tests/boot-source.py) for recovery.
+3. **Durable approval.** Identify who decides, what they approve and
+   where the trusted expectation lives for a local edit, a deployed Pi
+   and a hosted job. Compare the current grant with the smallest choice
+   the existing boot owner can retain. Trace writes and recovery across
+   interrupted selection, confirmation and fallback. Test a copied disk,
+   restore, stale or missing approval, a changed executable or child
+   edge and a request for a different service grant. Distinguish an
+   authorized rollback from replay of an older choice. Preserve personal
+   data and a known working system. Record what still requires trust
+   outside the store, including any new host state or update protocol.
+   Compare with [live staging](../tests/live-stage.py). Report separately
+   what the experiment verifies across real boots and what a test harness
+   remembers on the owner's behalf.
+
+**Decision.** Require all three results before removing the dedicated
+key. Show the cost of rebuilding is acceptable, offline and recovery
+promises hold, and service admission is at least as strict with an empty
+cache. Keep the existing mechanism if the alternative only moves its
+complexity elsewhere. Track separately what can disappear sooner.
+
+| When this works | Candidate deletion |
+|---|---|
+| Exact selections own all retained dependencies | Traversal by historical T and retention of compiler rows for their edges |
+| Approved recipients reopen independently of cache hits | Cache lookup solely to qualify gateway, vault or clipboard access |
+| No durable consumer relies on an authenticated compiler row | Persistent build tags, dedicated key provisioning and delivery on each target, key-specific boot modes and tests |
+
+Keep verification of foundation inputs, executable bytes, checked
+requirements and grants. Retire superseded paths with their callers
+and tests once the storage contract allows it.
+
 #### Separating the root from the foundation
 
 **Target.** The [foundation](system.md#reusable-boot-media) supplies
