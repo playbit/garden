@@ -38,8 +38,8 @@ service approval and collection were init's own.
 **Assumptions about retention.** No table of a named selection exists yet.
 The fixture takes the closure of each binary that a `keep/` pin or the booted
 slot names, and finds the edges in the compiler rows of the running toolchain.
-So it needs the key, rows and compiler that made the choice. A request by
-source never uses a kept selection. The trace keeps Sketch and both Albums.
+So it needs the key, rows and compiler that made the choice, and a collection
+would take its children from it. A request by source never uses a kept selection. The trace keeps Sketch and both Albums.
 
 As a control, two trials with the shipped init built the same programs at
 every step as `persistent`. They took 10.3 and 10.6 s, then 6.0 and 6.1 s in
@@ -118,9 +118,12 @@ Source and key were present. Five trials of each policy agreed.
 | boot | **Fails** after 16.0 s (15.7 to 18.7). "no checked local program has the requested code hash" |
 
 Source holds the code of a program that some tree reaches. Once the draft is
-gone only the compiled encoder is left. The wait is Source searching the
-whole tree for a bare code hash. The first run of the draft Album also took
-12 s that way under every policy, with two jobs.
+gone only the compiled encoder is left. The wait is [Source](../../apps/source.c)
+looking for a bare code hash in main, then in every open session, then in every
+commit. It gives up after 29 s. The first run of the draft Album also took 12 s
+that way under every policy, with two jobs, since other sessions came first by
+name. So with more history, a child whose source still exists in an old commit
+could fail too. I did not run that.
 
 Then the disks booted with `buildport=0`, which takes away the compiler and the
 key. Init answers before it looks in the cache, so these boots show what today's
@@ -161,8 +164,8 @@ blocks after three boots, from 45. The policies differ in what is worth keeping:
 
 `garden collect` left four results besides the desktop, 669,400 bytes: the last
 Sketch, both Albums and the last preview, which `garden run` pins by its label.
-It dropped both encoders and the drawing's programs. So after a collection
-today's cache is no better than `boot` for those.
+It dropped both encoders and the drawing's programs. By the code, the next use
+of those needs a job under any policy. No trial opened them after a collection.
 
 ## Recommendation
 
@@ -173,7 +176,7 @@ studies 2 and 3 agree.
 | Program | Durable? | Why |
 |---|---|---|
 | The installed desktop | **Yes**, and the slot does it | 14 jobs, about 10 s, before Home could show |
-| Children of an exact choice, such as Album's encoder | **Yes**, with the choice | It may be impossible to build again. If not, 1.4 s at first use |
+| Children of an exact choice, such as Album's encoder | **Yes**, with the choice | It may be impossible to build again, or take many seconds to find. With its source in main, 1.4 s at first use |
 | The programs of a saved drawing | **Yes**, with the document | Two jobs and 0.5 s at each boot's first open, and unavailable today without a compiler |
 | Sketch, Album or a preview asked for by source | No | One job of 0.75 to 1.0 s, once per boot. The request needs its source anyway |
 | Superseded edits and previews | No | The trace never returns to one, so this is a judgement: whoever wants one can keep it. 1.5 of the 3.2 MB here |
@@ -185,13 +188,15 @@ table, since the `kept` policy did not retain the drawing.
 
 For [study 2](../source_plan.md#making-build-results-disposable) the kept draft
 is a ready case: exact bytes whose child has no source left. Today only an
-authenticated row leads to that child, and a collection loses it.
+authenticated row leads to that child, and a collection drops both.
 
 ## Limits
 
 - The trace only moves forward. Undoing an edit or switching branches asks for
   an earlier program again, which costs a job if that was before the restart.
 - The programs are small. A large one asked for by source would wait longer.
+- The history is short, a few sessions and commits. Finding a child by its code
+  hash takes longer as they grow.
 - One Mac. A Raspberry Pi 5 was not measured and would wait longer per job.
 - A rebuilt program's bytes were still on the disk, so init did not write them
   again. Really forgotten results would add that write.

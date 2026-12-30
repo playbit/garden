@@ -318,7 +318,7 @@ class Study:
         """Its child is a program of its own. Album says so when that cannot start."""
         at = self.console.stat().st_size
         self.garden("start", kept[name], name)
-        said = until(lambda: re.search(rb"album (\d+|without encoder)", self.console.read_bytes()[at:]), "album", 60)
+        said = until(lambda: re.search(rb"album (\d+(?=\r?\n)|without encoder)", self.console.read_bytes()[at:]), "album", 60)
         if said[1] != expect.encode():
             raise RuntimeError(said[0].decode())
 
