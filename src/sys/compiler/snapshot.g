@@ -361,7 +361,7 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
     let why = file s input p s.spaces[i]
     if why.len != 0 then return why
   }
-  var source = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len], stored = true }
+  var source = render.Source { input = ref input, nodes = ref p.nodes, stored = true }
   var out = render.Output { }
   var stack = render.Stack { }
   for d in s.definitions {

@@ -1488,6 +1488,10 @@ namespaces and runs their callers to check that each reaches its original functi
 `gmake test-mirror-root-macos` exercises host writeback after renaming the
 locked directory.
 
+Run `python3 tests/remote-instances.py` for [instances of another machine](m6.md#an-instance-on-another-machine).
+It plays both machines on this Mac. To use a second one, build this
+checkout there and name it, as in `--host me@studio.local:/Users/me/garden`.
+
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
@@ -2295,6 +2299,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | Build `tests.prog_reader.main`, `tests.prog_writer.main` and `tests.prog_spawn.main` separately with `tools/build-app.sh`. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
+| A window in the compositor's cell | `./run.sh incognito=1 compositor=0 gpu=1 input=tests/own_window.input _build/tests/own_window.g.bin _build/apps/gpu.g.bin` takes the Display as a Home that owns it does, sends to the compositor while it leaves what the compositor sends untaken, and counts the input it gets. It prints `own_window: replies ok`, `own_window: input ok` and `own_window: picks ok`. A compositor that waited for its window would leave every coroutine asleep. [Test](../src/tests/own_window.g) |
 | G select | Run `./run.sh incognito=1 _build/tests/select_recv.g.bin` for drain, EOF, disabled cases, cancellation and ownership, `select_send.g.bin` for competing sends and backpressure. For Home after service loss, whose fonts init loads, run `./run.sh incognito=1 fs=0 first=2 _build/apps/fs.g.bin _build/tests/home_services.g.bin _build/apps/init.bin`. Each prints its name followed by `ok`. |
 | G scheduler with unread messages | Run `./run.sh incognito=1 _build/tests/queued_wait.g.bin`. The [test](../src/tests/queued_wait.g) fills all 16 completion slots, waits for a pending sender’s close, a report carrying a fresh reader, a deadline, a child start and end and two loan returns, then checks the Memory grants in order. Look for `queued_wait: ok` and cell 0 exiting 0. |
 | Channel admission | Run `./run.sh incognito=1 _build/tests/channel_admission.g.bin`. The [test](../src/tests/channel_admission.g) checks full-sized slots through wrap, terminal refusals before a competing ready case, present attachments, writer clones, self-reference and confined endpoints. Look for `channel_admission: ok` and exit 0. |
@@ -2326,6 +2331,10 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 the VM's own cell with itself and compares every byte. Then it plants a
 fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
 that no batch leaves a stale result.
+Run `python3 tests/compiler/prepare.py` to compare the
+[source records](source-build.md#preparing-source-in-g) that this VM makes
+with the C graph's. Give `--tree DIR ROOT` for the first differences of one
+program.
 `python3 tests/compiler/seed.py` builds the compiler with seeds that are missing,
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it

@@ -166,10 +166,32 @@ static int source(struct graph* g, const uint8_t root[32], int standalone) {
     return graph_end(g, 0);
 }
 
+/* The source identity of every definition of the tree, used or not. */
+static int identities(const struct graph* g) {
+    for (uint32_t i = 1; i < g->m->ns_count; i++) {
+        char prefix[DEF_STR_MAX];
+        if (!g->m->ns[i].first)
+            continue;
+        ns_str(&g->u, g->u.files[g->m->ns[i].file - 1].ns, prefix, sizeof prefix);
+        for (uint32_t j = g->m->ns[i].first; j; j = g->m->e[j].next) {
+            const struct graph_entry* e = &g->m->e[j];
+            if (!e->name_len)
+                continue; /* a free comment */
+            for (unsigned k = 0; k < 32; k++)
+                printf("%02x", e->source[k]);
+            printf(
+                " %s%s%.*s\n", prefix, *prefix ? "." : "", (int)e->name_len, g->m->text + e->name);
+        }
+    }
+    return ferror(stdout) != 0;
+}
+
 static int pack(struct graph* g, const char* name, enum mode mode) {
     uint8_t root[32];
     if (graph_tree(g, "work", root))
         return 1;
+    if (!strcmp(name, "--identities"))
+        return identities(g);
     const uint8_t* hash = graph_model_source(g, name);
     if (!hash)
         return 1;

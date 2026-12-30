@@ -13,8 +13,11 @@ and 128 MiB configured RAM. The full development archive listed
 
 A batch of one in the minimal compiler VM built Hello in 2.17 s and Home
 in 4.43 s at the median, on a loaded Mac. The 359 roots of `src/`, nine
-of them refused, took 37.6 s with one job and 10.9 s with eight. One Home needs a VM of over 1,536 MiB.
+of them refused, took 37.6 s with one job and 10.9 s with eight.
 [Dec 27, minimal compiler VM](../native-seed.md)
+
+Preparing the source in G has since [more than halved a batch of one](source-preparation.md).
+One Home now builds in 768 MiB.
 
 Building the compiler itself with the retained seed took 2.18 s after an edit,
 and 10.98 s through C. A cold `gmake native-seed` took 19.34 s.

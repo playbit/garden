@@ -119,7 +119,7 @@ and survives a failed job. The table there records
 ### 3. Switch ordinary image programs
 
 Build with the [batch driver](../tools/native-build.py). It supplies the
-same frozen records and target inputs to the same compiler code as an
+same source records and target inputs to the same compiler code as an
 installed build. Keep the existing program names,
 dependency files, binary metadata, direct child selection, assets and
 grant checks. Regenerate manifests from the actual outputs. Test an
@@ -248,7 +248,8 @@ the Mac runner. The web runs use the browser test image with web
 companion binaries. Chromium separately builds and runs Hello.
 See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
-The host still imports the graph. The [raw frontend
+These suites still import the graph on the host. The [batch
+build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 219 check reports,
 144 accepted build inputs and 261 rejections, including diagnostic
@@ -863,9 +864,10 @@ If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
-Keep [source preparation](source-build.md#preparing-source-in-g)
-separate. A C importer and C runtime objects can remain while the
-compiler builds itself without G-to-C translation.
+An image built from this checkout [prepares source in G](source-build.md#preparing-source-in-g).
+The pinned seed will too, once its pin advances past that change.
+C runtime objects can remain while the compiler builds itself without
+G-to-C translation.
 
 #### Qualifying a compiler
 
