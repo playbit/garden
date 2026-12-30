@@ -4,7 +4,8 @@ All devices of the [replica explorer](../sim.md#replicas) run the shipped
 filesystem, so none had ever been sent a record that breaks a rule. One of them
 now also makes records up. It takes one that it has, puts it in the name of a
 writer that no device is, changes one or two things in it and sends it. It goes
-on until the receiver takes one, 24 times at most.
+on until the receiver takes one, 24 times at most. The last is sent as it is, with
+nothing but the name changed.
 
 The filesystem is that of `402b540be`. No VM and no cell. "Before" is the same
 explorer without made-up records. The Macs were shared and busy.
@@ -50,7 +51,13 @@ record is refused again further on. They did not reach the other twelve.
 
 ## Seeds
 
-SEEDS
+50,000 new seeds passed with 1,374,052 operations and 18,112 power cuts. Of about
+948,000 made-up records 46,931 were taken, 606,605 refused and 290,871 left for
+later, as they name something that is not there. About one in six of those taken
+was the last try, which changes nothing but the name.
+
+The 50,000 before them had one failure. It was the explorer's: it didn't know that
+a save over a given-up file on a closed branch answers `Unavailable`.
 
 The first seeds found that two devices which save with one request ID refuse
 each other's saves for good
@@ -69,4 +76,5 @@ used the machine.
 
 On a shared M4 Pro mini the build's 1,000 seeds took 5.8 and 7.2 s, and the
 12,242 kept scenarios 73 s and 360 s of CPU. The new kept one is 1,170 of them
-and takes 35 to 43 s of CPU.
+and takes 35 to 43 s of CPU. A second one, for a save after a close, came later and
+adds 432 in 2 s.

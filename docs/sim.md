@@ -395,8 +395,9 @@ two sessions as an app does.
 in an order that the number gives. `lie <device> <n> <how>` makes records up,
 one after another, until the device takes one. Each is a record that the other
 device has, in the name of a writer that no device is and with one or two
-things in it changed, which `how` chooses. Damaged contents can come with it,
-or word that some of Main's were given up. `run` says which one was taken.
+things in it changed, which `how` chooses. Only the last of 24 has nothing else
+changed. Damaged contents can come with it, or word that some of Main's were
+given up. `run` says which one was taken.
 
 `cut <n> <keep>` takes the power at a write of the device's next operation and
 keeps some of what was not yet durable. `refuse <n> <why>` has the store refuse
