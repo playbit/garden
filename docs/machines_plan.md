@@ -25,7 +25,7 @@ and a third desktop using a copy stays unchanged. Joining the Space
 alone must never activate a program or reconfigure a device.
 
 Now run a test on the Mac in the studio from a laptop. The studio Mac
-has a boot configuration called `dev`. This is **proposed CLI syntax**.
+has an instance called `dev`. [This works between two Macs](m6.md#an-instance-on-another-machine).
 
 ```sh
 garden boot -n studio/dev
@@ -458,6 +458,22 @@ flowchart LR
     B -.->|verified reads| Cache
 ```
 
+**Start without an installation key.** Test three small boots. The
+batch compiler takes explicit inputs. A bare root runs the resulting
+Hello. A managed worker with init and the gateway accepts `garden push`
+and `garden start` by byte digest. Check the actual Cell result and
+verify that the upload created no trusted build association. These
+boots need neither Source nor an installation secret. Keeping a data
+volume between boots is independent of keeping trusted builds.
+
+Exercise the opening `garden run` example separately on a destination
+with [Source](#run-where-the-source-lives) and a checked build path.
+Require an explicit refusal on the minimal worker. Never change a source
+request into a local build and upload behind the caller's back.
+Keep [durable approval](source_plan.md#making-build-results-disposable)
+independent of the first hosted pilot. Never include an installation
+key in a reusable image.
+
 **First host to test.** Run Firecracker on one Graviton EC2 parent with
 [Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
 Nitro runs the guests alongside the parent. Linux on the parent manages
@@ -557,11 +573,11 @@ a cost limit and automatic teardown for the first cloud trial.
    cold and a warm run. A second client can inspect while the first
    awaits a test. Cover disconnect before the reply and restart during
    a wait. Keep first-frame reporting separate from Cell completion.
-2. **Use two Macs.** Run the opening example through the second Mac's
-   existing runner. Verify the guest result, inspect through MCP, halt,
-   reboot and read a persisted value. Refuse an unauthorized target.
-   Check that `dev` on the laptop stays untouched. Use the two working
-   implementations to decide what belongs in the shared host interface.
+2. **Use two Macs.** [Built](m6.md#an-instance-on-another-machine). The
+   [test](../tests/remote-instances.py) runs the opening example on a second Mac over
+   `ssh`. The [measurements](measurements/remote-instances.md) count its round
+   trips and bytes. Let the hosted target show whether the five requests of
+   `garden host` are the right shared interface.
 3. **Boot headless on Graviton.** Supply an EFI kernel and minimal
    initramfs for the sandbox's Enclave Image File (EIF). Verify ACPI
    discovery, console, entropy, virtio PCI and shutdown. Run G Hello
@@ -842,9 +858,8 @@ have nothing in flight.
 
 ## 4) Open questions
 
-- How a client discovers hosts and obtains access, and which transport
-  carries the agent stream. Test with the second Mac before fixing a
-  provider interface or command spelling.
+- How a client discovers hosts and obtains access without setting up
+  `ssh` by hand.
 - Which aarch64 hosting environment can run the headless image and
   provide reliable console, shutdown and persistent storage.
 - G's spelling for the place a `spawn prog` names.
