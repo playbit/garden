@@ -51,10 +51,10 @@ whole suite available as an explicit build and in CI.
 1. **Build what runs.** The development image holds no program. A boot
    reads the ones it names from the share, or from a
    [sealed image](running.md#build-and-boot) of just those. The default
-   `build` still requires all `APP_BINS` and runs `test-host`. Make it
-   build Garden alone, and a named test with its children, fixtures,
-   assets and grants. Avoid a second list of dependencies. Count which
-   targets still generate C, including indirect prerequisites.
+   build makes Garden and no G test, and
+   [one test](running.md#build-and-boot) builds with the programs it
+   starts. Test programs in C and the store fixtures still come in groups.
+   Count which targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
    across trusted worktrees on one machine. This cache can outlive a
    boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)

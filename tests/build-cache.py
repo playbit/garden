@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise G2 on a disposable profile and disk. Run after gmake on macOS."""
+"""Exercise G2 on a disposable profile and disk. Run after gmake full on macOS."""
 import argparse
 import hashlib
 import os

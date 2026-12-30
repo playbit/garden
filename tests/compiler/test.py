@@ -1,4 +1,4 @@
-"""Native compiler acceptance tests. Run from the repository root after gmake."""
+"""Native compiler acceptance tests. Run from the repository root after gmake full."""
 import hashlib
 import re
 import app
