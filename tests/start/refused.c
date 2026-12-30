@@ -1,5 +1,5 @@
 /* Init, except that a program of the boot line named quitter has ended by the
- * time its start returns. A grant sent only then finds no receiver. See
+ * time its first start returns. A grant sent only then finds no receiver. See
  * tests/start/check.py and quitter.c. */
 #include "cell/cell.h"
 
@@ -22,10 +22,11 @@ static int64_t call(
     uint32_t op, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     int64_t                      r = hcall(op, a, b, c, d, e, f);
     const struct sys_cell_spawn* s = (const struct sys_cell_spawn*)a;
-    /* A restart is given any slot. */
-    if (op == SYS_OP_CELL_SPAWN && r > 0 && s->slot != SYS_CELL_ANY
-        && !memcmp(s->name, QUITTER, sizeof QUITTER - 1))
+    static bool                  held[SYS_BOOT_BINARIES_MAX];
+    if (op == SYS_OP_CELL_SPAWN && r > 0 && !memcmp(s->name, QUITTER, sizeof QUITTER - 1)
+        && s->slot < SYS_BOOT_BINARIES_MAX && !held[s->slot])
     {
+        held[s->slot] = true;
         uint64_t until = cell_ticks() + 10 * cell_ticks_per_second();
         while (!ended(r))
             cell_assert(cell_ticks() < until);
