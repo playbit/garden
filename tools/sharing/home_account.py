@@ -37,6 +37,8 @@ def account(garden, text, timeout=30):
     try:
         wait(reads, f"the + menu to read {text!r}", timeout)
     except RuntimeError as error:
+        if not str(error).startswith("timed out waiting for "):
+            raise  # the CLI or the key check failed, not the wait
         drawn = re.findall(r'"(.*)"', menu)
         raise RuntimeError(f"{error}; it reads {drawn}") from None
     garden("input", "key 1 down", "key 1 up")  # Escape
