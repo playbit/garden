@@ -589,10 +589,10 @@ a compositor client drew Clicker's first frame and exited 0.
    functions until one matches. Source remembers in memory which definition
    each of those `main`s and the program it found was, up to 1,024 programs. A
    later request for one of them loads and checks only what that definition
-   reaches, without a search. A program that has the hash but fails its checks
-   ends the lookup with their diagnostic.
-   Both are hashes of contents, so no edit makes an entry wrong. If the
-   definition has been collected, Source searches. Init gives Source an absolute deadline of the build budget plus 30 seconds.
+   reaches, without a search. An entry is two hashes of contents, so no edit
+   makes it wrong. If the definition has been collected or can't be read, Source
+   searches. A program that has the hash but fails its checks ends the lookup
+   with their diagnostic. Init gives Source an absolute deadline of the build budget plus 30 seconds.
    Source reserves the job budget and a one-second reply allowance.
    An expired lookup releases its graph readers and leaves the port available.
    Recompute P before

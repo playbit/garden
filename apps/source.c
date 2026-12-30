@@ -661,16 +661,16 @@ static void keep_known(struct graph* g, uint32_t d) {
  * ends there, with what they said: it fails them in every tree. */
 enum lookup { LOOKUP_FOUND = 0, LOOKUP_REFUSED = 2, LOOKUP_ABSENT = 3 };
 
-/* Load the requested program with only what it reaches. */
+/* Load the requested program with only what it reaches. A definition that
+ * cannot be read, such as one of an old text-only tree, fails without a word.
+ * Another tree can have the program in a form that can. */
 static enum lookup read_known(struct graph* g, char name[DEF_STR_MAX]) {
     uint32_t i = find_known(job.identity.program);
     if (i == UINT32_MAX)
         return LOOKUP_ABSENT;
-    enum share_result r = share_walk(g, known[i].source, &closure, name);
-    if (r == SHARE_MISSING)
-        return LOOKUP_ABSENT;
-    if (r != SHARE_OK)
-        return LOOKUP_REFUSED;
+    uint32_t said = diagnostic_size;
+    if (share_walk(g, known[i].source, &closure, name) != SHARE_OK)
+        return diagnostic_size > said ? LOOKUP_REFUSED : LOOKUP_ABSENT;
     if (memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
         return LOOKUP_ABSENT;
     return graph_read_checked(g) ? LOOKUP_REFUSED : LOOKUP_FOUND;
