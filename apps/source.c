@@ -612,14 +612,66 @@ static int      lookup_expired(void) {
     return build_now() >= lookup_deadline;
 }
 
+/* The definition that each program found by its code hash was read from.
+ * Both name contents, so an entry stays true whatever becomes of the tree
+ * it was found in. The definition can be collected, and is checked again
+ * before it is built. The oldest entry goes first. */
+#define KNOWN_MAX 1024 /* src/ has 370 mains */
+static struct {
+    uint8_t program[32], source[32];
+} known[KNOWN_MAX];
+static uint32_t known_count; /* the entries ever added */
+
+static uint32_t find_known(const uint8_t program[32]) {
+    uint32_t count = known_count < KNOWN_MAX ? known_count : KNOWN_MAX;
+    uint32_t i = 0;
+    while (i < count && memcmp(known[i].program, program, 32))
+        i++;
+    return i < count ? i : UINT32_MAX;
+}
+
+static void keep_known(struct graph* g, uint32_t d) {
+    static const uint8_t zero[32];
+    struct checker*      ck = g->ck;
+    if (ck->defs[d].kind != D_FN || ck->defs[d].binary || !memcmp(ck->program_hash[d], zero, 32))
+        return;
+    char           name[DEF_STR_MAX];
+    const uint8_t* source = graph_model_source(g, def_str(ck, d, name));
+    if (!source)
+        return;
+    uint32_t i = find_known(ck->program_hash[d]);
+    if (i == UINT32_MAX)
+        i = known_count++ % KNOWN_MAX;
+    memcpy(known[i].program, ck->program_hash[d], 32);
+    memcpy(known[i].source, source, 32);
+}
+
+/* Load the requested program with only what it reaches. */
+static int read_known(struct graph* g, char name[DEF_STR_MAX]) {
+    uint32_t i = find_known(job.identity.program);
+    return i != UINT32_MAX && share_walk(g, known[i].source, &closure, name) == SHARE_OK
+        && !memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32)
+        && !graph_read_checked(g);
+}
+
+/* Search the loaded source, and keep every program it hashed: Home starts
+ * several from one tree, and a search of main takes most of a second. */
+static int search(struct graph* g, char name[DEF_STR_MAX]) {
+    if (!run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
+        return 0;
+    for (uint32_t d = 1; d < g->ck->def_count; d++)
+        keep_known(g, d);
+    keep_known(g, names_full(g->ck, name)); /* it can have been the oldest */
+    return read_known(g, name);
+}
+
 /* Keep both graph readers through the host reply. */
 static int find_tree(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
-    return !graph_tree_read(g, root, 0)
-        && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
+    return !graph_tree_read(g, root, 0) && search(g, name);
 }
 static int find_root(struct graph* g, const uint8_t root[32], char name[DEF_STR_MAX]) {
     return share_walk(g, root, &closure, name) == SHARE_OK && !graph_read_loaded(g, 0)
-        && run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired);
+        && search(g, name);
 }
 static uint8_t job_source[32];
 /* A named prog may be several edges below the root. The union check
@@ -648,11 +700,13 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
         return 2;
     if (memcmp(job_source, zero, 32))
         return find_member(g, name, kept);
+    if (read_known(g, name))
+        return 0;
     /* Init asks for a preview's child programs before it starts it. They are
      * most likely nowhere else, and one unfinished session can use up the
      * time. The definitions are only a cache, which COLLECT can have emptied. */
     if (memcmp(previewed, zero, 32) && find_root(g, previewed, name))
-        return graph_read_loaded(g, 1);
+        return 0;
     uint8_t       head[32], main_root[32] = { 0 };
     struct commit commit;
     /* Installed packages, including their checked children, are available
@@ -665,14 +719,14 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
             return 2;
         if ((roots.flags[i] & (SHARE_INSTALLED | SHARE_ON_DEMAND))
             && find_root(g, roots.id[i], name))
-            return graph_read_loaded(g, 1);
+            return 0;
     }
     if (lookup_expired())
         return 2;
     if (graph_ref_get(g, g->r0, "main", head) > 0 && graph_commit_get(g, g->r0, head, &commit)) {
         memcpy(main_root, commit.root, 32);
         if (find_tree(g, main_root, name))
-            return graph_tree_read(g, main_root, 1);
+            return 0;
     }
     struct kv_cursor local;
     uint8_t          prefix = KEY_SESSION;
@@ -688,7 +742,7 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
         struct session session;
         if (graph_session_get(g, label, &session) > 0 && memcmp(session.root, main_root, 32)
             && find_tree(g, session.root, name))
-            return graph_tree_read(g, session.root, 1);
+            return 0;
     }
     struct kvt_cursor c;
     prefix = KEY_OBJECT;
@@ -700,7 +754,7 @@ static int find_build(struct graph* g, char name[DEF_STR_MAX], bool kept) {
         if (c.key_len == 33 && !c.e.tombstone && c.e.value_len && c.e.value[0] == KIND_COMMIT
             && graph_commit_get(g, g->r0, c.key + 1, &commit) && memcmp(commit.root, main_root, 32)
             && find_tree(g, commit.root, name))
-            return graph_tree_read(g, commit.root, 1);
+            return 0;
     }
     out_put(g->err, "source: no checked local program has the requested code hash\n");
     return 2;
