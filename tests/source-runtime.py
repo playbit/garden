@@ -10,6 +10,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import time
 import uuid
 
 from desktop.recovery import cell_records, wait
@@ -120,15 +121,19 @@ def exercise(profile, build=BUILD, *, checked=False):
         with socket.socket(socket.AF_UNIX) as sock, ThreadPoolExecutor(1) as pool:
             sock.settimeout(150)
             sock.connect(str(build / (name + ".sock")))
-            before_link = jobs()
+            before_link, waited = jobs(), 0
             start = pool.submit(garden, "start", app, "edit", selected, "at=trial")
             while jobs() == before_link and not start.done():
+                sent = time.monotonic()
                 send(sock, 15)  # AGENT_COLLECT
                 kind, reply = record(sock)
+                waited = max(waited, time.monotonic() - sent)
                 assert kind == DONE and struct.unpack_from("<II", reply) == (15, 0), (kind, reply)
                 assert struct.unpack_from("<q", reply, 8)[0] >= 0, reply
             out = start.result()
             wait(lambda: jobs() == before_link + 1, "the cold link's job on the console")
+            # The link takes over a second, a collection a few milliseconds.
+            assert waited > .1, ("missed the cold link", waited)
         binary = re.search("linked (" + HASH + ")", out)[1]
         assert binary != rollback
         # From here the app alone keeps its runtime.
