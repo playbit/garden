@@ -37,7 +37,7 @@ RELEASES = set("""
     rows_replace sel_block sel_later sel_name sel_optname sequence_length sequence_print sequence_project
     sequence_return sized_bind sized_direct sized_msg sized_offer sized_select split_messages
     split_raw_return split_send splitbuf_assign splitbuf_copy splitbuf_ctor splitbuf_local splitbuf_param
-    splitbuf_run splitbuf_value src.tests.llm_gguf.main src.tests.llm_tok.main tails task_buffers task_pair
+    splitbuf_run splitbuf_value src.tests.llm_gguf.main src.tests.llm_tok.main stack_sizes tails task_buffers task_pair
     task_reuse trim_after_call trim_convert trim_element trim_generic trim_match trim_other_param trim_pair
     trim_record_assign trim_record_read trim_result trim_then_push try_gate tuple_buffer view_field_buffer
     view_field_ref
