@@ -378,27 +378,20 @@ const INPUTS int = 256
 
 const PLACES int = INPUTS + 8
 
--- Sends bytes to client k and never waits for a cell (offer). The window
--- of a Home that owns the display is a channel of this cell (own), which
--- Home's coroutine empties in its turn: there the send waits for it, as a
--- send within a cell does. That wait has the compiler expand this at each
--- call, so the rest is in offer. False when the message is lost.
-fn post c ref PeerCaps, k int, bytes Msg -> bool = {
-  var went = false
-  if k != own then went = offer c k bytes else if let t = c.txs[k] then {
-    went = send t bytes
-    c.txs[k] = Some t
-  }
-  went
-}
+-- Set by a compositor whose cell holds a window (own): rung when nothing
+-- waits for that window any more (sys.desktop.hold).
+global drained opt wchan bool
 
--- Sends bytes to client k of another cell: what its Channel has no room
--- for now waits in the client's line, and so does what comes after it, so
--- a client hears all that its host says in the order it was said. Each
--- client has a line of its own, so one that takes nothing costs the
+-- Sends bytes to client k and never waits for it: what its Channel has no
+-- room for now waits in the client's line, and so does what comes after
+-- it, so a client hears all that its host says in the order it was said.
+-- Each client has a line of its own, so one that takes nothing costs the
 -- others nothing. False when the message is lost: the line is full, or
--- the client closed its Channel or is gone.
-fn offer c ref PeerCaps, k int, bytes Msg -> bool = {
+-- the client closed its Channel or is gone. The window of a Home that owns
+-- the display (own) is no exception. It is a coroutine of this cell, and
+-- it waits in its sends to the compositor until they are taken: a
+-- compositor that waited in a send to it could leave both asleep.
+fn post c ref PeerCaps, k int, bytes Msg -> bool = {
   var went = false
   if let t = c.txs[k] then {
     let idle = lines[k].n == 0
@@ -419,12 +412,13 @@ fn offer c ref PeerCaps, k int, bytes Msg -> bool = {
 
 -- Puts bytes at the end of client k's line, or in the place of the last
 -- message there when they make it out of date. False when there is no
--- place for them.
+-- place for them. This cell's window has an answer for each time it asks
+-- for its size.
 fn wait k int, bytes Msg -> bool = {
   let line = ref lines[k]
   assert bytes.len <= line.held[0].bytes.len
   let what = try kind bytes
-  if what == MsgInfo then dropinfo line
+  if what == MsgInfo && k != own then dropinfo line
   let last = line.n - 1
   var spot = line.n
   if last > 0 && replaces what bytes line.held[(line.first + last) % PLACES] then spot = last else {
@@ -467,7 +461,8 @@ fn replaces what MessageKind, bytes Msg, h ref Held -> bool = {
 
 -- Sends what waits for client k, each message when the Channel has room
 -- for it, which Bedrock says (docs/lang.md 4, "Limits"), until nothing
--- waits. The slot may have gone to another client meanwhile (gen).
+-- waits. The slot may have gone to another client meanwhile (gen). What
+-- waits for a client that closed its Channel is dropped.
 fn deliver k int, gen int, t wchan Msg -> int = {
   let line = ref lines[k]
   while line.n != 0 {
@@ -476,6 +471,10 @@ fn deliver k int, gen int, t wchan Msg -> int = {
     if clients[k].gone || clients[k].gen != gen then return 0
     line.first = (line.first + 1) % PLACES
     line.n = if went then line.n - 1 else 0
+  }
+  if k == own then select {
+    send drained true _ => { }
+    default => { }
   }
   0
 }

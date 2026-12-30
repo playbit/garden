@@ -7,8 +7,6 @@
 
 -- The browser has the keys at the start, and the composer once it is
 -- pressed or typed into (docs/home.md 5).
--- UI and display can send simultaneously when a pointer crosses into Home
--- while its next presentation is queued. Each drains its own inbox.
 fn main boot rchan std.gateway.Boot = {
   data.management = true
   var first = select {
@@ -60,6 +58,10 @@ fn client h std.gateway.Home = {
   run h w None
 }
 
+-- The UI and the display send to each other at any time. The UI waits for
+-- the display to take what it sends. The display waits for the UI in no
+-- send (std.scene.host.post, sys.desktop.offerpick), so the two never
+-- wait on each other, whatever these channels hold.
 fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot, model Model = {
   use std.scene std.ui
   let out, commands = channel scene.Msg 2
