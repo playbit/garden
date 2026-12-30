@@ -326,6 +326,7 @@ fn named r ref resolve.Scope, p ref parse.Parser, input ref parse.Input, word st
 -- Search outward only for the first component. Once a namespace
 -- has been selected, a missing child cannot fall back to a sibling.
 -- A unit is named after a number. It hides nothing elsewhere.
+-- A capital ends a type's name, which C looks up whole.
 fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op resolve.Op, field bool = {
   let d = s.definitions[int r.current - 1]
   if op == resolve.BindValue || op == resolve.Local then {
@@ -463,7 +464,14 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         return
       }
       let unknown = !absolute && first == token && last && n.kind == parse.NamedType
-      let limit = if field then token else int n.token
+      var limit = if field then token else int n.token
+      if field && space == 0 && !blocked then {
+        var step = limit
+        while input.tokens[step].kind == lex.Lower && input.tokens[parse.after input step].kind == lex.Dot {
+          step = parse.after input (parse.after input step)
+        }
+        if input.tokens[step].kind == lex.Upper then limit = step
+      }
       let end = input.tokens[limit]
       let start = int input.tokens[first].offset
       var label = buffer byte
@@ -475,7 +483,8 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
       let plain = first == token && !absolute && last && !importing
       let within = !s.standalone && (prefix.len == 0 || path.len >= prefix.len && lex.same path[0..prefix.len] prefix)
-      let ends = if absolute then prefix.len == 0 && (last || field) else last || field || !s.standalone
+      let whole = last || field && limit == token
+      let ends = if absolute then prefix.len == 0 && whole else whole || !s.standalone
       let no_name = blocked || taken || space != 0 || op == resolve.Kind || lex.same word "it" && !importing && !absolute || importing && s.standalone
       let pending = !no_name && (first == token && ends || within)
       missing names r s input token label[0..label.len] pending unknown
@@ -1620,7 +1629,7 @@ fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse
     if params != args || blocks && p.nodes[int id].kind != parse.Block then {
       for j in 0..names.issues.len {
         let issue = names.issues[j]
-        if issue.member == caller && issue.token >= at_token && issue.token < next && !issue.dependent then names.issues[j].end = issue.start
+        if issue.member == caller && issue.token >= at_token && issue.token < next && !issue.dependent && !issue.required && !issue.dotted then names.issues[j].end = issue.start
       }
     }
     at_token = next

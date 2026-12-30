@@ -117,6 +117,11 @@ def regressions():
         ("unit_and_space", "const app u64 = 5\nfn main = app.f ()", "", False),
         ("used_for", "fn main = { use app; for app in 0..2 { print app } }", "", False),
         ("used_if", "fn o -> opt int = Some 1\nfn main = { use app; if let app = o () then print app }", "app.main", True),
+        # A capital ends the name of a type, in a function that nothing calls too.
+        ("dotted_type", "fn f x T = app.Box.a\nfn g x T = app.K 1\nconst K int = 1\nfn h x (fn) = x ()\n"
+                        "fn i x T = h app.nope\nfn main = { }", "", False),
+        # A loop variable's printer is chosen again for each root.
+        ("printed_loop", "fn main = { var b = buffer int; push b 1; f b }\nfn f x T = { for i in x { print i } }", "", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),

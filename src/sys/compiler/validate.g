@@ -340,6 +340,7 @@ fn names out ref buffer byte, tree ref types.Source, standalone bool = {
     if d.roles & resolve.LIVE == 0 then continue
     if standalone && n.kind != parse.Match then continue
     if n.kind == parse.Match then match_names out tree d n else if n.kind == parse.Call then {
+      if d.deferred && d.roles & resolve.CALLED == 0 then continue
       type_operand out tree d n
       let head = types.operand tree n.a
       let target = fold.declaration tree head
