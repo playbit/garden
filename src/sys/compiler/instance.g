@@ -2602,7 +2602,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Tasks#12
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
@@ -2632,11 +2632,14 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
 -- even when none of the results stores a link inline.
 -- Generic records and enums have no declared layout until
 -- specialized. A fixed array or option can still declare a
--- link even when the type it reaches is a variable.
+-- link even when the type it reaches is a variable. A channel end counts
+-- as holding what its messages do for Tasks alone.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
-    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
+    types.Task => return part == Handles || part == Tasks
+    types.Send | types.Receive => { if part != Tasks then return part == Handles }
+    types.Cap | types.Program | types.Opened | types.Cell => {
       if part != Mapping then return part == Handles
     }
     types.Object => return part == Objects
@@ -2668,7 +2671,12 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     seen[id / 64] = seen[id / 64] | mask
     let x = outer t (u32 id)
     match x.kind {
-      types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
+      types.Task => { if part == Handles || part == Tasks then return true }
+      types.Send | types.Receive => {
+        if part == Handles then return true
+        if part == Tasks then types.append_field t work lex.MAX x.a
+      }
+      types.Cap | types.Program | types.Opened | types.Cell => {
         if part == Handles then return true
         if part == Mapping then {
           if x.kind == types.Opened then return true

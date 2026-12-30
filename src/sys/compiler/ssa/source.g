@@ -3075,6 +3075,7 @@ fn value_codec f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
 -- Walk in declaration order. Each nested offset is relative to
 -- its parent, while the wire table addresses the entire message.
 -- The tag takes the first word of an optional grant.
+-- A boot message reaches another cell, so it holds no task.
 fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, record u32, slots ref arr input.MESSAGE_FIELDS int, boot bool, checked ref bool -> int = {
   let root = instance.outer t record
   if boot && (root.kind == types.Program || optional_handle t root) then {
@@ -3114,10 +3115,10 @@ fn attachments imports ref Imports, tree ref types.Source, t ref types.Table, re
       depth = depth + 1
       continue
     }
-    let optional = optional_handle t part
+    let optional = optional_message t part
     let field = if optional then instance.outer t part.a else part
-    let role = handle_role field
-    if role == 0 || count == slots.len || boot && role == 3 && !memory_handle field && field.kind != types.Program then return 0
+    let role = message_role field
+    if role == 0 || count == slots.len || boot && (field.kind == types.Task || role == 3 && !memory_handle field && field.kind != types.Program) then return 0
     if boot && field.kind == types.Program then direction = direction + int (u64 input.tasks.PROGRAM_BITS << u64 count)
     let offset = start + (if optional then 8 else 0)
     if offset % 8 != 0 || offset + 8 > size || frame.base + offset >= 4096 then return 0
@@ -3170,9 +3171,9 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
     return ""
   }
   let send_value = op != input.RECV_RECORD
-  let handle = handle_role item
+  let handle = message_role item
   let word = handle != 0 || input.scalar (scalar item.kind)
-  let optional = optional_handle t item
+  let optional = optional_message t item
   if !word && item.kind != types.Optional && item.kind != types.Named && item.kind != types.Fixed then return "unsupported channel payload"
   let owning = handle != 0 || optional || owns_fields t item
   var offset = 8
@@ -3204,7 +3205,7 @@ fn record_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if !packed && row.shape != placement.FIXED || size <= 0 || size > 65536 - 8 || packed && size > 4000 || owning && row.shape == placement.FIXED && row.alignment != 8 then return "unsupported record message"
   var slots = arr input.MESSAGE_FIELDS int
   var checked = false
-  if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + handle_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false checked == 0 then return "unsupported record attachments"
+  if handle != 0 then slots[0] = handle else if optional then slots[0] = 12 + message_role (instance.outer t item.a) else if owning && attachments imports tree t item.plain slots false checked == 0 then return "unsupported record attachments"
   if !send_value && checked then {
     let why = schema_literal f s pool tree t item.plain true
     if why.len != 0 then return why
@@ -3302,7 +3303,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
   if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "receive capacity"
   looptest f s s.frames[s.top - 1] (aggregate.read f s dst BOOL)
   let value = aggregate.address f s dst offset
-  if handle_role item != 0 then {
+  if message_role item != 0 then {
     s.path.slots[local] = aggregate.read f s value input.CAP
   } else if input.scalar (scalar item.kind) then s.path.slots[local] = aggregate.read f s value (scalar item.kind) else {
     let base = aggregate.slot f s (size - offset)
@@ -3401,7 +3402,7 @@ fn release_value f ref Func, s ref Builder, imports ref Imports, tree ref types.
     } else if owner.kind == types.Optional then {
       if frame.field == 0 then {
         let part = instance.outer t owner.a
-        if !optional_handle t owner && !optional_record t owner && !optional_handle t part && !optional_record t part && part.kind != types.Task then return false
+        if !owning_option t owner && !owning_option t part then return false
         put s (aggregate.read f s frame.base BOOL)
         s.top = instance.save s.frames s.top Frame { }
         branch f s s.frames[s.top - 1] input.UNIT
@@ -4462,18 +4463,18 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       } else if op == input.RECV_WORD && sized_message t (instance.outer t port.a) then {
         return receive_sized f s imports tree t (instance.outer t port.a) home 8
       } else if !array && (instance.outer t port.a).kind != types.Int then {
-        if op == input.RECV_WORD && (owns_fields t (instance.outer t port.a) || handle_role (instance.outer t port.a) != 0 || optional_handle t (instance.outer t port.a)) then {
+        if op == input.RECV_WORD && (owns_fields t (instance.outer t port.a) || message_role (instance.outer t port.a) != 0 || optional_message t (instance.outer t port.a)) then {
           if copy depth == 0 then return "unsupported owning receive"
           var consumer = copy depth - 1
           while consumer > 0 && stack[consumer].phase == 0 { consumer = consumer - 1 }
           let parent = tree.nodes[int stack[consumer].node]
           let option = instance.outer t inferred[int step.node]
-          let local = parent.kind == parse.Let && parent.b == step.node && (optional_record t option || optional_handle t option)
+          let local = parent.kind == parse.Let && parent.b == step.node && (optional_record t option || optional_message t option)
           let binding = local || parent.kind == parse.IfLet && parent.a == step.node
           let tail = stack[consumer].node == 0 && stack[consumer].phase / input.BINDINGS == int inferred[int step.node]
           if !binding && !tail && parent.kind != parse.Return && parent.kind != parse.Assign && (parent.kind != parse.Prefix || tree.input.tokens[int parent.token].kind != lex.Try) then return "unsupported owning receive"
         }
-        if op == input.SEND_WORD && optional_handle t (instance.outer t port.a) then {
+        if op == input.SEND_WORD && optional_message t (instance.outer t port.a) then {
           let message = tree.nodes[int n.b].next
           if (instance.outer t inferred[int message]).kind != types.Optional || !move_field f s tree message then return "expected optional message"
         }
@@ -5574,13 +5575,13 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
     }
   } else {
     let item = instance.outer t inferred[int n.a]
-    if item.kind == types.Optional && !stack_record t (instance.outer t item.a) && (owns_fields t (instance.outer t item.a) || handle_role (instance.outer t item.a) != 0 || optional_handle t (instance.outer t item.a)) && receive_port tree tree.nodes[int n.a] != 0 then {
+    if item.kind == types.Optional && !stack_record t (instance.outer t item.a) && (owns_fields t (instance.outer t item.a) || message_role (instance.outer t item.a) != 0 || optional_message t (instance.outer t item.a)) && receive_port tree tree.nodes[int n.a] != 0 then {
       let size = int t.layouts[int (instance.outer t item.a).plain].size + 8
       let dst = aggregate.slot f s size
       if !aggregate.transfer_bytes f s dst (take s) size imports.clear imports.move then return "receive capacity"
       guard f s (aggregate.read f s dst BOOL) true input.TRY_RECV
       let addr = aggregate.address f s dst 8
-      put s (if handle_role (instance.outer t item.a) != 0 then aggregate.read f s addr input.CAP else addr)
+      put s (if message_role (instance.outer t item.a) != 0 then aggregate.read f s addr input.CAP else addr)
       return ""
     }
     let taken = takes_result tree t inferred step.node
@@ -5969,6 +5970,8 @@ fn binding_type t ref types.Table, inferred slice u32, n parse.Node -> u32 = {
 
 -- A queue deeper than the Bedrock limit stays local even
 -- when a message can carry grants to other cells.
+-- A channel that carries a task, or an end of a channel that does, always
+-- has its queue in the cell. Bedrock could not carry the task.
 fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, writes slice u32, stack ref buffer Step, depth ref int, step Step, count ref int, homes view byte, lastset ref arr input.BINDINGS int -> str = {
   let limit = homes.len - 1
   let n = types.operand tree step.node
@@ -5992,17 +5995,18 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
       let size = if capacity == 0 then 0 else int (compiler.fold.count t tree capacity 0)
       if imports.channels.len == 0 then return "missing channel placement"
       let payload = instance.outer t tx.a
+      let shared = !instance.contains t tree tx.a instance.Tasks && (imports.channels[int n.b] == 0 || message_role payload == 3)
       if size > 16 && memory_handle payload then {
         if size > 8192 then return "channel capacity"
         op = input.CHANNEL_PAIR
       } else if sized_message t payload then {
         if imports.channels[int n.b] == 0 || size > 64 then return "invalid sized channel"
         op = input.SIZED_CHANNEL
-      } else if size <= 16 && (imports.channels[int n.b] == 0 || handle_role payload == 3) && !((payload.kind == types.Named || payload.kind == types.Fixed) && t.layouts[int payload.plain].size > 4000) then {
+      } else if size <= 16 && shared && !((payload.kind == types.Named || payload.kind == types.Fixed) && t.layouts[int payload.plain].size > 4000) then {
         op = input.WIRE_CHANNEL
       } else if array_message t tx then op = input.ARRAY_CHANNEL else if payload.kind == types.Named && t.layouts[int payload.plain].shape == placement.HELD && !owns_fields t payload then {
         op = input.PACKED_CHANNEL
-      } else if payload.kind == types.Int || handle_role payload != 0 then op = input.CHANNEL_PAIR else if owns_fields t payload then {
+      } else if payload.kind == types.Int || message_role payload != 0 then op = input.CHANNEL_PAIR else if owns_fields t payload then {
         let row = t.layouts[int payload.plain]
         var slots = arr input.MESSAGE_FIELDS int
         var checked = false
@@ -6011,7 +6015,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
         op = input.FIXED_CHANNEL
       } else {
         let bytes, _ = payload_layout t payload
-        width = if optional_handle t payload && endpoint (instance.outer t payload.a) then 16 else bytes
+        width = if optional_message t payload && message_role (instance.outer t payload.a) != 3 then 16 else bytes
         if width == 0 || width > 65536 - 8 then return "unsupported channel pair"
         op = input.FIXED_CHANNEL
       }
@@ -6872,11 +6876,11 @@ fn select_heads catalog ref Catalog, tree ref types.Source, t ref types.Table, i
             if arm.b != 0 && optional_array t payload && (instance.outer t inferred[int arm.b]).kind == types.Array then {
               if !sequence_source tree t inferred targets writes arm.b then return "expected optional byte array"
             }
-          } else if owns_fields t payload || stack_record t payload || optional_handle t payload then {
+          } else if owns_fields t payload || stack_record t payload || optional_message t payload then {
             let shape = t.layouts[int payload.plain].shape
             if shape > placement.SIZED then return "unsupported select record"
             if arm.b != 0 && tree.nodes[int arm.b].kind == parse.Name then push writes Write { arm.b, BORROW_HANDLE }
-          } else if handle_role payload == 0 then {
+          } else if message_role payload == 0 then {
             let width, _ = payload_layout t payload
             if width == 0 || width > 65536 - 8 then return "unsupported select payload"
           }
@@ -6968,7 +6972,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
       } else if head.kind == types.Cell then op = input.SELECT_CELL
       if head.kind != types.Cell && (instance.outer t head.a).kind != types.Int then {
         if arm.b != 0 then {
-          let role = handle_role (instance.outer t head.a)
+          let role = message_role (instance.outer t head.a)
           if role != 0 then {
             readers[int node] = 0
             put s (aggregate.literal f s role)
@@ -6981,7 +6985,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
           continue
         }
         readers[int node] = u32 value
-        if handle_role (instance.outer t head.a) != 0 then op = input.SELECT_CAP else {
+        if message_role (instance.outer t head.a) != 0 then op = input.SELECT_CAP else {
           let payload = instance.outer t head.a
           let slot = if sized_message t payload || array_message t head && (instance.outer t payload.a).kind == types.Byte then aggregate.home f s (imports.base + int targets[int node] - 1) else aggregate.literal f s (-1)
           put s slot
@@ -7100,7 +7104,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
           if why.len != 0 then return why
           if message_owner t item then {
             size = 8 + int t.layouts[int item.plain].size
-          } else if handle_role item == 0 then {
+          } else if message_role item == 0 then {
             let width, alignment = payload_layout t item
             size = width + alignment
           }
@@ -7110,7 +7114,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
         s.path.slots[copy locals] = dst
         if reader != 0 then {
           let item = instance.outer t head.a
-          if handle_role item != 0 || message_owner t item then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
+          if message_role item != 0 || message_owner t item then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
         }
       }
     }
@@ -7280,9 +7284,9 @@ fn handle_operands tree ref types.Source, t ref types.Table, inferred slice u32,
       let gift = raw_operand tree tree.nodes[int tree.nodes[int handle].next].next
       if tree.nodes[int gift].kind == parse.Name && memory_handle (instance.outer t inferred[int gift]) then push writes Write { gift, BORROW_HANDLE }
     }
-    if op == input.SEND_WORD && optional_handle t (instance.outer t (instance.outer t inferred[int handle]).a) then {
+    if op == input.SEND_WORD && optional_message t (instance.outer t (instance.outer t inferred[int handle]).a) then {
       let part = raw_operand tree tree.nodes[int handle].next
-      if tree.nodes[int part].kind == parse.Name && handle_role (instance.outer t inferred[int part]) != 0 then push writes Write { part, BORROW_HANDLE }
+      if tree.nodes[int part].kind == parse.Name && message_role (instance.outer t inferred[int part]) != 0 then push writes Write { part, BORROW_HANDLE }
     }
     if op == input.SEND_WORD && (array_message t (instance.outer t inferred[int handle]) || (instance.outer t (instance.outer t inferred[int handle]).a).kind == types.Buffer) then {
       let message = tree.nodes[int handle].next
@@ -7463,7 +7467,13 @@ fn optional_handle t ref types.Table, item types.Type -> bool = item.kind == typ
 
 -- A record or optional handle travels by address. Its live flag moves
 -- to the offer when captured, before any later select operand can exit.
-fn message_owner t ref types.Table, item types.Type -> bool = owns_fields t item || optional_handle t item
+-- The low two bits of a message's attachment: 1 writer, 2 reader, 3
+-- capability. A task never leaves its cell. Like a writer that has a private
+-- reader, it is an index into the cell's own table, so it travels as one.
+fn message_role item types.Type -> int = if item.kind == types.Task then 1 else handle_role item
+
+fn optional_message t ref types.Table, item types.Type -> bool = item.kind == types.Optional && message_role (instance.outer t item.a) != 0
+fn message_owner t ref types.Table, item types.Type -> bool = owns_fields t item || optional_message t item
 
 fn release_option f ref Func, s ref Builder, imports ref Imports, t ref types.Table, item types.Type, base int -> bool = {
   put s (aggregate.read f s base BOOL)
@@ -7578,11 +7588,11 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
         let header = take s
         return fill_stack f s imports (imports.base + home) (stride_of t payload) header (aggregate.read f s header INT) false
       }
-    } else if handle_role payload == 0 then {
+    } else if message_role payload == 0 then {
       let issue = capture_offer f s imports tree t inferred n
       if issue.len != 0 then return issue
     }
-    if handle_role payload != 0 || message_owner t payload then writes[int step.node] = u32 s.stack[s.count - 1]
+    if message_role payload != 0 || message_owner t payload then writes[int step.node] = u32 s.stack[s.count - 1]
   }
   ""
 }
@@ -7592,7 +7602,7 @@ fn select_operand f ref Func, s ref Builder, imports ref Imports, tree ref types
 -- Retire the owner on the enabled path after copying the payload.
 fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, n parse.Node, phase int, t ref types.Table, payload types.Type, home int, copy_value bool -> bool = {
   let word = scalar payload.kind
-  let ty = if handle_role payload != 0 then input.CAP else if input.scalar word then word else PTR
+  let ty = if message_role payload != 0 then input.CAP else if input.scalar word then word else PTR
   if phase == 1 then {
     let dst = aggregate.slot f s 16
     if !aggregate.transfer_bytes f s dst (take s) 16 imports.clear imports.move then return false
