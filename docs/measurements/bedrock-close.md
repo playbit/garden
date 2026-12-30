@@ -26,15 +26,16 @@ state comparison and callback delivery are outside the timer.
 
 | Case and path | First boot | Second boot | Third boot |
 |---|---:|---:|---:|
-| Chain, C | 9.583 (8.458–12.458) | 9.542 (8.417–10.333) | 9.562 (8.208–10.792) |
-| Chain, shell and G | 15.500 (14.542–19.542) | 16.146 (13.958–18.875) | 17.375 (14.208–20.042) |
-| Mixed, C | 7.271 (6.125–19.458) | 6.479 (5.625–9.375) | 6.688 (5.667–8.625) |
-| Mixed, shell and G | 11.833 (10.292–16.333) | 11.000 (9.375–14.250) | 11.292 (8.917–13.750) |
+| Chain, C | 8.688 (7.958–9.250) | 9.208 (8.417–234.917) | 9.500 (8.500–10.625) |
+| Chain, shell and G | 13.667 (12.833–15.458) | 15.583 (14.083–38.792) | 15.354 (14.083–19.167) |
+| Mixed, C | 7.542 (6.708–9.042) | 7.521 (6.958–134.167) | 7.188 (6.417–8.208) |
+| Mixed, shell and G | 12.250 (10.500–14.417) | 12.188 (10.542–19.292) | 11.979 (11.417–37.542) |
 
 Across 30 pairs per case the median within-pair G/C ratio was
-1.72 (1.46–2.17) for the chain and 1.69 (0.60–2.42) for mixed.
-The shell with G took longer in 30 and 29 pairs respectively.
-Live Bedrock stays in C. No timing budget changed.
+1.62 (0.07–4.31) for the chain and 1.64 (0.14–5.85) for mixed.
+The shell with G took longer in 29 pairs in each case. Both long
+C samples in the second boot are included. Live Bedrock stays in C.
+No timing budget changed.
 
 ## Returning stack bounds
 

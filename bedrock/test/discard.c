@@ -91,13 +91,14 @@ static struct fixture {
     uint8_t         lists[sizeof bound_lists], pages[sizeof table_pages];
     uint32_t        list[ENDPOINTS], work;
     uint32_t        first, top, reserved;
-    /* At most one note and one pop per message, one release and one
-     * loan return per attachment, three closes and a completion per endpoint.
+    /* At most one note and one pop per message, a release, Space
+     * request and loan return per attachment, three closes and a completion
+     * per endpoint.
      * Also one listing per row, a free, detach and refund per table,
      * a release and possible peer offer per binding, one offer or Space
      * request for a dropped slot and a final notify. */
     struct effect effects
-        [RECORDS * (2 + 2 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS) + 2];
+        [RECORDS * (2 + 3 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS) + 2];
     uint32_t neffects;
 } state, expected, initial;
 
@@ -193,6 +194,10 @@ static __attribute__((noinline)) uint32_t release_cap(const struct msg_cap* k, b
         share_repay(&state.payer[0], 1);
     uint32_t closed = object_release(k->object, k->rights);
     record(repay ? REPAY : RELEASE, k->object, k->rights, closed);
+    /* Like cap_release, report every surviving Space before loan_return. */
+    struct object* o = object_at(k->object);
+    if (state.complete && o->kind == SYS_OBJ_SPACE && o->holds)
+        record(SPACE_GONE, k->object, 0, 0);
     return closed;
 }
 
@@ -1160,7 +1165,11 @@ static void drop_cases(void) {
     drop_slot(SPACE, SYS_RIGHT_SNAPSHOT);
     compare(c_close, shell_close);
     if (state.result || state.closed || state.parent.below || objects[SPACE].snapshot_holds
-        || state.effects[0].kind != SPACE_GONE || object_live != 2)
+        || object_live != 2 || state.neffects < 10 || state.effects[0].kind != SPACE_GONE
+        || state.effects[0].index != SPACE || state.effects[1].kind != CLOSED
+        || state.effects[7].kind != REPAY || state.effects[8].kind != SPACE_GONE
+        || state.effects[8].index != SPACE || state.effects[9].kind != RELEASE
+        || state.effects[9].index != 6)
         finish("wrong Space drop\n");
 
     /* Move the first table's grant out of the message and into
