@@ -1035,7 +1035,7 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- The child schema check runs immediately after this value.
 -- Count the remaining arguments beyond it for capture.
 -- A call that never runs has no target. Its operands are only dropped,
--- so each keeps the value it had.
+-- so an owner keeps the value it had.
 -- The slices of a held array point into its own stack. A copy of
 -- its slots alone would lose them, so it goes by address, as a record.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
@@ -1097,7 +1097,7 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     if item.kind != types.Tuple && later == 1 && intrinsic tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
-      if target == 0 then capture = true else {
+      if target == 0 then capture = owns_fields t item || owned_array t item else {
         if target < 2 || target > imports.signatures.len then return "missing array callee"
         let signature = imports.signatures[target - 1].ty
         var param = t.items[int signature].a
