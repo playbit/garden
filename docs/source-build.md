@@ -17,8 +17,8 @@ to the working compiler with my edits intact. A map appliance can keep
 running its approved selection after I omit the compiler altogether.
 
 Today the [private endpoint](#the-private-compiler-endpoint) carries
-startup information even for native builds. Only the LLVM comparison
-image sends compilation requests across it. [Retire that service](native_compiler_plan.md#retiring-the-linux-compiler-service)
+startup information even for native builds. No image sends compilation
+requests across it. [Retire that service](native_compiler_plan.md#retiring-the-linux-compiler-service)
 by separating three decisions.
 
 1. **What can I run?** Start the exact [prepared program](system.md#prepared-programs)
@@ -206,10 +206,9 @@ sequenceDiagram
 
 ### Linux service and LLVM control
 
-The development image stops after INFO. A separately signed
-[comparison image](../tests/compiler/source.py) includes the previous
-Source, Clang, LLD, headers and link inputs. Only this control uses
-BUILD, BINARY and ERROR on the service connection.
+The image stops after INFO. Only a Source built with `LLVM_CONTROL`,
+with Clang, LLD, headers and link inputs beside it, uses BUILD, BINARY
+and ERROR on the service connection. No image carries that Source.
 
 **Wire format.** One in-flight build per instance. Each record starts
 with 16 bytes: literal `GBD1`, then little-endian u32 kind, request ID

@@ -332,9 +332,8 @@ def run_pair(host, private, evidence, offscreen, author, friend):
         assert "no slot holds" in offline and "source missing" not in offline and "G root ready" in offline, offline
         with tempfile.TemporaryDirectory(dir=build) as dirname:
             probe = Path(dirname)
-            with (probe / "receipt.c").open("wb") as stream:
-                subprocess.run([build / "lang", "build", tree, "receipt.main"], stdout=stream, check=True)
-            subprocess.run([build / "app-backend", "--direct", build / "app.env", probe / "receipt.c", probe], check=True)
+            subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", probe, "--inputs", build / "native",
+                            "--tree", tree, "receipt.main=app.bin"], check=True)
             boot(friend, online=False, program=probe / "app.bin", fsclient=True)
             state(friend, system, "installed")
             adapter.wait_log(friend, b"recovered blob receipt")
@@ -351,14 +350,13 @@ def run_pair(host, private, evidence, offscreen, author, friend):
             pong.garden("build", friend, root)
             path = build / "pins" / root
             image = (path / "program.g.bin").read_bytes()
-            emitted = subprocess.check_output([build / "lang", "build", path / "src", name])
             slots = subprocess.check_output([build / "lang", "assets", path / "src", name], text=True)
             assert len(slots.splitlines()) == (3 if root == extra else 1) and ident(b"never shared") not in slots
-            assert payload not in image and payload not in emitted
+            assert payload not in image
             if root == extra:
-                assert len(image) < len(large) and len(emitted) < len(large)
+                assert len(image) < len(large)
             print(f"{name} source {root}, executable {hashlib.sha256(image).hexdigest()}, "
-                  f"{len(image)} executable bytes, {len(emitted)} C bytes", flush=True)
+                  f"{len(image)} executable bytes", flush=True)
         halt(friend)
         # Another offline boot keeps this disk's public receipts.
         boot(friend, online=False)
