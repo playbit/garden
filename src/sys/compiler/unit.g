@@ -994,7 +994,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   heading out tree t message
   if transfer out tree t message then return
   if t.code == 25 && lex.same message "type contains itself" then {
-    parse.put out (parse.spelling tree.input d.token)
+    if t.actual != 0 then type_name out t tree t.actual else parse.put out (parse.spelling tree.input d.token)
     parse.put out " contains itself"
     return
   }
