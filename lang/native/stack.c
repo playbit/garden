@@ -96,8 +96,16 @@ void app_own(uint64_t place, const void* value) {
     *own = (uint8_t)(__builtin_ctzll(bit) + 1);
 }
 
+/* Only the pinned compiler seed calls this. Remove it when the pin advances
+ * to a compiler that calls app_stacks_idle. */
+void app_stack_idle(uint8_t* own) {
+    if (*own)
+        app_stack_give(UINT64_C(1) << (*own - 1));
+    *own = 0;
+}
+
 /* The values in these places are dead, one bit for each from own on. */
-void app_stack_idle(uint8_t* own, uint64_t places) {
+void app_stacks_idle(uint8_t* own, uint64_t places) {
     uint64_t gone = 0;
     for (; places; places &= places - 1) {
         uint8_t* place = own + __builtin_ctzll(places);
