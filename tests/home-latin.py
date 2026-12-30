@@ -14,7 +14,7 @@ import sys
 import time
 from uuid import uuid4
 
-from desktop.recovery import program_output
+from desktop.recovery import program_output, wait_fullscreen
 from edr import png
 from text_shape import font_bytes, shape
 
@@ -341,9 +341,11 @@ def exercise(home, name, out):
 
     font = out / "Garden.ttf"
     font.write_bytes(font_bytes())
-    # Zoom Home so a scale change resizes the conversation with the display.
+    # Make Home full screen, by Command-Shift-F, so a scale change resizes
+    # the conversation with the display.
     wait(tree, lambda t: "Let's make something" in t)
-    cli("input", "move 1224 56", "down left", "up left")
+    cli("input", "key 125 down", "key 42 down", "key 33 down", "key 33 up", "key 42 up", "key 125 up")
+    wait_fullscreen(cli)
     wait(tree, lambda t: composer(t) and composer(t)[0].said == "Let's make something")
     mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot)
 

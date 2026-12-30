@@ -54,7 +54,6 @@ if [ "$instance" = dev-installed ]; then
     echo "Restore the original private build-cache.key in $profile before booting." >&2
     exit 1
   fi
-  set -- mem=4096 "$@"
 fi
 
 garden() {

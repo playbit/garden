@@ -52,9 +52,9 @@ fn record_symbol sig ref sys.compiler.input.Signature, t ref sys.compiler.layout
 fn leaf_symbol sig ref sys.compiler.input.Signature -> str = {
   use sys.compiler.input
   if sig.stacks != 0 then return ""
-  if sig.n == 7 && sig.result == input.INT then {
+  if (sig.n == 6 || sig.n == 7) && sig.result == input.INT then {
     for i in 0..sig.n { if sig.params[i] != input.U32 then return "" }
-    return "g_mailbox_finish"
+    return if sig.n == 6 then "g_mailbox_close" else "g_mailbox_finish"
   }
   if sig.n == 3 && sig.params[0] == input.U32 && sig.params[1] == input.U64 && sig.params[2] == input.U64 && sig.result == input.INT then return "g_clone_rights"
   if sig.n == 2 && sig.params[0] == input.U64 && sig.params[1] == input.U64 && sig.result == input.U64 then return "g_lookup_index"
