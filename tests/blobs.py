@@ -25,14 +25,14 @@ FIXTURE = Path(__file__).with_name("blob-v1.json")
 def run_boot(disk, marker, cut, program="blobs.g", peer=None, fork=False):
     command = [
         BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-        f"console=hvc0 driver_async_probe=virtio-pci -- /tests/{program}.bin",
-        "2048", "4", f"disk={disk}"
+        f"console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/_build/tests/{program}.bin",
+        "2048", "4", f"share={ROOT}", f"disk={disk}"
     ]
     if fork:
         command[3] = command[3].replace(" -- ", " fork=0 -- ")
     if peer:
-        command[3] = ("console=hvc0 driver_async_probe=virtio-pci"
-                      f" replicator=0 first=2 -- /apps/replicator.g.bin /tests/{program}.bin /apps/init.bin")
+        command[3] = ("console=hvc0 share=garden driver_async_probe=virtio-pci"
+                      f" replicator=0 first=2 -- /garden/_build/apps/replicator.g.bin /garden/_build/tests/{program}.bin /garden/_build/apps/init.bin")
         command.append(f"peer={peer}")
     log = bytearray()
     deadline = time.monotonic() + 180
@@ -138,10 +138,10 @@ def extent_recovery(temp):
     assert "prior revision visible" in boot(seed, "", program="fs_extents")
     stopped(seed)
     for name, program, marker, service in (
-        ("before", "fs_checkpoint", "replacement checkpointed before close", "/apps/fs.g.bin"),
-        ("after", "fs_replace", "durable replacement before reply", "/tests/fs_reply_cut.g.bin"),
-        ("live", "fs_replace", None, "/apps/fs.g.bin"),
-        ("full", "fs_extent_full", None, "/apps/fs.g.bin"),
+        ("before", "fs_checkpoint", "replacement checkpointed before close", "/garden/_build/apps/fs.g.bin"),
+        ("after", "fs_replace", "durable replacement before reply", "/garden/_build/tests/fs_reply_cut.g.bin"),
+        ("live", "fs_replace", None, "/garden/_build/apps/fs.g.bin"),
+        ("full", "fs_extent_full", None, "/garden/_build/apps/fs.g.bin"),
     ):
         disk = temp / f"extent-{name}.img"
         shutil.copyfile(seed, disk)

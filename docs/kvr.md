@@ -527,7 +527,7 @@ Run `python3 tests/kvr_repeat.py` for the [quiet link](measurements/kvr-progress
 One raw leader clears NONE, ignores an unknown store, grants a repeated
 root a turn without OPEN, and coalesces 1,000 more requests behind OVER.
 
-Run `python3 tests/kvr.py` after `gmake` for the G cell on the raw peer
+Run `python3 tests/kvr.py` after `gmake full` for the G cell on the raw peer
 port. It cuts a reply mid-transfer, reboots both stores and compares the
 reported root prefixes. Once the link is idle it loads `kvrbench` on
 each side in turn. Each commit must send `CHANGED` on that same link.

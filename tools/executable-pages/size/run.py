@@ -1,4 +1,4 @@
-"""Run from the Garden root after gmake. Use a disposable worktree."""
+"""Run from the Garden root after gmake full. Use a disposable worktree."""
 from pathlib import Path
 import hashlib
 import json
