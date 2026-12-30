@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,12 +27,8 @@ def boot_disk(disk, phase, marker, *, service, cut=False):
 
 def build_owner(tree, out):
     out.mkdir()
-    generated = out / "owner.c"
-    with generated.open("wb") as output:
-        subprocess.run([BUILD / "lang", "build", tree, "tests.fs_epoch_mount.main"],
-                       stdout=output, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", generated, out],
-                   cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", out, "--inputs", BUILD / "native",
+                    "--tree", tree, "tests.fs_epoch_mount.main=app.bin"], cwd=ROOT, check=True)
     return "/garden/" + (out / "app.bin").relative_to(ROOT).as_posix()
 
 
@@ -68,7 +65,7 @@ def main():
         damaged = tmp / "damaged.img"
         subprocess.run(["cp", "-c", genesis, damaged], check=True)
         boot(damaged, 40, "epoch: installed unknown record version")
-        boot(damaged, 41, "epoch: damaged archive refused", service="/apps/fs.g.bin")
+        boot(damaged, 41, "epoch: damaged archive refused", service="/garden/_build/apps/fs.g.bin")
         for phase in (50, 51):
             full = tmp / f"capacity-{phase}.img"
             subprocess.run(["cp", "-c", genesis, full], check=True)
@@ -77,14 +74,14 @@ def main():
         queued = tmp / "queued.img"
         subprocess.run(["cp", "-c", genesis, queued], check=True)
         boot(queued, 53, "epoch: queued closes completed together")
-        boot(queued, 54, "epoch: file 2 final", service="/apps/fs.g.bin")
+        boot(queued, 54, "epoch: file 2 final", service="/garden/_build/apps/fs.g.bin")
         for variant, name in enumerate(("cycle", "birth-witness", "alias-parent", "fallback",
                                         "rank-one", "rank-three"), 1):
             disk = tmp / f"{name}.img"
             subprocess.run(["cp", "-c", genesis, disk], check=True)
             boot(disk, 60 + variant, f"epoch: refused successor {variant} at journal 3")
             boot(disk, 56, "epoch: predecessor completed at generation 2 journal 4")
-            boot(disk, 57, "epoch: file 2 draft", service="/apps/fs.g.bin")
+            boot(disk, 57, "epoch: file 2 draft", service="/garden/_build/apps/fs.g.bin")
         for i, name in enumerate(("known-assignment", "missing-assignment")):
             disk = tmp / f"{name}.img"
             subprocess.run(["cp", "-c", genesis, disk], check=True)
@@ -92,29 +89,29 @@ def main():
             for _ in range(2):
                 boot(disk, 72 + i, f"epoch: preserved predecessor at generation 2 journal {5 + i}")
             boot(disk, 74, "epoch: damaged membership fenced" if i else "epoch: file 2 draft",
-                 service="/apps/fs.g.bin")
+                 service="/garden/_build/apps/fs.g.bin")
         pending = tmp / "pending-successor.img"
         subprocess.run(["cp", "-c", genesis, pending], check=True)
         boot(pending, 75, "epoch: completed predecessor behind waiting successor")
-        boot(pending, 74, "epoch: current view fenced", service="/apps/fs.g.bin")
+        boot(pending, 74, "epoch: current view fenced", service="/garden/_build/apps/fs.g.bin")
         boot(pending, 76, "epoch: completed successor at generation 3")
-        boot(pending, 74, "epoch: file 2 final", service="/apps/fs.g.bin")
+        boot(pending, 74, "epoch: file 2 final", service="/garden/_build/apps/fs.g.bin")
         committed, proposed = (tmp / f"births-{name}.img" for name in ("committed", "proposed"))
         for disk in (committed, proposed):
             subprocess.run(["cp", "-c", genesis, disk], check=True)
         boot(committed, 80, "epoch: committed close waits for second birth")
-        boot(committed, 74, "epoch: current view fenced", service="/apps/fs.g.bin")
+        boot(committed, 74, "epoch: current view fenced", service="/garden/_build/apps/fs.g.bin")
         for _ in range(2):
             boot(committed, 81, "epoch: conflicting member retained at journal 5")
-        boot(committed, 74, "epoch: damaged membership fenced", service="/apps/fs.g.bin")
+        boot(committed, 74, "epoch: damaged membership fenced", service="/garden/_build/apps/fs.g.bin")
         boot(proposed, 82, "epoch: conflicting close refused before commit")
-        boot(proposed, 74, "epoch: file 2 draft", service="/apps/fs.g.bin")
+        boot(proposed, 74, "epoch: file 2 draft", service="/garden/_build/apps/fs.g.bin")
         add_power_cuts(tree)
         cut_owner = build_owner(tree, tmp / "cut")
         before = boot(late, 10, "epoch: staged B1 before publication", service=cut_owner, cut=True)
         assert "epoch: refused malformed successor while waiting for B1" in before
         boot(late, 11, "epoch: recovered fenced generation 1 journal 4")
-        boot(late, 11, "epoch: current view fenced", service="/apps/fs.g.bin")
+        boot(late, 11, "epoch: current view fenced", service="/garden/_build/apps/fs.g.bin")
         boot(late, 12, "epoch: recovered generation 2 journal 5")
         late_log = boot(late, 13, "epoch: recovered generation 2 journal 5")
         boot(early, 20, "epoch: file 2 field notes")
@@ -123,9 +120,9 @@ def main():
         signature = r"epoch: file 2 final revision [0-9.]+"
         expected = re.search(signature, late_log)[0]
         assert re.search(signature, early_log)[0] == expected
-        boot(early, 22, expected, service="/apps/fs.g.bin")
+        boot(early, 22, expected, service="/garden/_build/apps/fs.g.bin")
         boot(withdrawal, 30, "both stale opens and closes conflicted, fresh close published")
-        boot(withdrawal, 31, "epoch: fresh close receipt recovered", service="/apps/fs.g.bin")
+        boot(withdrawal, 31, "epoch: fresh close receipt recovered", service="/garden/_build/apps/fs.g.bin")
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ class Garden:
         line = (f"console=hvc0 share=garden home=0 compositor=1 gateway=2 source=3 first=4 {peer}"
                 "prog0=/garden/_build/tests/review_volume.g.bin prog1=/garden/_build/tests/review_wire.g.bin -- "
                 f"/garden/_build/tests/review_{self.name}.g.bin /garden/_build/tests/review_display.g.bin "
-                "/apps/gateway.g.bin /apps/source.bin /apps/init.bin")
+                "/garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
         ports = [f"agent={path}.a"] + ([f"peer={path}.p"] if linked else [])
         with self.log.open("wb") as out:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line,

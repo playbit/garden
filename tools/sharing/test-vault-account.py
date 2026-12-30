@@ -10,8 +10,11 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
+
+from home_account import account, select_window
 
 spec = importlib.util.spec_from_file_location("adapter", Path(__file__).with_name("test-ap.py"))
 adapter = importlib.util.module_from_spec(spec)
@@ -45,15 +48,12 @@ def run(host):
         artifacts.mkdir()
 
         def compile_client(binary):
-            out = artifacts / binary
+            out = artifacts / (binary + ".bin")
             if not out.exists():
-                out.mkdir()
-                with (out / "fixture.c").open("w") as source:
-                    subprocess.run([pong.BUILD / "lang", "build", tree, "tests.accounttier." + binary + ".main"],
-                                   stdout=source, check=True)
-                subprocess.run([pong.BUILD / "app-backend", "--direct", pong.BUILD / "app.env",
-                                out / "fixture.c", out], check=True)
-            return (out / "app.bin").relative_to(pong.REPO)
+                subprocess.run([sys.executable, "-B", pong.REPO / "tools/programs.py", "--build", artifacts,
+                                "--inputs", pong.BUILD / "native", "--tree", tree,
+                                f"tests.accounttier.{binary}.main={binary}.bin"], check=True)
+            return out.relative_to(pong.REPO)
 
         owner = subprocess.run(["./run.sh", "incognito=1", compile_client("owner")], cwd=pong.REPO,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
@@ -107,15 +107,16 @@ def run(host):
             pong.garden("halt", name)
             live.remove(name)
 
-        def label(text, click=False):
+        def home(op, *words):
+            return pong.garden(op, a, *words).stdout
+
+        def click(text):
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
-                scene = pong.garden("tree", a).stdout
-                match = re.search(r'glyph-run at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', scene)
+                match = re.search(r'glyph-run at (-?[\d.]+),(-?[\d.]+).* visible .* "' + re.escape(text) + '"', home("tree"))
                 if match:
-                    if click:
-                        x, y = (round(float(v)) for v in match.groups())
-                        pong.garden("input", a, f"move {x + 3} {y + 4}", "down left", "up left")
+                    x, y = (round(float(v)) for v in match.groups())
+                    home("input", f"move {x + 3} {y + 4}", "down left", "up left")
                     return
                 time.sleep(.08)
             raise RuntimeError(f"Home did not draw {text}")
@@ -216,14 +217,14 @@ def run(host):
             assert admissions() == (peers, joins), "quota recovery reopened a relay subscription"
             relay.terminate()
             relay.wait(timeout=10)
-            label("alice", click=True)
-            label("Sign out", click=True)
-            label("Sign in")
+            select_window(home, "alice")
+            click("Sign out")
+            account(home, "Sign in")
             client(a, "absent", b"tier fixture cannot read the earlier account")
             halt(a)
             boot(a)
             profile(a)
-            label("Sign in")
+            account(home, "Sign in")
             client(a, "absent", b"tier fixture cannot read the earlier account")
             client(b, "read", b"tier fixture read and verified remote signature")
             frames = [bytes.fromhex(line) for line in (private / "capture").read_text().splitlines()]

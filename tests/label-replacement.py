@@ -167,7 +167,8 @@ def main():
             wait_log("counter: 1 at generation")
             assert "exited with 0" in cli("start", "-w", "5", "c.counter", "counter")
             warm = cli("start", "-w", "5", byte, "counter")
-            assert "exited with 0" in warm and "counter: 3 at generation" in console.read_text(errors="replace"), warm
+            assert "exited with 0" in warm, warm
+            wait_log("counter: 3 at generation")
             print("warm byte start", warm.splitlines()[0], flush=True)
             collected = call("collect")
             assert collected["deleted"] == 100, collected

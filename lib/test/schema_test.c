@@ -1,5 +1,5 @@
 /* lib/test/schema_test.c: lib/schema.c on the host, under ASan and UBSan
- * (the Makefile runs it on every build). A schema may be another Garden's,
+ * (`gmake test-host` runs it). A schema may be another Garden's,
  * so the parse is fed every truncation and many mutations of valid
  * schemas, and random bytes, and must refuse or parse; then the walk:
  * values converted between two forms of a type both ways, laid out as

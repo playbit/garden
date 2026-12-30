@@ -1,4 +1,4 @@
-"""Cross the C, checked-stream and source-built launchers with all three Source compilers on fresh stores."""
+"""Cross the C, checked-stream and source-built launchers with both Source compilers on fresh stores."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,7 +30,7 @@ def launcher(runtime, build, toolchain):
             assert image != control and image[-140:-132] == b"GRNPRG4\0"
             assert image[-140:] == control[-140:]
             job = f"native: build {image[-132:-100].hex()} {toolchain.hex()}"
-            assert job.encode() in console.read_bytes()
+            runtime["wait"](lambda: job.encode() in console.read_bytes(), "the launcher's job on the console")
             path = build / "launcher.bin"
             path.write_bytes(image)
             return path.relative_to(source.ROOT)
@@ -75,13 +75,11 @@ def main():
         test.session(lambda peer: direct.write_bytes(test.exchange(peer, request, linker.PROGRAM_MAX)),
                      parent="_build/tests/compiler/scan.g.bin")
         assert direct.read_bytes()[-140:] == native.read_bytes()[-140:]
-        for editor in ("native", "C", "source"):
-            if editor == "C":
-                source.image(build, source.MAC, "llvm")
+        for editor in ("native", "source"):
             guest = source.BUILD if editor == "source" else build
             for caller, path in (("C", prepare.LAUNCHER), ("native", native), ("source", direct)):
                 print("prepare launcher", caller, "editor and worker", editor, flush=True)
-                prepare.exercise(path, source_build=guest, native=(editor != "C"))
+                prepare.exercise(path, source_build=guest)
 
 
 if __name__ == "__main__":

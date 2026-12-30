@@ -439,17 +439,17 @@ def acceptance(private, host, publication, args, stage, ssh, size=0):
         log = private / (actor + ".console")
         mac = bytearray(hashlib.sha256(f"blob test {private} {actor}".encode()).digest()[:6])
         mac[0] = (mac[0] & 0xfc) | 2
-        words = ("console=hvc0 driver_async_probe=virtio-pci first=5 "
-                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/tests/blob_worker.g.bin prog1=/tests/blob_cache.g.bin "
-                 "-- /apps/gateway.g.bin /apps/source.bin /apps/quicprovider.g.bin /tests/blob_transfer.g.bin "
-                 "/apps/vault.g.bin /apps/init.bin")
+        words = ("console=hvc0 share=garden driver_async_probe=virtio-pci first=5 "
+                 "gateway=0 source=1 quic=2 gardenap=3 apsetup=1 vault=4 prog0=/garden/_build/tests/blob_worker.g.bin prog1=/garden/_build/tests/blob_cache.g.bin "
+                 "-- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/quicprovider.g.bin /garden/_build/tests/blob_transfer.g.bin "
+                 "/garden/_build/apps/vault.g.bin /garden/_build/apps/init.bin")
         if args.ranges:
-            words = words.replace(" -- ", " prog2=/tests/range_worker.g.bin -- ")
+            words = words.replace(" -- ", " prog2=/garden/_build/tests/range_worker.g.bin -- ")
         with ExitStack() as stack:
             out = stack.enter_context(log.open("wb"))
             vm = stack.enter_context(process(
                 [BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", words, "2048", "4",
-                 f"disk={disk}", "network=1", "mac=" + mac.hex(":"), f"agent={endpoint}", f"vault={unlock}"],
+                 f"share={ROOT}", f"disk={disk}", "network=1", "mac=" + mac.hex(":"), f"agent={endpoint}", f"vault={unlock}"],
                 stdout=out, stderr=out))
             wait_for("is the source cell", log, vm)
             provision = ["node", ROOT / "host/macos/profile.mjs", endpoint, host, port, "garden.test",
