@@ -107,6 +107,13 @@ def regressions():
                          "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
         ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
                            "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
+        # The source route has no buffer of its own in a global's initializer.
+        ("paren_global", "type Pair A B = rec a A, b B\nglobal empty int = {\n  let xs = buffer (Pair int str)\n  xs.len\n}\n"
+                         "fn main = { let _ = empty }", "", False),
+        # What a block takes and gives is laid out where it is written, called or not.
+        ("block_slice", 'fn ignore x T, cb (fn slice T) = { }\nfn main = ignore "x" { }', "", False),
+        ("block_option", 'fn ignore x T, cb (fn opt T) = { }\nfn main = ignore "x" { }', "", False),
+        ("block_result", 'fn ignore x T, cb (fn -> opt T, int) = { }\nfn main = ignore "x" { "x", 1 }', "", False),
         # A bare variant is a new value, with a stack as a construction has.
         ("bare_variant", "type Text = enum Words s arr byte | Blank\nfn empty -> Text = { yield (); Blank }\n"
                          "fn now -> Text = Blank\nfn main = { let w, r = channel Text 1; let _ = send w Blank; let _ = r; "
