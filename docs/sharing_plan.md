@@ -219,7 +219,12 @@ through an authenticated operation. For later independent recipients,
 try evidence from an authorized builder using [Space authority](spaces.md#membership-and-removal).
 A byte digest alone cannot establish the source association. Permission
 to read inputs, vouch for a result, deploy and start are independent.
-Keep the [local cache key](store.md#the-binary-cache) on its installation.
+Keep today's [local cache key](store.md#the-binary-cache) on its
+installation. A receiving Pi needs a trustworthy decision about the
+exact result and permission to use it there. Test [reopening that
+choice](source_plan.md#making-build-results-disposable) without either
+machine's build cache before designing transferable builder credentials.
+Copying a disk or a backup cannot confer another machine's grants.
 
 **Fetch missing content.** Apply the [inventory idea](source-pack.md#inventory-limits)
 to the selected dependencies. Transfer missing executable bytes as [blobs](blobs.md)

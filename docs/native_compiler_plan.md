@@ -58,7 +58,10 @@ whole suite available as an explicit build and in CI.
    run with no share. Avoid a second list of dependencies. Count which
    targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
-   across trusted worktrees on one machine. Use one build receipt for
+   across trusted worktrees on one machine. This cache can outlive a
+   boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)
+   becomes volatile. Deleting it can cost time but must leave installed
+   software, grants and recovery unchanged. Use one build receipt for
    local and shared hits. Check the root and exact output-affecting
    inputs, including embedded source identities, direct requirements,
    compiler, target, ordered SDK objects and runtime. Verify the bytes
