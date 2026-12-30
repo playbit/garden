@@ -38,6 +38,11 @@ fn given = {
   let k = wrap o
   passed k { it }
   passed o[0..4] { it }
+  passed k { var w = wrap base; w = it; w.name = it.name; see w; it }
+  var n = 0
+  passed 3 { n = it; it }
+  passed (Count { 4, ref n }) { n = it.n; it }
+  print n
 }
 fn main = {
   var first = 1
