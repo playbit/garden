@@ -67,14 +67,24 @@ binary stays as it was until one of these builds it again.
 disposable Garden instances for `hello` and the native QUIC vectors on macOS.
 The Tests workflow checks formatting and runs `gmake test-host test-lang-docs`.
 Pushes to main, default manual runs and same-repository pull requests use Garden's
-`playbit-mac` runners with GNU make, LLVM and lld preinstalled. Pull requests
+`playbit-mac` runners with GNU make, LLVM and lld preinstalled. When none of
+those is online as the run starts, its `plan` job chooses the
+`playbit-mac-secondary` runners, and when none of those is either, GitHub-hosted
+macOS. A busy runner is online. A run already queued stays with its pool:
+cancel it and choose **Re-run all jobs**, which plans again. `plan` lists the
+runners with the secret `CI_RUNNERS_TOKEN`, a fine-grained token with
+**Administration: read** on this repository. Without it, or once it has
+expired, `plan` warns and uses `playbit-mac`. Pull requests
 from forks use GitHub-hosted macOS and the Homebrew toolchain cache.
+GitHub-hosted runs skip the minimal compiler VM, which needs virtualization.
+A new commit on a pull request cancels the run of the one before it.
 A separate [Bedrock conformance workflow](#bedrock-conformance-and-proofs)
 runs on GitHub-hosted macOS when its inputs change.
 To run Tests on `mbm1` or `mb-air-m3`, choose **secondary** under **Runner
 pool** in the manual workflow, or run
-`gh workflow run tests.yml --ref main -f pool=secondary`. The default
-**primary** pool uses the two slots on `pbmini2`. Each slot runs the host
+`gh workflow run tests.yml --ref main -f pool=secondary`. `pool=hosted` uses
+GitHub-hosted macOS. The
+**primary** pool is the two slots on `pbmini2`. Each slot runs the host
 tests with `gmake -j5` and limits each parallel group in `lang/test.sh` to
 five workers. That leaves room on the 14-core Mac for a four-vCPU Garden
 VM. Make and the script count workers independently.
@@ -114,7 +124,8 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 The host build also writes a sibling `.g.deps` file. For a separate
 build use `python3 tools/programs.py --build DIR --inputs _build/native
 tests.prog_spawn.main=parent.bin`. It compiles in a
-[minimal Garden VM](source-build.md#building-outside-garden) and writes
+[minimal Garden VM](source-build.md#building-outside-garden), or takes what
+[another worktree built](source-build.md#programs-shared-between-worktrees), and writes
 `DIR/parent.bin` and `DIR/parent.deps`. The first line gives the program
 and structural boot hashes, then 1 if the program writes its one store.
 Each subsequent line names a direct requirement as `prog <code hash> <name>` or
@@ -2352,6 +2363,10 @@ edit and check [which results it changes](source-build.md#what-determines-a-resu
 damaged, too old or for another foundation, and returns to the [pinned one](source-build.md#the-retained-seed).
 Add `--rebuild` when advancing the pin. It edits the compiler, rebuilds it
 with itself and undoes the edit.
+`python3 tests/program-cache.py` checks the [programs shared between
+worktrees](source-build.md#programs-shared-between-worktrees): damaged and
+evicted entries, killed and simultaneous publishers, a changed compiler,
+`sourceof` and an edit during a build. `--host` leaves the VM out.
 
 After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.

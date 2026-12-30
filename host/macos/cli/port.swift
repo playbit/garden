@@ -1930,8 +1930,7 @@ func entryHashes(_ c: Connection, _ program: String, at revision: String) throws
     let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: revision, name: program),
                                    out: { out += $0 }, err: { err += $0 })
     if status != 0 {
-        let reason = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        throw Failure("\(program) at \(revision): " + (reason.isEmpty ? sourceRefusal(c, status) : reason))
+        throw Failure("\(program) at \(revision): " + sourceReason(c, status, err))
     }
     let fields = String(decoding: out, as: UTF8.self).split(whereSeparator: { $0.isWhitespace })
     guard fields.count == 3, fields[2] == program, let hash = try? parseHash(String(fields[1])) else {
@@ -2385,16 +2384,24 @@ func sourceRequest(_ c: Connection, _ q: SourceRequest, out: ([UInt8]) -> Void, 
     }
 }
 
-// What a status below 0 means, said by garden src and garden_src.
+// What a status below 0 means.
 func sourceRefusal(_ c: Connection, _ status: Int64) -> String {
     if status == SYS_E_INVALID {
         return "the source operation was refused (-1): \(c.instance.name) has no source cell (a line of binaries names one with "
-            + "source=<cell>, a root with garden stage source=), or the cell refused the request"
+            + "source=<cell>, a root with garden stage source=), or the cell refused the request. "
+            + "Without a source cell, garden push <binary> and garden start <the hash it prints> <label> still run a built program"
     }
     if status == -8 { // SYS_E_CLOSED
         return "the gateway or source cell of \(c.instance.name) is unavailable (-8)"
     }
     return "the source operation was refused: \(status)"
+}
+
+// Why a source request failed: the cell's diagnostics, or what the status
+// means where it said nothing, as a gateway with no source cell does.
+func sourceReason(_ c: Connection, _ status: Int64, _ diagnostics: [UInt8]) -> String {
+    let said = String(decoding: diagnostics, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    return said.isEmpty ? sourceRefusal(c, status) : said
 }
 
 // The port's error paths (docs/m6.md 8, acceptance 1): a record of a type
