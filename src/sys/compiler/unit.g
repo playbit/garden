@@ -2271,6 +2271,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   if entry && diagnostics.len == 0 && t.error.len == 0 then {
     let d = s.definitions[s.root]
     if !instance.checked_program_target t tree d then {
+      if out.len != 0 then return 1
       site out "E008" tree.input d 0
       parse.put out "Type a program needs a body, no result and at most one transferable argument\n"
       return 1
@@ -2295,7 +2296,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   }
   if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder messages (if typed then Some inferred[0..inferred.len] else None)
   if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
-  if t.error.len == 0 && diagnostics.len == 0 && entry then {
+  if t.error.len == 0 && diagnostics.len == 0 && out.len == 0 && entry then {
     validate.spawned_programs out tree b q
     if out.len != 0 then return 1
     if executable.len != 0 then tree.program = executable[0..executable.len]
@@ -2314,7 +2315,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     push out 10
     return 1
   }
-  if mode == Text && (bind.lookup b s tree.input "main").owner == 0 then {
+  if mode == Text && out.len == 0 && (bind.lookup b s tree.input "main").owner == 0 then {
     parse.put out "E007 ?:0 Unresolved fn main (pending)\n"
     return 1
   }

@@ -128,6 +128,9 @@ def regressions():
         ("raw_letter", "fn main = peek 4096 1\nfn peek a int, x T = { let r = at a T; let _ = copy r; let _ = x }", "", False),
         ("raw_letter_build", "fn main = peek 4096 1\nfn peek a int, x T = { let r = at a T; let _ = copy r; let _ = x }", "app.main", True),
         ("raw_unreached", "raw fn flush = asm \"dsb ishst\"\nfn unused = flush ()\nfn main = { let _ = at 4096 int }", "app.main", True),
+        # A name defined twice is not followed by what is wrong with the program.
+        ("twice_no_main", "fn a = { }\nfn a = { }", None, True),
+        ("twice_bad_main", "fn a = { }\nfn a = { }\nfn main -> int = 1", None, True),
         # A loop variable's printer is chosen again for each root.
         ("printed_loop", "fn main = { var b = buffer int; push b 1; f b }\nfn f x T = { for i in x { print i } }", "", False),
         ("dotted", "", "", False),

@@ -7,6 +7,8 @@
 -- expect: E005 letter:1 UnknownType "T" is not a type
 -- expect: E008 known:3 Type expected int, got str
 -- expect: E005 poke:1 UnknownType "Ring" is not a type
+-- expect: E010 counted:2 Literal nope is not a count from 1 to 4294967295: a literal or a constant
+-- expect: E038 counted:1 Unused c
 -- expect: E007 capital:1 Unresolved X (pending)
 -- expect: E007 made:1 Unresolved X (pending)
 -- expect: E007 case:1 Unresolved X (pending)
@@ -46,6 +48,11 @@ fn known = {
   let _ = two 1 "b"
 }
 fn poke a int, x T = see (at a Ring)
+fn counted = {
+  let c = 1
+  let b = at 4096 (arr nope int)
+  let d = b
+}
 fn capital = see (X 1)
 fn made = see (X { 1 })
 fn case x int -> int = match x { X => 1; _ => 2 }

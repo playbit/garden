@@ -6549,9 +6549,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let integer = types.intern t types.Int 0 0
         lend t integer value access
         if !fits t integer value true then types.mismatch t "index must be an int" integer value
+        let number = t.statement
         t.in_body = true
         value = types.intern t types.Ref (types.read t tree n.b 0) 0
         t.in_body = false
+        t.statement = number
         access = Access { writable = true, root = STATIC }
       }
       parse.Assembly => {
