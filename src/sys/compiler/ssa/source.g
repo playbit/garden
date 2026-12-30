@@ -3297,7 +3297,7 @@ fn receive_loop f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
   let item = instance.outer t port.a
   if array_message t port || stack_record t item then {
     if home == 0 then return "missing receive destination"
-    let issue = if array_message t port then receive_array f s pool imports tree t item (imports.base + home) 8 else if sized_message t item then receive_sized f s imports tree t item home 8 else receive_packed f s pool imports tree t item home true
+    let issue = if array_message t port then receive_array f s pool imports tree t item (imports.base + home) 8 else if sized_message t item then receive_sized f s imports tree t item home 8 else receive_packed f s pool imports tree t item input.RECV_PACKED home true
     if issue.len != 0 then return issue
     let base = take s
     looptest f s s.frames[s.top - 1] (aggregate.read f s base BOOL)
@@ -4477,7 +4477,7 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
         if op == input.SEND_WORD then depth = instance.save stack (copy depth) Step { tree.nodes[int n.b].next, 0 }
         depth = instance.save stack (copy depth) Step { n.b, 0 }
       } else if op == input.RECV_WORD && stack_record t (instance.outer t port.a) && !sized_message t (instance.outer t port.a) then {
-        return receive_packed f s pool imports tree t (instance.outer t port.a) home true
+        return receive_packed f s pool imports tree t (instance.outer t port.a) input.RECV_PACKED home true
       } else if op == input.RECV_WORD && sized_message t (instance.outer t port.a) then {
         return receive_sized f s imports tree t (instance.outer t port.a) home 8
       } else if !array && (instance.outer t port.a).kind != types.Int then {
@@ -6086,7 +6086,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     let kind = tree.nodes[int n.b].kind
     if reader != 0 then {
       let home = int targets[int step.node]
-      let why = if sized_message t item then receive_sized f s imports tree t item home 0 else receive_packed f s pool imports tree t item home false
+      let why = if sized_message t item then receive_sized f s imports tree t item home 0 else receive_packed f s pool imports tree t item input.RECV_PACKED home false
       if why.len != 0 then return why
     } else if n.flags != lending.LENT && !makes_record tree init && receive_port tree init == 0 && writes[int step.node] == 0 then {
       if !place_record f s imports item (int targets[int step.node]) (take s) then return "record copy capacity"
@@ -7100,7 +7100,7 @@ fn lower_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports, t
       if reader != 0 && stack_record t (instance.outer t head.a) then {
         let item = instance.outer t head.a
         let home = int targets[int choice.arm]
-        let why = if sized_message t item then receive_sized f s imports tree t item home 8 else receive_packed f s pool imports tree t item home true
+        let why = if sized_message t item then receive_sized f s imports tree t item home 8 else receive_packed f s pool imports tree t item input.RECV_PACKED home true
         if owns_fields t item then retain f s imports (copy locals) (types.intern t types.Optional head.a 0)
         if why.len != 0 then return why
         s.path.slots[copy locals] = take s
@@ -7675,8 +7675,8 @@ fn finish_argument f ref Func, s ref Builder, imports ref Imports, t ref types.T
 
 -- A direct try-receive writes into the binding's stack. Only a
 -- successful decode transfers the attachments to the new local.
--- Without a home, describe the receive to the select before it.
-fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, home int, optional bool -> str = {
+-- SELECT_EXPECT describes the receive to the select before it.
+fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, op int, home int, optional bool -> str = {
   let row = t.layouts[int item.plain]
   if item.kind != types.Named || row.shape != placement.HELD && !(row.shape == placement.SIZED && owns_fields t item) || row.flags & (placement.REFERENCE | placement.OBJECT | placement.LINK) != 0 then return "unsupported packed receive"
   var slots = arr input.MESSAGE_FIELDS int
@@ -7686,9 +7686,9 @@ fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   if why.len != 0 then return why
   let schema = take s
   let length = s.extra[s.count]
-  if home == 0 then {
+  if op == input.SELECT_EXPECT then {
     let table = emit f s { op = DATA, ty = PTR, imm = imports.desc }
-    if !tasks.expect f s imports.builtin[input.SELECT_EXPECT] 0 slots schema length table (int imports.descriptors[int item.plain]) then return "select capacity"
+    if !tasks.expect f s imports.builtin[op] 0 slots schema length table (int imports.descriptors[int item.plain]) then return "select capacity"
     return ""
   }
   let result = if optional then instance.outer t (types.intern t types.Optional item.plain 0) else item
@@ -7699,7 +7699,7 @@ fn receive_packed f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   putwide s schema length
   put s (emit f s { op = DATA, ty = PTR, imm = imports.desc })
   put s (aggregate.literal f s (int imports.descriptors[int item.plain]))
-  if !invoke f s imports.builtin[input.RECV_PACKED] 7 BOOL then return "packed receive capacity"
+  if !invoke f s imports.builtin[op] 7 BOOL then return "packed receive capacity"
   if optional then aggregate.store_value f s dst (take s) else guard f s (take s) true input.TRY_RECV
   put s dst
   ""
@@ -7751,7 +7751,7 @@ fn expect_message f ref Func, s ref Builder, pool ref Pool, imports ref Imports,
   let item = instance.outer t head.a
   if sized_message t item then return ""
   if !array_message t head then {
-    if stack_record t item then return receive_packed f s pool imports tree t item 0 true
+    if stack_record t item then return receive_packed f s pool imports tree t item input.SELECT_EXPECT 0 true
     return record_message f s pool imports tree t item input.SELECT_EXPECT
   }
   var schema = 0

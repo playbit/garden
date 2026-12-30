@@ -2564,6 +2564,21 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    # A receive straight into a global has no place for this record yet.
+    # It must not become the description that a select gives before it waits.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("type Hold = rec text str, n int\n"
+                                      "global kept opt Hold\n"
+                                      "fn main = {\n"
+                                      "  let tx, rx = channel Hold 1\n"
+                                      "  try send tx Hold { \"abc\", 7 }\n"
+                                      "  kept = recv rx\n"
+                                      "  assert (try kept).n == 7\n"
+                                      "}\n")
+        (tree / "prelude.g").write_text(prelude)
+        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "packed destination capacity"))
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
     for name in ("held_stacks", "select_malformed", "await_results", "await_numbers", "keep_slices"):
