@@ -43,9 +43,8 @@ def run(host, ap_binary, actor, account_key):
         shutil.copytree("src", tree, ignore=shutil.ignore_patterns("tests", ".base"))
         (tree / "tests").mkdir()
         shutil.copyfile("tests/fixtures/vault-account/edit.g", tree / "tests/edit.g")
-        with (tmp / "edit.c").open("w") as source:
-            subprocess.run([build / "lang", "build", tree, "tests.edit.main"], stdout=source, check=True)
-        subprocess.run([build / "app-backend", "--direct", build / "app.env", tmp / "edit.c", tmp], check=True)
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", build / "native",
+                        "--tree", tree, "tests.edit.main=app.bin"], check=True)
 
         def sends():
             return [f for f in pair.store_frames(tmp / "capture", topic) if f[0] == pair.SEND]

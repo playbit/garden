@@ -44,7 +44,7 @@ fn currentfile keeper ref std.vault.Link, head std.fs.Digest, sample ref Sample 
   false
 }
 
-fn main startup rchan Boot = {
+fn main startup rchan sys.fs.invite.Boot = {
   use sys.fs sys.fs.invite sys.fs.membership.journal sys.fs.private_blob
   var operator = try invite.bootservice startup
   var keeper = try invite.custody operator

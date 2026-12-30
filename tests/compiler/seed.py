@@ -84,7 +84,7 @@ def foundation(tmp):
 
 
 def protocol(tmp):
-    path = seed(tmp, "greets", ("batch.g", 'try send tx (copy "R")', 'try send tx (copy "S")'))
+    path = seed(tmp, "greets", ("batch.g", 'try send tx (copy "S")', 'try send tx (copy "T")'))
     refused(tmp, "protocol", "speaks another protocol", path)
 
 

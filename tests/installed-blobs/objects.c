@@ -2,14 +2,21 @@
  * verified range cache key, use the production runtime. */
 #include "cell/cell.h"
 
-extern const uint8_t origin_start[], origin_end[];
-int64_t              __real_cell_record_read(
+/* build.py finds the array by the name before its address, and puts the
+ * objects into the finished program, with room for the end of the file. */
+static uint8_t objects[ORIGIN_SIZE + (1 << 16)] __attribute__((aligned(16)));
+struct {
+    char           name[16];
+    const uint8_t* start;
+} origin = { "origin of blobs", objects };
+
+int64_t __real_cell_record_read(
     const uint8_t* key, int64_t key_size, int64_t offset, uint8_t* into, int64_t count);
 
 int64_t __wrap_cell_record_read(
     const uint8_t* key, int64_t key_size, int64_t offset, uint8_t* into, int64_t count) {
-    const uint8_t* end = origin_end;
-    for (const uint8_t* p = origin_start; p < end;) {
+    const uint8_t* end = origin.start + ORIGIN_SIZE;
+    for (const uint8_t* p = origin.start; p < end;) {
         uint64_t size;
         cell_assert(end - p >= 40);
         memcpy(&size, p + 32, sizeof(size));

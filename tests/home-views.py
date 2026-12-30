@@ -16,13 +16,13 @@ clipboard, over three boots of one store:
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
 from importlib import import_module
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -55,10 +55,7 @@ def command(code):
 
 def build(tmp):
     """Only this launcher knows the fixture. Home itself is unchanged.
-
-    The compiler takes most of a minute. Reuse a binary of the same C and
-    the same backend record.
-    """
+    tools/programs.py leaves a program that is already of its source."""
     tree = tmp / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     fixture = (ROOT / "tests/fixtures/branch_identity.g").read_text()
@@ -68,19 +65,13 @@ def build(tmp):
     for name in ("home_views", "home_projects", "home_agents", "home_review", "home_apart", "fs-store/fs_prefix_fork",
                   "fs-store/fs_branch_offline", "fs-store/fs_project_branches", "fs-store/fs_branch_merge"):
         shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
-    toolchain = b"".join((BUILD / f).read_bytes() for f in ("app.env", "app-backend", "cell-runtime.h"))
+    kept = BUILD / "home-views-bin"
+    kept.mkdir(exist_ok=True)
 
-    def compile(name):
-        code = subprocess.check_output([BUILD / "lang", "build", tree, "tests." + name])
-        kept = BUILD / "home-views-bin" / (hashlib.sha256(toolchain + code).hexdigest() + ".bin")
-        if not kept.exists():
-            out = tmp / name
-            out.mkdir()
-            (out / "app.c").write_bytes(code)
-            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", out / "app.c", out], cwd=ROOT, check=True)
-            kept.parent.mkdir(exist_ok=True)
-            (out / "app.bin").replace(kept)
-        return str(kept.relative_to(ROOT))
+    def compile(*names):
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", kept, "--inputs", BUILD / "native",
+                        "--tree", tree, *(f"tests.{name}={name}.bin" for name in names)], cwd=ROOT, check=True)
+        return [str((kept / (name + ".bin")).relative_to(ROOT)) for name in names]
 
     return compile
 
@@ -407,11 +398,13 @@ def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
         store.symlink_to(disk)
         try:
             with ThreadPoolExecutor() as pool:
-                built = pool.map(compile, (name + ".main", "home_projects.main", "home_agents.main", *cells))
+                built = pool.submit(compile, name + ".main", "home_projects.main", "home_agents.main", *cells)
                 prepare(Path(tmp))
-                launcher, projects, agents, *others = built
+                launcher, projects, agents, *others = built.result()
             for check, program in (("home_projects", projects), ("home_agents", agents)):
-                log = subprocess.run(["./run.sh", "incognito=1", program], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
+                # Without its .deps, so that run.sh does not bind the starter, which no check starts.
+                alone = shutil.copyfile(ROOT / program, Path(tmp) / (check + ".bin")).relative_to(ROOT)
+                log = subprocess.run(["./run.sh", "incognito=1", alone], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
                 assert check + ": ok" in log, log[-2000:]
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", *(p.removeprefix("_build/") for p in others),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]

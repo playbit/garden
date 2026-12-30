@@ -3,18 +3,14 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from check import BUILD, ROOT, boot, build, fresh
 
 
-def compile_entry(directory, tree, entry, name):
-    out = directory / name
-    out.mkdir()
-    source = out / "main.c"
-    with source.open("wb") as f:
-        subprocess.run([BUILD / "lang", "build", tree, entry + ".main"], cwd=ROOT, stdout=f, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, out], cwd=ROOT, check=True)
-    shutil.copyfile(out / "app.bin", directory / (name + ".bin"))
+def compile_entries(directory, tree, *programs):
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", directory, "--inputs", BUILD / "native",
+                    "--tree", tree, *programs], cwd=ROOT, check=True)
 
 
 def prepare(directory):
@@ -52,14 +48,16 @@ fn main q exporter.Request = {
   assert try await last == 0
 }
 """)
-    for name in ("player", "exporter", "gain", "tone"):
-        compile_entry(directory, tree, name, name)
+    compile_entries(directory, tree, *(f"{name}.main={name}.bin" for name in ("player", "exporter", "gain", "tone")))
     worker.write_text(source.replace("Count", "Total"))
-    compile_entry(directory, tree, "exporter", "alternate")
+    compile_entries(directory, tree, "exporter.main=alternate.bin")
     build(directory, "recipient")
     # Compile the typed receiver before adding any of its targets.
     shutil.copytree(ROOT / "src/std", tree / "std")
-    for name in ("typed", "editor", "quiet", "data", "model"):
+    shutil.copyfile(ROOT / "tests/start/typed.g", tree / "typed.g")
+    compile_entries(directory, tree, "typed.main=typed.bin")
+    targets = ("editor", "quiet", "data", "model")
+    for name in targets:
         path = tree / (name + ".g")
         if name == "quiet":
             path.write_text("fn main = { }\n")
@@ -67,7 +65,7 @@ fn main q exporter.Request = {
             shutil.copyfile(ROOT / "src/tests/entry_bytes.g", path)
         else:
             shutil.copyfile(ROOT / "tests/start" / path.name, path)
-        compile_entry(directory, tree, name, name)
+    compile_entries(directory, tree, *(f"{name}.main={name}.bin" for name in targets))
     build(directory, "programs")
     return tree
 
