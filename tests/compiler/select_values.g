@@ -1,8 +1,15 @@
 -- A select gives an array or a buffer like any other choice: as a function's
--- result, a binding's value or an assigned value. An arm can give what it received, a new value or one from outside, or leave.
+-- result or a binding's value. An arm can give what it received, a new value
+-- or one from outside, or leave.
 -- The loop runs out of data stacks or handles if a value is kept too long.
+-- run: came none soon
+-- run: other b one two other other
+-- run: bound 10 6 402724
+-- run: x kept v
+-- run: 2 3 5 9
+-- run: rounds 1436250
 
-type Held = rec n int, m cap Memory
+type Held = rec name str, n int, m cap Memory
 
 fn main = {
   results ()
@@ -16,9 +23,14 @@ fn main = {
 
 fn text s str -> arr byte = copy s
 
+global senders buffer wchan arr byte
+
+-- A channel that holds s, or nothing. It stays open.
 fn sent s str -> rchan arr byte = {
   let tx, rx = channel arr byte 1
   if s.len != 0 then try send tx (text s)
+  trim senders
+  push senders tx
   rx
 }
 
@@ -48,7 +60,9 @@ fn chosen rx rchan arr byte, other arr byte, n int -> arr byte = {
 fn results = {
   print (next (sent "came")) " " (next (sent "")) " " (never (sent "soon")) "\n"
   let other = text "other"
-  print (chosen (sent "a") other 0) " " (chosen (sent "b") other 1) " " (chosen (sent "") other 1) " " (chosen (sent "") other 2) " " (chosen (sent "") other 3) " " (chosen (sent "") other 9) "\n"
+  print (chosen (sent "a") other 0) " " (chosen (sent "b") other 1) " "
+  print (chosen (sent "") other 1) " " (chosen (sent "") other 2) " "
+  print (chosen (sent "") other 3) " " (chosen (sent "") other 9) "\n"
 }
 
 fn count xs arr int -> int = {
@@ -70,20 +84,16 @@ fn bindings = {
     default => text ""
   }
   let tx, rx = channel arr int 2
-  var b = select {
+  let b = select {
     send tx (numbers 4) ok => if ok then numbers 5 else numbers 6
     default => numbers 7
   }
   let first = count b
-  b = select {
-    recv rx m => try m
-    default => numbers 8
-  }
-  let second = count b
-  b = select {
+  let again = select {
     recv rx m => try m
     default => b
   }
+  let second = count again
   var grown = select {
     recv rx _ => buffer int
     default => { var xs = buffer int; push xs 40; push xs 2; xs }
@@ -96,7 +106,7 @@ fn bindings = {
     }
     push grown c.len
   }
-  print a " " first " " second " " (count b) " " (total grown) "\n"
+  print a " " first " " second " " (total grown) "\n"
 }
 
 fn total xs buffer int -> int = {
@@ -114,44 +124,54 @@ fn inlined = {
   let kept = text "kept"
   let a = wait (sent "x") { copy "y" }
   let b = wait (sent "") { if it == 3 then kept else copy "z" }
-  print a " " b " " (wait (sent "") { n => if n > 2 then return copy "v"; copy "w" }) "\n"
+  let c = wait (sent "") { n => if n > 2 then return copy "v"; copy "w" }
+  print a " " b " " c "\n"
 }
 
 fn held n int -> buffer Held = {
   var xs = buffer Held
-  push xs Held { n, try memcreate 4096 }
+  push xs Held { "a name past fifteen bytes", n, try memcreate 4096 }
   xs
 }
 
-fn owned rx rchan int, a buffer Held, b buffer Held -> buffer Held = select {
-  recv rx m => if (try m) == 1 then a else held 5
-  default => b
+-- The arm that is not taken leaves its buffer to be dropped.
+fn owned rx rchan int, n int -> buffer Held = {
+  let a = held n
+  let b = held (n + 1)
+  select {
+    recv rx m => if (try m) == 1 then a else held 5
+    default => b
+  }
 }
 
 fn handles = {
   let tx, rx = channel int 1
-  let a = owned (clone rx) (held 1) (held 2)
+  let a = owned (clone rx) 1
   try send tx 1
-  let b = owned (clone rx) (held 3) (held 4)
+  let b = owned (clone rx) 3
   try send tx 2
-  let c = owned rx (held 6) (held 7)
-  print a[0].n " " b[0].n " " c[0].n "\n"
+  let c = owned (clone rx) 6
+  let d = select {
+    recv rx _ => held 8
+    default => { let e = held 9; e }
+  }
+  print a[0].n " " b[0].n " " c[0].n " " d[0].n "\n"
 }
 
 fn round n int -> int = {
   let tx, rx = channel int 1
   if n != 0 then try send tx n
-  let a = owned rx (held 1) (held 2)
+  let a = owned rx 1
   let b = next (sent (if n == 1 then "" else "abc"))
   let full = sent "de"
   let empty = sent ""
-  var c = select {
+  let c = select {
     recv full m => try m
     default => text ""
   }
-  c = select {
+  let d = select {
     recv empty m => try m
     default => if n == 3 then { return 1000 } else text "fgh"
   }
-  a[0].n * 100 + b.len * 10 + c.len
+  a[0].n * 100 + b.len * 10 + c.len + d.len
 }
