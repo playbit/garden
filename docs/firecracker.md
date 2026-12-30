@@ -152,8 +152,11 @@ python3 host/firecracker/parent.py down --profile P --region R
 
 `up` refuses to run while an earlier parent exists and prints the ssh command
 of the new one. The machine powers off by its own timer `--minutes` after its
-launch, and powering off terminates it with its disk. `down` ends it at once
-and fails unless nothing is left.
+first boot, and powering off terminates it with its disk. Until `up` has seen
+that timer, `up` is what ends the machine, whether it fails or is stopped. If
+this Mac is cut off in those first minutes, run `down` as soon as it is back.
+`down` ends the machine at once and fails unless nothing is left in that
+region of that account.
 
 Nitro sets sandbox memory aside at boot (`nitro_enclaves.mempool=` on the
 parent's kernel line) and gives a VM all of its RAM and vCPUs from its start

@@ -1,13 +1,17 @@
 # 2026-12-29, Garden in Nitro Sandboxes on Graviton4, RAM, start, batches and cost
 
-The first hosted run, steps 3 and 4 of [Management
+The first hosted run, step 3 and part of step 4 of [Management
 first](../machines_plan.md#management-first). One EC2 `m8g.xlarge` in
 us-west-2: 4 vCPUs of which one core belongs to the parent, 16 GiB,
 Amazon Linux 2023 with Linux 6.18.65 and 4 KiB pages, Firecracker 1.19.0,
 12 GiB set aside for sandboxes. Guests had Garden Linux 7.3.3 with
 `linux/firecracker.config`, 4 KiB pages, direct and debug mode and one
-vCPU unless named. Garden was at `601851812`. Nothing here ran on a Mac
-except the reference builds.
+vCPU unless named. The guests' images were built at `9447bdf17`. The
+reference builds and the client of the last section ran on a Mac.
+
+A second parent of the same kind, 35 minutes later, repeated the checks with
+the runner fixed after review, and gave the idle figures below. Its three
+batches of twelve on three vCPUs took 3.09 to 3.13 s, as the first one's.
 
 ## Start, RAM and idle
 
@@ -19,13 +23,15 @@ Times are from the runner's start to the console line or stream.
 | Batch compiler | 2,048 MiB | 1 | 0.435 s | 0.635 s | 0.724 s |
 | Batch compiler | 384 MiB | 1 | 0.346 s | 0.546 s | 0.633 s |
 
-- **Hello** exits 0 with 256, 192, 128 and 96 MiB. With 64 MiB Nitro
-  does not start the guest. It took 1,754 ns a synchronous NOP
+- **Hello** exits 0 with 256, 192, 128 and 96 MiB, the last three once
+  each. With 64 MiB Nitro does not start the guest. It took 1,754 ns a synchronous NOP
   (1,753 to 1,758) and 12 ns a batched one, medians of five.
 - **Reserved RAM** is the guest's whole size plus 2 MiB: 258 MiB for a
   256 MiB worker, from its start to its end, used or not.
-- **An idle worker** cost the parent 0.0 s of Firecracker CPU in 20 s and
-  19 MiB for the runner. It also keeps its vCPU: three guests of one vCPU
+- **An idle worker** cost the parent 0 to 10 ms of Firecracker CPU and 0 to
+  20 ms of the runner's in 30 s, two workers read from `/proc/PID/stat` in
+  ticks of 10 ms. Their memory was 18 MiB for a runner and 261 MiB for a
+  Firecracker, nearly all of it the guest's mapped RAM. An idle worker also keeps its vCPU: three guests of one vCPU
   fill this parent whatever they do. The guest's own idle CPU use cannot be
   seen from the parent and was not measured.
 - **Cleanup.** An orderly halt took 0.087 s. After every case the pool was
@@ -48,7 +54,7 @@ built on the Mac.
 
 Three small VMs did twice the work of one large one. vCPUs run out before
 RAM does: the twelve also built in 1,024 and 768 MiB in the same time, once
-each. With 512 MiB Sketch's file test failed and the other eleven were
+each. Nothing between 768 and 512 MiB was tried. With 512 MiB Sketch's file test failed and the other eleven were
 right.
 
 ## Cost
@@ -58,11 +64,12 @@ $0.0018 for 16 GB of gp3. The prices are AWS's of the day, not a bill. The
 table charges a batch for the whole parent while it ran and for nothing
 else.
 
-- **This session:** 10.3 minutes from launch to termination, $0.032. It
-  completed 25 batches and failed one, so $0.0013 for each completed batch
-  with all the idle time, other checks and the failure included.
-- **One batch on a parent of its own:** the parent was ready 37 s after its
-  launch, with the reboot that the memory pool needs. EC2 charges at least
+- **The first session:** 10.3 minutes from launch to termination, $0.032. It
+  completed 25 batches, 19 of twelve programs and 6 of one, and failed
+  one. All the idle time, other checks and the failure included, that is
+  $0.0017 for each completed batch of twelve, taking the small ones as free.
+- **One batch on a parent of its own:** the parent was ready 28 s after its
+  launch, and the second one 29 s, with the reboot that the memory pool needs. EC2 charges at least
   a minute, so about $0.003.
 - **A parent left running** costs $4.47 a day with no batch at all.
 
