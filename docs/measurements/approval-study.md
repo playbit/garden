@@ -33,9 +33,10 @@ flowchart LR
 ```
 
 Staging names a source hash. `choose` names the exact build. `activate`
-names a source hash and takes the staged build that has it. So init writes
-a *prepared* tag when it stages and a *chosen* tag when the owner asks for
-`choose` or `activate`. Both refuse a selection whose prepared tag fails.
+names a source hash and takes the first of trial, good and current that has
+it. So init writes a *prepared* tag when it stages and a *chosen* tag when
+the owner asks for `choose` or `activate`. With the key, both refuse a
+selection whose prepared tag fails. Only the refusal of `choose` was booted.
 Recovery and a return install an earlier choice and write no tag.
 
 Each tag is 32 bytes of HMAC-SHA-256 under the existing installation key. It
@@ -150,7 +151,7 @@ The boots show why the order matters:
 
 | Runner's record | Disk | Services |
 |---|---|---|
-| B and A | killed before B was chosen | all, for A |
+| B and A | B staged, not yet chosen | all, for A |
 | A only | B already chosen | **none**, B still confirmed itself |
 | C and B | restored backup of A | **none** until told |
 

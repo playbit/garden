@@ -1,5 +1,5 @@
 diff --git a/apps/init.c b/apps/init.c
-index e14ad2c7a..662109c78 100644
+index e14ad2c7a..e3e43a80a 100644
 --- a/apps/init.c
 +++ b/apps/init.c
 @@ -166,6 +166,7 @@ static uint64_t      compiler_size; /* of the Memory it holds until compiler_pre
@@ -117,10 +117,10 @@ index e14ad2c7a..662109c78 100644
      if (r < 0)
          return r;
      memcpy(slot_save, b, SYS_BLOCK_SIZE);
-@@ -6098,6 +6182,16 @@ static int64_t check_build(const struct sys_boot_slot* target) {
+@@ -6096,6 +6180,16 @@ static int64_t check_build(const struct sys_boot_slot* target) {
+     return r;
+ }
  
- /* Keep the checked inline bytes of the running system. Selection spends
-  * no attempt and does not authorize a restart or confirmation. */
 +/* STUDY: only the owner's own requests come here. Recovery and a return
 + * install what was chosen before, so they write no tag. */
 +static int64_t write_chosen(const struct sys_boot_slot* target, uint64_t bytes) {
@@ -131,9 +131,9 @@ index e14ad2c7a..662109c78 100644
 +    return r < 0 ? r : write_current(target, bytes);
 +}
 +
+ /* Keep the checked inline bytes of the running system. Selection spends
+  * no attempt and does not authorize a restart or confirmation. */
  static int64_t choose(const struct init_request* q) {
-     const struct sys_boot_slot* trial = slot_at(SYS_BOOT_SLOT_TRIAL);
-     if (!reviewed(q) || memcmp(q->hash, trial->binding, 32))
 @@ -6106,7 +6200,7 @@ static int64_t choose(const struct init_request* q) {
          || !memcmp(trial->binding, launch_build, 32))
          return SYS_E_INVALID;
