@@ -43,7 +43,8 @@ later.
 
 The test runs [a stand-in](../tests/firecracker/standin.swift) for
 Firecracker on Virtualization.framework. It checks the runner, the guest's
-vsock ports, the store and every failure below on the Mac. The stand-in has
+vsock ports and the store on the Mac. A VMM with a script stands in for the
+failures that a healthy guest does not show. The stand-in has
 no UEFI, ACPI or `ttyS0`. If QEMU is installed the test boots the kernel
 there with those three. Neither is Firecracker. For that run the same test
 on the parent with `--vmm firecracker`.
@@ -60,7 +61,8 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
 - **The store** is an existing raw file or block device of at least 256 MiB
   and the guest's only disk, `/dev/vda`. The runner refuses a missing one, a
   symlink and one that another boot holds. The lock lasts as long as the VM,
-  even if the runner is killed. Firecracker drops a guest's flushes unless
+  even if the runner is killed. That VM then has no timeout and nobody to end
+  it: kill the `vm_pid` in its `state.json`. Firecracker drops a guest's flushes unless
   the drive says `Writeback`, so the runner always does.
 - **A staged system** boots from its store with `root.cpio` and the line
   `system=ROOT`. [`stage.py`](../tests/firecracker/stage.py) stages one on a
@@ -80,18 +82,18 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
   host has no key for one.
 - **Shutdown.** On SIGTERM the runner ends its clients and sends the gateway
   `AGENT_HALT`. It kills the VM ten seconds later if it still runs, and at
-  once if there is no agent stream or on SIGUSR1.
+  once if there is no agent stream. SIGUSR1 kills it at once, also during a halt.
 
 `state.json` gets a stage as the guest reaches it: `started`, `kernel`,
 `bedrock`, `peer`, `agent`, `ended`. `agent` means that the guest opened the
 stream. Only an answer, such as `AGENT_PONG`, shows a working gateway. A
-running service without one has `bedrock` and no `agent`. A failed boot has an `outcome`:
+running service without one has `bedrock` and no `agent`. When a boot ends it gets an `outcome`:
 
 | Exit | Outcome |
 |---:|---|
-| 0 | `completed`: every cell exited 0. `halted`: an orderly stop. |
-| 1 | `a cell failed` |
-| 2 | `Bedrock never started`, `Bedrock ended before any cell did`, `Firecracker failed`, `the guest reset itself`, `killed` |
+| 0 | `completed`: every cell exited 0, or init did and ended the run. `halted`: an orderly stop, whoever asked. |
+| 1 | `a cell failed`: its exit was not 0, or Bedrock ended it. |
+| 2 | `Bedrock never started`, `Bedrock ended before its cells did`, as in a deadlock, `Firecracker failed`, `the guest reset itself`, `killed`. A refused start says why and has no RUN. |
 | 3 | `timeout` |
 
 The guest's exit status leaves the VM only on its console, so the outcome is

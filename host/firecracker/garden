@@ -37,6 +37,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 OPENED = struct.pack("<III", 200, 4, 0)  # a WAITING of 0 ms
 PING, PONG = (struct.pack("<II8s", kind, 8, b"garden\0\0") for kind in (1, 101))
 BOOT_SECONDS, HALT_SECONDS = 60, 30
+ALREADY = ("offscreen=1", "background=1", "buildport=0")  # true of every boot here
 
 
 class Failure(Exception):
@@ -69,6 +70,15 @@ def state(run):
         return {}
 
 
+def orphan(run):
+    """The VM of a runner that was killed. It keeps its memory and its store."""
+    pid = state(run).get("vm_pid")
+    if not pid or running(run):
+        return None
+    ps = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return pid if str(run.resolve() / "config.json") in ps.stdout else None
+
+
 def tail(run, lines):
     try:
         with open(run / "console.log", "rb") as f:
@@ -99,14 +109,19 @@ def answers(run):
 
 def boot(home, words):
     roots = [w[7:] for w in words if re.fullmatch("system=[0-9a-f]{64}", w)]
-    if len(roots) != len(words) or len(roots) > 1:
-        raise Failure("a boot from another machine takes system=<root>, all 64 digits of its hash", 2)
+    for word in words:
+        if word[7:] not in roots and word not in ALREADY:
+            raise Failure(f"{word}: a boot here takes system=<root>, all 64 digits of its hash", 2)
+    if len(roots) > 1:
+        raise Failure("a boot takes one system=<root>", 2)
     # One boot of a name at a time decides which run is next.
     with open(home / "boot.lock", "w") as deciding:
         fcntl.flock(deciding, fcntl.LOCK_EX)
         number = last_run(home)
         if number and running(home / f"r{number}"):
             raise Failure(f"{home.name} is running already", 2)
+        if number and orphan(home / f"r{number}"):
+            raise Failure(f"{home.name} lost its runner and its VM still runs: halt it first", 2)
         try:
             how = json.loads((home / "instance.json").read_text())
             image = "root.cpio" if roots else how["initramfs"]
@@ -139,7 +154,17 @@ def boot(home, words):
 def halt(home, run, words):
     if words not in ([], ["cut=1"]):
         raise Failure("garden host halt <name> [cut=1]")
-    os.kill(state(run)["pid"], signal.SIGUSR1 if words else signal.SIGTERM)
+    vm = orphan(run)
+    if vm:
+        os.kill(vm, signal.SIGKILL)
+        while orphan(run):
+            time.sleep(.02)
+        print(f"{home.name} had lost its runner: its VM was killed")
+        return
+    try:
+        os.kill(state(run)["runner_pid"], signal.SIGUSR1 if words else signal.SIGTERM)
+    except ProcessLookupError:
+        pass  # it has just ended
     end = time.monotonic() + HALT_SECONDS
     while running(run):
         if time.monotonic() > end:
@@ -191,8 +216,9 @@ def main(words):
             home = path.parent
             if only is None or home.name in only:
                 run = home / f"r{last_run(home)}"
-                print(f"{home.name}: {'running' if running(run) else 'stopped'}, {run.name}, "
-                      f"{state(run).get('outcome', '')}".rstrip(", "))
+                lost = orphan(run)
+                print(f"{home.name}: {'running' if lost or running(run) else 'stopped'}, {run.name}, "
+                      f"{'without its runner' if lost else state(run).get('outcome', '')}".rstrip(", "))
         return
     if len(words) < 2 or words[0] not in ("boot", "halt", "console", "connect"):
         raise Failure("garden host instances | boot|halt|console|connect <name> [words]", unstarted)
@@ -209,10 +235,10 @@ def main(words):
         if len(more) != 1 or not more[0].isdigit() or not int(more[0]):
             raise Failure("garden host console <name> <lines>")
         tail(run, int(more[0]))
+    elif verb == "halt" and (running(run) or orphan(run)):
+        halt(home, run, more)
     elif not running(run):
         raise Failure(f"{name} is not running")
-    elif verb == "halt":
-        halt(home, run, more)
     elif more:
         raise Failure("garden host connect <name>")
     else:
