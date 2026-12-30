@@ -1416,10 +1416,15 @@ static bool pulls(bool last) {
                 external = true;
             if (h >= 0)
                 continue;
+            /* Another task can close a global end while a select waits on
+             * it. The channel now in its place is not this waiter's. */
+            const struct channel* ch = channel_of(h, kind_of(h));
+            if (!ch)
+                continue;
             uint32_t i = index_of(h);
-            if (channels[i].shared)
+            if (ch->shared)
                 external = true;
-            if (kind_of(h) == RX && channels[i].rx && !need[i]) {
+            if (kind_of(h) == RX && ch->rx && !need[i]) {
                 need[i] = true;
                 order[count++] = (uint8_t)i;
             }

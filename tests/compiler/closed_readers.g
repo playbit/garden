@@ -1,11 +1,13 @@
--- run: closed readers: flag ask end text bytes numbers tail packet
+-- run: closed readers: flag ask end text bytes numbers tail next packet
 -- The reader of a select is a global. After the select has taken a message
 -- and before its arm runs, another task closes that reader, puts another in
 -- its place or moves it to another cell. The arm still gets the message, from
 -- another cell or from the task that closes the reader. A reader closed while
--- the select waits gives None, also when another channel has its place.
+-- the select waits gives None, also when another channel has its place. That
+-- channel then gets its own messages.
 type Ask = rec n int, reply wchan int
 type Text = rec text str, n int
+type Flat = rec n int
 type Wide = rec all arr 40 int
 type Tail = rec n int, rest arr byte
 
@@ -41,6 +43,9 @@ fn main = {
   print " numbers"
   tail_gone ()
   print " tail"
+  ask_next ()
+  flat_next ()
+  print " next"
   for how in 0..2 { packet_near how }
   packet_far ()
   packet_gone ()
@@ -547,6 +552,86 @@ fn tail_leave out opt wchan Tail, wake wchan int = {
   let _, spare = channel Wide 1
   other_in = Some spare
   drop wake
+}
+
+-- The channel in the place of the closed reader comes from another cell, and
+-- its first message arrives while the select still waits.
+fn ask_next = {
+  let out, input = channel Ask 1
+  let stop, stopped = channel int
+  let peer = try spawn cell hold out stopped
+  let done, finished = channel int 1
+  let back, answer = channel int 1
+  ask_in = Some input
+  let other = spawn coro ask_follow back done
+  select {
+    recv ask_in message => if let _ = message then panic "a message from nowhere"
+    recv finished _ => { }
+  }
+  try await other
+  assert try recv answer == 9
+  drop stop
+  assert try await peer == 0
+}
+fn ask_follow back wchan int, done wchan int = {
+  let tell, told = channel int 1
+  yield ()
+  ask_in = None
+  let out, input = channel Ask 1
+  let peer = try spawn cell ask_send_on out back tell
+  assert try recv told == 1
+  select {
+    recv input message => {
+      let v = try message
+      assert v.n == 7
+      try send v.reply 9
+    }
+    until (monotime () + 60sec) => panic "the message is lost"
+  }
+  assert try await peer == 0
+  try send done 1
+}
+fn ask_send_on out wchan Ask, back wchan int, tell wchan int = {
+  try send out (Ask { 7, back })
+  try send tell 1
+}
+
+global flat_in opt rchan Flat
+fn flat_next = {
+  let out, input = channel Flat 1
+  let stop, stopped = channel int
+  let peer = try spawn cell hold out stopped
+  let done, finished = channel int 1
+  flat_in = Some input
+  let other = spawn coro flat_follow done
+  select {
+    recv flat_in message => if let _ = message then panic "a message from nowhere"
+    recv finished _ => { }
+  }
+  try await other
+  drop stop
+  assert try await peer == 0
+}
+fn flat_follow done wchan int = {
+  let tell, told = channel int 1
+  yield ()
+  flat_in = None
+  let out, input = channel Flat 1
+  let peer = try spawn cell flat_send_on out tell
+  assert try recv told == 1
+  select {
+    recv input message => {
+      let v = try message
+      assert v.n == 7
+    }
+    until (monotime () + 60sec) => panic "the message is lost"
+  }
+  assert try await peer == 0
+  try send done 1
+}
+fn flat_send_on out wchan Flat, tell wchan int = {
+  try send out (Flat { 7 })
+  try send tell 1
 }
 
 global packet_in opt rchan std.mailbox.Packet
