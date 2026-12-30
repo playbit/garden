@@ -45,7 +45,7 @@ guest-control: $(APP_OBJS) $(APP_LANG)
 
 ifeq ($(TARGET),web)
 .PHONY: guest-browser
-guest-browser: guest-frozen $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/apps/gateway.g.bin $(GUEST)/cc-service
+guest-browser: guest-frozen $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(B)/apps/gateway.g.bin
 	@cp $(B)/apps/init.bin $(GUEST)/init.bin
 	@cp $(B)/apps/gateway.g.bin $(GUEST)/gateway.bin
 endif
