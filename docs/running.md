@@ -2800,8 +2800,7 @@ comparison. The host sends the files, namespace prefixes and requested
 root. The cell parses and checks them, returning a status and either a
 check report or diagnostics. For build inputs this test stops before code
 generation. The comparison fails on any difference, including diagnostic
-order or statement number, except in the cases `GAPS` names. G does not
-match those yet, and one that agrees fails until its name is removed. Use `--trees` for directory tests or pass case
+order or statement number. Use `--trees` for directory tests or pass case
 names such as `check.build_refs` and `lang.err_const_rec`. After the
 self-host rebuild, `--selfhost` builds the test driver with stock stage
 three before running the same cases. Add `--project` to compare the

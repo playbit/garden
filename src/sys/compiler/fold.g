@@ -559,6 +559,7 @@ fn store_error t ref types.Table, s ref types.Source, member u32 = {
 fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.Bindings, snapshot_data ref snapshot.Snapshot, p ref parse.Parser, args slice bind.Argument, sites slice bind.Call, defer_errors bool = {
   var storage = buffer 31 u32
   var seen_args = buffer reach.Seen
+  for i in 0..snapshot_data.definitions.len { snapshot_data.definitions[i].mark = 0 }
   var applications = buffer u32
   var bodies = buffer Demand
   var path = buffer resolve.Cursor
@@ -628,6 +629,7 @@ fn check t ref types.Table, s ref types.Source, r ref resolve.Scope, b ref bind.
               t.statement = 1
               require t s n.a depth
               let _ = instance.string_type t s n
+              if defer_errors then { let _ = types.collect_type t }
             } else {
               t.member = u32 index
               t.statement = 1
