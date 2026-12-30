@@ -11,9 +11,9 @@ and 128 MiB configured RAM. The full development archive listed
 
 ## Many worktrees, M5 Max
 
-A second worktree takes all 370 programs from the first in 9.5 to 11.6 s
-with no compiler VM, where it compiled them in 31 to 52 s. With nothing
-changed a run takes 0.7 to 0.9 s, and after an edit in one test 1.9 to 2.3 s.
+A second worktree takes all 369 programs from the first in 8.2 to 8.6 s
+with no compiler VM, where it compiled them in 39 to 70 s. With nothing
+changed a run takes 0.8 s, and after an edit in one test 2.0 s.
 [Dec 29, programs shared between worktrees](../program-cache.md)
 
 ## Outside Garden, M4 Pro

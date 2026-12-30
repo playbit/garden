@@ -1,20 +1,22 @@
 # 2026-12-29, programs shared between worktrees, seconds, VM boots and bytes
 
-**A second worktree gets all 370 programs in 9.5 and 11.6 s and boots no
+**A second worktree gets all 369 programs in 8.2 and 8.6 s and boots no
 compiler.** Without the [shared programs](../source-build.md#programs-shared-between-worktrees)
-it took 30.8 and 52.3 s and one VM. A run with nothing to do takes under a
-second instead of 7 to 8. Two whole builds at once finish sooner than one
-after the other, at the same CPU and one GiB more.
+it took 69.6 and 39.1 s and one VM. A run with nothing to do takes 0.8 s
+instead of 9 to 12. Two whole builds at once finish sooner than one after
+the other, for one GiB more and no more CPU.
 
 ## Setup
 
 M5 Max (Mac17,7, 18 CPUs, 128 GiB, macOS 27.2, 16 KiB pages), minimal
 compiler VM with Garden Linux 7.3.3 and 4 KiB pages, eight jobs. Other
-work kept the load average between 130 and 180, so read the wall times as
-ranges. CPU, boots and sizes repeat. Every `main` of `src/`, 370 programs, in one
-run of `tools/programs.py`. "Before" is that script of `43352a1fb`, "shared" the one
-with this change, both with the compiler at `65dbf1a2b`, which
-[prepares source in G](current/source-preparation.md).
+work kept the load average between 120 and 180, so read the wall times as
+ranges. Boots and sizes repeat, and the CPU of one build within a tenth.
+"Before" is `tools/programs.py` of `025d20d3a`, "shared" that of `156e6281d`,
+both with the compiler of the latter.
+
+Every `main` of `src/` in one run, 369 programs. `tests.own_window` is left out:
+the G compiler refuses it with either script, so each run would try it again.
 
 Host CPU is that of the script and all it started and waited for. VM CPU and
 peak footprint were sampled every 50 ms from the VM's process. The second
@@ -26,30 +28,31 @@ Two runs of each, the second set in the other order.
 
 | | Wall, s | Host CPU, s | VM CPU, s | VM boots | VM peak, MiB | Cache growth, MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| Clean, before | 27.6, 28.2 | 81, 74 | 62, 60 | 1 | 1,092, 1,099 | |
-| Clean, shared | 32.3, 64.2 | 76, 97 | 61, 65 | 1 | 1,106, 1,071 | 98.7 |
-| Unchanged, before | 7.2, 8.3 | 70, 66 | 0 | 0 | 0 | |
-| Unchanged, shared | 0.65, 0.93 | 1.1, 1.2 | 0 | 0 | 0 | 0 |
-| Second worktree, before | 30.8, 52.3 | 83, 88 | 71, 65 | 1 | 1,093, 1,064 | |
-| Second worktree, shared | 9.5, 11.6 | 69, 70 | 0 | 0 | 0 | 0 |
-| Edit in one test, before | 7.7, 9.6 | 72, 69 | 0.5, 0.6 | 1 | 169, 176 | |
-| Edit in one test, shared | 1.9, 2.3 | 2.2, 2.2 | 0.6, 0.6 | 1 | 167, 171 | 0.1 |
-| Comment in `std.base58`, shared | 12.0, 16.9 | 17, 19 | 29, 29 | 1 | 1,163, 1,151 | 31.9 |
+| Clean, before | 39.5, 39.9 | 83, 81 | 61, 61 | 1 | 1,095, 1,093 | |
+| Clean, shared | 33.4, 43.0 | 79, 83 | 59, 61 | 1 | 1,078, 1,057 | 98.6 |
+| Unchanged, before | 11.6, 8.9 | 64, 67 | 0 | 0 | 0 | |
+| Unchanged, shared | 0.80, 0.81 | 1.2, 1.3 | 0 | 0 | 0 | 0 |
+| Second worktree, before | 69.6, 39.1 | 92, 82 | 61, 61 | 1 | 1,062, 1,106 | |
+| Second worktree, shared | 8.2, 8.6 | 68, 69 | 0 | 0 | 0 | 0 |
+| Edit in one test, before | 9.0, 9.3 | 64, 66 | 0.5, 0.6 | 1 | 170, 175 | |
+| Edit in one test, shared | 2.0, 2.0 | 2.1, 2.0 | 0.6, 0.6 | 1 | 169, 168 | 0.1 |
+| Comment in `std.base58`, shared | 14.1, 13.8 | 17, 17 | 28, 28 | 1 | 1,133, 1,161 | 31.9 |
 
-The second worktree took 370 of 370 programs from the cache. Its host CPU is
+The second worktree took 369 of 369 programs from the cache. Its host CPU is
 one `lang check` a program, each of which reads the whole tree. `lang sources`
-reads it once and hashes all 370 in 0.4 CPU seconds, so an unchanged
+reads it once and hashes them all in 0.4 CPU seconds, so an unchanged
 program needs no check.
 
 The comment is the price of an exact key. 38 programs reach it and are
 compiled again, once for all worktrees. Before, their code hash skipped
 them. That hash also skips a renamed persistent type, whose name the binary holds.
 
-The key's source hash was the root hash that the compiler is sent, for all 370.
+The key's source hash was the root hash of the records that the C freezer
+makes, for all 370 programs.
 
 ## Two builds
 
-Two trees whose every `main` differs, so nothing is shared. Seconds until
+At `e0d714b78`. Two trees whose every `main` differs, so nothing is shared. Seconds until
 the first and until both were done, with one turn for both and with none.
 Host CPU includes 740 checks. Each VM peaked between 1,016 and 1,099 MiB,
 so two at once took about 2.1 GiB.
