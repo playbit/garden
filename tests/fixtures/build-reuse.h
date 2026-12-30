@@ -45,10 +45,12 @@ static void study_built(const uint8_t key[COMPILED_KEY]) {
 
 static bool study_root(const uint8_t code[32], const uint8_t binary[32]) {
     for (uint32_t i = 0; i < pin_count; i++)
-        if (pins[i].len > 5 && !memcmp(pins[i].name, "keep/", 5) && !memcmp(pins[i].hash, binary, 32))
+        if (pins[i].len > 5 && !memcmp(pins[i].name, "keep/", 5)
+            && !memcmp(pins[i].hash, binary, 32))
             return true;
     for (uint32_t i = 0; i < booted.count; i++)
-        if (!memcmp(booted.entries[i].code, code, 32) && !memcmp(booted.entries[i].binary, binary, 32))
+        if (!memcmp(booted.entries[i].code, code, 32)
+            && !memcmp(booted.entries[i].binary, binary, 32))
             return true;
     return false;
 }
@@ -65,7 +67,8 @@ static void study_retained(void) {
     for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == 'i'; turn++) {
         struct build_metadata meta;
         if (c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
-            && authenticated(c.key, c.value, c.value_len, &meta) && study_root(c.key + 1, meta.binary))
+            && authenticated(c.key, c.value, c.value_len, &meta)
+            && study_root(c.key + 1, meta.binary))
             study_add(&study_kept, c.key);
         r = kv_next(cache, &c);
     }
