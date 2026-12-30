@@ -5,6 +5,7 @@ import shutil
 import signal
 import time
 import subprocess
+import sys
 import tempfile
 
 
@@ -12,10 +13,8 @@ def exercise(work):
     tree = work / "src"
     shutil.copytree("src", tree)
     shutil.copyfile(Path(__file__).with_suffix(".g"), tree / "tests/ordinary.g")
-    source = work / "app.c"
-    with source.open("wb") as out:
-        subprocess.run(["_build/lang", "build", tree, "tests.ordinary.main"], stdout=out, check=True)
-    subprocess.run(["_build/app-backend", "--direct", "_build/app.env", source, work], check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", work, "--inputs", "_build/native",
+                    "--tree", tree, "tests.ordinary.main=app.bin"], check=True)
     disk = work / "disk.img"
     with disk.open("wb") as f:
         f.truncate(256 << 20)

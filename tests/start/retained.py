@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from check import BUILD, ROOT, build, command, disk_copy, fresh
 
@@ -21,17 +22,10 @@ def exercise(tmp, measure):
     tree.mkdir()
     shutil.copy(ROOT / "src/prelude.g", tree)
     shutil.copy(ROOT / "tests/fixtures/retained.g", tree)
-    images = []
-    for name in ("main", "first", "second", "worker"):
-        dest = tmp / name
-        dest.mkdir()
-        source = dest / "main.c"
-        with source.open("wb") as out:
-            subprocess.run([BUILD / "lang", "build", tree, "retained." + name],
-                           cwd=ROOT, stdout=out, check=True)
-        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, dest],
-                       cwd=ROOT, check=True)
-        images.append(dest / "app.bin")
+    names = ("main", "first", "second", "worker")
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", BUILD / "native",
+                    "--tree", tree, *(f"retained.{name}={name}.bin" for name in names)], cwd=ROOT, check=True)
+    images = [tmp / (name + ".bin") for name in names]
 
     # Change one equal-length diagnostic. Same trailer/P, same message, different B.
     original = images[-1].read_bytes()

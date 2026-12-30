@@ -3,6 +3,7 @@ import io
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -110,11 +111,8 @@ def main():
             for i, (word,) in enumerate(struct.iter_unpack("<I", font)):
                 fixture.write(f"  store dst {4*i} (u32 {word})\n")
             fixture.write("}\n")
-        with (work/"cell.c").open("wb") as generated:
-            subprocess.run([ROOT/"_build/lang", "build", src, "tests.colorcache.main"],
-                           cwd=ROOT, stdout=generated, check=True)
-        subprocess.run([ROOT/"_build/app-backend", "--direct", ROOT/"_build/app.env", work/"cell.c", work],
-                       cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", work, "--inputs", "_build/native",
+                        "--tree", src, "tests.colorcache.main=app.bin"], cwd=ROOT, check=True)
         run = subprocess.run(["./run.sh", "incognito=1", "gpu=0", "fs=2", "fsclient=3", "_build/apps/gpu.g.bin",
                               str((work/"app.bin").relative_to(ROOT)), str((origin/"fs.g.bin").relative_to(ROOT)),
                               str((origin/"done.bin").relative_to(ROOT))], cwd=ROOT,
