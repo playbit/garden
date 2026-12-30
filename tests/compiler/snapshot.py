@@ -3350,7 +3350,7 @@ def bad_bindings(peer):
             (b'fn main x opt int = {\n  match x {\n    None => { }\n    None => { }\n  }\n}', "duplicate pattern"),
             (b'fn main x opt int = {\n  match x {\n    Some _ => { }\n    None => { }\n    _ => { }\n  }\n}', "duplicate pattern"),
             (b'fn main = { let _ = None }', "None needs an optional context"),
-            (b'fn main = { let _ = Some 1 2 }', "Some takes one argument"),
+            (b'fn main = { let _ = Some 1 2 }', "conversion takes one argument"),
             (b'fn main = { let _ = Some ({ }) }', "Some needs a value"),
             (b'fn main = { if let _ = true then { } }', "if let needs an option"),
             (b'fn main x opt int = { if let y = x then { } }', "unused binding"),

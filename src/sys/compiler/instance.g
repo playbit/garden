@@ -2030,7 +2030,7 @@ fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word 
   } else if lex.same word "drop" || lex.same word "clone" || lex.same word "lend" then {
     if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "expected one handle argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
   } else if lex.same word "Some" then {
-    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "Some takes one argument"
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "conversion takes one argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
     let want = outer t context
     if want.kind == types.Optional then frame.param = want.a
   } else if numeric (types.scalar word) then {
@@ -2053,10 +2053,10 @@ fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word 
 
 -- Check the receiver before giving the new element its context.
 -- A reference grants write access even when the binding is a let.
-fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
+fn buffer_element t ref types.Table, value u32, access Access, pushing bool -> u32 = {
   let xs = through t value
   if xs.kind != types.Buffer && xs.kind != types.Bound then {
-    types.mismatch t "expected a buffer" 0 value
+    types.detail t 8 "expected a buffer" (if pushing then 0 else 1) 0 value
     return 0
   }
   t.written = true
@@ -2890,7 +2890,7 @@ fn assignment_target t ref types.Table, tree ref types.Source, frame ref Frame, 
   }
   let slot = local_slot tree locals target
   if slot < 0 then {
-    types.reject t 7 "expected a local"
+    types.detail t 7 "expected a local" target.token 0 0
     return 0, 0
   }
   frame.mark = slot + 1
@@ -4840,7 +4840,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
       return context
     }
-    if resolve.builtin word then types.detail t 15 "a function is not a value" n.token 0 0 else types.reject t 7 "unresolved name"
+    if resolve.builtin word then types.detail t 15 "a function is not a value" n.token 0 0 else types.detail t 7 "unresolved name" n.token 0 0
     return 0
   }
   let index = types.member tree.definitions (slot - 1)
@@ -5334,7 +5334,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   }
   let slot = local_slot tree locals n
   if slot < 0 then {
-    types.reject t 7 "expected a local"
+    types.detail t 7 "expected a local" n.token 0 0
     return 0, Temporary
   }
   if locals[slot].moved_with_owner != 0 then {
@@ -5643,7 +5643,7 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     return result
   }
   lend t 0 value access
-  frame.param = buffer_element t value access
+  frame.param = buffer_element t value access pushing
   if !pushing then {
     if access.loan != 0 then {
       let site = loan t { source = access.loan, checked_place = tree.nodes[int frame.node].b, statement = t.statement }
@@ -6785,6 +6785,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
     if n.kind == parse.Persist then {
       let _ = field_type t tree n 0
       if t.store_limit == member + 1 then fold.store_error t tree member
+      let _ = types.collect_type t
       continue
     }
     if n.kind == parse.Global then {
@@ -6792,6 +6793,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
       if n.b != 0 then {
         if s.definitions[int member].mark == 0 then return member + 1
       } else global_zero t tree member (field_type t tree n 0)
+      let _ = types.collect_type t
       continue
     }
     if n.kind != parse.Function || n.c == 0 then continue
@@ -7255,6 +7257,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   var code = t.code
   var member = t.member
   var statement = t.statement
+  var subject = t.subject
+  var expected = t.expected
+  var actual = t.actual
   while depth != 0 {
     let item = stack[depth - 1]
     if item.cursor == item.end then {
@@ -7358,6 +7363,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
       code = t.code
       member = t.member
       statement = t.statement
+      subject = t.subject
+      expected = t.expected
+      actual = t.actual
       depth = 0
     }
     depth = save stack depth Initializer { index, start, t.reads.len }
@@ -7366,6 +7374,9 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
   t.code = code
   t.member = member
   t.statement = statement
+  t.subject = subject
+  t.expected = expected
+  t.actual = actual
 }
 
 -- A named child may have reached a shared global before its parent.
@@ -7527,8 +7538,9 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   trim t.variables
   types.normalize t tree start
+  let refused = types.collect_type t
   types.validate t tree
-  if t.error.len == 0 then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
+  if t.error.len == 0 && !refused then cycles graph[0..graph.len] t tree sites[0..sites.len] q order[0..order.len]
   if let issues = t.issues then {
     var partial = false
     for issue in issues { if types.stage issue < 3 then partial = true }
