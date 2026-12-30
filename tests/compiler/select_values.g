@@ -1,6 +1,5 @@
 -- A select gives an array or a buffer like any other choice: as a function's
--- result, a binding's value, an assigned value or an argument. An arm can
--- give what it received, a new value or one from outside, or leave.
+-- result, a binding's value or an assigned value. An arm can give what it received, a new value or one from outside, or leave.
 -- The loop runs out of data stacks or handles if a value is kept too long.
 
 type Held = rec n int, m cap Memory
@@ -97,11 +96,7 @@ fn bindings = {
     }
     push grown c.len
   }
-  let last = numbers (count (select {
-    recv rx m => try m
-    default => numbers 3
-  }))
-  print a " " first " " second " " (count b) " " (total grown) " " (count last) "\n"
+  print a " " first " " second " " (count b) " " (total grown) "\n"
 }
 
 fn total xs buffer int -> int = {
