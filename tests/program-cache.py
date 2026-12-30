@@ -164,9 +164,11 @@ def races(tmp):
             stop(writers[victim])
             killed += 1
             writers[victim] = start(4 + killed)
-    finally:
         for writer in writers:
             stop(writer)
+    finally:
+        for writer in writers:
+            writer.kill()
     for entry in os.scandir(path):
         assert entry.name == ".part" or cache.get(entry.name) == image(entry.name), entry.name
     cache.put({keys[0]: image(keys[0])})
@@ -347,27 +349,52 @@ def shared(tmp):
     assert renamed in keys
     print("a damaged entry and two wrong ones: built again and replaced")
 
-    # Source that changes during a build is shared with nobody, even if it is
-    # back when the build ends. The next run looks again.
+    # A build is of the text that it began with. Neither an edit nor a
+    # directory that is swapped and put back gets into its program or its key.
     text = 'fn main = print "%s\\n"\n'
     one.write("plain", text % "first")
-
-    def edit():
-        one.write("plain", text % "other")
-        one.write("plain", text % "first")
     count = len(os.listdir(cache.path))
-    assert one.build("plain", during=edit) == 1 and len(os.listdir(cache.path)) == count
-    assert one.build("plain") == 1 and len(os.listdir(cache.path)) == count + 1
-    # Nor if the driver changes.
+    assert one.build("plain", during=lambda: one.write("plain", text % "other")) == 1 and b"first" in one.read("plain")
+    assert one.build("plain") == 1 and b"other" in one.read("plain")
+    one.write("plain", text % "first")
+    assert one.build("plain") == 0 and len(os.listdir(cache.path)) == count + 2
+    freeze = programs.freeze
+
+    def late(*args):
+        """An edit right after the copy, before anything reads it."""
+        copy = freeze(*args)
+        one.write("plain", text % "late")
+        return copy
+    one.write("plain", text % "early")
+    programs.freeze = late
+    assert one.build("plain") == 1 and b"early" in one.read("plain")
+    programs.freeze = freeze
+    assert one.build("plain") == 1 and b"late" in one.read("plain")
+    for tree in (one, two):
+        (tree.src / "inner").mkdir()
+        tree.write("inner/state", STATE % ("Here", "Here"))
+
+    def swap():
+        (one.src / "inner").rename(tmp / "aside")
+        (one.src / "inner").mkdir()
+        one.write("inner/state", STATE % ("Away", "Away"))
+    assert one.build("inner.state", during=swap) == 1
+    shutil.rmtree(one.src / "inner")
+    (tmp / "aside").rename(one.src / "inner")
+    assert one.build("inner.state") == 0 and two.build("inner.state") == 0
+    assert two.build("inner.state", cache=False) == 1 and one.read("inner.state") == two.read("inner.state")
+    count = len(os.listdir(cache.path))
+
+    # What a changed driver built is shared with nobody.
     one.write("plain", text % "tools")
     (tmp / "checkout/_build").symlink_to(ROOT / "_build")
     programs.ROOT = tmp / "checkout"
     assert one.build("plain", during=lambda: driver.write_text(driver.read_text() + "#")) == 1
     programs.ROOT = root
-    assert len(os.listdir(cache.path)) == count + 1
+    assert len(os.listdir(cache.path)) == count
     one.write("plain", 'fn main = print 1 + "a"\n')
-    assert one.build("plain", status=1) == 0 and len(os.listdir(cache.path)) == count + 1
-    print("an edit during a build and a refused program: not shared")
+    assert one.build("plain", status=1) == 0 and len(os.listdir(cache.path)) == count
+    print("an edit and a swapped directory during a build: the text it began with. A changed driver, a refused program: not shared")
 
     # A file that is not text is no receipt.
     one.write("plain", text % "receipt")

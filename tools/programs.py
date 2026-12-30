@@ -23,6 +23,7 @@ from hashlib import sha256
 from importlib import machinery, util
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -64,18 +65,13 @@ def toolchain(inputs):
     return b"".join(sha256(path.read_bytes()).digest() for path in files)
 
 
-def stamp(tree):
-    """Changes if any G file does, even to its old bytes and back."""
-    rows = []
-    for parent, dirs, files in os.walk(tree, followlinks=True):
-        dirs.sort()
-        for path in (os.path.join(parent, name) for name in sorted(files) if name.endswith(".g") and name[0] != "."):
-            try:
-                about = os.stat(path)
-            except FileNotFoundError:
-                continue  # a link to nothing
-            rows.append((path, about.st_ino, about.st_size, about.st_ctime_ns))
-    return rows
+def freeze(tree, copy):
+    """Copy the G files. The key, the check and the program are then of one
+    text, whatever becomes of the tree during the build."""
+    def others(parent, names):
+        return [name for name in names if name[0] == "." or not (name.endswith(".g") or os.path.isdir(os.path.join(parent, name)))]
+    shutil.copytree(tree, copy, ignore=others, copy_function=shutil.copyfile, ignore_dangling_symlinks=True)
+    return copy
 
 
 def sources(tree, roots):
@@ -119,14 +115,14 @@ class Program:
         if len(image) <= TRAILER or trailer[:8] != b"GRNPRG4\0":
             return "no program trailer"
         if (trailer[8:40].hex(), trailer[40:72].hex()) != (code, boot):
-            return "its source changed during the build, or the two checkers disagree: build again"
+            return "the two checkers disagree: run gmake"
         if int.from_bytes(image[4:8], "little") & ONE_WRITER != int(writer):
             return "it asks for another right to its store than lang found"
         return None
 
     def publish(self, image, checker, origin):
         """Replace the pair under a lock, since two builds may finish at once.
-        Without a checker its source is not known, and the next run looks at
+        Without a checker its compiler is not known, and the next run looks at
         it again."""
         for path in (self.binary, self.record):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -167,10 +163,10 @@ def share(programs, cache, checker):
     return missing
 
 
-def build(programs, args, directory, cache, checker, steady):
+def build(programs, args, tree, directory, cache, checker, steady):
     """Compile the programs in one VM. Return how many were not built."""
     print(f"native {programs[0].root}" if len(programs) == 1 else f"native {len(programs)} programs of {args.tree}", flush=True)
-    status = compile_batch(["--tree", args.tree, "--inputs", args.inputs, "--out", directory,
+    status = compile_batch(["--tree", tree, "--inputs", args.inputs, "--out", directory,
                             "--jobs", str(min(jobs(), len(programs))), *(p.root for p in programs)])
     if not steady():
         checker = None
@@ -206,33 +202,34 @@ def run():
     args.build.mkdir(parents=True, exist_ok=True)
     args.inputs = args.inputs or args.build / "native"
     programs = [Program(args.build, *text.split("=", 1)) for text in args.program]
-    before, tools = stamp(args.tree), toolchain(args.inputs)
+    tools = toolchain(args.inputs)
 
     def steady():
-        """Whether what is built now is of the source and compiler in the keys."""
-        return stamp(args.tree) == before and toolchain(args.inputs) == tools
+        """Whether what is built now is of the compiler in the keys."""
+        return toolchain(args.inputs) == tools
 
-    for program, source in zip(programs, sources(args.tree, [p.root for p in programs])):
-        program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
     cache = Cache.open()
     origins = (BUILT, SHARED) if cache.path else (BUILT,)
     checker = sha256(LANG.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(dir=args.build, prefix="programs.") as tmp:
         directory = Path(tmp)
+        tree = freeze(args.tree, directory / "source")
+        for program, source in zip(programs, sources(tree, [p.root for p in programs])):
+            program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             stale = [p for p, ok in zip(programs, pool.map(lambda p: p.current(checker, origins), programs)) if not ok]
-            reports = list(pool.map(lambda p: p.check(args.tree, directory), stale))
+            reports = list(pool.map(lambda p: p.check(tree, directory), stale))
         # An error in a file that many programs reach is one error.
         for report in dict.fromkeys(r for p, r in zip(stale, reports) if p.want is None):
-            print(report.rstrip(), file=sys.stderr)
+            print(report.rstrip().replace(str(tree), str(args.tree)), file=sys.stderr)
         checked = [p for p in stale if p.want is not None]
         failed = len(stale) - len(checked)
-        missing = share(checked, cache, checker if steady() else None) if checked else []
+        missing = share(checked, cache, checker)
         if missing:
             with cache.turn([p.key for p in missing if p.key]):
                 # The build before this one may have been of the same source.
-                missing = share(missing, cache, checker if steady() else None)
-                failed += build(missing, args, directory, cache, checker, steady) if missing else 0
+                missing = share(missing, cache, checker)
+                failed += build(missing, args, tree, directory, cache, checker, steady) if missing else 0
     if failed:
         newer = [p for p in (ROOT / "src/sys/compiler").rglob("*.g") if p.stat().st_mtime > COMPILED.stat().st_mtime]
         if newer:

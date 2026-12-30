@@ -123,7 +123,7 @@ class Cache:
                 try:
                     flock(lock, LOCK_EX | LOCK_NB)
                 except BlockingIOError:
-                    print(f"native waits for another build, process {os.pread(lock, 20, 0).decode()}", flush=True)
+                    print(f"native waits for another build, process {os.pread(lock, 20, 0).decode(errors='replace')}", flush=True)
                     flock(lock, LOCK_EX)
                 os.ftruncate(lock, 0)
                 os.pwrite(lock, str(os.getpid()).encode(), 0)

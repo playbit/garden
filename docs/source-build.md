@@ -368,7 +368,7 @@ first one built from `~/Library/Caches/garden-programs`.
 
 ```mermaid
 flowchart TD
-    S["lang sources: one source hash per program"] --> K["Key: source hash, compiler, target,<br/>objects, runtime page, driver"]
+    S["Copy of the G files,<br/>lang sources: one source hash per program"] --> K["Key: source hash, compiler, target,<br/>objects, runtime page, driver"]
     K --> L{"Receipt beside<br/>the binary?"}
     L -->|same| Done["Left alone"]
     L -->|other| C["lang check: identity, requirements"]
@@ -376,7 +376,7 @@ flowchart TD
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
     H -->|no| T["Wait for a build turn, look again"]
     T --> V["One VM for all that is missing"]
-    V -->|"admitted, tree unchanged"| E["Added to the cache"]
+    V -->|"admitted, compiler unchanged"| E["Added to the cache"]
     V --> P
 ```
 
@@ -391,8 +391,8 @@ flowchart TD
   `lang check` found. Anything else is a miss, and is built and replaced.
 - **The cache** takes at most 1 GiB. A writer first removes the entries that
   were unused for longest. It can be deleted at any time.
-- **An edit during a build** leaves its programs usable, but the next run
-  compiles them again, since nobody can say which text each was built from.
+- **An edit during a build** waits for the next run. The key, the check and the
+  program all come from one copy of the G files that the run makes first.
 - **Two batches** of these programs at most compile at a time for each person.
   A turn is a file lock, which the kernel ends with its holder. A batch takes
   the turn that its smallest missing key picks, so two worktrees that miss the
