@@ -7416,6 +7416,7 @@ fn raw_send f ref Func, s ref Builder, imports ref Imports, tree ref types.Sourc
 fn raw_operand tree ref types.Source, gift u32 -> u32 = {
   let node = tree.nodes[int gift]
   if node.kind == parse.Call && tree.refs[int tree.nodes[int node.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int node.a]) "Some" then return node.b
+    if !absent then s.owner[s.count - 1] = if writer || returned then inferred[int id] else types.intern t types.Optional inferred[int id] 0
   gift
 }
 
