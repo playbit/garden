@@ -388,9 +388,11 @@ global drained opt wchan bool
 -- Each client has a line of its own, so one that takes nothing costs the
 -- others nothing. False when the message is lost: the line is full, or
 -- the client closed its Channel or is gone. The window of a Home that owns
--- the display (own) is no exception. It is a coroutine of this cell, and
--- it waits in its sends to the compositor until they are taken: a
--- compositor that waited in a send to it could leave both asleep.
+-- the display (own) is not waited for either. It is a coroutine of this
+-- cell, and it waits in its sends to the compositor until they are taken:
+-- a compositor that waited in a send to it could leave both asleep. While
+-- its line holds something no input is read, any client's
+-- (sys.desktop.hold).
 fn post c ref PeerCaps, k int, bytes Msg -> bool = {
   var went = false
   if let t = c.txs[k] then {

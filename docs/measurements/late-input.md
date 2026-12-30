@@ -9,9 +9,9 @@ but for one check that nothing waits.
 pages, memory display. `tests/inputbench` beside the compositor: 12 and
 then 1,000 rects that ask for input, 50 moves and 10 clicks over each.
 Ten pairs of boots, the order swapped from pair to pair, on one initramfs
-and one GPU service, with only the compositor changed. Other sessions kept
-the Mac's load between 118 and 137, so the numbers compare the two builds
-and are no record for the machine.
+and one GPU service, with only the compositor changed. Main is 3de2bfe86.
+Other sessions kept the Mac's load between 129 and 148, so the numbers
+compare the two builds and are no record for the machine.
 
 Medians over ten boots of each boot's mean, in µs, with the least and
 greatest boot. The last column counts the pairs in which the change had
@@ -19,16 +19,18 @@ the lower mean.
 
 | Measure | main | this change | Lower with the change |
 |---|---|---|---|
-| a record's time to the client's reading of it, 12 rects | 812 (522 to 1,436) | 868 (371 to 1,617) | 4 of 10 |
-| the same, 1,000 rects | 860 (606 to 1,283) | 839 (421 to 1,171) | 5 of 10 |
-| a click to the frame that shows it, 12 rects | 12,778 (11,301 to 15,479) | 12,691 (11,256 to 14,319) | 7 of 10 |
-| the same, 1,000 rects | 12,778 (12,447 to 13,964) | 12,690 (12,096 to 12,856) | 8 of 10 |
-| input to screen | 12,915 (12,453 to 13,608) | 12,857 (12,540 to 13,391) | 7 of 10 |
-| input to its frame's present | 4,047 (3,664 to 4,345) | 3,822 (3,419 to 4,241) | 7 of 10 |
-| a composite | 3,216 (3,102 to 3,347) | 3,238 (3,069 to 3,513) | 3 of 10 |
+| a record's time to the client's reading of it, 12 rects | 729 (248 to 25,382) | 598 (252 to 1,003) | 6 of 10 |
+| the same, 1,000 rects | 671 (303 to 11,319) | 677 (353 to 800) | 5 of 10 |
+| a click to the frame that shows it, 12 rects | 13,385 (11,303 to 50,468) | 13,489 (12,803 to 17,225) | 5 of 10 |
+| the same, 1,000 rects | 12,803 (12,444 to 66,916) | 12,695 (11,403 to 14,318) | 8 of 10 |
+| input to screen | 13,230 (12,430 to 20,518) | 12,644 (11,873 to 13,263) | 8 of 10 |
+| input to its frame's present | 4,006 (3,447 to 11,241) | 3,754 (3,292 to 4,477) | 8 of 10 |
+| a composite | 3,593 (3,251 to 6,954) | 3,405 (3,235 to 4,175) | 6 of 10 |
 
-The differences are smaller than the spread between boots of one build.
-No message was lost in either build: this client never fell behind.
+The medians differ by less than the boots of one build do. The change has
+no reason to be faster, and main's greatest values come from a boot that
+the host held up, so read this as no regression. Neither build lost a
+message: this client never fell behind.
 
 ## What a client that falls behind costs
 
@@ -39,8 +41,5 @@ data stacks. There is no timer.
 
 | Binary | main | this change |
 |---|---|---|
-| `compositor.g.bin` | 863,452 bytes | 842,876 bytes |
-| `home.g.bin` | 2,820,652 bytes | 2,798,084 bytes |
-
-The code that offers a message to another cell no longer waits, so the
-compiler no longer copies it to each call.
+| `compositor.g.bin` | 729,236 bytes | 732,644 bytes |
+| `home.g.bin` | 2,690,436 bytes | 2,693,708 bytes |
