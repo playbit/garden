@@ -1177,7 +1177,7 @@ def records(data):
 
 
 def compare(peer, root, data, name, expected_refs=None, manifest=None):
-    limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
+    limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (3072 << 10)
     op = 0xffffffff if manifest is None else 0xfffffffd
     result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 48 + 65535 * (69 + 258) + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)

@@ -61,7 +61,7 @@ def corpus(peer):
                     assert test.exchange(peer, payload, 0, expected, diagnostic_limit=len(expected)) == expected
                     errors += 1
                 else:
-                    limit = 12 + 28 * (2304 << 10) + (14 << 20)
+                    limit = 12 + 28 * (3072 << 10) + (18 << 20)
                     result = test.exchange(peer, payload, limit)
                     nodes += compare(control.stdout, result)
                     canonical, _ = rendered(result)

@@ -308,18 +308,18 @@ graph a.store import uses "$OUT/short" >/dev/null
 [ "$(graph a.store hash uses old.call)" = "$oldhash" ] || fail "changed historical binding on export"
 
 # At the stored text limit, editable backticks must neither exhaust the byte
-# budget nor wrap a 99-column line and insert another semicolon token. Twelve
+# budget nor wrap a 99-column line and insert another semicolon token. Sixteen
 # files share the limit, each definition under a graph object.
-source_bytes=$((9216 * 1024))
+source_bytes=$((12288 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
-for ns in a b use/yy d e f g h i j k l; do
+for ns in a b use/yy d e f g h i j k l m n o p; do
   awk -v ns="$ns" -v source_bytes="$source_bytes" 'BEGIN {
     fn = "fn `use` `use` int -> int = `use`"
     if (ns == "a") fn = "fn f `use` int -> int = { @`use`.yy.n () + @`use`.yy.n () + @`use`.yy.n () }"
     if (ns == "use/yy") fn = "fn n -> int = 1"
     if (ns == "d") fn = sprintf("fn `use` -> str = { \"%077d\" }", 0)
-    pad = source_bytes / 12 + gsub(/`/, "`", fn) - length(fn) - 5
+    pad = source_bytes / 16 + gsub(/`/, "`", fn) - length(fn) - 5
     printf "-- "
     while (pad >= 1024) { printf "%01024d", 0; pad -= 1024 }
     printf "%0*d\n%s\n", pad, 0, fn
@@ -344,7 +344,7 @@ mkdir -p "$dense/longnamespace"
 echo 'fn `use` longnamespace int -> int = { @longnamespace.fs.n () + @longnamespace.fs.n () }' >"$dense/app.g"
 echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
 # The two files above take 36 tokens, each wrapper 9, each line 2.
-tokens=$((2304 * 1024))
+tokens=$((3072 * 1024))
 lines=$(((tokens - 36 - 8 * 9) / 2))
 for ns in b c d e f g h i; do
   awk -v ns="$ns" -v lines="$lines" 'BEGIN {
