@@ -2019,10 +2019,10 @@ size against the row and the code identity in its program trailer. A row
 whose binary is damaged, another size or another program's is deleted,
 with the entry when the bytes are not the hash's. The pin survives. A
 tag mismatch, and a row whose binary the cache holds no longer, take the
-build-on-miss path. A build's result is at most 16,777,184 bytes
-(`BUILD_BINARY_MAX`), which is the build service's bound and not the
-cache's. Init copies it from the Memory that the compiler wrote it in and
-stores it in one commit.
+build-on-miss path. The compiler's binary is at most 4 MiB
+(`SYS_PROGRAM_SIZE_MAX`), and init refuses a result over 16,777,184 bytes
+(`BUILD_BINARY_MAX`). Neither is the cache's bound. Init copies the binary
+from the Memory that the compiler wrote it in and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, the previous header indexed by
@@ -2485,6 +2485,7 @@ Root 1, a plain map:
 | `p` and a 32-byte function, constant or namespace root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
 | `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
+| `R` | optional run checks for one KV transaction, below |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
 | `f` | the single pending inventory, version 1 or 2 below |
 
@@ -2516,6 +2517,24 @@ Run can fetch those revisions again. An on-demand pin requires verified v2
 descriptors and complete v1 blobs. An installed pin also requires every
 v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory.
+
+Source can save the blob IDs it just verified in the same transaction
+as an on-demand pin. The local `R` value starts with that transaction
+number (8 bytes, little-endian), followed by up to 16 records. Each
+record contains the program source hash (32 bytes), a one-byte count
+from 0 through 60 and that many 32-byte Blob IDs. A trailing SHA-256
+covers the transaction and records to detect corruption. A new run can carry
+forward records valid immediately before its pin transaction. A full
+map can omit the check. Opening a store never writes one.
+
+Only a check matching the newest commit of the two live KV roots
+applies. Compaction moves pages without changing those transactions.
+Any intervening write to either root, including a sweep by an older
+system, invalidates the set. Source checks pin records and slot priority
+on every open. For a matching run-only pin it can skip the dependency
+walk and use the recorded IDs to renew filesystem holds. An absent,
+stale or malformed set requires the full walk. Launch, argument checks
+and collection still resolve the program independently.
 
 A [namespace pin](source-pack.md#namespace-roots) uses the same `p`
 record with the hash of an existing kind-2 object. Its members carry
@@ -2719,13 +2738,13 @@ The [paired trial](running.md#sharing-edits-between-two-pi-foundations)
 uses a separate device container. Version `GRDNDS01` prefixes a 1 GiB
 version 7 volume with 8192 bytes. A legacy reader sees neither front
 superblock. Bedrock only accepts this container with an explicit
-`desktop=` digest and verified compiler manifest, on the fixed shared
+`desktop=` digest and verified manifest, on the fixed shared
 SD path or the preparation VM disk. It never formats it.
 
 | Byte | Length | Value |
 |---:|---:|---|
 | 0 | 8 | ASCII `GRDNDS01` |
-| 8 | 32 | SHA-256 of the 224-byte build grants |
+| 8 | 32 | SHA-256 of the 260-byte build grants |
 | 40 | 64 | Two distinct image digests in A, B order |
 | 104 | 32 | SHA-256 of bytes 0 through 103 |
 | 136 | 8056 | Reserved, written zero |

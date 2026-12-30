@@ -159,15 +159,12 @@ memory object and channel. On Linux, Bedrock runs as a single freestanding
 userspace process. The Linux kernel schedules the tasks and enforces the
 page permissions that Bedrock grants.
 
-This diagram shows the current startup exchange. The [planned removal
-of the Linux service](source-build.md#compiling-without-a-linux-service)
-delivers the private cache grant at boot. Native compilation already
-runs inside a Garden cell.
+Bedrock gives a [verified installation](source-build.md#verified-installations)
+its manifest and private key at boot. Compilation runs inside a Garden cell.
 
 ```mermaid
 flowchart TB
   subgraph host["Linux host"]
-    CC["Compiler service<br/>startup authentication"]
     BEDROCK["Bedrock — Garden's kernel, running in userspace<br/>capability tables, memory objects, channels, spaces, the Display, the input devices, the inspector's tables"]
     STORE["the store: persistent spaces on a block device"]
     GPU["GPU service: Dawn, behind its wire<br/>in vzrun on the Mac, a process beside Bedrock on the Pi (M7)"]
@@ -183,8 +180,7 @@ flowchart TB
   A -- "rings + doorbell" --> BEDROCK
   B -- "rings + doorbell" --> BEDROCK
   C -- "rings + doorbell" --> BEDROCK
-  T -- "private compiler endpoint" --> BEDROCK
-  BEDROCK -- "startup exchange" --> CC
+  T -- "rings + doorbell" --> BEDROCK
   T -- "read-only snapshot" --> COMP
   COMP -- "executable or diagnostic" --> T
   A -- "scene records: a ring in a Memory object" --> C

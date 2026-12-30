@@ -219,12 +219,12 @@ through an authenticated operation. For later independent recipients,
 try evidence from an authorized builder using [Space authority](spaces.md#membership-and-removal).
 A byte digest alone cannot establish the source association. Permission
 to read inputs, vouch for a result, deploy and start are independent.
-Keep today's [local cache key](store.md#the-binary-cache) on its
-installation. A receiving Pi needs a trustworthy decision about the
-exact result and permission to use it there. Test [reopening that
-choice](source_plan.md#making-build-results-disposable) without either
-machine's build cache before designing transferable builder credentials.
-Copying a disk or a backup cannot confer another machine's grants.
+Keep the installation key and [approval](system.md#approving-a-system-on-one-instance)
+local. A Mac can send one checked selection to two Pis. Each Pi verifies
+the result and makes its own choice of recipient and resources. Transfer
+no tag or live grant from the builder. Test reopening both choices
+offline after eviction of compiler rows. A restored volume under a
+different key requires a new local decision before privileged use.
 
 **Fetch missing content.** Apply the [inventory idea](source-pack.md#inventory-limits)
 to the selected dependencies. Transfer missing executable bytes as [blobs](blobs.md)

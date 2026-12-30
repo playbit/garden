@@ -12,6 +12,10 @@ finished by then has neither file.
 
 --inputs names the target: target.bin, guest/sdk and linker/runtime.bin. A
 .bin is what the compiler returned. The caller admits it.
+
+--connect takes the peer socket of a VM that somebody else booted with the
+compiler image, such as host/firecracker/run.py. They judge its end, and its
+console tells a cell that ran out of memory from one with a fault.
 """
 import argparse
 import os
@@ -34,7 +38,6 @@ LINE = "console=hvc0 driver_async_probe=virtio-pci peer=0 first=1 -- /batch /fir
 PROGRAM_MAX = 4 << 20  # sys.compiler.linker.PROGRAM_MAX
 SOURCE_MAX = 16 << 20  # SOURCE_IMPORT_MAX, lang/mirror_format.h
 DIAGNOSTIC_MAX = 65536
-HEADER = 104  # struct native_request, apps/source_native.h
 FAULTED = b"the compiler cell faulted"  # batch.g
 SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
 STALLED = 3  # vzrun ended a guest that stalled before Bedrock was up
@@ -136,31 +139,6 @@ class Batch:
         for index, root in enumerate(self.roots):
             yield struct.pack("<II", index, len(root)) + root.encode()
 
-    def frozen(self):
-        """The records of each root, prepared in C. The pinned seed cannot
-        prepare source and builds only this checkout's compiler from these."""
-        run = subprocess.run([SEED / "freeze", self.args.tree, *self.roots], capture_output=True)
-        # Status 1 is a tree that was refused, with the report alone.
-        if run.returncode not in (0, 1) or bool(run.returncode) == bool(run.stdout):
-            sys.stderr.write(run.stderr.decode(errors="replace"))
-            raise Failure(f"the source freezer ended with status {run.returncode}")
-        support, data = self.support[HEADER:], run.stdout
-        jobs = [struct.pack("<III", len(support), self.args.jobs, self.args.deadline) + support]
-        for index in range(len(self.roots)):
-            if run.returncode:
-                self.finish(index, ".err", run.stderr)
-                continue
-            status, size = struct.unpack("<II", data[:8]) if len(data) >= 8 else (0, 0)
-            source, data = data[8:8 + size], data[8 + size:]
-            if not size or len(source) != size:
-                raise Failure("the source freezer stopped early")
-            if status:
-                self.finish(index, ".err", source)
-                continue
-            request = self.support[:36] + struct.pack("<I", size) + self.support[40:HEADER] + source
-            jobs.append(struct.pack("<II", index, HEADER + size) + request)
-        return jobs
-
     def send(self, peer, parts):
         """Send a batch while the answers arrive."""
         try:
@@ -174,6 +152,10 @@ class Batch:
                 peer.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+    def greet(self, peer):
+        if receive(peer, 1) != b"S":
+            raise Failure("the compiler image speaks another protocol than this driver")
 
     def start(self, tmp, disk, log):
         """Start the VM and return its connection, once the batch cell has
@@ -192,10 +174,7 @@ class Batch:
             try:
                 peer = connect(path, self.vm)
                 peer.settimeout(60)
-                greeting = receive(peer, 1)
-                if greeting not in (b"S", b"R"):
-                    raise Failure("the compiler image speaks another protocol than this driver")
-                self.records = greeting == b"R"
+                self.greet(peer)
                 return peer
             except (Failure, OSError):
                 if peer:
@@ -214,8 +193,7 @@ class Batch:
         # The guest ends a job at its deadline. Only this limits the cell that
         # prepares the source.
         peer.settimeout(self.args.deadline + 60)
-        parts = self.frozen() if self.records else self.names()
-        sender = threading.Thread(target=self.send, args=(peer, parts), daemon=True)
+        sender = threading.Thread(target=self.send, args=(peer, self.names()), daemon=True)
         sender.start()
         try:
             while True:
@@ -244,6 +222,13 @@ class Batch:
 
     def run(self):
         args = self.args
+        if args.connect:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.settimeout(60)
+                peer.connect(str(args.connect))
+                self.greet(peer)
+                self.exchange(peer)
+            return
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="gbuild-") as tmp, tempfile.TemporaryFile() as log:
             disk = Path(tmp) / "store"
             with disk.open("wb") as f:
@@ -281,6 +266,7 @@ def main(arguments=None):
     parser.add_argument("--memory", type=int, help="the VM's MiB, 2048 for each job if not given")
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
     parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
+    parser.add_argument("--connect", type=Path, help="the peer socket of a VM that is already running")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
     args = parser.parse_args(arguments)
@@ -299,7 +285,9 @@ def main(arguments=None):
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
-        if not args.image and not (SEED / "seed.ok").exists():
+        if args.connect and (args.image or args.memory or args.log):
+            raise Failure("--connect takes a VM as it is, without --image, --memory or --log")
+        if not args.connect and not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
         args.image = args.image or SEED / "image.cpio"
         # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.

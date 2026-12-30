@@ -44,8 +44,7 @@ def make(tmp, name, path, digest=None, local=None):
     holds a compiler already. Return gmake's status, its errors and the compiler."""
     work = tmp / ("make-" + name)
     work.mkdir()
-    for tool in ("freeze", "vzrun"):
-        shutil.copy(SEED / tool, work / tool)
+    shutil.copy(SEED / "vzrun", work / "vzrun")
     (work / "batch.bin").write_text("before")
     digest = digest or sha256(path.read_bytes()).hexdigest()
     (work / "package").write_text(f"url=file://{path.resolve()}\nsha256={digest}\n")

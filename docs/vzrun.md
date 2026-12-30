@@ -203,8 +203,14 @@ or for USB.
   it is not on the screen after this either, `vzrun` says so.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
-  window. Headless runs keep the `.prohibited` policy, and
-  `garden boot offscreen=1` also uses `open -g`.
+  window. `garden boot offscreen=1` also uses `open -g`, and keeps the
+  `.prohibited` policy: macOS shows what `open` launched in the Dock
+  until it says otherwise.
+- **A headless run started directly**, as `run.sh` and the tests do, makes
+  no `NSApplication`. Each application that starts leaves about one Mach
+  port behind in WindowServer. At about 305,000 macOS ends WindowServer
+  and the login session with it, which stops a CI Mac's runners. A VM
+  still leaves about one: Virtualization's own service is an application.
 - The guest console reads stdin. A Unix socket pair connects its output
   to one thread that copies up to 16 KiB at a time to stdout. This lets
   the VM service return a small write to `hvc0` while stdout is busy.
@@ -277,7 +283,7 @@ or for USB.
   while it waits for the window to be fullscreen, leaves
   `<image>.<pid>` behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
-- A run with the build port copies the kernel and the initramfs to a
+- A run of a verified installation copies the kernel and the initramfs to a
   directory of its own, `vzrun-<pid>-<UUID>` in the Mac user's temporary
   directory, and boots the copies it verified. It removes them once the
   VM has started and holds them open, so a `vzrun` that is killed later
@@ -671,7 +677,7 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the compiler startup service, the G compiler as `/compiler` and the management binaries including Source |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the G compiler as `/compiler` and the management binaries including Source |
 | `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
@@ -682,9 +688,9 @@ none, whatever the Finder shows for it.
   and a line that names the gateway, source, GPU, QUIC provider, Garden
   access-point client, session clipboard, filesystem and Home. Home is
   `sys.home.drawings`, which keeps a person's drawings and projects. A
-  change to this Home cannot be built in the 2 GiB that Garden.app
-  gives: `package.sh` takes 4 GiB for that. Home owns the display and
-  hosts scene clients. Its source graph holds `src/`.
+  change to this Home can be built in the 2 GiB that Garden.app gives.
+  Home owns the display and hosts scene clients. Its source graph holds
+  `src/`.
   `package.sh` makes it
   by running it: an instance named `package` booted without a window on
   a new store, the root staged and activated and `src/` imported with

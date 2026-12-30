@@ -1,0 +1,222 @@
+"""What a verified installation can start with and without its compiler, and under another key.
+
+Run after gmake. Every story has its own disk and copy of the image. Name stories to run those alone.
+"""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import os
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import source
+from source import BUILD, ROOT
+
+sys.path.insert(0, str(ROOT / "tests"))
+RUNTIME = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
+HASH = RUNTIME["HASH"]
+APP = "probe.main"
+PROBE = 'fn main = print "probe {}\\n"\n'
+BOOT = ("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
+        "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+MANIFEST = 260  # struct sys_manifest (cell/sys.h), whose last word is its flags
+
+
+def pack(build, *, compiler=True, edit=None):
+    """The installed image, one of an installation that omits its compiler, or one with an edited manifest."""
+    grants = (BUILD / "build-grants").read_bytes()
+    assert len(grants) == MANIFEST and grants[-4:] == b"\1\0\0\0"
+    for name in ("init.bin", "source.bin"):
+        shutil.copyfile(BUILD / "apps" / name, build / "apps" / name)
+    if compiler and not edit:
+        shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
+    else:
+        # The digest stays, so both images authenticate the same builds.
+        (build / "grants").write_bytes(edit(grants) if edit else grants[:-4] + bytes(4))
+        rows = (BUILD / "initramfs.list").read_text().splitlines(True)
+        kept = [row.replace(str(row.split()[2]), str(build / "grants")) if row.split()[1] == "/build-grants" else row
+                for row in rows if compiler or row.split()[1] != "/compiler"]
+        assert len(kept) == len(rows) - (not compiler)
+        listing = build / "image.list"
+        listing.write_text("".join(kept))
+        with (build / "initramfs.cpio").open("wb") as out:
+            subprocess.run([BUILD / "linux/gen_init_cpio", listing], check=True, stdout=out)
+    source.sign(build)
+    return (build / "initramfs.cpio").stat().st_size
+
+
+class Installation:
+    """One disk and key. Each boot starts its console over."""
+
+    def __init__(self, build, profile, console, garden):
+        self.build, self.profile, self.console, self.garden = build, profile, console, garden
+
+    def boot(self):
+        self.garden(*BOOT)
+
+    def start(self, code, label, jobs, ok=True):
+        """Start a program by its code hash and count the compilers that ran for it."""
+        at = self.console.stat().st_size
+        said = self.garden("start", "-w", "100", code, label, ok=ok)
+        log = self.console.read_bytes()[at:]
+        assert log.count(b"native: build ") == jobs, log[-1500:]
+        return said
+
+    def probe(self, text):
+        """Import the source with a probe that prints this text. Return its code hash."""
+        tree = self.profile / "src"
+        if not tree.exists():
+            shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+        (tree / "probe.g").write_text(PROBE.format(text))
+        self.garden("src", "import", tree)
+        return re.findall(HASH, self.garden("src", "hash", "main", APP))[1]
+
+    def seed(self):
+        """Import the source, build one probe and leave another unbuilt."""
+        codes = []
+        for text in ("kept", "missing"):
+            codes.append(self.probe(text))
+            if text == "kept":
+                assert "exited with 0" in self.start(codes[0], "kept", 1)
+                self.garden("pin", "kept", codes[0])
+        return codes
+
+    def built_elsewhere(self):
+        """The bytes of the last probe from a compiler outside this installation."""
+        out = self.profile / "out"
+        subprocess.run([sys.executable, "tools/native-build.py", "--jobs", "1", "--tree", self.profile / "src",
+                        "--out", out, APP], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        return next(out.rglob("*.bin"))
+
+
+def omitted(at):
+    """Without a compiler kept builds start, and a missing one is refused by name."""
+    full = pack(at.build, compiler=True)
+    at.boot()
+    kept, missing = at.seed()
+    at.garden("halt")
+    print("image bytes", full, "without the compiler", pack(at.build, compiler=False), flush=True)
+    for label in ("omitted", "again"):
+        at.boot()
+        assert "exited with 0" in at.start(kept, label, 0)
+        assert "no compiler" in at.start(missing, "missing", 0, ok=False)
+        assert "this installation has no compiler" in at.garden("src", "build", APP, ok=False)
+        # Another machine's build of that program, however good, is no approval of it.
+        at.garden("push", at.built_elsewhere())
+        assert "no compiler" in at.start(missing, "missing", 0, ok=False)
+        at.garden("collect")  # Its edges authenticate, so the pinned build stays.
+        assert "exited with 0" in at.start(kept, label, 0)
+        at.garden("halt")
+    # The same disk under an image that has the compiler builds what was missing.
+    pack(at.build, compiler=True)
+    at.boot()
+    assert "exited with 0" in at.start(kept, "back", 0)
+    assert "exited with 0" in at.start(missing, "missing", 1)
+
+
+def key(at):
+    """A kept build is good only under the key that made it."""
+    pack(at.build, compiler=True)
+    at.boot()
+    kept, _ = at.seed()
+    at.garden("halt")
+    saved = at.profile / "build-cache.key"
+    original = saved.read_bytes()
+    assert len(original) == 32 and original not in at.console.read_bytes()
+    at.boot()
+    at.start(kept, "same", 0)
+    at.garden("halt")
+    saved.write_bytes(os.urandom(32))
+    at.boot()
+    at.start(kept, "other", 1)
+    at.garden("halt")
+
+
+def short_key(at):
+    """A damaged key is refused by the runner, never replaced."""
+    pack(at.build, compiler=True)
+    at.boot()
+    kept, _ = at.seed()
+    at.garden("halt")
+    saved = at.profile / "build-cache.key"
+    original = saved.read_bytes()
+    saved.write_bytes(original[:31])
+    at.boot()
+    assert b"not booted as a verified installation: " in at.console.read_bytes()
+    assert "verified installation" in at.start(kept, "refused", 0, ok=False)
+    assert saved.read_bytes() == original[:31]
+    at.garden("halt")
+    saved.write_bytes(original)
+    at.boot()
+    at.start(kept, "repaired", 0)
+
+
+def unverified(at):
+    """An image that the runner did not check gets neither the key nor a build."""
+    pack(at.build, compiler=True)
+    at.boot()
+    kept, _ = at.seed()
+    at.garden("halt")
+    with (at.build / "initramfs.cpio").open("ab") as image:
+        image.write(bytes(512))
+    at.boot()
+    assert b"image differs from runner manifest" in at.console.read_bytes()
+    assert "verified installation" in at.start(kept, "refused", 0, ok=False)
+    assert "builds need a verified installation" in at.garden("src", "build", APP, ok=False)
+
+
+def refused(at):
+    """Bedrock's own checks, in an image that the runner approves."""
+    for name, first in (("init", 32), ("source", 64)):
+        # Another digest than the binary's in this one place.
+        pack(at.build, edit=lambda grants: grants[:first] + bytes(32) + grants[first + 32:])
+        at.boot()
+        log = at.console.read_bytes()
+        assert (b"installation withheld: init differs from boot manifest" in log) == (name == "init"), log[-1500:]
+        assert (b"init has the installation" in log) == (name == "source"), log[-1500:]
+        withheld = b"init: builds withheld: source differs from the boot manifest"
+        assert (withheld in log) == (name == "source"), log[-1500:]
+        assert "the Source its image names" in at.garden("src", "build", APP, ok=False)
+        if name == "source":
+            said = at.start(at.probe("unbuilt"), "refused", 0, ok=False)
+            assert "its Source is not the one its image names" in said, said
+        at.garden("halt")
+    pack(at.build, edit=lambda grants: bytes(32) + grants[32:])
+    at.garden(*BOOT, ok=False)
+    assert b"boot: Bedrock differs from boot manifest" in at.console.read_bytes()
+    # Flags that this Bedrock does not know, and a word that only the runner adds.
+    pack(at.build, edit=lambda grants: grants[:-4] + b"\3\0\0\0")
+    at.garden(*BOOT, ok=False)
+    assert b"boot: cannot read boot manifest" in at.console.read_bytes()
+    pack(at.build)
+    for word in ("cachekey=new", "cachekey=saved", '"cachekey=new"'):
+        at.garden("boot", word, *BOOT[1:], ok=False)
+        assert b"cachekey= is the runner's own word" in at.console.read_bytes(), word
+    at.boot()
+    assert b"init has the installation and its compiler" in at.console.read_bytes()
+
+
+STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused)}
+
+
+def run(name):
+    with source.private_build() as build, tempfile.TemporaryDirectory(dir=BUILD) as tmp:
+        profile = Path(tmp).resolve()
+        with RUNTIME["instance"](profile, build) as (_, console, garden):
+            STORIES[name](Installation(build, profile, console, garden))
+    print(name, "ok", flush=True)
+
+
+def main():
+    if set(sys.argv[1:]) - STORIES.keys():
+        sys.exit("usage: installation.py [" + "|".join(STORIES) + "]...")
+    with ThreadPoolExecutor(2) as pool:
+        for result in [pool.submit(run, name) for name in sys.argv[1:] or STORIES]:
+            result.result()
+
+
+if __name__ == "__main__":
+    main()
