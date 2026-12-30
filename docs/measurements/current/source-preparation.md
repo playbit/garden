@@ -8,3 +8,11 @@ same pairs. All 367 programs took half the time or less with six jobs.
 Both compilers were built by Clang there. Built by the native compiler, as they
 are now, Hello took 0.88 s and Home 3.50 s, against 0.64 s and 2.08 s.
 [Dec 29, source preparation in G](../g-source-preparation.md)
+
+## What a batch repeats
+
+Each definition is bound and written once in a batch. The page and objects
+that every program links are now read in place, where 368 programs copied 243 MB
+of them. Build time stayed the same. The records of `src/` still go to the
+compiler cells 8.4 times over, since every program compiles from its own set.
+[Dec 29, what a batch repeats](../batch-repeats.md)

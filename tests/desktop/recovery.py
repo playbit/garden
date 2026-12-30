@@ -25,6 +25,23 @@ def wait(probe, what, timeout=30):
     raise RuntimeError("timed out waiting for " + what)
 
 
+def program_output(console, start, label):
+    """What the console holds from byte start until the exit of label's program.
+
+    garden start -w can return before vzrun has copied that output to the file.
+    Bedrock's exit line follows everything the program printed."""
+    end = rf"bedrock: cell (\d+): {re.escape(label)}, [\s\S]*bedrock: cell \1: exit "
+
+    def read():
+        return console.read_bytes()[start:].replace(b"\r", b"").decode(errors="replace")
+
+    try:
+        wait(lambda: re.search(end, read()), f"the exit of {label} on the console")
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}, which holds:\n{read()[-4000:]}") from None
+    return read()
+
+
 HOME = "/garden/_build/apps/home.g.bin"
 
 
@@ -124,18 +141,14 @@ def build(private):
     subprocess.run(["sh", "-ec", '''
         . ./_build/app.env
         $APP_CC -c tests/desktop/fault.c -o "$1/fault.o"
-        for app in compositor home; do
-            "$APP_LANG" build src "sys.$app.main" > "$1/$app.c"
-            $APP_CC -c "$1/$app.c" -o "$1/$app.o"
-            $APP_LD -Wl,--wrap=cell_event_next,--wrap=cell_event_peek $APP_OBJS "$1/$app.o" "$1/fault.o" -o "$1/$app.elf"
-            $APP_OBJCOPY -O binary "$1/$app.elf" "$1/$app.bin"
-        done
+        python3 -B tools/native-sdk.py --wrap cell_event_next,cell_event_peek _build/native "$1/fault" "$1/fault.o"
+        python3 -B tools/programs.py --build "$1" --inputs "$1/fault" sys.compositor.main=compositor.bin sys.home.main=home.bin
         for mode in 0 1 2 3; do
             target=/garden/_build/tests/ui_demo.g.bin
             if [ "$mode" = 3 ]; then target=/garden/$1/home.bin; fi
             $APP_CC -DCONTENTION=$mode -DCONTENDED=\\"$target\\" -c tests/desktop/contention.c -o "$1/contention.o"
-            $APP_LD -Wl,--wrap=cell_event_next,--wrap=cell_event_remove $APP_OBJS _build/obj/apps/replicator.g.o "$1/contention.o" -o "$1/replicator.elf"
-            $APP_OBJCOPY -O binary "$1/replicator.elf" "$1/replicator$mode.bin"
+            python3 -B tools/native-sdk.py --wrap cell_event_next,cell_event_done _build/native "$1/contention$mode" "$1/contention.o"
+            python3 -B tools/programs.py --build "$1" --inputs "$1/contention$mode" "sys.replicator.main=replicator$mode.bin"
         done
         $APP_CC -c tests/desktop/witness.c -o "$1/witness.o"
         $APP_LD $APP_OBJS "$1/witness.o" -o "$1/witness.elf"

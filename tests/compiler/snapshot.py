@@ -3350,7 +3350,7 @@ def bad_bindings(peer):
             (b'fn main x opt int = {\n  match x {\n    None => { }\n    None => { }\n  }\n}', "duplicate pattern"),
             (b'fn main x opt int = {\n  match x {\n    Some _ => { }\n    None => { }\n    _ => { }\n  }\n}', "duplicate pattern"),
             (b'fn main = { let _ = None }', "None needs an optional context"),
-            (b'fn main = { let _ = Some 1 2 }', "Some takes one argument"),
+            (b'fn main = { let _ = Some 1 2 }', "conversion takes one argument"),
             (b'fn main = { let _ = Some ({ }) }', "Some needs a value"),
             (b'fn main = { if let _ = true then { } }', "if let needs an option"),
             (b'fn main x opt int = { if let y = x then { } }', "unused binding"),
@@ -3385,8 +3385,8 @@ def bad_bindings(peer):
             (b'fn main = { let _ = sha256 1 }', "incompatible argument"),
             (b'fn main tx wchan byte = { assert send tx 256 }', "integer literal out of range"),
             (b'fn main tx wchan int = { let _ = recv tx }', "incompatible argument"),
-            (b'fn main = {\n  let xs = buffer int\n  push xs 1\n}', "buffer is not writable"),
-            (b'fn main = {\n  let xs = buffer int\n  trim xs\n}', "buffer is not writable"),
+            (b'fn main = {\n  let xs = buffer int\n  push xs 1\n}', "immutable binding"),
+            (b'fn main = {\n  let xs = buffer int\n  trim xs\n}', "immutable binding"),
             (b'fn main = {\n  var xs = arr 1 int\n  trim xs\n}', "expected a buffer"),
             (b'fn main = {\n  var xs = buffer byte\n  push xs 256\n}', "integer literal out of range"),
             (b'fn main = {\n  var xs = buffer int\n  push xs true\n}', "incompatible buffer element"),
@@ -3428,9 +3428,9 @@ def bad_bindings(peer):
             (b'fn main = {\n  var n = 0\n  n = 1.25\n  let _ = n\n}', "decimal needs a floating point type"),
             (b'fn main x byte = { assert x }', "expected a boolean condition"),
             (b'fn main x int = { panic x }', "expected a panic message"),
-            (b'fn main x opt int = {\n  if true then { } else assert x\n  let _ = x + 1\n}', "incompatible operands"),
-            (b'fn main x opt int = {\n  if true then assert x\n  let _ = x + 1\n}', "incompatible operands"),
-            (b'fn main x opt int = {\n  var y = x\n  assert y\n  let _ = y + 1\n}', "incompatible operands"),
+            (b'fn main x opt int = {\n  if true then { } else assert x\n  let _ = x + 1\n}', "expected numeric operands"),
+            (b'fn main x opt int = {\n  if true then assert x\n  let _ = x + 1\n}', "expected numeric operands"),
+            (b'fn main x opt int = {\n  var y = x\n  assert y\n  let _ = y + 1\n}', "expected numeric operands"),
             (b'fn main x opt cap Memory = { assert if true then x else x }', "discarded temporary handle"),
             (b'fn main x byte = { if x then return }', "expected a boolean condition"),
             (b'fn main x byte = { let _ = x == true }', "incompatible operands"),
@@ -3444,7 +3444,7 @@ def bad_bindings(peer):
             (b'fn main x opt opt cap Memory = {\n  var dst = arr 1 opt opt cap Any\n  dst[0] = x\n}', "incompatible assignment"),
             (b'fn main x int = { let _ = x << 1 }', "expected unsigned operands"),
             (b'fn main x u32 = {\n  let a = arr 1 byte\n  let _ = x & a[0]\n}', "incompatible operands"),
-            (b'fn main x bool = { let _ = -x }', "expected a numeric operand"),
+            (b'fn main x bool = { let _ = -x }', "expected numeric operands"),
             (b'fn main x bool = { let _ = x + x }', "expected numeric operands"),
             (b'fn main = { break }', "break outside a loop"),
             (b'fn main = {\n  loop { break }\n  continue\n}', "continue outside a loop"),
@@ -3505,7 +3505,7 @@ def bad_bindings(peer):
             (b"f (fn) = f 1", b" = @take { }", "wrong number of arguments"),
             (b"f (fn) = f ()", b" = @take { true }", "discarded result"),
             (b"f (fn) = f ()", b" = loop { @take { break } }", "break outside a loop"),
-            (b"x T = { }", b" = (@take 1) true", "expected a direct function call"),
+            (b"x T = { }", b" = (@take 1) true", "the head of a call is a name"),
             (b"x T -> T = x", b" = {\n  @take true\n  let _ = @take 1\n}", "discarded result"),
             (b"x opt T = { }", b' = @take (Some (loop { }))', "unbound type variable"),
             (b"x opt opt int = { }", b' = @take (Some (Some (loop { })))', "incompatible argument"),
@@ -5387,24 +5387,24 @@ fn main = ignore 1 { let _ = it.len }"""),
 fn main = ignore 1 { f v => f v }"""),
                 ("call_block_pattern", """fn ignore x T, cb (fn (fn arr T)) = { }
 fn main x arr int = ignore x { it (loop { }) }"""),
-                ("borrow_try_coro", """global word int
-fn take x ref int = { }
+                ("borrow_try_coro", """type Text = rec s str
+fn take x Text = { }
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore (ref word) { let _ = spawn coro take (try it) }"""),
-                ("borrow_try_block", """global word int
-fn ignore x T, cb (fn (fn ref int), opt T) = { }
-fn main = ignore (ref word) { f v => f (try v) }"""),
-                ("discard_try_block", """global word int
+fn main = ignore (Text { "x" }) { let _ = spawn coro take (try it) }"""),
+                ("borrow_try_block", """type Text = rec s str
+fn ignore x T, cb (fn (fn Text), opt T) = { }
+fn main = ignore (Text { "x" }) { f v => f (try v) }"""),
+                ("discard_try_block", """type Text = rec s str
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore (ref word) { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
-                ("select_never_optional", """global word int
+fn main = ignore (Text { "x" }) { try it; try { it }; try { { it } }; try { let _ = 0; it } }"""),
+                ("select_never_optional", """type Text = rec s str
 fn ignore x T, cb (fn wchan opt T) = { }
-fn main = ignore (ref word) { select { send it (loop { }) _ => { } } }"""),
+fn main = ignore (Text { "x" }) { select { send it (loop { }) _ => { } } }"""),
                 ("send_block_slice", """fn ignore x T, cb (fn wchan slice T) = { }
-fn main x int = ignore x { try send it (loop { }) }"""),
-                ("match_block_parameter", """global word int
+fn main = ignore 1 { try send it (loop { }) }"""),
+                ("match_block_parameter", """type Text = rec s str
 fn ignore x T, cb (fn opt T) = { }
-fn main = ignore (ref word) { match it { Some y => { let _ = y }; None => { } } }"""),
+fn main = ignore (Text { "x" }) { match it { Some y => { let _ = y }; None => { } } }"""),
                 ("repeated_program", """type Job = rec n int
 fn work x Job = { }
 fn run x T = { let _ = prog work }
@@ -6425,12 +6425,10 @@ fn main b Bag = {
                 ("callback_expect_prioropt", deep + invoke + "fn take a T, b T = { }\nfn main x Queue = take (Some true) (Some (invoke { loop { } }))"),
                 ("callback_match_context", deep + invoke + "fn yes -> bool = match 1 { 1 => invoke { loop { } }; _ => true }\nfn main x Queue = { let _ = yes () }"),
                 ("callback_global_context", deep + invoke + "global ok bool = invoke { loop { } }\nfn main x Queue = { let _ = ok }"),
-                ("callback_tuple_layout", """global word int
-fn ignore x T, cb (fn -> opt T, int) = { }
-fn main = ignore (ref word) { ref word, 1 }"""),
-                ("callback_tuple_return", """global word int
-fn ignore x T, cb (fn -> opt T, int) = { }
-fn main = ignore (ref word) { return ref word, 1 }"""),
+                ("callback_tuple_layout", """fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore 1 { 1, 1 }"""),
+                ("callback_tuple_return", """fn ignore x T, cb (fn -> opt T, int) = { }
+fn main = ignore 1 { return 1, 1 }"""),
                 ("callback_tuple_context", deep + invoke + "fn yes -> int, bool = 1, invoke { loop { } }\nfn main x Queue = { let _, _ = yes () }"),
                 ("callback_logic_context", deep + invoke + "fn main x Queue = { let _ = true && (invoke { loop { } }) }"),
                 ("callback_not_context", deep + invoke + "fn main x Queue = { let _ = !(invoke { loop { } }) }"),

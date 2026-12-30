@@ -48,20 +48,22 @@ starting another compiler. Changing the test recompiles the affected
 roots. A change to Bedrock boots the changed foundation. Keep the
 whole suite available as an explicit build and in CI.
 
-1. **Build what runs.** Separate assembly of the development image
-   from building every test. Both `build` and `initramfs.cpio` currently
-   require all `APP_BINS`, and `build` runs `test-host`. Check both the
-   build trace and the archive. Make the [boot selection](system.md#reusable-boot-media)
-   determine what to include. For a named test include its children,
-   fixtures, assets and grants. Use the existing share for explicit
-   inputs where available. Audit absolute guest paths and prove a sealed
-   run with no share. Avoid a second list of dependencies. Count which
-   targets still generate C, including indirect prerequisites.
+1. **Build what runs.** The development image holds no program. A boot
+   reads the ones it names from the share, or from a
+   [sealed image](running.md#build-and-boot) of just those. The default
+   build makes Garden and no G test, and
+   [one test](running.md#build-and-boot) builds with the programs it
+   starts. Test programs in C and the store fixtures still come in groups.
+   Count which targets still generate C, including indirect prerequisites.
 2. **Avoid duplicate compilation.** Try a bounded, private disk cache
-   across trusted worktrees on one machine. Use one build receipt for
+   across trusted worktrees on one machine. This cache can outlive a
+   boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)
+   becomes volatile. Deleting it can cost time but must leave installed
+   software, grants and recovery unchanged. Use one build receipt for
    local and shared hits. Check the root and exact output-affecting
    inputs, including embedded source identities, direct requirements,
-   compiler, target, ordered SDK objects and runtime. Verify the bytes
+   compiler, target, ordered SDK objects and runtime.
+   [They are listed here](source-build.md#what-determines-a-result). Verify the bytes
    and expected program metadata on every hit. Publish complete results
    atomically. A missing, corrupt or evicted entry is a miss. A concurrent
    reader must never see a partial pair. Try lookups before booting the
@@ -182,22 +184,17 @@ Proceed now, in parallel with the native seed and image build. The
 requires verified boot inputs and native recovery. Rebuilding Bedrock
 in G and recovering a failed kernel remain separate D6 work.
 
-1. **Prove recovery with native compilers.** In the [Source suite](../tests/compiler/source.py)
-   use one offline profile and key. Build with A, edit and save work,
-   select a changed working B, then a broken C. Count actual compiler
-   starts. Expect a miss on change and zero jobs on repeat and after
-   restart. Reject a substituted compiler. A failed trial must publish
-   nothing and preserve pins. Return to A, hit its retained build,
-   rebuild the edit and reopen saved work. Keep independent differential
-   checks where useful outside the installed path.
-2. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
+[Recovery with native compilers](running.md#replacing-the-installed-compiler)
+runs without the service. No test or image sends it a compilation request.
+
+1. **Replace the handshake.** Coordinate with [compiler extraction](source-build.md#selecting-the-compiler).
    Bind the exact approved inputs in T. Supply private installation
    grants directly and remove the SDK preface, acknowledgement and INFO.
    Exercise wrong keys, changed roles, cold fills, corrupt bindings,
    collection, restart and fallback. Verify a prepared appliance and
    a minimal builder with no installation authority.
-3. **Remove the transport and its callers.** Use native replies directly.
-   Delete the LLVM comparison boot, GBD1 framing, synthetic replies,
+2. **Remove the transport and its callers.** Use native replies directly.
+   Delete Source's LLVM build, GBD1 framing, synthetic replies,
    Linux service, private pipes, compiler port and Pi's temporary
    `/dev/vport0p8` file.
    Remove the service's filesystem, packaging, guest LLVM download,
@@ -251,11 +248,30 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 221 check reports,
-145 accepted build inputs and 264 rejections, including diagnostic
-order and source locations. The test names the 18 that differ: G lacks
-some of the [last checks](../lang/program.c), names one missing print
-function where C names each, and finds fewer stacks in one report. The project comparison also checks Home,
+directory trees in a G cell. The pinned fixtures match 246 check reports,
+152 accepted build inputs and 328 rejections, including diagnostic
+order and source locations. G makes its own [last
+checks](../src/sys/compiler/late.g) of a program, as C does in
+[`program.c`](../lang/program.c). C alone still checks the layouts of
+`std.mailbox.Packet`, `std.replica.Boot` and `std.replica.Control`, the
+schema limit of a persistent type and the size of a spawned program's
+boot type. A cell's stores are found by [definition](../src/sys/compiler/validate.g)
+in G and by call in C. So G counts a block handed to a function that never
+calls it, and may name another of several missing stores.
+
+G reports the first type error of a statement. C may go on in the same
+statement and add more, some of which only follow from the first. A
+program that either refuses the other refuses too, but for one: C lets no
+`opt opt ref` leave the block that binds it, wherever the reference points.
+In a single file C also checks the prelude functions that nothing reaches. A
+file that names a global `int` fails there.
+
+The native compile stops at the first error and leaves some checks to the
+check before it, such as a reference held while mapped memory is taken out of
+the same value. That check is C's today. Before C's goes, every program must
+pass the G front end before it is compiled.
+
+The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
@@ -276,9 +292,10 @@ applications and runtimes, including on the [editable Pi](running.md#edit-and-re
 Source retains an independent C admission
 check and has init [start the compiler](source-build.md#selecting-the-compiler) on each miss. The Linux service
 still provides the startup handshake. The [Source suite](../tests/compiler/source.py)
-checks recovery against a separately signed LLVM control, including
-an incompatible compiler, rollback and saved work. It also boots a
-prepared parent and child without a compiler. See the [initial comparison](measurements/native-installed.md),
+boots a prepared parent and child without a compiler. The [replacement
+test](running.md#replacing-the-installed-compiler) checks recovery from
+another compiler, other support objects and an incompatible compiler,
+with rollback and saved work. See the [initial comparison](measurements/native-installed.md),
 [runtime loop results](measurements/native-loops.md) and
 [measurements at the switch](measurements/native-default.md).
 
@@ -1013,8 +1030,9 @@ test before extending the path to applications.
 **Pass when** both checkers agree on refusals, diagnostic sites,
 stack limits and suspension points. Compare observable transfers,
 cleanup, persistence and restart behavior against N6. Run all four
-C/native pairings for [typed starts](../tests/start/typed.g) and
-[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
+C/native pairings for [typed starts](../tests/start/typed.g), and
+[explicit preparation](../tests/compiler/preparation.py) by C and
+native launchers. Cover a suspended argument,
 refusal, cancellation, an abandoned reply and a delayed worker start
 after collection. The target stays borrowed and each argument moves once.
 

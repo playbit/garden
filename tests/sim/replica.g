@@ -265,6 +265,7 @@ fn parts op int, bytes str, grants ref arr sys.fs.peer.GRANTS sys.fs.peer.Grant,
 
 -- What the pair of the record's author and this device would hold.
 fn pulls c ref Command -> arr sys.fs.peer.GRANTS sys.fs.peer.Grant = {
+  sys.fs.peer.whole = c.len == 0
   var grants = arr sys.fs.peer.GRANTS sys.fs.peer.Grant
   grants[0] = sys.fs.peer.Grant { try decode std.fs.Epoch c.data[0..16], c.number, c.b, c.c, 1 }
   grants
@@ -282,7 +283,12 @@ fn deliver c ref Command, taking ref sys.fs.peer.Stage = {
   let bytes = far c.a
   var grants = pulls c
   taking = peer.Stage { }
-  assert (peer.request grants peer.LIVE ({ op = 3, index = load int bytes 56, size = c.a, digest = sha256 bytes }) taking).op == 0
+  let begun = peer.request grants peer.LIVE ({ op = 3, index = load int bytes 56, size = c.a, digest = sha256 bytes }) taking
+  -- The link ends there. To the sender that is a refusal.
+  if begun.op != 0 then {
+    print sys.fs.peer.REFUSED " 0\n"
+    return
+  }
   parts 4 bytes grants taking
   finish grants taking
 }
@@ -311,6 +317,7 @@ fn without c ref Command, taking ref sys.fs.peer.Stage = {
 -- The other end: offer the record in a slot, or open contents it names.
 fn offer c ref Command = {
   use sys.fs.peer
+  peer.whole = c.b != 0
   var grants = arr peer.GRANTS peer.Grant
   grants[0] = peer.Grant { sys.fs.history[c.a].stamp.epoch, sys.fs.history[c.a].grant, 0, 0, 0 }
   var stage = peer.Stage { }
@@ -353,10 +360,10 @@ fn hold c ref Command = {
 -- One directory after another, each entry under its parent's File ID.
 fn walk s ref std.fs.Session = {
   use std.fs
-  var folders = buffer 64 int
+  var folders = buffer 128 int
   push folders 1
   var at_folder = 0
-  while at_folder < folders.len && folders.len < 32 {
+  while at_folder < folders.len {
     let top = fs.lookup s folders[at_folder]
     var l = top
     if top.status == fs.Ok then l = fs.list s top.file
@@ -367,7 +374,9 @@ fn walk s ref std.fs.Session = {
         if r.status != fs.End then print " next " (int (u32 r.status)) "\n"
         break
       }
-      print " " folders[at_folder] "/" r.data[0..r.count] "#" r.info.file " "
+      print " " folders[at_folder] "/"
+      text r.data[0..r.count]
+      print "#" r.info.file " "
       item s (ref r)
       push folders r.info.file
       let _ = fs.close s r.file 0 { }
@@ -375,6 +384,16 @@ fn walk s ref std.fs.Session = {
     let _ = fs.close s l.file 0 { }
     let _ = fs.close s top.file 0 { }
     at_folder = at_folder + 1
+  }
+}
+
+-- A name from elsewhere can have the # that ends it here, or a line feed.
+fn text s str = {
+  for i in 0..s.len {
+    if s[i] == 35 || s[i] == 37 || s[i] < 32 then {
+      print "%"
+      revision s[i..i + 1]
+    } else print s[i..i + 1]
   }
 }
 
@@ -404,7 +423,10 @@ fn item s ref std.fs.Session, r ref std.fs.Reply = {
     i = i + 1
   }
   if i != 0 then print ">"
-  if r.info.kind.len != 0 then print " kind " r.info.kind
+  if r.info.kind.len != 0 then {
+    print " kind "
+    text r.info.kind
+  }
   print "\n"
 }
 

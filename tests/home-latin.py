@@ -14,6 +14,7 @@ import sys
 import time
 from uuid import uuid4
 
+from desktop.recovery import program_output
 from edr import png
 from text_shape import font_bytes, shape
 
@@ -240,9 +241,11 @@ def mixed_field(home, name, out, font, cli, key, caret, focus, tree, shot):
 
     # tests.emoji shapes at the face's default instance, Regular.
     console, _ = mixed(MIXED, 400)
+    log = ROOT / f"_build/{name}.console"
+    start = log.stat().st_size
     loaded = cli("load", "-w", "20", "_build/tests/emoji.g.bin")
     assert "exited with 0" in loaded, loaded
-    transcript = cli("console", "-l", "100")
+    transcript = program_output(log, start, "/garden/_build/tests/emoji.g.bin")
     got = [tuple(map(int, m.groups())) for m in
            re.finditer(r"mixed glyph (\d+) (\d+) (\d+) (\d+) (\d+)", transcript)]
     assert got == [e[:5] for e in console], (got, console)

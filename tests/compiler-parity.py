@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from compiler_checks import app_jobs, check_program
+from desktop.recovery import program_output, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -44,7 +45,8 @@ def exercise(helper, objects):
     references = results / "mac"
     references.mkdir()
     build_references(references, helper, objects)
-    with tempfile.TemporaryDirectory(prefix="cc-profile-", dir=results) as tmp:
+    # Outside the share: a disk the guest can write gets no key that lasts a boot.
+    with tempfile.TemporaryDirectory(prefix="cc-profile-") as tmp:
         profile = Path(tmp)
         env = dict(os.environ, GARDEN_PROFILE=str(profile))
         image = BUILD / "initramfs.cpio"
@@ -64,13 +66,13 @@ def exercise(helper, objects):
         def export(program):
             return Path(cli("src", "build", program).splitlines()[-1]).read_bytes()
 
-        line = ("console=hvc0 driver_async_probe=virtio-pci "
-                "gateway=0 source=1 first=2 -- /apps/gateway.g.bin /apps/source.bin /apps/init.bin")
+        line = ("console=hvc0 share=garden driver_async_probe=virtio-pci "
+                "gateway=0 source=1 first=2 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
         for boot in ("cold", "reboot"):
             console = results / (boot + ".log")
             with console.open("wb") as output:
                 vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", image, line, "2048",
-                                       "4", "disk=" + str(disk), "agent=" + str(socket)],
+                                       "4", f"share={ROOT}", "disk=" + str(disk), "agent=" + str(socket)],
                                       env=env, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
                 try:
                     until = time.monotonic() + 30
@@ -95,6 +97,8 @@ def exercise(helper, objects):
                             elapsed = time.monotonic() - started
                             binary.write_bytes(data)
                             check_program(data, (references / binary.name).read_bytes())
+                            wait(lambda: app_jobs(console.read_bytes()[offset:].decode(errors="replace")) == 1,
+                                 f"{program}'s job on the console")
                             log = console.read_bytes()[offset:].decode(errors="replace")
                             assert app_jobs(log) == 1 and "native: checking frozen application" in log, log
                             assert re.search(r"native: build " + data[-132:-100].hex() + r" [0-9a-f]{64}", log), log
@@ -107,11 +111,17 @@ def exercise(helper, objects):
                     _, code = re.findall(r"[0-9a-f]{64}", cli("src", "hash", "main", CASES["hello"]))
                     labels = ("first-start", "warm-start") if boot == "cold" else ("persistent",)
                     for label in labels:
+                        offset = console.stat().st_size
                         if "exited with 0" not in cli("start", "-w", "100", code, label):
                             raise RuntimeError(label)
+                        program_output(console, offset, label)
                     # Run the Mac helper's Hello on the same guest as the native one.
-                    if boot == "cold" and "exited with 0" not in cli("load", "-w", "100", references / "hello.bin"):
-                        raise RuntimeError("Mac reference failed")
+                    if boot == "cold":
+                        offset = console.stat().st_size
+                        hello = references / "hello.bin"
+                        if "exited with 0" not in cli("load", "-w", "100", hello):
+                            raise RuntimeError("Mac reference failed")
+                        program_output(console, offset, f"/garden/{hello.relative_to(ROOT)}")
                     log = console.read_text(errors="replace")
                     assert app_jobs(log) == (len(CASES) if boot == "cold" else 0), log
                     for marker in ("hello from cell", "sync: 1000000 ops", "batched: 1000000 ops"):

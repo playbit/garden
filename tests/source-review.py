@@ -30,7 +30,7 @@ def boot(tmp, program, phase, power_cut=False, until="review: passed", project="
         with disk.open("wb") as f:
             f.truncate(1 << 30)
     line = ("console=hvc0 share=garden driver_async_probe=virtio-pci gateway=0 source=1 fs=2 first=3 "
-            f"{project}-- /garden/_build/tests/{program}.g.bin /apps/source.bin /apps/fs.g.bin /apps/init.bin")
+            f"{project}-- /garden/_build/tests/{program}.g.bin /garden/_build/apps/source.bin /garden/_build/apps/fs.g.bin /garden/_build/apps/init.bin")
     with log.open("wb") as out:
         vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
                                line, "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
@@ -70,7 +70,7 @@ def restart(tmp):
     assert "read the reviewed hash on the first computer" in third
     # No Mac directory was ever read. The hash is on Garden's own disk.
     fourth = boot(tmp, "review_restart", 4, until=": exit 337:")
-    assert "review: launched by the reviewed hash" in fourth
+    assert "review: launching the reviewed hash" in fourth
     return first + second + third + fourth
 
 

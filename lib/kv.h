@@ -3,8 +3,8 @@
  * pages are docs/store.md, "The key-value store"). Freestanding and without
  * I/O: the embedder maps the blocks and owns the struct kv. In a cell the
  * mapping is a space and the embedder is cell/kv.c; on the Mac the mapping
- * is a buffer and the embedder is lib/test/kv_test.c, whose model test runs
- * on every build. The embedder defines kv_host_grow, kv_host_discard and kv_host_fail.
+ * is a buffer and the embedder is lib/test/kv_test.c, whose model test
+ * `gmake test-host` runs. The embedder defines kv_host_grow, kv_host_discard and kv_host_fail.
  * Every table here is fixed, nothing allocates, every loop is bounded by a
  * constant below, and no function recurses. Tier A: what stands between an
  * app and its data. */
