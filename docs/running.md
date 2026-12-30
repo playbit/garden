@@ -2727,7 +2727,7 @@ warning, the values after an exit with and without a commit, and the
 objects left in the store. [rootseed](../tests/rootseed.c) puts entries
 and objects into a version 1 form and damages one entry between boots.
 
-Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
+Run `python3 -Bu tests/compiler/corpus.py` after `gmake full` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
@@ -3368,7 +3368,7 @@ position, object kind, source mask, requested mask and core decision
 operations run in the harness without a Lean comparison.
 
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
-`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+`python3 -Bu tests/compiler/bedrock.py` after `gmake full` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
 [capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and

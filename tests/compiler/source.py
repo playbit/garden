@@ -160,9 +160,9 @@ def identities(runtime, build, profile):
     """Same store and source across compiler, target, and runtime changes."""
     tree = profile / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
-    # Both compilers make the same bytes of this. A buffer of main's own would
-    # differ: "normal" takes its stack releases from the C checker, which gives
-    # the stack back before the cell ends.
+    # Both compilers make the same bytes of this. The buffer is in a function
+    # with a result on purpose. At the end of a block without one, such as
+    # main's, "normal" gives the stack back once more, before the return does.
     (tree / "probe.g").write_text(r'''fn held n int -> int = {
   var b = buffer int
   push b n
