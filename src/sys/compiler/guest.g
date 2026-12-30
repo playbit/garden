@@ -75,6 +75,8 @@ fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t r
   instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred[0..inferred.len])
   if t.error.len != 0 || t.excess_store then return
   if let refused = t.output then { if refused.len != 0 then return }
+  compiler.validate.spawned_programs errors t tree bindings s q edges[0..edges.len]
+  if errors.len != 0 then return
   var called = buffer u32
   for _ in tree.nodes { push called 0 }
   late.check errors t tree s bindings q fields messages edges[0..edges.len] inferred[0..inferred.len] called[0..called.len]
@@ -115,12 +117,13 @@ fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var layouts = buffer placement.Value
   var reads = buffer u32
   var pending = buffer u32
+  var stores = buffer instance.Store
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
   var operands = buffer instance.Operand
   var parents = buffer u32
   var projections = buffer routes.Field
-  var t = types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var t = types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending, stores = ref stores }
   push t.items types.Type { }
   if !request.runtime then t.output = Some (ref errors)
   scope.with_children = !request.runtime

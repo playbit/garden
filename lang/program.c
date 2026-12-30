@@ -443,6 +443,12 @@ int roots_spawn_word(struct program* p, uint32_t n, uint32_t g, char* word) {
     return 1;
 }
 
+static bool tok_before(const struct checker* ck, uint32_t a, uint32_t b) {
+    uint32_t la = ck->u->toks[a].len, lb = ck->u->toks[b].len;
+    int      order = memcmp(tok_text(ck, a), tok_text(ck, b), la < lb ? la : lb);
+    return order ? order < 0 : la < lb;
+}
+
 /* All bindings in A8e come from one table. The mask names its aliases in
  * this binary. Check the complete requirements of the callee before moving
  * any arguments into the spawn. */
@@ -465,22 +471,27 @@ uint32_t roots_bindings(struct program* p, uint32_t n, uint32_t g, const char* w
         }
         mask |= bit;
     }
+    /* The first by name of those refused, whatever order the check met them in. */
+    uint32_t refused = 0;
     for (uint32_t i = 1; i < ck->storage_count; i++) {
         uint32_t bit = 1u << i;
-        if (!(ck->gnodes[g].reads & bit))
+        if (!(ck->gnodes[g].reads & bit) || ((mask & bit) && !(ck->gnodes[g].writes & bit)))
             continue;
-        if (!(mask & bit) || (ck->gnodes[g].writes & bit)) {
-            refuse(
-                p,
-                E_PERSISTENT,
-                "Persistent",
-                "%s %s %.*s",
-                word,
-                (mask & bit) ? "writes" : "needs",
-                (int)ck->u->toks[ck->storage_names[i]].len,
-                tok_text(ck, ck->storage_names[i]));
-            return 0;
-        }
+        if (!refused || tok_before(ck, ck->storage_names[i], ck->storage_names[refused]))
+            refused = i;
+    }
+    if (refused) {
+        uint32_t tok = ck->storage_names[refused];
+        refuse(
+            p,
+            E_PERSISTENT,
+            "Persistent",
+            "%s %s %.*s",
+            word,
+            (mask & 1u << refused) ? "writes" : "needs",
+            tok_len(ck, tok),
+            tok_text(ck, tok));
+        return 0;
     }
     return mask;
 }
