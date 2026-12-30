@@ -1,7 +1,7 @@
 -- A binding is a one-based declaration token for globals or a
 -- one-based scope slot with the high bit set for locals.
 -- Variant references reach the enclosing enum, but keep their own token.
-type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21 | Selected#22 | RestoreBlock#23 | RestoreImports#24
+type Op = enum#byte Visit#0 | List#1 | Arguments#2 | Local#3 | Locals#4 | Restore#5 | Callback#6 | Params#7 | TypeArgs#8 | TypeArg#9 | Kind#10 | TypeWord#11 | SourceOperand#12 | ProgramOperand#13 | BinaryOperand#14 | Head#15 | RestoreOperand#16 | BindValue#17 | Print#18 | Actuals#19 | Blocks#20 | Values#21 | Selected#22 | RestoreBlock#23 | RestoreImports#24 | Uses#25
 
 type Task = rec op Op, id u32
 type Work = rec top int, tasks buffer Task
@@ -1855,6 +1855,8 @@ fn call_arguments w ref Work, t ref types.Table, r ref Scope, b ref bind.Binding
 -- Tag the origin of each block binding with its call site.
 -- Keep the binding for loop writes. Tuple components can
 -- have the same value origin but independent assignments.
+-- A use binds from its line on, so the statements before it go first.
+-- They are the next task while any are left.
 fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, visit (fn parse.Node, Op, bool -> bool) -> str = {
   var active = u32 0
   let current_index = int r.current - 1
@@ -1868,6 +1870,25 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
     }
     if task.op == RestoreImports then {
       r.imports = int id
+      continue
+    }
+    if task.op == Uses then {
+      let directive = p.nodes[int id]
+      let rest = w.tasks[w.top - 1]
+      if rest.op == List && p.nodes[int rest.id].token < directive.token then {
+        let next = p.nodes[int rest.id].next
+        if next == 0 then w.top = w.top - 1 else w.tasks[w.top - 1].id = next
+        push_task w Uses id
+        push_task w Visit rest.id
+        continue
+      }
+      push_task w Uses directive.next
+      var path = directive.a
+      while path != 0 {
+        let item = p.nodes[int path]
+        if !visit item Visit false then return "invalid source reference"
+        path = item.next
+      }
       continue
     }
     if task.op == RestoreBlock then {
@@ -1940,7 +1961,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         if n.a != 0 || n.token > 0 && input.tokens[int n.token - 1].kind == lex.Full then {
           if !r.collect then return "qualified capability kind"
           if !visit n task.op false then return "invalid source reference"
-        }
+        } else r.refs[int n.token] = 0
         continue
       }
       TypeWord => {
@@ -2005,6 +2026,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
       }
       Local => {
         if r.count == r.locals.len then return "too many visible bindings"
+        if r.collect && n.kind != parse.Block && !visit n Local false then return "invalid binding"
         r.locals[r.count] = id
         var source = u32 0
         if n.kind == parse.For || n.kind == parse.Parameter then source = id
@@ -2107,21 +2129,10 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           push_task w RestoreBlock active
           active = tag
         }
-        if r.collect then {
-          push_task w RestoreImports (u32 r.imports)
-          var directive = n.c
-          while directive != 0 {
-            var path = p.nodes[int directive].a
-            while path != 0 {
-              let item = p.nodes[int path]
-              if !visit item Visit false then return "invalid source reference"
-              path = item.next
-            }
-            directive = p.nodes[int directive].next
-          }
-        }
+        if r.collect then push_task w RestoreImports (u32 r.imports)
         push_task w Restore mark
         push_task w List n.b
+        if r.collect then push_task w Uses n.c
         if n.a == 0 && task.op == Callback then push_task w Local id else push_task w Locals n.a
       }
       parse.Let => {
@@ -2318,24 +2329,31 @@ fn printer_inputs r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p r
   }
 }
 
+-- Walk one definition. Its targets are left marked with r.current.
+fn definition w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, i int, visit (fn parse.Node, Op, bool -> bool) -> str = {
+  r.count = 0
+  r.current = u32 (i + 1)
+  r.reached = 0
+  r.used = 0
+  r.ordinary = 0
+  s.definitions[i].first_call = u32 sites.len
+  s.definitions[i].first_arg = u32 args.len
+  push_task w Visit s.definitions[i].node
+  let issue = walk w t r b args sites s p input { node op field => visit node op field }
+  if issue.len != 0 then return issue
+  s.definitions[i].projection_limit = r.exhausted
+  r.exhausted = false
+  s.definitions[i].end_call = u32 sites.len
+  s.definitions[i].end_arg = u32 args.len
+  ""
+}
+
 fn check t ref types.Table, r ref Scope, b ref bind.Bindings, args ref buffer bind.Argument, sites ref buffer bind.Call, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, visit (fn parse.Node, Op, bool -> bool) -> str = {
   var w = Work { }
   for i in 0..s.definitions.len {
-    var d = s.definitions[i]
-    r.count = 0
-    r.current = u32 (i + 1)
-    r.reached = 0
-    r.used = 0
-    r.ordinary = 0
-    s.definitions[i].first_call = u32 sites.len
-    s.definitions[i].first_arg = u32 args.len
-    push_task w Visit d.node
-    let issue = walk w t r b args sites s p input { node op field => visit node op field }
+    let issue = definition w t r b args sites s p input i { node op field => visit node op field }
     if issue.len != 0 then return issue
-    s.definitions[i].projection_limit = r.exhausted
-    r.exhausted = false
-    s.definitions[i].end_call = u32 sites.len
-    s.definitions[i].end_arg = u32 args.len
+    var d = s.definitions[i]
     if r.collect then {
       d.count = r.reached
       d.edge = u32 b.edges.len

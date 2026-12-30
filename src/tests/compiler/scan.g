@@ -370,7 +370,7 @@ fn syntax data str, tx wchan arr byte = {
     sendbytes (clone tx) errors[0..errors.len]
     return
   }
-  var src = render.Source { data = data, tokens = input.tokens, nodes = p.nodes[0..p.nodes.len] }
+  var src = render.Source { input = ref input, nodes = ref p.nodes }
   var out_text = render.Output { }
   var stack = render.Stack { }
   render.file out_text src stack p.first p.comments
