@@ -57,7 +57,7 @@ uint32_t             bedrock_cell_count;
 struct cell*         bedrock_display_holder;
 struct cell*         bedrock_input_holder;
 struct cell*         bedrock_init_cell; /* first=<cell> or a root's; NULL for the bare form */
-static bool          build_granted;
+static bool          installation_granted;
 static uint32_t      init_endpoint = UINT32_MAX; /* init's boot endpoint: EXITED goes here */
 static int           is_init;                    /* PID 1 of the Garden image */
 uint64_t             bedrock_start_ns;
@@ -517,7 +517,7 @@ static void bedrock_holds(uint32_t endpoint) {
  * sender, never pending. The root grants through WORDS fit in one
  * queue. BINARY follows as pulls free slots. */
 /* The most at once: DISPLAY, INPUT twice, SYSTEM_ASSETS, INSTANCE, CLIPBOARD,
- * BUILD, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, FS_CONSENT, FS_PAYLOAD,
+ * INSTALLATION, AGENT, PEER, GPU_RING, GPU, FS_MOUNT, FS_CONSENT, FS_PAYLOAD,
  * WORDS and one of FS_PEER and VAULT (give_init). */
 _Static_assert(16 <= SYS_CHANNEL_DEPTH, "root grants through WORDS fit in the boot queue");
 
@@ -531,10 +531,6 @@ static int initial_slots(struct sys_boot_message* m, uint32_t count) {
             if (count == 1)
                 return 1;
             m->gpu_send.tag = 1; /* UDP port */
-            return 2;
-        case SYS_BOOT_BUILD:
-            m->memory.tag = 1;   /* compiler */
-            m->gpu_send.tag = 1; /* port */
             return 2;
         case SYS_BOOT_AGENT:
         case SYS_BOOT_PEER:
@@ -596,17 +592,59 @@ static void bedrock_send(
     bedrock_send_caps(endpoint, m, &cap, object == UINT32_MAX ? 0 : 1);
 }
 
-/* The compiler this image was approved with. Init names the toolchain by
- * the bytes it receives, so a file that differs must not reach it. */
-static uint32_t build_compiler(struct sys_boot_message* m) {
+/* The compiler this image was approved with, when it carries one. Its file
+ * must then be there and be those bytes: an image that omits the compiler
+ * says so in its manifest, and a damaged one never passes for it. */
+static uint32_t installed_compiler(uint32_t* size) {
     uint8_t  digest[32];
-    uint64_t size;
-    uint32_t object = cell_compiler(&size);
-    sha256(object_at(object)->host, size, digest);
-    if (memcmp(digest, build_grants[7], sizeof digest))
-        bedrock_die("build port: compiler differs from boot manifest");
-    m->code = (int64_t)size;
+    uint64_t bytes;
+    uint32_t object = cell_compiler(&bytes);
+    sha256(object_at(object)->host, bytes, digest);
+    if (memcmp(digest, boot_manifest.compiler, sizeof digest))
+        bedrock_die("boot: compiler differs from boot manifest");
+    *size = (uint32_t)bytes; /* at most SYS_PROGRAM_SIZE_MAX */
     return object;
+}
+
+/* The key and what this image approves, for the init give_init verified. */
+static void give_installation(const uint8_t key[32]) {
+    struct sys_boot_installation m = { .kind = SYS_BOOT_INSTALLATION, .manifest = boot_manifest };
+    struct msg_cap               cap = { .rights = SYS_RIGHT_READ };
+    uint32_t                     ncaps = (boot_manifest.flags & SYS_MANIFEST_COMPILER) != 0;
+    if (ncaps) {
+        cap.object = installed_compiler(&m.compiler_size);
+        object_hold(cap.object, cap.rights); /* in transit is held */
+    }
+    memcpy(m.key, key, sizeof m.key);
+    if (!queue_push(
+            object_queue(init_endpoint),
+            (const uint8_t*)&m,
+            sizeof m,
+            &cap,
+            ncaps,
+            UINT32_MAX,
+            0,
+            0))
+        bedrock_die("bug: the installation message does not fit the boot queue");
+    memset(m.key, 0, sizeof m.key);
+    print_str(
+        BEDROCK_STDERR,
+        ncaps ? "bedrock: init has the installation and its compiler\n"
+              : "bedrock: init has the installation, which omits its compiler\n");
+}
+
+/* Whether c runs the init this image was approved with. */
+static bool verified_init(const struct cell* c) {
+    uint8_t digest[32];
+    if (!boot_installed())
+        return false;
+    sha256(object_at(c->binary_object)->host, c->binary_size, digest);
+    if (!memcmp(digest, boot_manifest.init, sizeof digest))
+        return true;
+    if (boot_desktop_flags())
+        bedrock_die("boot: shared desktop requires the verified first cell");
+    print_str(BEDROCK_STDERR, "bedrock: installation withheld: init differs from boot manifest\n");
+    return false;
 }
 
 /* A port's Channel for init (docs/m6.md 2, docs/kvts.md 5): Bedrock keeps the
@@ -622,22 +660,7 @@ static void give_port(uint32_t which, uint32_t kind) {
     struct sys_boot_message m;
     memset(&m, 0, sizeof m);
     m.kind = kind;
-    struct msg_cap caps[2]; /* in the order of the message's slots */
-    uint32_t       ncaps = 0;
-    if (which == PORT_BUILD) {
-        caps[ncaps++] = (struct msg_cap){ .object = build_compiler(&m), .rights = SYS_RIGHT_READ };
-        memcpy(m.path, build_grants[2], 32);
-        memcpy(m.path + 32, build_grants[1], 32); /* verified C bootstrap for source slots */
-        memcpy(m.path + 64, build_grants[0], 32);
-        memcpy(m.path + 96, build_grants[3], 32);
-        memcpy(m.path + 128, build_grants[4], 32);
-        memcpy(m.path + 160, build_grants[5], 32);
-        memcpy(m.path + 192, build_grants[6], 32); /* offline G first cell */
-    }
-    caps[ncaps++] = (struct msg_cap){
-        .object = p1, .rights = SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE
-    };
-    bedrock_send_caps(init_endpoint, &m, caps, ncaps);
+    bedrock_send(init_endpoint, &m, p1, SYS_RIGHT_SEND | SYS_RIGHT_RECV);
     port_bind(which, p1, p0);
 }
 
@@ -842,29 +865,24 @@ static int vault_port_open(void);
  * and hears EXITED for every other cell on this endpoint. */
 static void give_init(
     struct cell* c, const char** envp, uint32_t binaries, int agent, int peer, int gpu, int vault) {
-    bool root = boot_root_slot() >= 0;
-    bool network = root ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
-    bool filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
-    bool source = root ? boot_root_role("source=", 7) : env_value(envp, "source=") != NULL;
-    int  build = 0;
-    if (boot_build_worker()) {
-        uint8_t digest[32];
-        sha256(object_at(c->binary_object)->host, c->binary_size, digest);
-        if (!memcmp(digest, build_grants[1], sizeof digest))
-            build = port_open(PORT_BUILD);
-        else if (boot_desktop_flags())
-            bedrock_die("boot: shared desktop requires the verified first cell");
-        else
-            print_str(
-                BEDROCK_STDERR, "bedrock: build port withheld: init differs from boot manifest\n");
+    bool    root = boot_root_slot() >= 0;
+    bool    network = root ? boot_root_role("quic=", 5) : env_value(envp, "quic=") != NULL;
+    bool    filesystem = root ? boot_root_role("fs=", 3) : env_value(envp, "fs=") != NULL;
+    bool    source = root ? boot_root_role("source=", 7) : env_value(envp, "source=") != NULL;
+    uint8_t key[32];
+    bool    installed = verified_init(c);
+    if (installed && !boot_installation_key(key)) {
+        print_str(BEDROCK_STDERR, "bedrock: installation withheld: no key from the runner\n");
+        installed = false;
     }
     /* Only the verified bootstrap may connect a source slot to the local vault. */
-    if (build && agent && boot_root_source())
+    if (installed && agent && boot_root_source())
         vault = vault_port_open();
     uint32_t objects =
-        (build ? 14u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u) + (vault ? 2u : 0u);
+        (installed ? 12u : 11u) + binaries + (gpu ? 3u : 0u) + (network ? 2u : 0u)
+        + (vault ? 2u : 0u);
     _Static_assert(
-        14 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
+        12 + SYS_BOOT_BINARIES_MAX + 3 + 2 + 2 <= OBJECTS_AHEAD,
         "objects_room answers for init's objects at once");
     if (!objects_room(NULL, objects) || cell_cap_reserve(c, 1) < 0) {
         bedrock_die("no room for init's objects");
@@ -906,7 +924,7 @@ static void give_init(
     }
     give_instance(b1, (uint32_t)instance, network, env_value(envp, "dhcp=") != NULL);
     /* Only a verified bootstrap can authenticate the source slot's clipboard. */
-    if ((!boot_root_source() || build) && clipboard_probe()) {
+    if ((!boot_root_source() || installed) && clipboard_probe()) {
         int64_t clipboard = object_create_clipboard();
         if (clipboard < 0) {
             bedrock_die("no room for the clipboard");
@@ -914,9 +932,10 @@ static void give_init(
         m.kind = SYS_BOOT_CLIPBOARD;
         bedrock_send(b1, &m, (uint32_t)clipboard, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
     }
-    if (build) {
-        build_granted = true;
-        give_port(PORT_BUILD, SYS_BOOT_BUILD);
+    if (installed) {
+        installation_granted = true;
+        give_installation(key);
+        memset(key, 0, sizeof key);
     }
     if (agent) {
         give_port(PORT_AGENT, SYS_BOOT_AGENT);
@@ -2320,7 +2339,7 @@ static int init_hears(void) {
  * boot queue slot for lifecycle traffic. No caller-supplied capability
  * enters init's table. */
 int64_t bedrock_request_program(struct cell* c, const struct sys_program_key* key) {
-    if (!build_granted || !bedrock_init_cell || !init_hears() || c == bedrock_init_cell)
+    if (!installation_granted || !bedrock_init_cell || !init_hears() || c == bedrock_init_cell)
         return SYS_E_INVALID;
     if (object_queue(init_endpoint)->count >= SYS_CHANNEL_DEPTH - 1)
         return SYS_E_BUSY;
@@ -3305,7 +3324,7 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     }
     vm_reap_previous();
     boot_start(envp, (const char*)(uintptr_t)auxv_get(envp, LINUX_AT_EXECFN));
-    boot_build_check();
+    boot_manifest_check();
     boot_words_check(argc > 1);
     if (boot_desktop_requested() && argc > 1 && !env_value(envp, "first="))
         bedrock_die("boot: shared desktop requires an owner");
@@ -3333,10 +3352,9 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     gpu_local = installed_panel || (panel != NULL && env_value(envp, "gpu=") != NULL);
     port_review = installed_panel;
     if (installed_panel && boot_again()) {
-        /* vm_reap_previous has collected the old operator, presenter
-         * and worker. Only PID 1 can recreate the private SD key. */
+        /* vm_reap_previous has collected the old operator and presenter. */
         static const char* const paths[] = {
-            "/dev/vport0p8", "/review/display", "/metrics/panel", "/metrics/presented"
+            "/review/display", "/metrics/panel", "/metrics/presented"
         };
         for (uint32_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
             int64_t r = linux_call6(

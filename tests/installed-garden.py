@@ -230,7 +230,7 @@ fn main boot rchan sys.llm.Grant = {{
         assert draft != src("hash", personal)
         garden("halt")
 
-        # Rebuild the image with the same foundation and compiler grants.
+        # Rebuild the image with the same foundation and boot manifest.
         subprocess.run(["gmake", "build", "-W", "_build/build-grants"], cwd=ROOT, check=True, timeout=600)
         answer = "G model: The local model answered."
         for root in (custom, with_model):

@@ -8,5 +8,4 @@
 #include "gpuring.h"
 
 #include <libproc.h>
-#include "../../cell/build.h"
 #endif

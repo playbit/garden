@@ -48,7 +48,6 @@ done | LC_ALL=C sort -u)
   echo "file /system-assets $b/system-assets 0444 0 0"
   echo "file /init $b/bedrock 0755 0 0"
   if [ "$image" = garden-compiler ]; then
-    cat "$b/cc-files"
     echo "file /build-grants $b/build-grants 0400 0 0"
     echo "file /compiler $b/native/guest/compiler.bin 0444 0 0"
   fi

@@ -59,7 +59,7 @@ def seed(directory, installed):
         if installed:
             key = directory / "build-cache.key"
             if key.stat().st_mode & 0o077 or key.stat().st_size != 32:
-                raise RuntimeError("expected a private compiler key")
+                raise RuntimeError("expected a private installation key")
         else:
             image.replace(build / "pi-gpu/initial.store")
     finally:

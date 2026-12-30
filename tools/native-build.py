@@ -12,6 +12,10 @@ finished by then has neither file.
 
 --inputs names the target: target.bin, guest/sdk and linker/runtime.bin. A
 .bin is what the compiler returned. The caller admits it.
+
+--connect takes the peer socket of a VM that somebody else booted with the
+compiler image, such as host/firecracker/run.py. They judge its end, and its
+console tells a cell that ran out of memory from one with a fault.
 """
 import argparse
 import os
@@ -175,6 +179,12 @@ class Batch:
             except OSError:
                 pass
 
+    def greet(self, peer):
+        greeting = receive(peer, 1)
+        if greeting not in (b"S", b"R"):
+            raise Failure("the compiler image speaks another protocol than this driver")
+        self.records = greeting == b"R"
+
     def start(self, tmp, disk, log):
         """Start the VM and return its connection, once the batch cell has
         said that it is there. macOS can refuse a guest's first console
@@ -192,10 +202,7 @@ class Batch:
             try:
                 peer = connect(path, self.vm)
                 peer.settimeout(60)
-                greeting = receive(peer, 1)
-                if greeting not in (b"S", b"R"):
-                    raise Failure("the compiler image speaks another protocol than this driver")
-                self.records = greeting == b"R"
+                self.greet(peer)
                 return peer
             except (Failure, OSError):
                 if peer:
@@ -244,6 +251,13 @@ class Batch:
 
     def run(self):
         args = self.args
+        if args.connect:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.settimeout(60)
+                peer.connect(str(args.connect))
+                self.greet(peer)
+                self.exchange(peer)
+            return
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="gbuild-") as tmp, tempfile.TemporaryFile() as log:
             disk = Path(tmp) / "store"
             with disk.open("wb") as f:
@@ -281,6 +295,7 @@ def main(arguments=None):
     parser.add_argument("--memory", type=int, help="the VM's MiB, 2048 for each job if not given")
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
     parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
+    parser.add_argument("--connect", type=Path, help="the peer socket of a VM that is already running")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
     args = parser.parse_args(arguments)
@@ -299,7 +314,9 @@ def main(arguments=None):
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
-        if not args.image and not (SEED / "seed.ok").exists():
+        if args.connect and (args.image or args.memory or args.log):
+            raise Failure("--connect takes a VM as it is, without --image, --memory or --log")
+        if not args.connect and not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
         args.image = args.image or SEED / "image.cpio"
         # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.

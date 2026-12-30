@@ -331,7 +331,7 @@ def sequence(binaries, groups):
             log = subprocess.check_output(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio",
                                            cmd, "2048", "4", f"share={Path.cwd()}", f"disk={disk}"],
                                           stderr=subprocess.STDOUT, text=True, timeout=90)
-            assert "cc-service:" not in log and log.count(": fault:") == int(FAULT in group), log
+            assert log.count(": fault:") == int(FAULT in group), log
             lines.append(output(log, group))
         return "".join(lines)
 
