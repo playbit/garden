@@ -1419,8 +1419,12 @@ static bool pulls(bool last) {
             /* Another task can close a global end while a select waits on
              * it. The channel now in its place is not this waiter's. */
             const struct channel* ch = channel_of(h, kind_of(h));
-            if (!ch)
+            if (!ch) {
+                /* Bedrock still completes a send that it has accepted. */
+                if (t->seq)
+                    external = true;
                 continue;
+            }
             uint32_t i = index_of(h);
             if (ch->shared)
                 external = true;
