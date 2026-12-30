@@ -87,17 +87,9 @@ If the boot selection requires a compiler, reject missing or mismatched
 bytes. A change of recipe can cause a cold miss. Never relabel old rows
 or invalidate an independently retained boot selection.
 
-**Result.** Source maps the compiler's Memory frozen and checks it
-[in place](#the-private-compiler-endpoint). Next, give init read access
-to those same bytes. Init independently verifies the bytes and direct
-requirements it admits and commits a private durable entry. Release
-temporary references on every path, including cancellation and late
-replies. An export may need its own reader until delivery completes.
-
-Remove the staging buffer and offset requests between Source and init
-once every consumer of that buffer has moved. Keep external streaming
-where a transport requires it. Measure copied bytes, mapped address space,
-peak charged memory and how long exports hold the owner's resources.
+**Result.** Source and init read the compiler's one Memory
+[in place](#the-private-compiler-endpoint). Init verifies the bytes it
+admits and commits its own copy.
 
 **Experiment after transfer.** A capability transfer leaves the charge
 with its owner. [Program admission](../bedrock/program.c) checks ownership
@@ -157,22 +149,31 @@ A standalone runtime uses three roots and the union of their records.
 The compiler receives no handle for the source graph, compiler service or cache.
 
 Source waits for both the reply and successful child exit. A successful
-reply carries the length and a read-only Memory object. Source maps it
+reply carries the length and a Memory object that Source can read and
+pass on. Source maps it
 frozen, which Bedrock refuses while anything can still write it. The
 compiler's own handles are gone before its exit status is readable.
 Source checks the size, hashes the bytes once and verifies the program
 and blob metadata, all in place. It keeps the Memory until the request
-is answered, then drops it, whether the build succeeded or not.
+is answered, then drops it, whether the build succeeded or not. For an
+explicit build that is once the gateway has taken the last bytes.
 Diagnostic replies carry no capability. Errors, a full
 completion queue or deadline expiry release the job without publishing.
 The job budget is 120 seconds.
 
 Init accepts build results on its private Channel
-to that source cell. The binary follows its result in pieces of
-`INIT_TRANSFER_SIZE`, a megabyte, through the Memory object the two
-share: init asks for each piece by its offset and writes it into the
-binary's Space, so a binary is never held twice in init. Init's drop of
-its end of the Channel gives the rest up. [The exchange](../cell/build_cache.h)
+to that source cell. The same message carries the compiler's Memory.
+Init makes the frozen check again, copies the bytes into the binary's
+Space and hashes that copy, which has to match Source's result. It then
+drops its handle. A new runtime goes to init the same way.
+[The exchange](../cell/build_cache.h)
+
+The Memory stays charged to the share the compiler ran in until both
+have dropped it, and Bedrock starts no new root in that slot before then.
+Source serves one request at a time, so a slow client keeps one such
+Memory, or one object of init's pool for a cache hit. Init's pool evicts
+other objects meanwhile. Each build also uses about 6 MiB of init's and of
+Source's window addresses, of which a cell has 256 GiB for its life.
 
 ```mermaid
 sequenceDiagram
@@ -182,7 +183,7 @@ sequenceDiagram
   participant G as G compiler
   H-->>I: Private boot preface with instance key and SDK fingerprint
   I-->>H: Acknowledge complete preface
-  I->>S: Grant build endpoint, private reply memory and checked front-end identity
+  I->>S: Grant build endpoint and checked front-end identity
   H-->>S: INFO with the public SDK fingerprint
   I->>I: Lookup code hash and active toolchain
   alt Cache miss
@@ -191,13 +192,10 @@ sequenceDiagram
     S->>I: Job with a read-only snapshot and target inputs
     I->>G: Start the approved Program on the Job
     I-->>S: Cell
-    G-->>S: Read-only binary or diagnostic
-    S->>S: Verify child exit and result
-    S-->>I: Checked result and starts, or diagnostic
-    loop each megabyte of the binary
-      I->>S: The piece's offset
-      S-->>I: The offset, once the piece is in the reply memory
-    end
+    G-->>S: Memory with the binary, or diagnostic
+    S->>S: Verify child exit, frozen Memory and result
+    S-->>I: Checked result, starts and the Memory, or diagnostic
+    I->>I: Check frozen, copy into the binary's Space, hash, drop
   end
   alt Verified executable available
     I->>I: Verify on fill, start with caller's label and wiring
@@ -858,6 +856,8 @@ direct edges to indexes. For each exact B, `PROGRAM_IMAGE` returns a live
 Image or asks init to supply frozen bytes and assets. On a miss Bedrock
 checks the digest, executable and resource layout and takes its own hold
 on the pool object. Init releases the pool slot when it has no other user.
+An export of the same binary counts as one while its client reads. The slot
+then stays taken until the Image goes.
 `PROGRAM_SELECT` checks the root key including the boot type and returns
 a [prepared entry](system.md#executable-lifetime). Init drops the temporary
 Images and moves the Program into the reply. G passes it as the child's
