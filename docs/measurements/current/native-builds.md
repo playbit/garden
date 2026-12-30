@@ -37,6 +37,9 @@ became a program that native G builds. A one-line program still takes
 1.21 s, and the compiler's peak memory is within 2 MiB of before.
 [Dec 29, the compiler as a program](../compiler-program.md)
 
+Checking the compiler's result for Home takes Source 1.5 ms, 3.5 ms
+before it read the result in place. [Dec 29, a result read in place](../compiler-result.md)
+
 ## Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full
