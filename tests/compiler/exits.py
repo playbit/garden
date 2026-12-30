@@ -19,6 +19,7 @@ type Held = rec tx wchan int, name Name, n int
 type Deep = rec held Held, n int
 type Mix = rec tap Tap, name Name, n int
 type May = rec tx opt wchan int, n int
+global slot opt Tap
 fn ints n int -> buffer int = { var xs = buffer int; for i in 0..n { push xs i }; xs }
 fn name n int -> Name = Name { (if n == 0 then "none" else "a text past fifteen bytes"), n }
 fn tap t ref Tap -> Tap = Tap { 2, clone t.tx }
@@ -31,6 +32,8 @@ fn given t opt Tap, n int -> int = if let v = t then v.n + n else n
 fn see tx ref wchan int = { print "" }
 fn seen tx ref wchan int, n int = { print n }
 fn again t ref opt Tap, n int = { print n }
+fn later_again t ref opt Tap, n int = { yield (); print n }
+fn kept a Tap, m int, n int = { print a.n m n }
 fn look t ref Held, n int = { print t.name.n n }
 fn both a Tap, t ref Tap, b opt Tap, n int = { print a.n t.n n; if b then print "" }
 fn later tx wchan int -> Tap = { yield (); Tap { 2, tx } }
@@ -65,13 +68,18 @@ CALLS = {
     "renewed_found": "var c = Some (held t); let v = whole (if let z = c then z else held t) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_option": "var c = may t; let _ = take (try c) (if true then { c = may t; Q } else 0)",
 }
-# An operand that a parameter borrows stays with its variable.
-BORROWS = {
-    "tap": "var c = tap t; both (tap t) c (tap t) A",
-    "handle": "var c = clone t.tx; seen c A",
-    "option": "var c = may t; again c A",
-    "record": "var c = held t; look c A",
-    "field": "var c = Two { (tap t), (tap t) }; both (tap t) c.b (tap t) A",
+# These calls never run. A borrowed operand stays with its variable then.
+# A second channel tells a value that closes twice from one that never does.
+UNREACHED = {
+    "lent_record": "var c = tap t; both (tap t) c (tap t) A",
+    "lent_handle": "var c = clone t.tx; seen c A",
+    "lent_option": "var c = may t; again c A",
+    "lent_text": "var c = held t; look c A",
+    "lent_field": "var c = Two { (tap t), (tap t) }; both (tap t) c.b (tap t) A",
+    "lent_global": "slot = may t; let b = spawn coro later_again slot A; let _ = await b",
+    "option": "var c = may t; let _ = given c A",
+    "renewed": "let x, _ = channel int; var c = tap t; kept c (if n < 9 then { c = Tap { 3, clone x }; 3 } else 4) A",
+    "renewed_last": "let x, _ = channel int; var c = tap t; kept c 3 (if how == 1 then { c = Tap { 3, clone x }; return 1 } else if how == 2 then { c = Tap { 3, clone x }; break } else if how == 3 then continue else return 5)",
 }
 FIELDS = {
     "fixed": "let b = Tap { tx = clone t.tx, n = Q }; assert b.n == 5",
@@ -100,7 +108,7 @@ def program(forms):
         text += f"fn f_{name} t ref Tap, n int, how int -> int = {{ for _ in 0..2 {{ {form}; return 5 }}; 6 }}\n"
         text += f"fn g_{name} t ref Tap, n int, how int, end (fn int -> int) -> int = {{ for _ in 0..2 {{ {form}; return end 4 }}; 6 }}\n"
         main += f"  for how in 0..8 {{\n    let tx, rx = channel int\n    var t = Tap {{ 1, tx }}\n"
-        main += f"    let got = if how < 4 then f_{name} (ref t) 0 how else (g_{name} (ref t) 0 (how - 4) {{ it + 1 }})\n    drop t\n"
+        main += f"    let got = if how < 4 then f_{name} (ref t) 0 how else (g_{name} (ref t) 0 (how - 4) {{ it + 1 }})\n    drop t\n    slot = None\n"
         main += "    let want = if how % 4 == 0 then 5 else if how % 4 == 1 then 1 else 6\n"
         main += f"    if got != want || !(closed rx) then {{ print \"{name} \" how \" gave \" got \"\\n\"; bad = true }}\n  }}\n"
     return text + "fn main = {\n  var bad = false\n" + main + "  assert !bad\n}\n"

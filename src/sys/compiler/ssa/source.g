@@ -1034,6 +1034,8 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- context. Earlier operands must survive later side effects.
 -- The child schema check runs immediately after this value.
 -- Count the remaining arguments beyond it for capture.
+-- A call that never runs has no target. Its operands are only dropped,
+-- so each keeps the value it had.
 -- The slices of a held array point into its own stack. A copy of
 -- its slots alone would lose them, so it goes by address, as a record.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
@@ -1095,15 +1097,17 @@ fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u
     if item.kind != types.Tuple && later == 1 && intrinsic tree head == input.WRITE_BYTES then capture = true
     if member >= 0 && tree.nodes[int tree.definitions[member].node].c != 0 then {
       let target = int targets[int step.node]
-      if target < 2 || target > imports.signatures.len then return "missing array callee"
-      let signature = imports.signatures[target - 1].ty
-      var param = t.items[int signature].a
-      let index = int (types.count t param) - later - 1
-      if index < 0 then return "missing array parameter"
-      for _ in 0..index { param = t.items[int param].b }
-      let formal = instance.outer t t.items[int param].a
-      borrowed = !inline_value t formal
-      capture = formal.kind != types.Tuple && !borrowed && (later != 0 || tree.nodes[int step.node].kind == parse.Call)
+      if target == 0 then capture = true else {
+        if target < 2 || target > imports.signatures.len then return "missing array callee"
+        let signature = imports.signatures[target - 1].ty
+        var param = t.items[int signature].a
+        let index = int (types.count t param) - later - 1
+        if index < 0 then return "missing array parameter"
+        for _ in 0..index { param = t.items[int param].b }
+        let formal = instance.outer t t.items[int param].a
+        borrowed = !inline_value t formal
+        capture = formal.kind != types.Tuple && !borrowed && (later != 0 || tree.nodes[int step.node].kind == parse.Call)
+      }
     }
   }
   let held = item.kind == types.Fixed && stack_record t item
@@ -2468,13 +2472,12 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         if target < 0 || target >= symbols.len then return "unsupported call target"
         let why = call_operands catalog tree t inferred targets writes stack[first..depth] n.b stop q.functions[target].signature
         let placed = arm_placed arms[0..pending] pending (u32 id)
-        if stop != 0 then {
-          targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
-          push writes Write { n.a, q.functions[target].signature }
+        if why.len != 0 then {
+          if stop == 0 then return why
+          targets[id] = u32 input.FUNCTIONS + 1
           continue
         }
-        if why.len != 0 then return why
-        if instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
+        if stop == 0 && instance.stack_sequence (instance.outer t inferred[id]).kind && u32 id != initializer then {
           if initializing then return "unsupported buffer in initializer"
           let home = if placed then arms[pending].value else take_stack scopes[0..open] TEMPORARY active need
           if home == 0 then return "data stack capacity"
@@ -2483,12 +2486,17 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let callee = q.functions[target]
         var value = n.b
         var param = t.items[int callee.signature].a
-        while value != 0 {
+        while value != stop {
           let lent = instance.borrows t t.items[int param].a
           if (lent || addressed t (instance.outer t inferred[int value])) && !settle_values catalog tree t inferred targets writes active need value lent then return "data stack capacity"
           if !lent && !settle_owners tree t inferred writes active need value then return "data stack capacity"
           value = tree.nodes[int value].next
           param = t.items[int param].b
+        }
+        if stop != 0 then {
+          targets[id] = 0
+          push writes Write { n.a, callee.signature }
+          continue
         }
         if !spawn_task then {
           let formals = tree.nodes[int tree.definitions[int callee.member].node].a
@@ -4283,10 +4291,10 @@ fn schedule_arguments s ref Builder, tree ref types.Source, t ref types.Table, i
     id = tree.nodes[int id].next
   }
   if direct && signature == 0 && !interrupted then return "missing call target"
-  if !interrupted then depth = instance.save stack (copy depth) Step { step.node, 1 }
+  if !interrupted || direct then depth = instance.save stack (copy depth) Step { step.node, 1 }
   for i in 0..count {
     let k = count - 1 - i
-    if interrupted && (i == 0 || !direct) then depth = schedule stack (copy depth) args[k] s.count true else {
+    if interrupted && !direct then depth = schedule stack (copy depth) args[k] s.count true else {
       let want = if wants[k] == 0 || interrupted && !instance.borrows t wants[k] then inferred[int args[k]] else wants[k]
       if direct then mark_owner s t (copy depth) want
       depth = schedule_value t inferred stack (copy depth) args[k] (if interrupted then u32 0 else wants[k])
@@ -5640,13 +5648,14 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
   ""
 }
 
-fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, flags u32 -> str = {
+fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, writes slice u32 -> str = {
+  let flags = writes[int step.node]
   let token = tree.input.tokens[int n.token]
   let phase = step.phase
   if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n (int flags)
   if token.kind == lex.Spawn && targets[int step.node] == 0 && (n.flags == 1 || n.flags == 2) then {
     let call = resolve.invocation tree.nodes n
-    return schedule_arguments s tree t inferred stack depth step call.b true 0
+    return schedule_arguments s tree t inferred stack depth step call.b true writes[int call.a]
   }
   if token.kind == lex.Spawn && n.flags == 3 then return start_program f s imports pool tree t inferred stack depth step n
   if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports pool tree t inferred targets stack depth step n
@@ -6605,7 +6614,7 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
       }
       parse.Prefix | parse.Await => {
         if entry != 0 then return "unsupported application prefix"
-        let why = lower_prefix f s imports pool tree t inferred targets stack depth step n ty writes[int step.node]
+        let why = lower_prefix f s imports pool tree t inferred targets stack depth step n ty writes
         if why.len != 0 then return why
       }
       parse.Name => {

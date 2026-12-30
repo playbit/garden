@@ -2498,7 +2498,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # The C build leaks most of the owners in these.
     tasks.append(("exits_calls", exits.program(exits.CALLS)))
     tasks.append(("exits_fields", exits.program(exits.FIELDS)))
-    tasks.append(("exits_borrows", exits.program(exits.BORROWS)))
+    tasks.append(("exits_unreached", exits.program(exits.UNREACHED)))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
