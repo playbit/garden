@@ -62,7 +62,7 @@ fn validate args slice bind.Argument, sites slice bind.Call, t ref types.Table, 
   if t.excess_store && t.error.len == 0 then types.fail t "inconsistent storage namespace count"
 }
 
-fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t ref types.Table, tree ref types.Source, bindings ref bind.Bindings, s ref snapshot.Snapshot, fields ref buffer u32, executable slice u32, q ref instance.Queue, edges ref buffer instance.Call, targets ref buffer u32, postorder ref buffer u16, inferred ref buffer u32 = {
+fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t ref types.Table, tree ref types.Source, bindings ref bind.Bindings, s ref snapshot.Snapshot, fields ref buffer u32, executable slice u32, q ref instance.Queue, edges ref buffer instance.Call, targets ref buffer u32, postorder ref buffer u16, inferred ref buffer u32, errors ref buffer byte = {
   instance.seed q t tree s.root s
   var pins = buffer arr 32 byte
   var schemas = buffer hash.Identity
@@ -73,7 +73,12 @@ fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t r
   }
   instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred[0..inferred.len])
   if t.error.len != 0 || t.excess_store then return
-  if let errors = t.output then { if errors.len != 0 then return }
+  if let refused = t.output then { if refused.len != 0 then return }
+  if late.whole errors t tree != 0 then return
+  var called = buffer u32
+  for _ in tree.nodes { push called 0 }
+  late.check errors t tree s bindings q fields messages edges[0..edges.len] inferred[0..inferred.len] called[0..called.len]
+  if errors.len != 0 then return
   var digests = buffer arr 32 byte
   var deps = buffer code.Requirement
   let digest = code.digest digests deps identities true q t tree bindings s edges[0..edges.len] targets[0..targets.len] pins[0..pins.len] fields schemas[0..schemas.len]
@@ -147,7 +152,7 @@ fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var inferred = buffer u32
   var identities = buffer hash.Identity
   var declared = buffer byte
-  if t.error.len == 0 then specialize declared identities t tree bindings s fields executable[0..executable.len] q edges targets postorder inferred
+  if t.error.len == 0 then specialize declared identities t tree bindings s fields executable[0..executable.len] q edges targets postorder inferred errors
   if errors.len != 0 then return Image { }
   validate args[0..args.len] sites[0..sites.len] t tree scope bindings s parser executable[0..executable.len] true
   if t.error.len != 0 then {
