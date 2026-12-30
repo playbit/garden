@@ -8334,8 +8334,7 @@ fn names_place tree ref types.Source, t ref types.Table, inferred slice u32, id 
 
 -- An argument can take an owner's record from a local, or from an option in
 -- one, that a later argument gives a new record in the same place. Copy it
--- aside then. The function may assign the local anywhere: a needless copy does
--- no harm. The alternatives of a choice share a stack.
+-- aside then. The alternatives of a choice share a stack.
 fn settle_owners tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, active ref u64, need ref int, arg u32 -> bool = {
   let item = instance.outer t inferred[int arg]
   if tree.nodes[int arg].next == 0 || !stack_record t item || !owns_fields t item then return true
@@ -8345,7 +8344,7 @@ fn settle_owners tree ref types.Source, t ref types.Table, inferred slice u32, w
     let n = tree.nodes[int place.node]
     let tries = n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try
     let source = if tries then tree.nodes[int n.a] else n
-    let settled = source.kind == parse.Name && assigned tree tree.refs[int source.token]
+    let settled = source.kind == parse.Name && assigned tree t inferred tree.refs[int source.token] item.plain
     if settled then {
       if stack == 0 then stack = stack_run 1 active need
       if stack == 0 then room = false else push writes Write { place.node, stack | SETTLED_VALUE }
@@ -8355,11 +8354,15 @@ fn settle_owners tree ref types.Source, t ref types.Table, inferred slice u32, w
   room
 }
 
-fn assigned tree ref types.Source, slot u32 -> bool = {
+-- Whether any assignment gives a local in this slot such a record. It can be
+-- in another function, or before the use: a needless copy does no harm.
+fn assigned tree ref types.Source, t ref types.Table, inferred slice u32, slot u32, record u32 -> bool = {
   for n in tree.nodes {
     if n.kind != parse.Assign then continue
     let to = types.operand tree n.a
-    if to.kind == parse.Name && tree.refs[int to.token] == slot then return true
+    if to.kind != parse.Name || tree.refs[int to.token] != slot then continue
+    let item = instance.outer t inferred[int n.a]
+    if (if item.kind == types.Optional then instance.outer t item.a else item).plain == record then return true
   }
   false
 }
