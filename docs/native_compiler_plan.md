@@ -182,16 +182,7 @@ proceed independently of the Bedrock port.
 The Linux service is gone. A [verified installation](source-build.md#verified-installations)
 gets its key and manifest from Bedrock, and its kept builds start without a
 compiler. Source and init read a result from the compiler's own Memory
-[in place](source-build.md#a-build). One experiment is left.
-
-**First launch from the result.** A capability transfer leaves the charge
-with its owner. [Program admission](../bedrock/program.c) checks ownership
-and absence of writers. Try letting init allocate the output, keep read
-access and supply the compiler the sole writer. After successful checks,
-can init use the frozen output for the first launch without reading it
-back from storage? Compare with a right-sized copy for small binaries.
-Avoid retaining a maximum-sized buffer per live program. Preserve cold
-launch after eviction and restart. Defer a new ownership operation.
+[in place](source-build.md#a-build).
 
 Rebuilding Bedrock in G and recovering a failed kernel remain separate D6 work.
 
