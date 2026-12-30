@@ -160,11 +160,18 @@ def identities(runtime, build, profile):
     """Same store and source across compiler, target, and runtime changes."""
     tree = profile / "src"
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
-    (tree / "probe.g").write_text(r'''fn main = {
-  let t = monotime ()
+    # Both compilers make the same bytes of this. A buffer of main's own would
+    # differ: "normal" takes its stack releases from the C checker, which gives
+    # the stack back before the cell ends.
+    (tree / "probe.g").write_text(r'''fn held n int -> int = {
   var b = buffer int
-  push b 42
-  print "native result " b[0] " " (monotime () >= t) "\n"
+  push b n
+  b[0]
+}
+
+fn main = {
+  let t = monotime ()
+  print "native result " (held 42) " " (monotime () >= t) "\n"
 }
 ''')
     code = first = None
