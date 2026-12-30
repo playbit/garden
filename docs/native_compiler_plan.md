@@ -250,7 +250,7 @@ These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
 directory trees in a G cell. The pinned fixtures match 246 check reports,
-152 accepted build inputs and 318 rejections, including diagnostic
+152 accepted build inputs and 320 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in
 [`program.c`](../lang/program.c). C alone still checks the layouts of
@@ -264,6 +264,11 @@ G reports the first type error of a statement. C may go on in the same
 statement and add more, some of which only follow from the first. A
 program that either refuses the other refuses too, but for one: C lets no
 `opt opt ref` leave the block that binds it, wherever the reference points.
+
+The native compile stops at the first error and leaves some checks to the
+check before it, such as a reference held while mapped memory is taken out of
+the same value. That check is C's today. Before C's goes, every program must
+pass the G front end before it is compiled.
 
 The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before

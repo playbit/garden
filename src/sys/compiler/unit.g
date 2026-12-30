@@ -418,6 +418,15 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     }
     if sym.owner == 0 && space == 0 && !parse.primitive word && !parse.constructor word && (!resolve.builtin word || lex.same word "sourceof") then sym = passed
     let last = if field then input.tokens[parse.after input token].kind != lex.Dot else token == int n.token
+    var limit = if field then token else int n.token
+    if field then {
+      var step = limit
+      while input.tokens[step].kind == lex.Lower && input.tokens[parse.after input step].kind == lex.Dot {
+        step = parse.after input (parse.after input step)
+      }
+      if input.tokens[step].kind == lex.Upper then limit = step
+    }
+    if sym.owner != 0 && field && limit != token then blocked = true
     if sym.owner != 0 && !blocked then {
       let target = s.definitions[int sym.owner - 1]
       let decl = p.nodes[int target.node]
@@ -464,28 +473,23 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         return
       }
       let unknown = !absolute && first == token && last && n.kind == parse.NamedType
-      var limit = if field then token else int n.token
-      if field && space == 0 && !blocked then {
-        var step = limit
-        while input.tokens[step].kind == lex.Lower && input.tokens[parse.after input step].kind == lex.Dot {
-          step = parse.after input (parse.after input step)
-        }
-        if input.tokens[step].kind == lex.Upper then limit = step
-      }
-      let end = input.tokens[limit]
-      let start = int input.tokens[first].offset
       var label = buffer byte
       if absolute || alias then push label 64
       if alias then {
         let ns = s.spaces[alias_space]
         parse.put label input.source[ns.start..ns.end - 1]
+      } else parse.put label word
+      var step = first
+      while step != limit {
+        step = parse.after input (parse.after input step)
+        push label 46
+        parse.put label (parse.spelling input step)
       }
-      parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
       let plain = first == token && !absolute && last && !importing
       let within = !s.standalone && (prefix.len == 0 || path.len >= prefix.len && lex.same path[0..prefix.len] prefix)
       let whole = last || field && limit == token
       let ends = if absolute then prefix.len == 0 && whole else whole || !s.standalone
-      let no_name = blocked || taken || space != 0 || op == resolve.Kind || lex.same word "it" && !importing && !absolute || importing && s.standalone
+      let no_name = blocked || taken || space != 0 || op == resolve.Kind || lex.same word "it" && limit == first && !importing && !absolute || importing && s.standalone
       let pending = !no_name && (first == token && ends || within)
       missing names r s input token label[0..label.len] pending unknown
       names.issues[names.issues.len - 1].bare = plain && !unknown
@@ -1232,8 +1236,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     parse.put out "cannot print "
     type_name out t tree t.actual
   } else if lex.same message "unresolved function" || lex.same message "unresolved name" || lex.same message "expected a local" then {
-    parse.put out (parse.spelling tree.input (int t.subject))
-    parse.put out " (pending)"
+    let word = parse.spelling tree.input (int t.subject)
+    parse.put out word
+    parse.put out (if lex.same word "it" then " (final)" else " (pending)")
   } else if lex.same message "expected one handle argument" || lex.same message "conversion takes one argument" then {
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out " takes 1 argument, got "
