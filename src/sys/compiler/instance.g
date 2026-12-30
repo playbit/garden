@@ -236,7 +236,7 @@ fn close_loan t ref types.Table, value u32, source u32, mark int, scope_end bool
 -- Nor can it hold one into a binding of a rank from limit, whose scope
 -- ends before the place's.
 fn stored_in t ref types.Table, target u32, source u32, token u32, place u32, limit u32, before_scope u32 = {
-  if !types.recovering t || source == 0 then return
+  if !t.recording_body || source == 0 then return
   let site = loan t { source = source, token = token, operation = place, first_closed = PARTIAL, limit = limit, before_scope = before_scope, statement = t.statement }
   push t.uses (use_site site target LoanCheck)
 }
@@ -3020,10 +3020,11 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   } else if (outer t place).kind != types.Slice then {
     let owner = int (destination.storage & PARTIAL - 1)
     if !destination.link_field then keep_loan t tree locals (if slot != 0 then slot else owner) place access.loan
-    if types.recovering t && destination.token != 0 && !destination.link_field && (reference t place || contains t tree place Roots) then {
+    if t.recording_body && destination.token != 0 && !destination.link_field && (reference t place || contains t tree place Roots) then {
       let holder = if slot != 0 then slot else owner
       let source = stored_loan t tree value access
-      if destination.loan != 0 && source != 0 then {
+      let named = slot != 0 && !reference t locals[slot - 1].ty
+      if destination.loan != 0 && source != 0 && !named then {
         stored_in t place source 0 destination.token 0 before_scope
         let dst = t.loans[int destination.loan - 1]
         let site = loan t { source = source, retarget = (if dst.far then dst.source else destination.loan), operation = destination.token, statement = t.statement, root_name = access.token }
