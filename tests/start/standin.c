@@ -53,7 +53,8 @@ void cell_main(const struct sys_boot_info* boot) {
                     clients += display && !home;
                     /* Home's first are its display, when it is not Home itself, and the gateway. */
                     if (home && (m.flags || ++named > (direct ? 1 : 2))) {
-                        cell_assert(m.flags || !memcmp(m.path, QUITTER, sizeof QUITTER - 1));
+                        cell_assert(
+                            m.flags || (direct && !memcmp(m.path, QUITTER, sizeof QUITTER - 1)));
                         closed(e);
                         last = ++granted == (direct ? 3 : 1);
                     }
