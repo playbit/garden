@@ -394,7 +394,14 @@ fn values tree ref types.Source, w ref Walk, list u32 = {
 }
 
 fn into out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, fields ref buffer u32, w ref Walk, node u32, want u32 = {
-  if varies out t tree s fields w want then add w { op = Place, node = node, want = want } else value w node want false
+  if varies out t tree s fields w want then add w { op = Place, node = node, want = want } else value w node want (lends t want)
+}
+
+-- A new array has no stack where a field takes a view of it.
+fn lends t ref types.Table, want u32 -> bool = {
+  var id = want
+  while id != 0 && t.items[int id].kind == types.Optional { id = t.items[int id].a }
+  id != 0 && t.items[int id].kind == types.View
 }
 
 -- A program function by its declaration, 0 when no instance is one.

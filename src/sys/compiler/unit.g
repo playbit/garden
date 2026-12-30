@@ -751,7 +751,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
     parse.put out (instance.local_name tree t.subject)
     parse.put out " -> the block's result"
   } else if lex.same message "escape to place" then {
-    parse.put out (instance.local_name tree t.subject)
+    if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
     parse.put out " -> "
     place out tree t.expected
   } else if lex.same message "shrink through place" then {
