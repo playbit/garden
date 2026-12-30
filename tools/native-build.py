@@ -272,7 +272,7 @@ class Batch:
                     args.log.write_bytes(log.read())
 
 
-def main():
+def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tree", type=Path, default=Path("src"))
     parser.add_argument("--inputs", type=Path, default=Path("_build/native"))
@@ -283,7 +283,7 @@ def main():
     parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
     for name in args.root:
         if not re.fullmatch(r"[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", name, re.ASCII):
             parser.error(f"{name}: not a qualified function name")
