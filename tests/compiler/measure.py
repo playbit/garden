@@ -48,7 +48,7 @@ def measure(profile, build, runtime, tool):
             lines = console.read_bytes()[pos:]
             jobs = re.findall(rb"native: build ([a-f0-9]{64}) ([a-f0-9]{64})", lines)
             expected = [(keys[case].encode(), tool.hex().encode())] if mode == "build" else []
-            assert jobs == expected and b"cc-service: build " not in lines, lines
+            assert jobs == expected, lines
             row = dict(case=case, mode=mode, sample=sample, program=keys[case],
                        ns=elapsed, bytes=len(data), digest=digest, **source.memory(lines, bool(jobs)))
             print(json.dumps(row), flush=True)

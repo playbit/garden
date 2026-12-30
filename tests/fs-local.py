@@ -118,7 +118,7 @@ def staged_roots(disk):
                 if root:
                     assert root in roots and "(booted from it)" in roots, roots
                     phase_log = Path(console.name).read_bytes()[offset:]
-                    assert b"the build port" in phase_log, phase_log[-4000:]
+                    assert b"init has the installation" in phase_log, phase_log[-4000:]
                 if phase < 2:
                     roles = ["bedrock=_build/bedrock", "init=_build/apps/init.bin", "gateway=_build/apps/gateway.g.bin"]
                     if phase == 1:

@@ -5,7 +5,7 @@ extern int64_t  g_lookup_match(
 
 /* No concurrent writer in this trial. In Bedrock the caller would have
  * to hold the lock throughout, including while using the result. */
-static struct cap* shell_lookup(struct cap_table* t, uint64_t handle, uint32_t wanted) {
+static inline struct cap* shell_lookup(struct cap_table* t, uint64_t handle, uint32_t wanted) {
     uint64_t index = g_lookup_index(handle, t->top);
     if (index == 0)
         return NULL;

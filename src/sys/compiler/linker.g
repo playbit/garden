@@ -503,7 +503,7 @@ fn layout l ref Link, capacity int, meta Metadata -> int = {
   size
 }
 
--- Keep the runtime separate as in linux/compiler/guest.ld.S. The
+-- Keep the runtime separate as in tests/compiler/control.ld.S. The
 -- packed input has no external relocation or data sections. A leaf
 -- can branch locally but cannot call the SDK or a memory primitive.
 -- A64 instruction classes. There is no GOT or constant pool.
