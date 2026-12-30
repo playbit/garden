@@ -39,6 +39,7 @@
 #define BRANCHES  64
 #define REGISTERS 4
 #define SLOTS     2
+#define DEPTH     4 /* folders in one another */
 #define MAIN      INT64_MAX /* std.fs.MAIN */
 #define PARTS_MAX 8         /* processes that share the work */
 #define BAD_MAX   5         /* failures after which a process stops */
@@ -211,6 +212,7 @@ static int         save_count;
 struct set {
     uint64_t bits[SETS];
 };
+static const struct set none;
 static bool set_has(const struct set* s, int i) {
     return s->bits[i / 64] >> (i % 64) & 1;
 }
@@ -227,8 +229,14 @@ static bool set_within(const struct set* s, const struct set* t) {
             return false;
     return true;
 }
+static int set_size(const struct set* s) {
+    int n = 0;
+    for (int i = 0; i < SETS; i++)
+        n += __builtin_popcountll(s->bits[i]);
+    return n;
+}
 static bool set_any(const struct set* s) {
-    static const struct set none;
+
     return memcmp(s, &none, sizeof none) != 0;
 }
 static bool set_meets(const struct set* s, const struct set* t) {
@@ -319,11 +327,19 @@ struct replica {
         uint8_t digest[32];
     } lack[LACKS_MAX];
     int        lacks;
-    struct set unsent; /* saves whose contents the last sender could not give */
+    struct set unsent;  /* saves whose contents the last sender could not give */
+    bool       blocked; /* it had no room for a record of the last sender */
     uint32_t   cut, keep, refuse, refusal;
     int        added; /* CUT or REFUSE if explore_stops put that in, else -1 */
+    int64_t    room;  /* the files and folders that its open views can still get */
+    int64_t    left;  /* the changes of files that its journal can still get */
+    int64_t    grown; /* how many records brought since the last look, at most */
 };
 static struct replica replica[DEVICES];
+
+/* What the devices say that a journal holds, and that all open views of one
+ * hold together, each with its root (sys.fs.GENERATIONS, sys.fs.tree.FILES). */
+static int journal_most, files_most;
 
 static struct revision registers[REGISTERS];
 static struct set      contained[REGISTERS]; /* every save in each */
@@ -505,7 +521,9 @@ static bool boot(struct replica* r) {
     };
     if (!ask(r, c))
         return false;
-    if (status_of(r) != 0)
+    int records;
+    if (status_of(r) != 0
+        || sscanf(r->d->answer, "0 %d %d %d", &records, &journal_most, &files_most) != 3)
         fail("mount: device %d: status %d", n, status_of(r));
     return true;
 }
@@ -891,12 +909,54 @@ static void check_contents(
     facts[fact_count++] = (struct fact){ text_copy(s, head), text_copy(s + head, n - head) };
 }
 
+/* ---- held sessions ---- */
+
+static char*   held[DEVICES][SLOTS];   /* what an open session showed last */
+static bool    pinned[DEVICES][SLOTS]; /* it is of one revision, not of a branch */
+static int64_t held_branch[DEVICES][SLOTS];
+
+/* A file open for writing in one, as the branch showed it then. */
+static struct edit {
+    bool       open, create;
+    bool       changed;      /* by this device, so it can't be saved over */
+    int64_t    file, parent; /* 0 is a new one, which goes into this folder */
+    char       name[32];     /* and gets this name, or path, there */
+    char       was[1024];    /* its alternatives and its kind */
+    char       revision[80];
+    struct set had; /* the records that the device had */
+} edits[DEVICES][SLOTS];
+
+static void let_go(struct replica* r) {
+    for (int i = 0; i < SLOTS; i++) {
+        free(held[r - replica][i]);
+        held[r - replica][i] = NULL;
+        edits[r - replica][i].open = false;
+    }
+}
+
 /* Ask for everything and check what must hold of any one answer. */
 static bool show(struct replica* r) {
     if (!ask(r, (struct command){ .op = 19 }))
         return false;
     int n = (int)(r - replica), status = -1, records = -1;
-    sscanf(r->d->answer, "%d %d", &status, &records);
+    /* What doesn't fit beside the open sessions opens once they are closed. */
+    if (strstr(r->d->answer, "\nview 4\n") && (held[n][0] || held[n][1])) {
+        let_go(r);
+        for (int i = 0; i < SLOTS; i++)
+            if (!ask(r, (struct command){ .op = 15, .a = i }))
+                return false;
+        if (!ask(r, (struct command){ .op = 19 }))
+            return false;
+    }
+    long long room = -1, left = -1;
+    sscanf(r->d->answer, "%d %d %lld %lld", &status, &records, &room, &left);
+    r->room = room;
+    r->left = left;
+    r->grown = 0;
+    if (room < 0 || left < 0)
+        fail("no room: device %d has room for %lld files and %lld changes", n, room, left);
+    if (!held[n][0] && !held[n][1] && room != files_most)
+        fail("leaked: device %d has no open session and room for %lld files", n, room);
     if (status == 7)
         fail(
             "projection: device %d shows rows that a fresh projection does not:\n%s",
@@ -907,6 +967,8 @@ static bool show(struct replica* r) {
     int held = 0;
     for (int i = 0; i < save_count; i++)
         held += set_has(&r->have, i);
+    if (records > journal_most)
+        fail("journal: device %d counts %d records", n, records);
     if (records != held)
         fail("journal: device %d counts %d records and its store has %d", n, records, held);
     char*  before = r->shown;
@@ -1038,23 +1100,6 @@ static void check_same(const struct replica* r) {
     }
 }
 
-/* ---- held sessions ---- */
-
-static char*   held[DEVICES][SLOTS];   /* what an open session showed last */
-static bool    pinned[DEVICES][SLOTS]; /* it is of one revision, not of a branch */
-static int64_t held_branch[DEVICES][SLOTS];
-
-/* A file open for writing in one, as the branch showed it then. */
-static struct edit {
-    bool       open, create;
-    bool       changed;      /* by this device, so it can't be saved over */
-    int64_t    file, parent; /* 0 is a new one, which goes into this folder */
-    char       name[32];     /* and gets this name, or path, there */
-    char       was[1024];    /* its alternatives and its kind */
-    char       revision[80];
-    struct set had; /* the records that the device had */
-} edits[DEVICES][SLOTS];
-
 /* Can the file, or the folder of a new one, have changed and changed back?
  * Mostly its revision tells. One record that moves the file gives it a new
  * revision too, and changes nothing that is saved over. And it has its old
@@ -1171,14 +1216,6 @@ static void check_held(struct replica* r) {
     }
 }
 
-static void let_go(struct replica* r) {
-    for (int i = 0; i < SLOTS; i++) {
-        free(held[r - replica][i]);
-        held[r - replica][i] = NULL;
-        edits[r - replica][i].open = false;
-    }
-}
-
 /* ---- power ---- */
 
 #define LIAR 9 /* a writer that no device is */
@@ -1204,6 +1241,67 @@ static int64_t made(const struct replica* r, int i, uint32_t* count) {
     if (*count)
         memcpy(count, b + 132, 4);
     return word_at(b + 144 + 24 * deps + 8 * removed + name + 8);
+}
+
+/* The files that these saves and save i made in branches. */
+static int64_t births(const struct set* s, int i) {
+    int64_t n = 0;
+    for (int k = 0; k < save_count; k++) {
+        if ((k != i && !set_has(s, k)) || !saves[k].branch)
+            continue;
+        int d = 0;
+        while (d < DEVICES && !set_has(&replica[d].have, k))
+            d++;
+        uint32_t count = 0; /* of one that a power cut took, none */
+        if (d < DEVICES)
+            made(&replica[d], k, &count);
+        n += count;
+    }
+    return n;
+}
+
+static int64_t rows_of(const char* s, size_t n) {
+    int64_t      rows = 1; /* the root */
+    struct entry e;
+    for (const char* at = s; at && entry_next(&at, s + n, &e);)
+        rows++;
+    return rows;
+}
+
+/* The files that record i of another device brings to its branch here, at most.
+ * A deleted folder comes back with what is saved in it, and so does the one that
+ * it was in. An edit of the catalogue can bring all that there is. */
+static int64_t brings(const struct replica* r, const struct replica* from, int i) {
+    if (!saves[i].branch)
+        return births(&r->have, i);
+    const struct commit* c = &from->d->disk.commit[from->journal[i]];
+    const uint8_t*       b = from->d->disk.arena + c->at;
+    int64_t     parent = word_at(b + (b[c->size - 4] == 8 ? 80 : 88)), n = births(&none, i);
+    size_t      size = 0;
+    const char* s = section(r->shown, saves[i].branch, &size);
+    struct entry e;
+    bool         back = (!n && !entry_of(s, size, saves[i].file, &e))
+             || (parent > 1 && !entry_of(s, size, parent, &e));
+    return back ? n + DEPTH : n;
+}
+
+/* Has the device room for that record? No branch may show more files than all
+ * open views can have, and those that are open take their part of it. */
+static bool fits(const struct replica* r, const struct replica* from, int i) {
+    long long room = 0, left = 0;
+    sscanf(r->d->answer, "%*d %lld %lld", &room, &left);
+    const struct commit* c = &from->d->disk.commit[from->journal[i]];
+    uint32_t             count, removed = 0;
+    made(from, i, &count);
+    if (from->d->disk.arena[c->at + c->size - 4] != 8)
+        memcpy(&removed, from->d->disk.arena + c->at + 136, 4);
+    if (left <= count + removed)
+        return false;
+    size_t      n = 0;
+    const char* s = section(r->shown, saves[i].branch, &n);
+    int64_t     more = brings(r, from, i);
+    return set_size(&r->have) < journal_most && more <= room
+        && rows_of(s, n) + r->grown + more <= files_most;
 }
 
 /* Only its receiver ever had what a liar wrote. Without that it never was, and
@@ -1270,6 +1368,7 @@ static int stops; /* cuts and refusals that struck in this scenario */
 /* Of every process. */
 static struct {
     _Atomic uint64_t scenarios, ops, deliveries, shows, boots, cuts, answers[KINDS][20];
+    _Atomic uint64_t short_of[3], made_room; /* scenarios that ended so */
     _Atomic uint64_t digest; /* of every answer, so that two runs can be compared */
 }* totals;
 
@@ -1396,13 +1495,21 @@ static bool deliver(struct replica* r, struct replica* from, int i, int* status)
     }
     scan(r);
     bool refused = r->refuse && r->d->writes >= r->d->refuse;
-    if ((*status == REFUSED || *status == BLOCKED) && !refused)
+    if (*status == BLOCKED && !fits(r, from, i))
+        r->blocked = true;
+    else if ((*status == REFUSED || *status == BLOCKED) && !refused)
         fail(
-            "refused record: device %d answers %d to %s of device %d",
+            "refused record: device %d answers %d to %s of device %d: %lld files fit, and %lld "
+            "came since it showed\n%s",
             (int)(r - replica),
             *status,
             save_name(i),
-            (int)(from - replica));
+            (int)(from - replica),
+            (long long)file_of(r),
+            (long long)r->grown,
+            r->shown);
+    if (*status == TAKEN && !had)
+        r->grown += brings(r, from, i);
     if (*status == TAKEN && !set_has(&r->have, i))
         fail("journal: device %d took %s and does not have it", (int)(r - replica), save_name(i));
     if (*status != TAKEN && set_has(&r->have, i) != had)
@@ -1677,7 +1784,7 @@ static void alter(struct record* f, const struct replica* r) {
 /* The liar did the same at the same time by the same request, with files of its
  * own. False if that needs more of them than one lie has. */
 static bool take_over(struct record* f) {
-    const int64_t name[3] = { LIAR, 1, 200 + lies };
+    const int64_t name[3] = { LIAR, 1, 1 + lies };
     int64_t       id = first_id(LIAR, 1) + LIE_IDS * lies;
     memcpy(f->bytes + 40, name, 24);
     take_apart(f);
@@ -1830,6 +1937,7 @@ static bool sync_from(struct replica* r, struct replica* from, uint32_t order) {
         list[j] = t;
     }
     r->unsent = (struct set){ 0 };
+    r->blocked = false;
     for (bool more = true; more;) {
         more = false;
         for (int k = 0; k < n; k++) {
@@ -1842,7 +1950,8 @@ static bool sync_from(struct replica* r, struct replica* from, uint32_t order) {
         }
     }
     for (int k = 0; k < n; k++)
-        if (!set_has(&r->have, list[k]) && !r->refuse && !set_any(&r->unsent))
+        if (!set_has(&r->have, list[k]) && !r->refuse && !r->blocked
+            && !set_any(&r->unsent))
             fail(
                 "missing for good: device %d has all that device %d has but %s, and still answers "
                 "Missing",
@@ -2445,6 +2554,84 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
     return done;
 }
 
+/* Those answers with what the limits add. A view opens whole or not at all,
+ * and a new file needs a place in it, once it is saved. */
+static uint32_t limited(const struct replica* r, const struct op* o, uint32_t may) {
+    enum { OK = 1, MISSING = 1 << 1, FULL = 1 << 4 };
+    const int32_t* a = o->arg;
+    int            d = (int)(r - replica);
+    if (sends(o->kind) || o->kind == RESTART || o->kind == EDIT || o->kind == CREATE)
+        return may;
+    if (set_size(&r->have) == journal_most && changes(o->kind))
+        may |= FULL;
+    if (r->left < 2 && changes(o->kind)) /* a rename can take a place as well */
+        may |= FULL;
+    if (o->kind == PUBLISH || o->kind == FORK || o->kind == PIN) {
+        const struct set* all = &contained[a[o->kind == PUBLISH ? 2 : 1]];
+        return births(all, -1) < (o->kind == FORK ? files_most : r->room) ? may : may | FULL;
+    }
+    bool    in_slot = o->kind == WRITE || o->kind == FINISH;
+    int     from = a[o->kind == HOLD];
+    int64_t views[2] = { in_slot ? 0 : branch_shown(r, names[from % NAMES], from >= NAMES) };
+    if (o->kind == BRING)
+        views[1] = branch_shown(r, names[a[2] % NAMES], a[2] >= NAMES);
+    if (o->kind == CLOSE || o->kind == RENAME || o->kind == LOOK || o->kind == LATE
+        || o->kind == COLLECT || o->kind == RELEASE || (in_slot && !held[d][a[0]]))
+        return may;
+    int64_t need = 0;
+    for (int v = 0; v < 2; v++) {
+        bool open = !views[v] || (v == 1 && views[1] == views[0]);
+        for (int i = 0; i < SLOTS; i++)
+            open |= held[d][i] && !pinned[d][i] && held_branch[d][i] == views[v];
+        size_t      n = 0;
+        const char* s = open ? NULL : section(r->shown, views[v], &n);
+        need += s ? rows_of(s, n) : 0;
+    }
+    if (need > r->room)
+        return FULL | (may & MISSING);
+    int64_t     into = o->kind == BRING ? views[1] : views[0], file = 0;
+    size_t      n = 0;
+    const char* s = in_slot ? held[d][a[0]] : section(r->shown, into, &n);
+    n = in_slot ? strlen(s) : n;
+    int64_t more = 0, changed = 1; /* new files, and others that it changes */
+    bool    known = true;
+    if (o->kind == SAVE || o->kind == WRITE) {
+        char way[32];
+        for (const char* at = paths[a[1]]; at; at = strchr(at + 1, '/')) {
+            const char* end = strchr(at + 1, '/');
+            snprintf(
+                way,
+                sizeof way,
+                "%.*s",
+                (int)(end ? end - paths[a[1]] : (long)strlen(paths[a[1]])),
+                paths[a[1]]);
+            more += s && !file_at(s, n, way);
+        }
+        known = s && !unlisted(s, n, paths[a[1]]);
+    } else if (o->kind == FINISH && !edits[d][a[0]].file)
+        more = 1 + (strchr(edits[d][a[0]].name, '/') != NULL);
+    else if (o->kind == COPY || o->kind == BRING) {
+        const char* f = section(r->shown, views[0], &n);
+        file = f ? file_at(f, n, paths[a[1]]) : 0;
+        struct entry e;
+        for (const char* at = f; file && entry_next(&at, f + n, &e);)
+            more += under(f, n, e.id, file);
+        known = f && !forgoes(f, n);
+    }
+    if (o->kind == REMOVE) {
+        const char*  f = section(r->shown, views[0], &n);
+        struct entry e;
+        file = f ? file_at(f, n, paths[a[1]]) : 0;
+        for (const char* at = f; file && entry_next(&at, f + n, &e);)
+            changed += under(f, n, e.id, file);
+    }
+    if (r->left <= more + changed)
+        may |= FULL;
+    if (need + more > r->room)
+        return (may & ~(uint32_t)(known ? OK : 0)) | FULL;
+    return known ? may : may | FULL;
+}
+
 static void join_registers(const struct op* o) {
     struct revision a = registers[o->arg[0]], b = registers[o->arg[1]];
     if (a.len < 32 || b.len < 32 || a.len + b.len - 8 > 80)
@@ -2537,7 +2724,10 @@ static void keep_late(struct replica* r) {
             int save = save_find(one.bytes + 8);
             if (r->d->answer[0] == 'r' && !memmem(r->d->answer, r->d->answer_size, " unread ", 8))
                 set_add(&whole, save);
-            else if (set_has(&r->whole, save))
+            else if (status_of(r) == 4 && r->room < files_most) {
+                if (set_has(&r->whole, save))
+                    set_add(&whole, save); /* it doesn't fit beside an open session */
+            } else if (set_has(&r->whole, save))
                 fail(
                     "late work dropped: device %d could open %s, which is still late",
                     (int)(r - replica),
@@ -2595,7 +2785,7 @@ static void perform(struct replica* r, const struct op* o) {
         target = branch_shown(r, names[o->arg[2] % NAMES], o->arg[2] >= NAMES);
     else if (changes(o->kind) && o->kind != FORK)
         target = branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES);
-    uint32_t may = answers_of(r, o);
+    uint32_t may = limited(r, o, answers_of(r, o));
     if (o->kind == HOLD)
         target = branch_shown(r, names[o->arg[1] % NAMES], o->arg[1] >= NAMES);
     bool alive = act(r, o, &number);
@@ -3044,7 +3234,7 @@ static void check_late(void) {
     }
     struct revision late;
     struct set      covers;
-    for (int64_t id = 0; (id = next_late(replica[0].shown, id, &late, &covers)) != 0;)
+    for (int64_t id = 0; (id = next_late(replica[0].shown, id, &late, &covers)) != 0;) {
         for (uint32_t at = 8; at < late.len; at += 24) {
             int save = save_find(late.bytes + at);
             if (set_has(&some, save))
@@ -3054,6 +3244,20 @@ static void check_late(void) {
                 save_name(save),
                 (long long)id);
         }
+        /* What is offered as one also opens as one. */
+        struct command c = { .op = 21, .len = 32 };
+        digest_of(&late, c.data);
+        for (int i = 0; i < DEVICES; i++) {
+            if (!ask(&replica[i], c))
+                fail("fault: a look met a planned cut");
+            if (status_of(&replica[i]) == 4 && replica[i].room == files_most)
+                fail(
+                    "late work too large: device %d offers late saves of branch %lld that no view "
+                    "has room for",
+                    i,
+                    (long long)id);
+        }
+    }
 }
 
 /* The assignment that an entry's own info names is one author's revision,
@@ -3088,15 +3292,25 @@ static void check_chosen(struct replica* r) {
     free(text);
 }
 
-/* Everyone hears everything, and then all agree and nothing is lost. */
-static void agree(uint32_t order) {
+/* Everyone hears everything, and then all agree and nothing is lost. False if
+ * a device has no room for all of it. */
+static bool agree(uint32_t order) {
+    bool blocked[DEVICES];
     for (int round = 0; round < 2; round++)
-        for (int i = 0; i < DEVICES; i++)
+        for (int i = 0; i < DEVICES; i++) {
+            blocked[i] = false;
             for (int j = 0; j < DEVICES; j++)
-                if (i != j)
+                if (i != j) {
                     perform(
                         &replica[i],
                         &(struct op){ SYNC, i, { j, (int32_t)(order + (uint32_t)(i + j)) % 900 } });
+                    blocked[i] |= replica[i].blocked;
+                }
+        }
+    for (int i = 0; i < DEVICES; i++)
+        if (blocked[i]) {
+            return false;
+        }
     for (int i = 1; i < DEVICES; i++)
         if (!set_equal(&replica[i].have, &replica[0].have))
             fail(
@@ -3110,11 +3324,47 @@ static void agree(uint32_t order) {
     for (int i = 0; i < DEVICES; i++)
         if (strstr(replica[i].shown, " unread "))
             fail("unreadable: device %d has heard every close and shows\n%s", i, replica[i].shown);
+    return true;
+}
+
+/* Everyone deletes what they can in every branch. With fewer files there is
+ * room for what others made, unless a journal is full. */
+static bool make_room(uint32_t order) {
+    for (int round = 0; round < 3; round++) {
+        for (int i = 0; i < DEVICES; i++)
+            for (int at = 0; at < 2 * NAMES * PATHS;) {
+                int         b = at / PATHS, p = at % PATHS;
+                size_t      n = 0;
+                int64_t     id = branch_shown(&replica[i], names[b % NAMES], b >= NAMES);
+                const char* s = section(replica[i].shown, id, &n);
+                struct set  had = replica[i].have;
+                if (id && file_at(s, n, paths[p]))
+                    perform(&replica[i], &(struct op){ REMOVE, i, { b, p } });
+                at += set_equal(&had, &replica[i].have); /* else another can have its name */
+            }
+        if (agree(order + (uint32_t)round))
+            return true;
+    }
+    for (int i = 0; i < DEVICES; i++) {
+        bool named = true;
+        for (int64_t id = 0; named && (id = next_branch(replica[i].shown, id)) != 0;) {
+            named = false; /* a liar can give a branch a name that nobody types here */
+            for (int b = 0; b < 2 * NAMES; b++)
+                named |= branch_shown(&replica[i], names[b % NAMES], b >= NAMES) == id;
+        }
+        if (!named || set_size(&replica[i].have) == journal_most || replica[i].left < PATHS)
+            return false;
+    }
+    fail(
+        "no room for good: everyone deleted their files, and shows\n%s\n%s\n%s",
+        replica[0].shown,
+        replica[1].shown,
+        replica[2].shown);
 }
 
 /* Everyone agrees, restarts, and goes on working. */
 static void settle(uint32_t order) {
-    agree(order);
+    bool all = agree(order);
     for (int i = 0; i < DEVICES; i++) {
         perform(&replica[i], &(struct op){ RESTART, i, { 0 } });
         check_chosen(&replica[i]);
@@ -3124,7 +3374,14 @@ static void settle(uint32_t order) {
         if (branch_shown(r, names[b % NAMES], b >= NAMES))
             perform(r, &(struct op){ SAVE, b % DEVICES, { b, 0, 200 + 2 * b } });
     }
-    agree(order + 1);
+    all = agree(order + 1);
+    int why = 2;
+    for (int i = 0; i < DEVICES; i++)
+        why = set_size(&replica[i].have) == journal_most ? 0
+            : why && replica[i].left < PATHS             ? 1
+                                                         : why;
+    totals->short_of[why] += !all;
+    totals->made_room += !all && make_room(order + 2);
 }
 
 static void prologue(void) {
@@ -3411,6 +3668,14 @@ static int explore(struct share w) {
     }
     clock_gettime(CLOCK_MONOTONIC, &b);
     double seconds = (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9;
+    if (totals->short_of[0] + totals->short_of[1] + totals->short_of[2])
+        printf(
+            "  short of room at the end: %llu for saves, %llu for changes, %llu for files, of which "
+            "%llu made some\n",
+            (unsigned long long)totals->short_of[0],
+            (unsigned long long)totals->short_of[1],
+            (unsigned long long)totals->short_of[2],
+            (unsigned long long)totals->made_room);
     printf(
         "  %s: %llu scenarios passed, %llu operations, %llu deliveries, %llu looks, %llu starts, "
         "%llu power cuts in %.1f s, answers %016llx\n",
