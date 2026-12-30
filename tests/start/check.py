@@ -81,7 +81,11 @@ def early_ends(directory):
     early("gateway source quic vault !gardenap", ports=[f"agent={(directory / 'ap.sock').relative_to(ROOT)}"])
     early("home gateway source gpu fs !fsclient !vault !llm !quic !gardenap",
           "standin: Home's account, vault and llm Channels are closed", ports=gpu, end=stopped)
-    # Init reads of the vault's end while it looks up a missing blob, before it reaches the vault's binary.
+    # Init reads of the AP client's end while it looks up a missing blob, before it starts Home.
+    early("=/tests/llm_tok.g.bin compositor gateway source fs=/apps/fs.g.bin !fsclient !vault quic !gardenap home",
+          "cell 0 is not started: required resources unavailable",
+          "standin: Home got the vault's Channel and no account", end=stopped)
+    # And of the vault's end, before it reaches the vault's binary.
     early("fs=/apps/fs.g.bin !fsclient =/tests/llm_tok.g.bin !vault", "cell 2 is not started: required resources unavailable",
           end=stopped)
 
