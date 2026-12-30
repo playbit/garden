@@ -2485,11 +2485,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         while value != 0 {
           let lent = instance.borrows t t.items[int param].a
           if (lent || addressed t (instance.outer t inferred[int value])) && !settle_values catalog tree t inferred targets writes active need value lent then return "data stack capacity"
-          if !lent && replaceable tree t inferred value then {
-            let home = stack_run 1 active need
-            if home == 0 then return "data stack capacity"
-            push writes Write { value, home | SETTLED_VALUE }
-          }
+          if !lent && !settle_owners tree t inferred writes active need value then return "data stack capacity"
           value = tree.nodes[int value].next
           param = t.items[int param].b
         }
@@ -8336,19 +8332,27 @@ fn names_place tree ref types.Source, t ref types.Table, inferred slice u32, id 
   n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Copy && sized && !instance.stack_sequence item.kind
 }
 
--- Whether an argument takes an owner's record from a local that a later
--- argument can give a new record, in the same place. The function may assign
--- the local anywhere: a needless copy does no harm.
-fn replaceable tree ref types.Source, t ref types.Table, inferred slice u32, id u32 -> bool = {
-  let item = instance.outer t inferred[int id]
-  if tree.nodes[int id].next == 0 || !stack_record t item || !owns_fields t item then return false
-  var found = false
-  lending.places tree lending.Place { id, false } { place =>
+-- An argument can take an owner's record from a local, or from an option in
+-- one, that a later argument gives a new record in the same place. Copy it
+-- aside then. The function may assign the local anywhere: a needless copy does
+-- no harm. The alternatives of a choice share a stack.
+fn settle_owners tree ref types.Source, t ref types.Table, inferred slice u32, writes ref buffer Write, active ref u64, need ref int, arg u32 -> bool = {
+  let item = instance.outer t inferred[int arg]
+  if tree.nodes[int arg].next == 0 || !stack_record t item || !owns_fields t item then return true
+  var stack = u32 0
+  var room = true
+  lending.places tree lending.Place { arg, false } { place =>
     let n = tree.nodes[int place.node]
-    if n.kind == parse.Name && assigned tree tree.refs[int n.token] then found = true
-    true
+    let tries = n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try
+    let source = if tries then tree.nodes[int n.a] else n
+    let settled = source.kind == parse.Name && assigned tree tree.refs[int source.token]
+    if settled then {
+      if stack == 0 then stack = stack_run 1 active need
+      if stack == 0 then room = false else push writes Write { place.node, stack | SETTLED_VALUE }
+    }
+    !tries && !settled
   }
-  found
+  room
 }
 
 fn assigned tree ref types.Source, slot u32 -> bool = {

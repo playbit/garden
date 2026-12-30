@@ -57,6 +57,7 @@ CALLS = {
     "renewed_record": "var c = held t; let v = whole c (if true then { c = Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_tried": "var c = Some (held t); let v = whole (try c) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_choice": "var c = held t; let v = whole (if n > 9 then held t else c) (if true then { c = Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
+    "renewed_found": "var c = Some (held t); let v = whole (if let z = c then z else held t) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_option": "var c = may t; let _ = take (try c) (if true then { c = may t; Q } else 0)",
 }
 FIELDS = {
