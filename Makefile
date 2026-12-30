@@ -942,7 +942,7 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 FIXTURE_APPS := $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
 $(FIXTURE_APPS:%=$(B)/check/%.ok): $(B)/check/%.g.ok: $(APP_LANG) $(SRC_TREE) | $(FORMAT_G)
 	@mkdir -p $(@D)
-	@$(APP_LANG) check $(FIXTURE_TREE) $(G_MAIN) > /dev/null
+	@$(APP_LANG) check $(FIXTURE_TREE) $(subst /,.,$*).main > /dev/null
 	@touch $@
 $(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): private FIXTURE_TREE := $(QUIC_VECTOR_TREE)
 $(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): $(QUIC_VECTOR_TREE)/.ready $(wildcard tests/quic/vectors/*.g)
