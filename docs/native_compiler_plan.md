@@ -205,11 +205,14 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 [inventory of prebuilt objects](measurements/native-source.md#rebuild-trace).
 The host still imports the graph. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 224 check reports,
-144 accepted build inputs and 279 rejections, including diagnostic
+directory trees in a G cell. The pinned fixtures match 231 check reports,
+145 accepted build inputs and 285 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in
-[`program.c`](../lang/program.c). The project comparison also checks Home,
+[`program.c`](../lang/program.c). C alone still checks the layouts of
+`std.mailbox.Packet`, `std.replica.Boot` and `std.replica.Control`, the
+schema limit of a persistent type and the size of a spawned program's
+boot type. The project comparison also checks Home,
 the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
