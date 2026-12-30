@@ -473,7 +473,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       }
       parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
       let plain = first == token && !absolute && last && !importing
-      let pending = !blocked && !taken && space == 0 && (!lex.same word "it" || importing) && (first == token && (!absolute || last) || !s.standalone && (prefix.len == 0 || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
+      let pending = !blocked && !taken && space == 0 && (!lex.same word "it" || importing) && (first == token && (last || field || !s.standalone && !absolute) || !s.standalone && (prefix.len == 0 || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
       missing names r s input token label[0..label.len] pending unknown
       names.issues[names.issues.len - 1].bare = plain && !unknown
       names.issues[names.issues.len - 1].required = importing
@@ -1006,7 +1006,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
   heading out tree t message
   if transfer out tree t message then return
   if t.code == 25 && lex.same message "type contains itself" then {
-    if t.actual != 0 then type_name out t tree t.actual else parse.put out (parse.spelling tree.input d.token)
+    parse.put out (parse.spelling tree.input d.token)
     parse.put out " contains itself"
     return
   }

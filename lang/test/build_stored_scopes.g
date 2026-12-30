@@ -1,3 +1,4 @@
+-- expect: ok
 -- A record may take a reference to any binding of its own scope or of one
 -- around it, in either order of declaration.
 type Item = rec n int, name view byte
