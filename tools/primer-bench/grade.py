@@ -39,12 +39,14 @@ def grade(ws, name):
                 if fn.endswith(".g"):
                     with open(os.path.join(root, fn)) as f:
                         source += "\n" + f.read()
+    # A grade that could not be taken, a VM that did not boot or a check
+    # that raised, is an error: no verdict on the program, not cached.
     try:
         binary = garden_app.build(os.path.join(gdir, "src"), "bench." + name, gdir)
+    except (garden_app.BootFailed, subprocess.TimeoutExpired) as e:
+        return {"task": name, "ok": False, "error": True, "notes": ["grader error: " + str(e)[:1500]]}
     except garden_app.Failed as e:
         return {"task": name, "ok": False, "notes": ["build: " + str(e)[:1500]]}
-    # A grade that could not be taken, an instance that did not boot or a
-    # check that raised, is an error: no verdict on the program, not cached.
     try:
         run = garden_app.Run(binary)
     except (garden_app.BootFailed, subprocess.TimeoutExpired) as e:

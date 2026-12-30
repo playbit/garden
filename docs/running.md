@@ -120,11 +120,14 @@ its full namespace under `_build/programs`. In particular, `sys.ap.main` and
 `_build/apps/quicprovider.g.bin`.
 
 The host build also writes a sibling `.g.deps` file. For a separate
-build use `_build/lang build src tests.prog_spawn.main parent.deps > parent.c`.
-The first line gives the program and structural boot hashes. Each subsequent
-line names a direct requirement as `prog <code hash> <name>` or
-`binary <content hash> <name>`. These are build outputs for host preparation.
-The executable and its trailer stay unchanged.
+build use `python3 tools/programs.py --build DIR --inputs _build/native
+tests.prog_spawn.main=parent.bin`. It compiles in a
+[minimal Garden VM](source-build.md#building-outside-garden) and writes
+`DIR/parent.bin` and `DIR/parent.deps`. The first line gives the program
+and structural boot hashes, then 1 if the program writes its one store.
+Each subsequent line names a direct requirement as `prog <code hash> <name>` or
+`binary <content hash> <name>`. These are build outputs for host
+preparation. The executable and its trailer stay unchanged.
 
 ### Bare starts
 
