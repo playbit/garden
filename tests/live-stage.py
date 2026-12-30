@@ -532,9 +532,31 @@ def exercise(profile):
         manage()
         garden("activate", good[140:172].hex())
         wait(lambda: "init: G root ready" in log(), "B by its build hash")
+        garden("halt")
+        manage()
         assert headers() == [current, good, other]
         garden("halt")
         print("an edited or unchosen selection gets no services and never replaces good", flush=True)
+
+        # Activated on a boot without the key, C runs and is confirmed but
+        # was never chosen. The previous build still has its approval.
+        fresh_copy()
+        manage()
+        garden("activate", c)
+        wait(lambda: "current copied to good" in log(), "C without the key")
+        garden("halt")
+        boot_edited("C with the key")
+        assert "revision 3 Iris Studio" in log()
+        garden("roots", ok=False)
+        garden("halt")
+        garden("boot", *opts, "buildport=0", "system=previous")
+        wait(lambda: "current copied to good" in log(), "return to B")
+        garden("halt")
+        boot_edited("B with the key")
+        condition(c)
+        assert headers()[0] == current
+        garden("halt")
+        print("a build activated without the key gets no services, and its predecessor keeps them", flush=True)
 
         # Without its key the disk keeps the person's desktop and files.
         # Approving the same build again also renews what good holds.
