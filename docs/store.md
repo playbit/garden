@@ -2021,8 +2021,8 @@ with the entry when the bytes are not the hash's. The pin survives. A
 tag mismatch, and a row whose binary the cache holds no longer, take the
 build-on-miss path. The compiler's binary is at most 4 MiB
 (`SYS_PROGRAM_SIZE_MAX`). The exchange between Source and init allows
-16,777,184 bytes (`BUILD_BINARY_MAX`). Neither is the cache's bound. Init takes it from the source cell in pieces of a megabyte, as
-a push comes, and stores it in one commit.
+16,777,184 bytes (`BUILD_BINARY_MAX`). Neither is the cache's bound. Init takes the binary from the source cell
+in pieces of a megabyte, as a push comes, and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
 Collection starts from pins, boot slots, the previous header indexed by
