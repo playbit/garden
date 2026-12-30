@@ -3,6 +3,13 @@
 For the size and reproducibility of the batch program and installed
 worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
+## Raspberry Pi 5
+
+An edited Tide Clock appeared in 1015–1074 ms on the first launch
+with a direct installation grant, then 202–254 ms after reboot.
+A replacement compiler reused its build in the same session but
+rebuilt after reboot. [Dec 29, Pi installation grants](../pi5-installation-grant.md)
+
 ## What to build for one test
 
 On the M5 Max, a directly named G Hello ran with a 544 KiB initramfs

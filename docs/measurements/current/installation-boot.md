@@ -1,4 +1,14 @@
-# Boot of a verified installation, M4 Pro
+# Boot of a verified installation
+
+## Raspberry Pi 5
+
+With the direct grant, a warm restart bypassing the selector reached
+Home in 9.754 s on a fresh store and 9.955 s with a saved run. Each
+read about 0.6 MiB less from microSD than its service control. The
+protected fallback test used separate banks and a shared test store.
+[Dec 29, paired boots and recovery](../pi5-installation-grant.md)
+
+## M4 Pro
 
 From the start of `vzrun` to a ready Source on a fresh disk: 326 ms at the
 median of 40 boots on a busy Mac mini. Replacing the Linux process that read
