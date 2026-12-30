@@ -49,6 +49,11 @@ parallel set of feature flags or a second edition of Garden.
 
 ## Reusable boot media
 
+Use the same composition for [a hosted test machine](machines_plan.md#hosted-garden-for-development)
+and a physical installation. A boot should cost only what its selected
+system needs. Keep the test corpus and optional shared downloads out
+of the foundation. Changing the root on a compatible target reuses it.
+
 **Design.** Write an SD card once. Power on [Lobby](machines_plan.md#deploy-a-facility-map)
 and the facility map appears. Later, turn that same Pi into a ticket
 display by selecting a different G root. Keep the machine identity
