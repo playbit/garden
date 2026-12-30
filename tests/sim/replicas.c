@@ -2301,9 +2301,11 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
             if (pinned[d][a[0]])
                 return DENIED;
             s = section(r->shown, held_branch[d][a[0]], &n);
-            if (!s)
-                return MISSING;
-            bool late = closing(r, held_branch[d][a[0]], s, n);
+            bool late = !s || closing(r, held_branch[d][a[0]], s, n);
+            if (!s) { /* the session shows a closed branch as it was */
+                s = held[d][a[0]];
+                n = strlen(s);
+            }
             return unlisted(s, n, paths[a[1]])               ? unknown & ~OK
                  : forgone(s, n, file_at(s, n, paths[a[1]])) ? UNAVAILABLE
                  : late                                      ? MISSING
