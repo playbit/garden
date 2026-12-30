@@ -52,13 +52,11 @@ fn own grant std.scene.host.Boot, boot rchan std.scene.host.Boot, ready wchan st
       scene.store.stamps[0] = scene.store.Stamp { cell = first.cell, gen = 1 }
       scene.store.make 0
       caps.peers.txs[0] = Some (clone ui.replies)
-      let ring, rung = channel bool 1
       let pickring, pickrung = channel bool 1
       let took, taken = channel bool 1
-      host.keptbell = Some ring
+      host.drained = Some (clone took)
       pickbell = Some pickring
       caps.taken = Some taken
-      caps.mail = Some (spawn coro host.deliver (clone ui.replies) rung (clone took))
       caps.pickmail = Some (spawn coro deliverpicks (clone ui.picked) pickrung took)
       caps.images = Some (clone ui.images)
       caps.issue = ui.issue
@@ -372,7 +370,8 @@ type Turn = rec
 -- compositor that is busy: the runtime keeps the newest of them
 -- (SYS_INPUT_QUEUE). So the window loses none of them here.
 fn hold c ref Caps = {
-  if std.scene.host.kept > 0 || pickskept > 0 then {
+  let own = std.scene.host.own
+  if own >= 0 && std.scene.host.lines[own].n > 0 || pickskept > 0 then {
     if let records = c.records then c.heldrecords = Some records
   } else if let records = c.heldrecords then c.records = Some records
 }
@@ -385,7 +384,6 @@ fn hold c ref Caps = {
 fn turn c ref Caps, g ref std.wgpu.Gpu = {
   var first = true
   var more = false
-  var told = false
   loop {
     use std.scene.host
     hold c
@@ -431,8 +429,7 @@ fn turn c ref Caps, g ref std.wgpu.Gpu = {
     if first && std.wgpu.shared.fresh g then host.dirty = true
     first = false
     if forward then yield ()
-    if !told || std.scene.store.endings != host.toldendings then host.tellends c.peers
-    told = true
+    if std.scene.store.endings != host.toldendings then host.tellends c.peers
   }
 }
 
@@ -476,7 +473,6 @@ type Caps = rec
   picked opt wchan Pick,
   issue opt wchan std.wgpu.Grant,
   clipworker opt task int,
-  mail opt task int,
   pickmail opt task int,
   fwd rchan std.scene.host.Fwd
 
@@ -612,18 +608,16 @@ fn add s ref Stat, v int = {
 fn mean s Stat -> int = if s.n == 0 then 0 else s.sum / s.n
 
 -- A pointer, key or scroll message to client k, never a wait
--- (std.scene.host.offer): a full queue loses it, counted.
+-- (std.scene.host.post): one that is lost is counted.
 fn tellinput c ref Caps, k int, bytes arr byte = {
   inputsent = inputsent + 1
-  if let t = c.peers.txs[k] then {
-    if !std.scene.host.offer c.peers k t bytes then inputlost = inputlost + 1
-  } else inputlost = inputlost + 1
+  if !std.scene.host.post c.peers k bytes then inputlost = inputlost + 1
 }
 
 -- ---- Picks ----
 
 -- What the pointer and the keys ask of the window of this cell, beside its
--- messages. It is waited for no more than they are (std.scene.host.offer):
+-- messages. It is waited for no more than they are (std.scene.host.post):
 -- a pick its channel has no room for is refused, or, one that mustpick
 -- sends (a swipe's lift or abort, the sky opened or dismissed,
 -- Control-Escape), waits here for a coroutine to send it on. One record asks for two such at most, and no more records are
@@ -2054,7 +2048,7 @@ fn treewrite v view byte, f ref std.scene.host.Snapshot = {
 -- vzrun's to say.
 fn summary = {
   print "compositor: " std.scene.store.composited " frames from " std.scene.host.seen " clients, all gone; composites: min " compositeus.min ", mean " (mean compositeus) ", max " compositeus.max " us; turns after a vblank: min " turnus.min ", mean " (mean turnus) ", max " turnus.max " us (under 0.5, 1, 2, 4 ms and from 4: "
-  print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " std.scene.host.refusals " refusals, " std.scene.store.resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost to full queues; "
+  print turnbins[0] ", " turnbins[1] ", " turnbins[2] ", " turnbins[3] ", " turnbins[4] "); " std.scene.host.refusals " refusals, " std.scene.store.resourcesheld " resources, " inputrecords " input records, " inputsent " pointer and key messages, " inputlost " lost; "
   print "hit tests: min " hitus.min ", mean " (mean hitus) ", max " hitus.max " us over " hitus.n "; input to screen: min " inputscreenus.min ", mean " (mean inputscreenus) ", max " inputscreenus.max " us over " inputscreenus.n "; input to its frame's present: min " inputpresentus.min ", mean " (mean inputpresentus) ", max " inputpresentus.max " us over " inputpresentus.n
   if treeus.n != 0 then print "; tree: min " treeus.min ", mean " (mean treeus) ", max " treeus.max " us over " treeus.n " writes"
   if captureus.n != 0 then print "; pictures: min " captureus.min ", mean " (mean captureus) ", max " captureus.max " us over " captureus.n

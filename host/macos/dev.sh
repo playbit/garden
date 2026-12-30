@@ -54,7 +54,6 @@ if [ "$instance" = dev-installed ]; then
     echo "Restore the original private build-cache.key in $profile before booting." >&2
     exit 1
   fi
-  set -- mem=4096 "$@"
 fi
 
 garden() {
@@ -75,7 +74,7 @@ wait_confirmed() {
     tries=$((tries + 1))
     sleep 0.5
   done
-  echo "No confirmed desktop. Check window visibility, compiler grants, profile key and _build/$instance.console." >&2
+  echo "No confirmed desktop. Check window visibility, the runner's manifest, the profile key and _build/$instance.console." >&2
   return 1
 }
 
@@ -86,7 +85,7 @@ if [ ! -e "$disk" ]; then
     work=$(mktemp -d "$profile/install.XXXXXX")
     instance=${work##*/}
     if [ "$mode" = installed ]; then
-      # Only the profile's own disk.img gets a persistent compiler key.
+      # Only the profile's own disk.img gets a persistent installation key.
       export GARDEN_PROFILE="$work"
       if [ -f "$key" ]; then ln "$key" "$work/build-cache.key"; fi
     fi

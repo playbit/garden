@@ -1861,11 +1861,13 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
   var active = u32 0
   let current_index = int r.current - 1
   let current_decl = p.nodes[int s.definitions[current_index].node]
+  var in_body = false
   while w.top != 0 {
     w.top = w.top - 1
     let task = w.tasks[w.top]
     let id = task.id
     if task.op == Visit && current_decl.kind == parse.Function && id == current_decl.c then {
+      in_body = true
       s.definitions[current_index].unresolved_signature = s.definitions[current_index].unresolved
     }
     if task.op == RestoreImports then {
@@ -2077,7 +2079,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           if !visit n task.op false then return "invalid source reference"
         }
         if n.kind == parse.NamedType then {
-          if r.refs[int n.token] == 0 then s.definitions[int r.current - 1].deferred = true
+          if r.refs[int n.token] == 0 && !in_body then s.definitions[int r.current - 1].deferred = true
           push_task w List n.b
         }
         if n.kind == parse.Construct then {

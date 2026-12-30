@@ -757,12 +757,11 @@ _Noreturn void sim_main(void) {
 /* ---- The word -------------------------------------------------------- */
 
 /* Words whose devices are a person's, another machine's or a secret's, or
- * another life of Bedrock, whose clock would start again, and a compiler
- * that is a process of its own on the host's time. */
+ * another life of Bedrock, whose clock would start again. */
 static const char* const refused[] = {
-    "window=",     "panel=", "input=",    "dhcp=",       "quic=",        "quic_client=",
-    "peer=",       "vault=", "gardenap=", "restart=",    "system=",      "replicator=",
-    "storeowner=", "slot=",  "pi5debug=", "bootreport=", "buildworker=", "paired=",
+    "window=",     "panel=", "input=",    "dhcp=",       "quic=",     "quic_client=",
+    "peer=",       "vault=", "gardenap=", "restart=",    "system=",   "replicator=",
+    "storeowner=", "slot=",  "pi5debug=", "bootreport=", "cachekey=", "paired=",
 };
 
 void sim_open(const char** envp, bool binaries, int64_t gpu) {

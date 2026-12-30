@@ -21,9 +21,12 @@
 #define PORT_AGENT 0 /* /dev/vport<n>p1: the agent's records (docs/m6.md 2) */
 #define PORT_PEER  1 /* /dev/vport<n>p2: the other Garden's bytes (docs/kvts.md 5) */
 #define PORT_GPU   2 /* /dev/vport<n>p3: the GPU ring's knocks (docs/m7.md 3) */
-#define PORT_BUILD 3 /* private pipes from checked Source to the guest compiler */
-#define PORT_VAULT 4 /* /dev/vport<n>p9: the vault's unlock source (docs/vault.md) */
-#define PORT_COUNT 5
+#define PORT_VAULT 3 /* /dev/vport<n>p9: the vault's unlock source (docs/vault.md) */
+#define PORT_COUNT 4
+
+/* The installation key the runner writes to port 8 each time it is opened:
+ * false when no such port connects or the 32 bytes do not come in time. */
+bool port_read_key(uint8_t key[32]);
 
 #define PORT_NODE_SIZE 15 /* "/dev/vport0p11" and its NUL */
 

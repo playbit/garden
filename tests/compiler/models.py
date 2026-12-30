@@ -60,7 +60,7 @@ def prepare(directory, out, listing=Path("_build/initramfs.list")):
     manifest = directory / "initramfs.list"
     records = listing.read_text().splitlines(True)
     manifest.write_text("".join(line.replace("_build/system-assets", str(catalog))
-                                for line in records if not line.startswith(("file /cc/", "file /cc-service "))))
+                                for line in records))
     image = out / "model.cpio"
     with image.open("wb") as output:
         subprocess.run(["_build/linux/gen_init_cpio", manifest], stdout=output, check=True)
@@ -92,7 +92,7 @@ def unavailable(directory, versions):
                                                f"agent={disk.parent}/guest.sock", f"share={Path.cwd()}",
                                                f"disk={disk}"],
                                               stderr=subprocess.STDOUT, text=True, timeout=60)
-            assert ": fault:" not in log and "cc-service:" not in log and "bedrock: cell 4:" not in log, log
+            assert ": fault:" not in log and "bedrock: cell 4:" not in log, log
             assert log.count("init: cell 4 is not started: required resources unavailable") == 1, log
             assert log.count(f"bedrock: cell 0: {client},") == 2, log
             assert log.count("llm_ask: FAILED: no Channel to the llm cell: llm= on the line\n") == 2, log
@@ -114,7 +114,7 @@ def run(name, binary, out):
         log = subprocess.check_output(["_build/vzrun", "_build/linux/Image", image, cmd, "2048", "4",
                                        f"share={Path.cwd()}", f"disk={disk}"],
                                       stderr=subprocess.STDOUT, text=True, timeout=90)
-    assert ": fault:" not in log and "cc-service:" not in log, log
+    assert ": fault:" not in log, log
     if not fixture:
         assert "bedrock: cell 0:" not in log and "bedrock: cell 11: exit 1:" in log, log
         refused = "init: cell 0 is not started: required resources unavailable"

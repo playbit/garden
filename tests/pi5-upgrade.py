@@ -3,6 +3,8 @@
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host/pi5"))
 import standalone as pi
@@ -36,7 +38,57 @@ refused(selection, slots.replace("good: root " + root, "good: root " + frame), r
 refused(selection, slots.replace("trial: root " + root, "trial: root " + frame), root, False)
 refused(selection, slots.replace("attempts 0", "attempts 1"), root, False)
 
-original = "store=/sd/garden-dev/store panel=2 buildworker=1 pi5debug=1\n"
+# A new image names one key source, the one for its store. Only a bank that
+# is installed already may have the word of before.
+for args, saved, new, passes in (
+    (["cachekey=saved"], True, True, True), (["cachekey=saved"], True, False, True),
+    (["cachekey=new"], False, True, True), (["cachekey=new"], True, True, False),
+    (["cachekey=new"], True, False, False), (["cachekey=saved"], False, True, False),
+    (["cachekey=saved", "cachekey=saved"], True, True, False),
+    (["cachekey=saved", "cachekey=new"], True, False, False),
+    (["buildworker=1"], True, False, True), (["buildworker=1"], True, True, False),
+    (["buildworker=1", "cachekey=saved"], True, False, False),
+    (["buildworker=0"], True, False, False), ([], True, False, False),
+):
+    if passes:
+        pi.installation_word(args, saved, new)
+    else:
+        refused(pi.installation_word, args, saved, new)
+
+# The checks of an installed bank, for A from before cachekey= and B after it.
+# This inspects files only: the header here has no digest of a manifest. Bedrock
+# boots a bank only under a header made for the bank's own manifest, so an old
+# and a new bank cannot share one.
+with tempfile.TemporaryDirectory() as tmp:
+    profile, banks = Path(tmp) / "shared", [Path(tmp) / "a", Path(tmp) / "b"]
+    profile.mkdir()
+    (profile / "build-cache.key").write_bytes(b"k" * 32)
+    files, identities = [], []
+    for image, word in zip(banks, ("buildworker=1", "cachekey=saved")):
+        image.mkdir()
+        for name in pi.assets:
+            (image / name).write_text(image.name + name)
+        line = f"store=/sd{profile}/store panel=2 {word} pi5debug=1"
+        identities.append(pi.shared_identity(image, line))
+        (image / "garden.txt").write_text(f"{line} desktop={identities[-1]}\n")
+        files += [[(image / name).stat().st_size, pi.digest(image / name)] for name in pi.assets]
+    head = b"GRDNDS01" + bytes(32) + bytes.fromhex("".join(identities))
+    (profile / "store").write_bytes(head + pi.hashlib.sha256(head).digest())
+    info = dict(files=files, key=pi.digest(profile / "build-cache.key"))
+    kept = {profile: (pi.stat.S_IFDIR | 0o700, 0), profile / "build-cache.key": (pi.stat.S_IFREG | 0o600, 32),
+            profile / "store": (pi.stat.S_IFREG | 0o600, (1 << 30) + 8192)}
+
+    def lstat(path):  # as root's files on the board
+        mode, size = kept[path]
+        return SimpleNamespace(st_mode=mode, st_uid=0, st_gid=0, st_size=size, st_nlink=1, st_blocks=size // 512 + 1)
+
+    with mock.patch.multiple(pi, images=banks, shared=profile), mock.patch.object(Path, "lstat", lstat):
+        for image in banks:
+            pi.check_shared(image, info)
+        pi.check_shared(banks[1], info, True)
+        refused(pi.check_shared, banks[0], info, True)
+
+original = "store=/sd/garden-dev/store panel=2 cachekey=saved pi5debug=1\n"
 command = trial_command(original).strip()
 assert "store=/sd/garden-dev-b/store" in command.split()
 assert "watchdog.open_timeout=0" in trial_command(original.replace(" pi5debug=1", "")).split()

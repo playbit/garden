@@ -5,7 +5,7 @@ Virtualization.framework's helper holds the disk until it ends, after the
 killed vzrun. Here it is paused, as a busy Mac would delay it, until the next
 vzrun waits for it. A disk whose VM still runs is refused by name, and the
 wait for it ends with the garden boot that asked. The private copy of the boot
-files that a build port takes is gone once the VM runs, so no kill leaves it.
+files that a verified installation takes is gone once the VM runs, so no kill leaves it.
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -103,7 +103,7 @@ def in_use(tmp):
 
 def boot_files(tmp):
     temp = Path(subprocess.check_output(["getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip())
-    # The build port needs a source cell, or a boot with no binaries named.
+    # A verified installation needs a source cell, or a boot with no binaries named.
     run = Run(tmp, "files", new_disk(tmp, "files"),
               "source=1 first=2 -- /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
     copies = f"vzrun-{run.vm.pid}-*"

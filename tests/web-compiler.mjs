@@ -160,7 +160,7 @@ try {
 	assert.match(run.stdout, /^done: halt 0$/m);
 	assert.match(run.stdout, /native: checking frozen application/);
 	assert.equal((run.stdout.match(/native: build /g) || []).length, 1, "expected one native compiler job");
-	assert.doesNotMatch(run.stdout, /cc-service: build |native: runtime/);
+	assert.doesNotMatch(run.stdout, /native: runtime/);
 	assert.match(run.stdout, /hello from cell/);
 	assert.match(run.stdout, /hello-from-source exited with 0/);
 } finally {

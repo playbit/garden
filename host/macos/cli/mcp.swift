@@ -152,7 +152,7 @@ let tools: [Tool] = [
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
              + "system names; without gateway, compositor, gpu and home, which then come from the root.",
          properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
+                      "buildport": prop("boolean", "false boots without the installation key and compiler, as a root using another Bedrock needs"),
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
@@ -434,7 +434,7 @@ let tools: [Tool] = [
              + "clone of the instance's store image, booted from the boot space with system set to the root. End it with "
              + "garden_halt of <instance>-try.",
          properties: ["root": prop("string", "the root's hash"), "offscreen": prop("boolean", "no window; false by default"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
+                      "buildport": prop("boolean", "false boots without the installation key and compiler, as a root using another Bedrock needs"),
                       "background": prop("boolean", "the window without the keyboard; false by default")],
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
@@ -766,13 +766,13 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
         var hash: [UInt8] = []
         let status = try sourceRequest(c, SourceRequest(kind: SOURCE_HASH, at: point),
                                        out: { hash += $0 }, err: { wrong += $0 })
-        guard status == 0 else { throw Failure(String(decoding: wrong, as: UTF8.self)) }
+        guard status == 0 else { throw Failure("\(app) at \(point): " + sourceReason(c, status, wrong)) }
         root = try parseHash(String(decoding: hash, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
     }
     let status = try mirrorExport(c, at: point, dir: part, contents: pinned ? .installedProgram : .buildSource, root: root,
                                   out: { said += $0 }, err: { wrong += $0 })
     if status != 0 {
-        throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + String(decoding: wrong, as: UTF8.self))
+        throw Failure("the export of \(point) into \(part) ended with status \(status):\n" + sourceReason(c, status, wrong))
     }
     try? FileManager.default.removeItem(atPath: src)
     do { try FileManager.default.moveItem(atPath: part, toPath: src) } catch {
@@ -791,9 +791,8 @@ func exportAndBuild(_ c: Connection, app: String, at point: String, src: String,
         if part.count > BINARY_MAX - contents.count { overflow = true }
         else { contents += part }
     }, err: { wrong += $0 })
-    guard built == 0 && !overflow && !contents.isEmpty else {
-        throw Failure("guest build failed (status \(built)): " + String(decoding: wrong, as: UTF8.self))
-    }
+    guard built == 0 else { throw Failure("guest build failed (status \(built)): " + sourceReason(c, built, wrong)) }
+    guard !overflow && !contents.isEmpty else { throw Failure("invalid source build size") }
     try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(contents).write(to: path, options: .atomic)
     // the export's line names the directory it wrote, which is src now
@@ -1010,7 +1009,7 @@ func graphSystemMain(_ c: Connection, at: String, root: [UInt8], leaf: String) t
     var bytes: [UInt8] = [], error: [UInt8] = []
     let status = try sourceRequest(c, request, out: { bytes += $0 }, err: { error += $0 })
     if status == 2 { return false } // no definition at this name
-    guard status == 0 else { throw Failure(String(decoding: error, as: UTF8.self)) }
+    guard status == 0 else { throw Failure(sourceReason(c, status, error)) }
     let lines = String(decoding: bytes, as: UTF8.self).split(separator: "\n")
     return lines.first(where: { !$0.hasPrefix("--") })?.split(separator: " ").first == "fn"
 }

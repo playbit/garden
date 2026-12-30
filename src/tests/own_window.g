@@ -1,7 +1,7 @@
 -- A window in the compositor's own cell, as a Home that owns the display
 -- is (sys.home, local). It takes nothing while the compositor has more for
 -- it than its channels hold, and sends to the compositor meanwhile: the
--- compositor must not wait for it (std.scene.host.offer,
+-- compositor must not wait for it (std.scene.host.post,
 -- sys.desktop.offerpick), and must lose none of its input (sys.desktop.hold).
 -- A compositor that waits leaves every coroutine asleep.
 -- ./run.sh incognito=1 compositor=0 gpu=1 input=tests/own_window.input _build/tests/own_window.g.bin _build/apps/gpu.g.bin

@@ -2171,7 +2171,7 @@ static void runtime_entries(struct emitter* em, const uint32_t* runtime) {
         /* Do not name the entries after the primitives. An implicit
          * call (e.g. zeroing a local array) would recurse. Give those
          * symbols a separate section: any live reference keeps it and
-         * fails the standalone link in guest.ld.S. */
+         * fails the standalone link in control.ld.S. */
         "__asm__(\".pushsection .text\\n.globl memcmp, memcpy, memset\\n\"\n"
         "        \"memcmp:\\nmemcpy:\\nmemset:\\nbrk #0\\n.popsection\");\n"
         "int _start(const void* x, const void* y, size_t n) {\n"
