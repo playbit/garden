@@ -7,8 +7,9 @@ hand-off's round trip as before.
 
 - [Dec 9, a WAIT with a deadline lends](../wait-deadline-lend.md)
 
-M4 Pro at a load of 5 to 8: 3,625 ns built by the native compiler, 3,622 ns
-before its scheduler gave turns in a busy cell and 3,488 ns through C.
-12 rounds in turn. Not comparable with the figures above.
+M5 Max at a load of 4 to 8: 3,370 ns built by the native compiler, 3,336 ns
+before its scheduler gave turns in a busy cell and 3,086 ns through C. 24
+rounds in turn, with overlapping quartiles for the two native builds. Not
+comparable with the figures above.
 
-- [Dec 28, turns in a busy cell](../native-turns.md)
+- [Dec 29, turns in a busy cell](../native-turns.md)

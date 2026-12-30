@@ -22,8 +22,8 @@ took 3.03 µs. 12 rounds in turn.
 
 - [Dec 27, one doorbell](../native-one-doorbell.md)
 
-M4 Pro at a load of 5 to 8: 2,989 ns built by the native compiler, 2,988 ns
-before its scheduler gave turns in a busy cell and 3,029 ns through C.
-12 rounds in turn, with overlapping quartiles.
+M5 Max at a load of 4 to 8: 2,778 ns built by the native compiler, 2,768 ns
+before its scheduler gave turns in a busy cell and 2,681 ns through C.
+24 rounds in turn, with overlapping quartiles for the two native builds.
 
-- [Dec 28, turns in a busy cell](../native-turns.md)
+- [Dec 29, turns in a busy cell](../native-turns.md)
