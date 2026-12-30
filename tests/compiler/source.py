@@ -368,6 +368,7 @@ def recovery(runtime, build, profile):
         failure = garden("start", app, "edit", selected, "at=trial", ok=False)
         assert "bad checked input header" in failure, failure
         assert "pin app/edit: " + other in garden("binaries")
+        runtime["wait"](lambda: b"native: build " in console.read_bytes(), "the refused job on the console")
         log = console.read_bytes()
         code = re.findall(runtime["HASH"], changed)[1]
         linked = digest(b"garden-link-v1" + broken + bytes.fromhex(page))
