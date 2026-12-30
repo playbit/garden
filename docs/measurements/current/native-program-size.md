@@ -5,6 +5,11 @@ by −160 B in all. `sys.fs` lost 96 B and Home 16 B.
 
 - [Dec 27, replacing whole records with slices](../native-record-replacement.md#the-size)
 
+Releasing temporaries at the end of their statement added 0.1% to 327
+programs, 1,280 B to Home and 2,000 B to `sys.fs`.
+
+- [Dec 27, results left where they lie](../native-results.md#size-and-compile-time)
+
 A faster loop for the slices of copied elements added 1,104 B each to Home
 and Home drawings and 752 B to `sys.ap`. With a change to its resolver,
 `sys.fs` grew by 1,552 B.

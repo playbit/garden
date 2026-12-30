@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise the Home dialog over a private guest Channel and a local QUIC relay."""
 import argparse
+import functools
 import hashlib
+import home_account
 from home_clipboard import Clipboard
 import importlib.util
 import json
@@ -21,8 +23,7 @@ spec = importlib.util.spec_from_file_location("adapter", Path(__file__).with_nam
 adapter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(adapter)
 pong = adapter.pong
-sys.path.insert(0, str(pong.REPO / "tests"))
-from desktop.recovery import select_window, wait, window_menu
+from home_account import select_window, wait, window_menu
 
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
@@ -222,23 +223,13 @@ def run(host, native, network, public_account, dual):
             clipboard.paste(name, text)
         time.sleep(.12)
 
-    # Home names the account only in a window's + menu, in its last
-    # entry: "Sign in" when signed out. That entry opens the dialog.
-    def closed(timeout=18):
-        """Wait until the sign-in dialog, which covers the + button, is gone."""
-        words = ('"Cancel"', '"Signing in..."', '"Signing out..."')
-        def gone():
-            drawn = tree()  # one frame for all three words
-            return not any(word in drawn for word in words)
-        wait(gone, "the sign-in dialog to close", timeout)
+    # The account entry (home_account), read through tree() so that its
+    # key check covers these frames too.
+    def scene(op, *words):
+        return tree() if op == "tree" else cli(op, *words)
 
-    def account(text, timeout=18):
-        """Wait until the account entry reads `text`."""
-        closed(timeout)
-        window_menu(cli)
-        label(text, timeout=timeout, menu=True)
-        key(1)
-        wait(lambda: " surface at " not in tree(), "the + menu to close")
+    closed = functools.partial(home_account.closed, scene)
+    account = functools.partial(home_account.account, scene)
 
     def form(actor, key_owner=None):
         select_window(cli, "Sign in")
