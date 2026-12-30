@@ -21,8 +21,9 @@ with overlapping ranges for the two native builds.
 
 - [Dec 27, one doorbell](../native-one-doorbell.md)
 
-M4 Pro at a load of 5 to 8: 55 ns built by the native compiler, 54 ns before
-its scheduler gave turns in a busy cell and 28 ns through C. Beside a task
-that sleeps, 107, 61 and 28 ns. 12 rounds in turn.
+M5 Max at a load of 4 to 8: 46.9 ns built by the native compiler, 47.2 ns
+before its scheduler gave turns in a busy cell and 21.1 ns through C, 24 rounds
+in turn. The same exchange in a longer program, beside a task that sleeps:
+96, 52 and 22 ns.
 
-- [Dec 28, turns in a busy cell](../native-turns.md)
+- [Dec 29, turns in a busy cell](../native-turns.md)

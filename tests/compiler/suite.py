@@ -454,8 +454,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         "selected ends: 19 23": (3,),
         "select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets":
             tuple(range(2, 10)) if control else tuple(range(25, 33)),
-        "closed readers: flag ask end text bytes numbers packet":
-            tuple(tag for tag in range(2, 18, 3) for _ in range(3)),
+        "closed readers: flag ask end text bytes numbers tail next packet":
+            tuple(tag for first in range(2, 28, 5) for tag in (first, first, first, first + 3)) + (10, 40, 34, 41),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),

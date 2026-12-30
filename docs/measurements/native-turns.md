@@ -1,9 +1,8 @@
-# 2026-12-28, turns in a busy native cell, cost of a message and lateness of a timer
+# 2026-12-29, turns in a busy native cell, cost of a message and lateness of a timer
 
-Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB
-Mac pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
-EL0 without nesting, `incognito=1`, one VM at a time. Other work kept the
-Mac at a load of 5 to 8.
+The [usual M5 Max and Garden VM](README.md#november-2026-mac-setups), EL0
+without nesting, `incognito=1`, one VM at a time. Other work kept the Mac at a
+load of 4 to 8.
 
 The native scheduler changed in three ways, all in `lang/native/coro.c`:
 
@@ -14,8 +13,8 @@ The native scheduler changed in three ways, all in `lang/native/coro.c`:
   ready tasks run before it returns with it. A `select` with a `default`
   does not.
 
-In the tables "before" has none of the three. "Every 16" has the first two,
-with a reading in 16 turns.
+In the tables "before" is main at 3763ea731, compiler and runtime, and "now"
+is the same main with this change.
 
 ## Who gets a turn
 
@@ -26,11 +25,11 @@ stopped after a second.
 
 | The reader | C | Before | Now |
 |---|---:|---:|---:|
-| `recv` | 6 ms | not in 1 s | 10 ms |
-| `select` with that arm only | 6 ms | not in 1 s | 11 ms |
+| `recv` | 5 ms | not in 1 s | 10 ms |
+| `select` with that arm only | 6 ms | not in 1 s | 10 ms |
 | `select`, a quiet arm first | 5 ms | not in 1 s | 10 ms |
 | `select`, a quiet arm last | not in 1 s | not in 1 s | 10 ms |
-| `select`, `until` last | not in 1 s | not in 1 s | 11 ms |
+| `select`, `until` last | not in 1 s | not in 1 s | 10 ms |
 | `select` with a `default` | not in 1 s | not in 1 s | not in 1 s |
 | A `send` whose peer keeps up | not in 1 s | not in 1 s | not in 1 s |
 
@@ -42,69 +41,85 @@ busy arm that is not last keeps the others out.
 
 Worst lateness of a 1 ms timer in three runs, and the median cost of a
 private round trip beside a task that sleeps for ten minutes. "Work" is what
-each task does in a turn.
+each task does in a turn. The builds differ in that number only. The round trip
+is the median of 24 samples in 8 rounds.
 
 | A reading every | Private exchange, no work | The same, 50 µs of work | Reader of a stream, 50 µs of work | Private round trip |
 |---|---:|---:|---:|---:|
-| 16 turns | 70 µs | 401 µs | 811 µs | 238 ns |
-| 64 turns | 264 µs | 897 µs | 2.6 ms | 107 ns |
-| 256 turns | 1.0 ms | 6.5 ms | 13.5 ms | 74 ns |
-| never | | | | 61 ns |
+| 16 turns | 64 µs | 385 µs | 696 µs | 220 ns |
+| 64 turns | 207 µs | 839 µs | 2.4 ms | 97 ns |
+| 256 turns | 896 µs | 6.4 ms | 12.7 ms | 66 ns |
+| never | | | | 55 ns |
 
 64 is the choice: it takes back three quarters of the cost, and a timer was at
-most 2.6 ms late with 50 µs of work a turn, where 256 lets it slip most of a
-frame at 60 Hz. That is no bound: a run of the same program in review saw 4.3
-ms. A trial that went by the counter register, one reading in 50 µs, gave 64
-ns and 64 µs. It was not taken: the number of readings would follow real time,
-and a [simulated run](../sim.md) could not repeat itself.
+most 2.4 ms late with 50 µs of work a turn, where 256 lets it slip most of a
+frame at 60 Hz. That is no bound: the same program was 2.7 ms late earlier that
+day and 4.3 ms in review. Before, the timer in the private exchange never fired
+in 3 s, with or without work, nor did the one beside the reader with 50 µs of
+work.
+
+A trial that went by the counter register, one reading in 50 µs, was not
+taken: the number of readings would follow real time, and a
+[simulated run](../sim.md) could not repeat itself.
 
 ## What it costs
 
-Medians in ns, with quartiles, of 48 samples in 12 rounds. The builds took
-turns on one image. No samples were discarded. The streams with a buffer of
-0 to 2 come from a second series of 12 rounds.
+Medians in ns, with quartiles, of 24 rounds. The builds took turns on one
+image. No samples were discarded. The streams with a buffer of 0 to 2 have 96
+samples, the other rows 72.
 
 Nothing else in the cell:
 
-| | C | Before | Every 16 | Now |
-|---|---:|---:|---:|---:|
-| Round trip between two cells | 3029 (2997 to 3068) | 2988 (2961 to 3026) | 3001 (2990 to 3035) | 2989 (2955 to 3030) |
-| Stream between cells, unbuffered | 12231 (11781 to 12389) | 11614 (11209 to 11909) | 11611 (11025 to 11801) | 11582 (11385 to 11840) |
-| Stream, buffer of 1 | 6724 (6372 to 7408) | 3953 (3512 to 4316) | 3830 (3421 to 4289) | 3863 (3461 to 4278) |
-| Stream, buffer of 2 | 3812 (3468 to 4074) | 2251 (2113 to 2413) | 2315 (2069 to 2530) | 2267 (2150 to 2436) |
-| Stream, buffer of 16 | 2017 (1885 to 2127) | 1768 (1710 to 1829) | 1796 (1741 to 1883) | 1805 (1758 to 1904) |
-| The same through a `select` | 2211 (2104 to 2460) | 1933 (1856 to 2032) | 1939 (1854 to 2041) | 1915 (1866 to 2167) |
-| Private round trip, unbuffered | 28 (28 to 29) | 54 (54 to 55) | 53 (52 to 54) | 55 (53 to 56) |
-| Private round trip, buffer of 1 | 27 (27 to 29) | 54 (53 to 54) | 53 (52 to 54) | 53 (52 to 54) |
-| `yield ()` | 7 (7 to 8) | 12 (11 to 12) | 10 (10 to 11) | 10 (10 to 11) |
+| | C | Before | Now |
+|---|---:|---:|---:|
+| Round trip between two cells | 2628 (2615 to 2666) | 2710 (2692 to 2805) | 2718 (2698 to 2805) |
+| Stream between cells, unbuffered | 9451 (9360 to 10103) | 9807 (9460 to 10312) | 9731 (9471 to 10385) |
+| Stream, buffer of 1 | 6280 (6148 to 6644) | 4357 (3633 to 5094) | 4619 (3764 to 5023) |
+| Stream, buffer of 2 | 3141 (3012 to 3350) | 2803 (2677 to 3020) | 2834 (2735 to 3051) |
+| Stream, buffer of 16 | 2492 (2443 to 2552) | 2595 (2547 to 2764) | 2650 (2576 to 2762) |
+| The same through a `select` | 2513 (2479 to 2578) | 2666 (2623 to 2771) | 2696 (2637 to 2776) |
+| Stream of two-field records, buffer of 16 | 2537 (2500 to 2576) | 3104 (3061 to 3175) | 3103 (3054 to 3227) |
+| The same through a `select` | 2474 (2440 to 2560) | 3240 (3169 to 3290) | 3301 (3193 to 3366) |
+| Private round trip, unbuffered | 23 (22 to 23) | 46 (45 to 48) | 47 (46 to 49) |
+| Private round trip, buffer of 1 | 23 (22 to 23) | 46 (46 to 48) | 47 (46 to 49) |
+| `yield ()` | 5 (5 to 6) | 9 (9 to 9) | 8 (8 to 9) |
 
 Beside a task that sleeps for ten minutes:
 
-| | C | Before | Every 16 | Now |
-|---|---:|---:|---:|---:|
-| Round trip between two cells | 3488 (3432 to 3508) | 3622 (3576 to 3840) | 3622 (3585 to 3665) | 3625 (3604 to 3700) |
-| Stream between cells, unbuffered | 13333 (13157 to 13449) | 12296 (11580 to 12402) | 12366 (12112 to 12454) | 12271 (12173 to 12462) |
-| Stream, buffer of 1 | 6617 (6314 to 7199) | 3941 (3534 to 4373) | 4160 (3959 to 4558) | 4257 (3943 to 4633) |
-| Stream, buffer of 2 | 4074 (3967 to 4152) | 2444 (2275 to 2624) | 2481 (2356 to 2749) | 2539 (2416 to 2786) |
-| Stream, buffer of 16 | 3748 (3702 to 3932) | 1823 (1756 to 1884) | 1840 (1793 to 1942) | 1914 (1822 to 2105) |
-| The same through a `select` | 3811 (3738 to 4257) | 1984 (1932 to 2053) | 2006 (1945 to 2180) | 2159 (1978 to 2359) |
-| Private round trip, unbuffered | 28 (27 to 29) | 61 (60 to 62) | 237 (235 to 239) | 107 (105 to 110) |
-| Private round trip, buffer of 1 | 27 (26 to 28) | 61 (60 to 62) | 235 (234 to 237) | 104 (103 to 105) |
-| `yield ()` | 1310 (1304 to 1325) | 1401 (1391 to 1407) | 1396 (1389 to 1406) | 1398 (1394 to 1403) |
+| | C | Before | Now |
+|---|---:|---:|---:|
+| Round trip between two cells | 3086 (3072 to 3110) | 3336 (3306 to 3539) | 3370 (3339 to 3579) |
+| Stream between cells, unbuffered | 10371 (10221 to 11194) | 9556 (9472 to 10480) | 9885 (9524 to 10517) |
+| Stream, buffer of 1 | 5486 (5198 to 5818) | 4769 (3989 to 5443) | 4960 (4393 to 5295) |
+| Stream, buffer of 2 | 4409 (4274 to 4559) | 3192 (3074 to 3402) | 3263 (3163 to 3514) |
+| Stream, buffer of 16 | 4108 (4049 to 4216) | 2922 (2865 to 3031) | 3008 (2911 to 3104) |
+| The same through a `select` | 4165 (4090 to 4255) | 3048 (2991 to 3165) | 3128 (3051 to 3202) |
+| Stream of two-field records, buffer of 16 | 4141 (4061 to 4264) | 3326 (3241 to 3453) | 3193 (3114 to 3299) |
+| The same through a `select` | 2490 (2441 to 2577) | 2992 (2913 to 3126) | 3328 (3217 to 3443) |
+| Private round trip, unbuffered | 22 (22 to 23) | 52 (51 to 54) | 96 (94 to 99) |
+| Private round trip, buffer of 1 | 23 (22 to 24) | 53 (52 to 55) | 96 (95 to 99) |
+| `yield ()` | 1229 (1225 to 1248) | 1317 (1305 to 1336) | 1315 (1302 to 1328) |
 
-Beside a sleeping task three paths can cost more than a few percent:
+Two paths cost more, with quartiles apart from those before, both beside a
+sleeping task:
 
-- A private round trip takes 107 ns where it took 61.
-- A stream with a buffer of 1 took 8% more than before in this series. The
-  first series had it too, right after a run of round trips, and there it
-  took 5,934 ns (4,741 to 7,295) against 4,484 (3,750 to 5,544), 32% more.
-  With 2 µs of work a message the difference is 1%. Reader and writer fall in
-  and out of step in such a stream, and an exit for the clock disturbs that.
-- A `select` on a stream with a buffer of 16 took 9% more, with quartiles
-  that overlap.
+- A private round trip takes 96 ns where it took 52, for the clock.
+- A `select` on a stream of two-field records took 3,328 ns where it took
+  2,992, 11% more. The series for the clock had 11% too, and 12% with a build
+  that never reads it, so the clock is not the cause. Without a sleeping task
+  the difference is 2%. The cause is not known.
 
-All of them stay below the build through C, except the private round trip.
+The other rows differ by up to 6%, with quartiles that overlap. The largest
+is the stream with a buffer of 1, which was 5% faster than before in the series
+for the clock. Reader and writer fall in and out of step in such a stream.
+
+`tests.ping_pong` and `tests.ping` themselves, in 24 rounds of their own:
+
+| | C | Before | Now |
+|---|---:|---:|---:|
+| `tests.ping_pong`, private round trip | 21.1 (20.1 to 21.6) | 47.2 (46.7 to 47.7) | 46.9 (46.6 to 47.2) |
+| `tests.ping`, round trip between two cells | 2681 (2670 to 2687) | 2768 (2752 to 2785) | 2778 (2760 to 2790) |
 
 `tests/hello` is C and links none of this. Its binary and Bedrock's are the
-same bytes with either runtime. Six runs with each image took 1,176 ns (1,165
-to 1,244) before and 1,178 ns (1,154 to 1,183) after, and 5 to 6 ns batched.
+same bytes in both trees. Twenty pairs took 1,102 ns (1,098 to 1,112) before
+and 1,099 ns (1,097 to 1,103) after, and 5 ns batched.

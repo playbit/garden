@@ -2548,6 +2548,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("turns", Path("tests/compiler/turns.g").read_text()),
         ("closed_readers", Path("tests/compiler/closed_readers.g").read_text()),
+        ("closed_writers", Path("tests/compiler/closed_writers.g").read_text()),
         ("sized_order", 'type E = rec id u16, body arr byte\n'
                         'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
                         'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
@@ -2565,6 +2566,21 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                 (tree / "std/mailbox.g").write_bytes(Path("src/std/mailbox.g").read_bytes())
             root, pack, _, _ = snapshot.freeze(tree, "probe.main")
             source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
+    # A receive straight into a global has no place for this record yet.
+    # It must not become the description that a select gives before it waits.
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp)
+        (tree / "probe.g").write_text("type Hold = rec text str, n int\n"
+                                      "global kept opt Hold\n"
+                                      "fn main = {\n"
+                                      "  let tx, rx = channel Hold 1\n"
+                                      "  try send tx Hold { \"abc\", 7 }\n"
+                                      "  kept = recv rx\n"
+                                      "  assert (try kept).n == 7\n"
+                                      "}\n")
+        (tree / "prelude.g").write_text(prelude)
+        root, pack, _, _ = snapshot.freeze(tree, "probe.main")
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), "packed destination capacity"))
     # The checked exporter takes its stack numbers from the C compiler.
     # Only a program built from source runs on the ones native G assigns.
     for name in ("held_stacks", "select_malformed", "await_results", "await_numbers", "keep_slices"):
@@ -2840,6 +2856,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "match_records": b"1300 1300 1200 1300\n1200 1300 1300 closed\n",
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "turns": b"turns: ok\n",
+                          "closed_writers": b"closed writers: ok\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
                           "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
