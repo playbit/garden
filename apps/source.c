@@ -681,6 +681,9 @@ static enum lookup read_known(struct graph* g, char name[DEF_STR_MAX]) {
 static enum lookup search(struct graph* g, char name[DEF_STR_MAX]) {
     if (!run_find_program(g->ck, g->passes, job.identity.program, name, lookup_expired))
         return LOOKUP_ABSENT;
+    /* What the roots before it said is not about this program, and can
+     * have filled the buffer that its own diagnostic needs. */
+    diagnostic_size = 0;
     for (uint32_t d = 1; d < g->ck->def_count; d++)
         if (tok_is(g->ck, g->ck->defs[d].tok, "main"))
             keep_known(g, d);

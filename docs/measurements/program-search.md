@@ -21,7 +21,7 @@ Its time is not in the table. Only the first open of a disk compiles, so later
 opens and restarts are as before.
 
 What Source remembers takes 64 KiB of its memory. Its binary grew from
-1,296,648 to 1,297,464 bytes.
+1,296,648 to 1,297,480 bytes.
 
 ## Setup
 
@@ -31,3 +31,5 @@ macOS 27.2, 16 KiB host pages, [the usual VM](README.md#the-usual-machine)
 with installed Garden's own memory, EL0, no nesting. Every run installed a
 new disk, made the project **Weather** and opened its `app.g`. The two took turns and swapped which
 went first. The Mac was shared, with a load of 5 to 8.
+The last line of the change came after the timing. It clears the diagnostics of
+other programs once the requested one is found.
