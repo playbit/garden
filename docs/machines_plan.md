@@ -470,9 +470,16 @@ Exercise the opening `garden run` example separately on a destination
 with [Source](#run-where-the-source-lives) and a checked build path.
 Require an explicit refusal on the minimal worker. Never change a source
 request into a local build and upload behind the caller's back.
-Keep [durable approval](source_plan.md#making-build-results-disposable)
-independent of the first hosted pilot. Never include an installation
-key in a reusable image.
+
+**Installed workloads come later.** The caller chooses a disposable
+job on each start. A hosted installation that must recover its
+[approved system](system.md#approving-a-system-on-one-instance) gets
+its own private key from its trusted owner on each verified boot.
+Never put it in a reusable image, shared blob cache or CLI record.
+A replacement VM for the same installation can reopen its volume.
+A clone for a new installation needs its own choice. If a host must
+detect an older genuine volume, specify what it remembers independently
+and how it reconciles interrupted changes before promising that property.
 
 **First host to test.** Run Firecracker on one Graviton EC2 parent with
 [Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
@@ -707,8 +714,10 @@ flowchart LR
    set. Bedrock writes, flushes and verifies the inactive files without
    granting raw disk access to programs. Retain B's checked root and
    dependencies. Recheck the reviewed identities and choices before
-   arming a trial. Pin the reviewed build through confirmation. Keep A
-   bootable throughout.
+   arming a trial. Approve B's exact root and service bindings against
+   B's manifest. Reusing A's program bytes or sharing its store cannot
+   transfer A's approval to a different foundation. Pin the reviewed
+   build through confirmation. Keep A bootable throughout.
 2. **Try once.** Firmware or the runner consumes the one-shot choice
    durably before transfer. Leave A as default. If consumption fails,
    start A. A hang needs a reset. Test an independent watchdog for
