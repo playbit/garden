@@ -979,11 +979,11 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
         t.statement = loan.statement
         if loan.arm_join then {
           let join = t.loans[int loan.source - 1]
-          if join.clash then {
+          if loan.unrooted then { if join.shrinking then types.detail t 21 "a shrinkable global needs a single root" (name_after join) 0 1 } else if join.clash then {
             let arm = t.loans[int join.source - 1]
             let prior = t.loans[int join.prior - 1]
             let global_last = arm.shrinking && !prior.shrinking
-            types.detail t 21 "a shrinkable global needs a single root" (if global_last then arm.root_name else prior.root_name) (if global_last then prior.root_name else arm.root_name) 1
+            types.detail t 21 "a shrinkable global needs a single root" (name_after (if global_last then arm else prior)) (name_after (if global_last then prior else arm)) 1
           }
         } else if loan.to_coroutine then {
           -- A coroutine outlives what its caller holds. It borrows
@@ -1096,6 +1096,9 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
     if site.last then return
   }
 }
+
+-- Past its scope a binding is what the statement holds of it, a temporary.
+fn name_after item instance.Loan -> u32 = if item.scope_end && item.local == instance.PARTIAL then u32 0 else item.root_name
 
 fn same_root a instance.Loan, b instance.Loan -> bool = a.local == b.local && a.sources == b.sources && a.definition == b.definition && a.static_data == b.static_data
 
@@ -1289,7 +1292,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
       let source = t.loans[int item.source - 1]
       if source.local != 0 then {
         item.local = source.local
-        item.root_name = source.root_name
+        item.root_name = name_after source
         item.last_local = source.last_local
         item.last_fixed = source.last_fixed
         item.last_temp = source.last_temp
@@ -1298,7 +1301,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
           item.last_local = instance.PARTIAL
         } else item.rank = source.rank
       }
-      if source.root_name != 0 then item.root_name = source.root_name
+      if name_after source != 0 then item.root_name = source.root_name
       item.temporary_base = item.temporary_base || source.temporary_base
       if source.block_result != 0 then item.block_result = source.block_result
       item.far = item.far || source.far

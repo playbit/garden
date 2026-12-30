@@ -118,6 +118,7 @@ type Loan = rec
   link_store bool,
   link_join bool,
   arm_join bool,
+  unrooted bool,
   clash bool,
   told bool,
   to_coroutine bool,
@@ -239,6 +240,9 @@ fn leave_scope t ref types.Table, tree ref types.Source, value u32, access Acces
   if reference t value || composite then {
     if types.recovering t && source == 0 && access.expires && access.token != 0 && reference t value then source = stored_loan t tree value access
     out.loan = close_loan t value source mark true before_scope
+  } else if types.recovering t && source != 0 && contains t tree value VariableSize then {
+    -- The value's stack stays, but the binding's name ends here.
+    out.loan = loan t { source = source, before_scope = before_scope, first_closed = u16 (mark + 1), scope_end = true, rank = 3 * t.scope, undivided = t.loans[int source - 1].undivided }
   }
   if access.expires && int (access.storage & PARTIAL - 1) > mark && sized (outer t value).kind && contains t tree value VariableSize then {
     out.storage = 0
@@ -990,6 +994,7 @@ type Frame = rec
   held u32,
   prior_hold u32,
   use_start u32,
+  own_arm bool,
   use_split u32,
   first_arm u32,
   before_arm int,
@@ -2963,7 +2968,7 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
     } else {
       let ty = outer t place
       if ty.kind != types.Ref then {
-        types.reject t 8 "incompatible assignment"
+        types.mismatch t "incompatible assignment" place value
         return
       }
       local.unused = 0
@@ -3334,13 +3339,23 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
       let first = if prior == 0 then source else earlier
       let form = tree.nodes[int frame.node].kind
       let whole = form == parse.Match || form == parse.Select || first == 0 || t.loans[int first - 1].undivided
-      let joined = types.recovering t && earlier != 0
+      let holds = reference t value || sized (outer t value).kind || by_address || borrows t value || contains t tree value VariableSize || contains t tree value Roots
+      let joined = types.recovering t && earlier != 0 && holds
       frame.access.loan = loan t { prior = earlier, source = source, undivided = whole, told = joined }
-      if joined then {
+      if joined && !frame.own_arm then {
         let site = loan t { source = frame.access.loan, statement = t.statement, joining = true, arm_join = true }
         push t.uses (use_site site value LoanCheck)
       }
     }
+    -- A new value of the statement's own has no loan. The global that
+    -- another arm gives clashes with it as with any temporary.
+    let own = source == 0 && access.root != STATIC && !reference t value && (sized (outer t value).kind || contains t tree value VariableSize)
+    let rooted = if own then frame.access.loan else source
+    if types.recovering t && rooted != 0 && own != frame.own_arm then {
+      let site = loan t { source = rooted, statement = t.statement, joining = true, arm_join = true, unrooted = true }
+      push t.uses (use_site site value LoanCheck)
+    }
+    frame.own_arm = frame.own_arm || own
     if access.expires && frame.access.token == 0 then frame.access.token = access.token
     frame.access.expires = frame.access.expires || access.expires
     if access.borrowed_local || !access.temporary && access.expires && contains t tree value Roots then frame.access.borrowed_local = true
@@ -4070,7 +4085,7 @@ fn prefix t ref types.Table, tree ref types.Source, op lex.Kind, value u32, acce
     return operand.a, result
   }
   if operand.kind == types.View || operand.kind == types.Slice then return types.intern t types.Array operand.a 0, Access { origin = Component, expires = true, temporary = true }
-  types.reject t 8 "copy needs a reference, view or slice"
+  types.detail t 8 "copy needs a reference, view or slice" 0 0 value
   return 0, temporary
 }
 

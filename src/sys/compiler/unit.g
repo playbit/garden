@@ -1139,8 +1139,8 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out (if lex.same message "decimal needs a floating point type" then " is not " else " does not fit ")
     type_name out t tree t.actual
-  } else if lex.same message "None needs an optional context" then parse.put out "None fits no context" else if lex.same message "expected a boolean condition" || lex.same message "try needs a boolean or option" || lex.same message "expected an array, buffer, view or slice" then {
-    parse.put out (if lex.same message "expected a boolean condition" then "expected bool or opt, got " else if lex.same message "try needs a boolean or option" then "try takes a bool or opt, got " else "cannot index ")
+  } else if lex.same message "None needs an optional context" then parse.put out "None fits no context" else if lex.same message "expected a boolean condition" || lex.same message "try needs a boolean or option" || lex.same message "copy needs a reference, view or slice" || lex.same message "expected an array, buffer, view or slice" then {
+    parse.put out (if lex.same message "expected a boolean condition" then "expected bool or opt, got " else if lex.same message "try needs a boolean or option" then "try takes a bool or opt, got " else if lex.same message "copy needs a reference, view or slice" then "copy takes a reference, got " else "cannot index ")
     type_name out t tree t.actual
   } else value_diagnostic out s tree t message
 }
@@ -1785,7 +1785,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       var duplicate = false
       for j in 0..i {
         let prior = diagnostics[j]
-        if prior.function == item.function && prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
+        if prior.function == item.function && prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.subject == item.subject || item.code == 21 && !lex.same item.message[0..item.message.len] "reference outlives its block" || !lex.same prior.message[0..prior.message.len] item.message[0..item.message.len]) && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
       }
       if duplicate then continue
     }
