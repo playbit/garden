@@ -5601,9 +5601,9 @@ static int64_t bank_hashes_load(uint8_t which) {
             for (uint32_t i = 0; i < s->program_count; i++) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
-                /* No boot reads these services' build rows. Whether a later
-                 * stage should still find them is the collection study's
-                 * question (docs/source_plan.md). */
+                /* No boot reads these services' build rows. They stay
+                 * until collection stops following rows
+                 * (docs/source_plan.md). */
                 if (!memcmp(p->code, gateway_code, 32) || !memcmp(p->code, vault_code, 32)
                     || !memcmp(p->code, clipboard_code, 32))
                     memcpy(slot_hashes[slot_hash_count++], p->code, 32);
