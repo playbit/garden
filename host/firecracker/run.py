@@ -243,8 +243,10 @@ class Boot:
         if b"bedrock: " not in text:
             return
         self.stage("bedrock")
-        if self.end != "reset":
-            self.end = None  # a line after the last one tells of a flush that failed
+        # A line after the last one tells of a flush that failed. A cell's own
+        # end takes no lock in Bedrock and may come late.
+        if self.end != "reset" and b"bedrock: cell " not in text:
+            self.end = None
         cells = self.state["cells"]
         if start := CELL_START.search(text):
             cells[start[1].decode()] = "started"
