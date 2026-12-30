@@ -87,8 +87,45 @@ On the third saved trial with run checks, the Mac timed out after
 122 seconds waiting for Ethernet. Once connected, it found the expected
 test revision. The Pi's monotonic clock placed the start of that Linux
 session about 99 seconds after the restart request, compared with about
-9 seconds on the other trials. Without a firmware trace we cannot tell
-what happened in that interval. The retained log showed Source at
+9 seconds on the other trials. The retained log showed Source at
 1176 ms and Home at 2312 ms, with 12.34 MiB read before the first GPU
 request and 42.34 MiB by the flip. The edit reopened without compiling.
 We recorded that trial separately and repeated it.
+
+### Dec 30 follow-up on Pi OS shutdown
+
+The extra 90 seconds were in the outgoing Raspberry Pi OS session.
+Its system journal was volatile, but the ext4 journal on the Pi OS
+partition still held [commit timestamps](https://docs.kernel.org/filesystems/ext4/journal.html).
+The logout record was at 17:31:45 PST. During the gap the system clock
+file changed at 17:32:33 and NetworkManager updated its state at 17:33:16.
+The final filesystem commit in that sequence was at 17:33:17.183.
+
+Estimate Linux start from the Mac time of the Run Snapshot tap minus the
+Pi uptime sampled just before that launch. Align this with the Mac
+timestamp taken just before the restart request. These are approximate
+cross-machine intervals. The same calculation on the other four trials
+agreed with the Ethernet clock estimates within 2 ms.
+
+| Restart into the run-check image | Request to Linux, s | Last Pi OS commit to Linux, s |
+|---|---:|---:|
+| Fresh | 9.21 | 7.26 |
+| Saved 1 | 9.20 | 7.50 |
+| Saved 2 | 9.29 | 7.78 |
+| Delayed | 99.14 | 7.50 |
+| Repeat | 9.29 | 7.37 |
+
+Pi OS (`6.18.39+rpt-rpi-2712`) had a 90 s default service stop timeout.
+That matches the excess, but the timestamps cannot identify a unit or
+prove a timeout. NetworkManager can be waiting for other units to stop.
+
+Eight Pi OS recovery restarts on Dec 30 did not reproduce the stall. A
+temporary observer sampled active stop jobs without changing shutdown
+ordering or timeouts. In five Ethernet trials the link went down after
+2.23–2.92 s. In three more trials with the Debug Probe connected, a
+marker written to UART immediately before reboot preceded the kernel
+restart message by 3.35, 1.90 and 1.87 s. In the final return to protected
+Garden B, the same interval took 2.66 s. The selector and Garden Linux
+banners appeared 9.70 and 10.94 s after that marker. This return used the
+installed two-kernel path. Keep the outgoing OS shutdown interval separate
+from firmware time and cold power-on measurements.
