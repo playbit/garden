@@ -28,6 +28,7 @@ fn lent tx wchan int, n int -> int = n
 fn whole t Held, n int -> int = t.name.n + n
 fn given t opt Tap, n int -> int = if let v = t then v.n + n else n
 fn see tx ref wchan int = { print "" }
+fn later tx wchan int -> Tap = { yield (); Tap { 2, tx } }
 fn hold t Tap, n int = { yield (); assert t.n == 2 && n == 5 }
 fn closed rx rchan int -> bool = select {
   recv rx m => if let _ = m then false else true
@@ -46,6 +47,7 @@ CALLS = {
     "inner": "let _ = take (tap t) (take (tap t) Q)",
     "element": "var a = arr 2 opt Tap; a[0] = Some (tap t); let _ = given a[0] Q",
     "start": "let b = spawn coro hold (tap t) Q; let _ = await b",
+    "awaited": "let b = spawn coro later (clone t.tx); let _ = take (try await b) Q",
     "renewed": "var c = tap t; let _ = take c (if true then { c = tap t; Q } else 0)",
     "renewed_handle": "var c = clone t.tx; let _ = lent c (if true then { c = clone t.tx; Q } else 0)",
     "renewed_lent": "var c = clone t.tx; see (ref c); let _ = lent c (if true then { c = clone t.tx; Q } else 0)",
