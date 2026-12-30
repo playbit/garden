@@ -7471,8 +7471,9 @@ fn release_option f ref Func, s ref Builder, imports ref Imports, t ref types.Ta
 -- Drop the handles that an unfinished record has stored when a later
 -- field leaves the construction. Clear the record after that, since a
 -- variable, a buffer or an enclosing record may also own its place. The
--- operands still waiting to be stored go too. A name keeps its own.
-fn retire_fields f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, targets slice u32, node u32 -> bool = {
+-- operands still waiting to be stored go too. A channel or capability
+-- given by name stays with its variable until then (discover_args).
+fn retire_fields f ref Func, s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, item types.Type, inferred slice u32, targets slice u32, node u32 -> bool = {
   var slot = 0
   while slot < s.count && s.extra[slot] != 0 - int node { slot = slot + 1 }
   if slot == s.count then return true
@@ -7491,7 +7492,8 @@ fn retire_fields f ref Func, s ref Builder, imports ref Imports, tree ref types.
     arg = field.next
     if stack_record t part then continue
     i = i + 1
-    if tree.nodes[int value].kind == parse.Name then continue
+    let source = instance.outer t inferred[int value]
+    if tree.nodes[int value].kind == parse.Name && (cap_handle source || endpoint source) then continue
     if handle_role part != 0 || part.kind == types.Task then {
       put s s.stack[i - 1]
       if !memory.drop_handle f s imports.builtin[input.CAP_DROP] then return false
@@ -7510,7 +7512,7 @@ fn retire_offers f ref Func, s ref Builder, imports ref Imports, tree ref types.
     if step.node == 0 || step.phase <= 0 then continue
     let n = tree.nodes[int step.node]
     if loop_exit && (n.kind == parse.Loop || n.kind == parse.While || n.kind == parse.For) then break
-    if n.kind == parse.Construct && step.phase > tree.nodes.len && !retire_fields f s imports tree t (instance.outer t inferred[int step.node]) targets step.node then return false
+    if n.kind == parse.Construct && step.phase > tree.nodes.len && !retire_fields f s imports tree t (instance.outer t inferred[int step.node]) inferred targets step.node then return false
     if n.kind != parse.Select || step.phase != 1 then continue
     var id = n.a
     var pending = arr input.PARAMETERS int

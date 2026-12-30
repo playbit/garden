@@ -6,6 +6,8 @@ type Note = rec name str, marks slice int
 type Port = rec out wchan int, inner Note
 type Last = rec inner Note, out wchan int
 type Two = rec one Port, last Last
+type Ends = rec a wchan int, b wchan int
+type Mixed = rec inner Note, ends Ends, one opt wchan int, two opt Ends, out wchan int
 
 fn note n int -> Note = {
   var xs = arr 8 int
@@ -68,9 +70,18 @@ fn within out wchan int, n int -> int = {
   x.last.inner.marks[0]
 }
 
+fn named out wchan int, n int -> int = {
+  let ends = Ends { clone out, clone out }
+  let more = Ends { clone out, clone out }
+  let one = Some (clone out)
+  let x = Mixed { inner = { if n > 0 then return 7; note 9 }, ends = ends, one = one, two = Some more, out = out }
+  x.inner.marks[0]
+}
+
 fn renewed out wchan int, n int -> int = {
+  let other, _ = channel int 1
   var o = out
-  let x = Port { out = o, inner = { o = clone o; if n > 0 then return 7; note 9 } }
+  let x = Port { out = o, inner = { o = other; if n > 0 then return 7; note 9 } }
   x.inner.marks[0]
 }
 
@@ -84,6 +95,25 @@ fn looped n int -> int = {
   left
 }
 
+fn later n int -> int = {
+  yield ()
+  n
+}
+
+type Job = rec inner Note, work task int
+
+fn jobs n int -> int = {
+  var left = 0
+  for i in 0..n {
+    let t = spawn coro later i
+    let x = Job { inner = { if i % 2 == 1 then { left = left + 1; continue }; note i }, work = t }
+    assert x.inner.marks[0] == i
+    drop x
+    yield ()
+  }
+  left
+}
+
 fn all out wchan int, n int, k int -> int = match k {
   0 => bound out n
   1 => waiting out n
@@ -93,11 +123,12 @@ fn all out wchan int, n int, k int -> int = match k {
   5 => passed out n
   6 => resulted out n
   7 => within out n
-  _ => looped 3 + 8 - 2 * n
+  8 => named out n
+  _ => renewed out n
 }
 
 fn main = {
-  for k in 0..9 {
+  for k in 0..10 {
     for n in 0..2 {
       let out, input = channel int 1
       let v = all out n k
@@ -105,5 +136,5 @@ fn main = {
       print (state input) " "
     }
   }
-  print "loop " (looped 40000) "\n"
+  print "loops " (looped 40000) " " (jobs 5000) "\n"
 }

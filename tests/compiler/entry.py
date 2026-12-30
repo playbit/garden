@@ -2787,7 +2787,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
-                          "left_records": b"closed " * 18 + b"loop 20000\n",
+                          "left_records": b"closed " * 20 + b"loops 20000 2500\n",
                           "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
                                               b"grown to 104 ending 99, emptied to 0\n"
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
