@@ -6058,7 +6058,9 @@ fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, 
 
 -- Only an outer statement boundary can discard all the unfinished
 -- expression frames. Never resume a partially checked expression.
-fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local -> bool = {
+-- A mistake in a named type is told at that type, and the walk goes on
+-- in statement number of member.
+fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local, member u32, number u32 -> bool = {
   if stack.len == 0 || tree.nodes[int stack[0].node].kind != parse.Block then return false
   let n = tree.nodes[int stack[0].arg]
   if t.error.len != 0 then {
@@ -6070,6 +6072,8 @@ fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame
       if !types.collect t then return false
     }
   }
+  t.member = member
+  t.statement = number
   let d = tree.definitions[int t.member]
   let _, first, end = unit.locate tree.input d tree.input.tokens.len (int t.statement)
   for token in first..end {
@@ -6189,6 +6193,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var dropped = byte 0
   var reads = arr 3 int
   t.statement = 1
+  var number = u32 1
   var all_literal = false
   var ranges = buffer FieldUse
   var range_count = 0
@@ -6216,7 +6221,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       t.written = false
     }
     if t.error.len != 0 || unresolved_statement t tree stack[0..depth] id then {
-      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] then return
+      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] fnc.member number then return
       id = tree.nodes[int stack[0].arg].next
       if id == 0 then return
       depth = 1
@@ -6231,7 +6236,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       heads = 0
       range_count = 0
       t.scope = 1
-      t.statement = t.statement + 1
+      number = number + 1
+      t.statement = number
       reading = false
       context = if tree.nodes[int id].next == 0 then body_result else types.intern t types.Unit 0 0
       continue
@@ -6549,11 +6555,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         let integer = types.intern t types.Int 0 0
         lend t integer value access
         if !fits t integer value true then types.mismatch t "index must be an int" integer value
-        let number = t.statement
         t.in_body = true
         value = types.intern t types.Ref (types.read t tree n.b 0) 0
         t.in_body = false
-        t.statement = number
+        if t.member == fnc.member then t.statement = number
         access = Access { writable = true, root = STATIC }
       }
       parse.Assembly => {
@@ -6812,7 +6817,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           held = end_statement t frame.heads held
           if depth == 0 && !global_init then {
             frame.outer_locals = count
-            t.statement = t.statement + 1
+            number = number + 1
+            t.statement = number
           }
           depth = save stack depth frame
           id = frame.arg
