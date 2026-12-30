@@ -2368,7 +2368,7 @@ worktrees](source-build.md#programs-shared-between-worktrees): damaged and
 evicted entries, killed and simultaneous publishers, a changed compiler,
 `sourceof` and an edit during a build. `--host` leaves the VM out.
 
-After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
+After `gmake full`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
 Run from the root on Apple silicon. The scripts share build artifacts.
 Run each after the previous one succeeds.
@@ -3415,7 +3415,7 @@ position, object kind, source mask, requested mask and core decision
 operations run in the harness without a Lean comparison.
 
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
-`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+`python3 -Bu tests/compiler/bedrock.py` after `gmake full` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
 [capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and
