@@ -50,7 +50,7 @@ def run(directory, rows):
         for name, binary in (("init", "init"), ("source", "frozen"), ("gateway.g", "gateway")):
             shutil.copyfile(source.WEB / (binary + ".bin"), build / "apps" / (name + ".bin"))
         if catalog.CASES <= rows.keys():
-            for name in ("native/export", "storeverify"):
+            for name in ("lang", "storeverify"):
                 shutil.copy2(source.BUILD / name, build / name)
             shutil.copyfile(web / "native/offer.bin", build / "native/offer.bin")
             subprocess.run([sys.executable, "tests/installed-blobs/build.py", "--record", web / "app.env",
