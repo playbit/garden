@@ -981,7 +981,7 @@ static bool close_sessions(struct replica* r) {
 static bool show(struct replica* r) {
     if (!ask(r, (struct command){ .op = 19 }))
         return false;
-    int n = (int)(r - replica), status = -1, records = -1;
+    int       n = (int)(r - replica), status = -1, records = -1;
     long long room = -1, left = -1;
     if (strstr(r->d->answer, "\nview 4\n") && (held[n][0] || held[n][1])) {
         char*   first = text_copy(r->d->answer, strlen(r->d->answer));
@@ -1342,7 +1342,7 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
         memcpy(v.bytes, b + at, v.len <= sizeof v.bytes ? v.len : 0);
         /* If each has files that the other has not, a merge can bring back a
          * folder that neither shows. */
-        const char* text = text_of(&v);
+        const char*  text = text_of(&v);
         const size_t size = text ? strlen(text) : 0;
         int64_t      more = 0, others = 0;
         for (const char* at = text; entry_next(&at, text + size, &e);)
@@ -1354,7 +1354,7 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
         /* Deleted folders come back with what is saved in them. */
         const int64_t parent = word_at(b + (small ? 80 : 88));
         const bool    back = (!births(&none, i) && !entry_of(s, n, saves[i].file, &e))
-                       || (parent > 1 && !entry_of(s, n, parent, &e));
+                          || (parent > 1 && !entry_of(s, n, parent, &e));
         most = back ? any : now + births(&none, i);
     }
     most = most < any ? most : any;
@@ -2653,7 +2653,7 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
         return may;
     int64_t need = 0;
     for (int v = 0; v < 2; v++) {
-        bool open = !views[v] || (v == 1 && views[1] == views[0]) || in_session(d, views[v]);
+        bool        open = !views[v] || (v == 1 && views[1] == views[0]) || in_session(d, views[v]);
         size_t      n = 0;
         const char* s = open ? NULL : section(r->shown, views[v], &n);
         need += s ? rows_of(s, n) : 0;
@@ -3464,7 +3464,7 @@ static void settle(uint32_t order) {
             perform(r, &(struct op){ SAVE, b % DEVICES, { b, 0, 200 + 2 * b } });
     }
     const bool all = agree(order + 1);
-    int why = 2;
+    int        why = 2;
     for (int i = 0; i < DEVICES; i++)
         why = set_size(&replica[i].have) == journal_most ? 0
             : why && replica[i].left < PATHS
