@@ -1164,7 +1164,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "name already bound" && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " is already bound"
-  } else if lex.same message "cannot loop over" then {
+  } else if lex.same message "expected a range, collection or receive channel" then {
     parse.put out "for over "
     type_name out t tree t.actual
   } else if lex.same message "if let needs an option" then {
@@ -1721,20 +1721,20 @@ fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
   false
 }
 
+-- References are checked in each function after those it calls, and in
+-- the globals after every function.
+fn rank q ref instance.Queue, item types.Issue -> u32 = if item.function != 0 then q.functions[int item.function - 1].rank else 0x100000 + item.member
+
 -- Limits from expanding concrete instances follow declaration checks.
-fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> bool = {
+fn issue_after tree ref types.Source, q ref instance.Queue, prior types.Issue, item types.Issue -> bool = {
   if prior.code == 4 || item.code == 4 then return prior.code == 4 && item.code != 4
   if layout_issue tree prior != layout_issue tree item then {
     if prior.code == 8 || item.code == 8 then return prior.member > item.member
     return layout_issue tree item
   }
-  if prior.code >= 21 && prior.code <= 22 && item.code >= 21 && item.code <= 22 then {
-    let p = tree.nodes[int tree.definitions[int prior.member].node].kind
-    let n = tree.nodes[int tree.definitions[int item.member].node].kind
-    if p != n then return p == parse.Global
-  }
-  let a = if prior.order != 0 then prior.order else prior.member
-  let b = if item.order != 0 then item.order else item.member
+  let placed = types.stage prior == 3 && types.stage item == 3
+  let a = if placed then rank q prior else prior.member
+  let b = if placed then rank q item else item.member
   if a == b && prior.code == 38 && item.code != 38 && outer_binding tree prior then return true
   if a == b && prior.code != 38 && item.code == 38 && outer_binding tree item then return false
   if a == b then return prior.statement > item.statement
@@ -1743,16 +1743,19 @@ fn issue_after tree ref types.Source, prior types.Issue, item types.Issue -> boo
 
 -- The body and placement passes run in dependency order. A
 -- standalone check presents errors in declaration order.
-fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
+fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue = {
   var merge = false
+  var last = 3
   for diagnostic in diagnostics {
-    if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || diagnostic.code == 21 || diagnostic.code == 22 || diagnostic.code == 27 then merge = true
+    let stage = types.stage diagnostic
+    if stage != 0 && stage < last then last = stage
+    if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || stage == 3 then merge = true
   }
   if merge then {
     for i in 1..diagnostics.len {
       let issue_data = diagnostics[i]
       var j = i
-      while j > 0 && issue_after tree diagnostics[j - 1] issue_data {
+      while j > 0 && issue_after tree q diagnostics[j - 1] issue_data {
         diagnostics[j] = diagnostics[j - 1]
         j = j - 1
       }
@@ -1765,6 +1768,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       parse.put out names.messages[int item.subject..int item.actual]
       continue
     }
+    if types.stage item > last then continue
     if i > 0 && (item.code == 8 && lex.same item.message[0..item.message.len] "duplicate enum tag" || item.code == 10 && item.statement == 0) then {
       var repeated_tag = false
       for j in 0..i {
@@ -1777,13 +1781,13 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       var duplicate = false
       for j in 0..i {
         let prior = diagnostics[j]
-        if prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
+        if prior.function == item.function && prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
       }
       if duplicate then continue
     }
     if item.code == 22 && i != 0 then {
       let previous = diagnostics[i - 1]
-      if item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
+      if item.function == previous.function && item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
     }
     if item.code == 38 then {
       var repeated = false
@@ -2001,7 +2005,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   }
   if diagnostics.len != 0 then {
     let _ = types.collect_type t
-    emit out diagnostics names cycles[0..cycles.len] s tree t
+    emit out diagnostics names cycles[0..cycles.len] s tree t q
     return 1
   }
   if t.error.len != 0 then {

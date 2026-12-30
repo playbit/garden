@@ -33,7 +33,8 @@ type Function = rec
   suspends bool,
   reached bool,
   follows u32,
-  next u32
+  next u32,
+  rank u32
 
 const BUCKETS int = 4096
 
@@ -3830,7 +3831,7 @@ fn loop_element t ref types.Table, value u32, mutable bool, origin Origin -> u32
   if source.kind == types.Range then return types.intern t types.Int 0 0
   let base = through t value
   if sized base.kind then return read_type t base.a origin parse.For
-  types.mismatch t "cannot loop over" 0 value
+  types.mismatch t "expected a range, collection or receive channel" 0 value
   0
 }
 
@@ -4285,7 +4286,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
       frame.heads = 0
       frame.callbacks = true
       frame.param = t.items[int frame.call.signature].a
-      frame.arg = n.b
+      frame.arg = if start then (resolve.invocation tree.nodes n).b else n.b
     }
     let item = t.items[int frame.param]
     let block = (outer t item.a).kind == types.Function
@@ -4321,7 +4322,8 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
     }
     if block then {
       if start then {
-        if n.flags == 1 then types.reject t 21 "a block -> the coroutine" else types.reject t 8 "spawn cell starts a function with no block parameter"
+        if n.flags == 1 then types.reject t 21 "a block -> the coroutine" else if t.items[int (result t frame.call.signature)].kind == types.Unit then types.reject t 8 "spawn cell starts a function with no block parameter"
+        let _ = types.collect t
       }
       frame.heads = frame.heads + 1
     }
@@ -5516,7 +5518,13 @@ fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
     }
     if (outer t frame.param).kind != types.Slice then {
       keep_loan t tree locals (int (frame.access.storage & PARTIAL - 1)) frame.param access.loan
-      stored_use t tree value frame.param access 0 0 tree.nodes[int tree.nodes[int frame.node].b].next 0
+      if access.linked != 0 && t.recording_body then {
+        let site = loan t { source = access.linked, stored = true, link_store = true, token = tree.nodes[int frame.node].b, retarget = stored_loan t tree value frame.access, statement = t.statement }
+        push t.uses (use_site site value LoanCheck)
+      }
+      var stored = access
+      stored.linked = 0
+      stored_use t tree value frame.param stored 0 0 tree.nodes[int tree.nodes[int frame.node].b].next 0
     }
     return result
   }
@@ -7369,8 +7377,10 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     t.first_type = u32 t.concrete.len
     let first_loan = u32 t.loans.len
     q.functions[i].first_operand = u32 t.operands.len
+    t.function = u32 i + 1
     body q graph t tree f b s sites calls pins inferred
     let _ = types.collect_type t
+    t.function = 0
     q.functions[i].end_operand = u32 t.operands.len
     let checks = finish_uses t first_use
     t.recording_body = false
@@ -7403,7 +7413,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   if let issues = t.issues then {
     var partial = false
     for issue in issues {
-      if issue.code != 21 && issue.code != 22 && issue.code != 27 && issue.code != 38 && issue.code != 13 then partial = true
+      if types.stage issue < 3 then partial = true
     }
     if partial then {
       validate.signatures t tree q fields
@@ -7438,6 +7448,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   starts q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len]
   if t.error.len == 0 then placement_order q t tree graph[0..graph.len] sites[0..sites.len] order[0..order.len] functions
+  for i in 0..functions.len { q.functions[int functions[i]].rank = u32 i + 1 }
   place_copies q t tree graph[0..graph.len]
   var effects = buffer u64
   if t.error.len == 0 then placement.parameters q t tree fields values messages functions[0..functions.len] bodies[0..bodies.len] effects

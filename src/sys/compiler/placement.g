@@ -1401,6 +1401,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
 fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, seen ref buffer 256 u32, order slice u16, bodies slice instance.Body, effects ref buffer u64 = {
   for index in order {
     let f = q.functions[int index]
+    t.function = u32 index + 1
     t.member = f.member
     t.statement = 0
     let signature = t.items[int t.items[int f.signature].plain]
@@ -1427,6 +1428,7 @@ fn parameters q ref instance.Queue, t ref types.Table, tree ref types.Source, fi
     q.functions[int index].stacks = peak
     if t.error.len != 0 && !types.collect t then return
   }
+  t.function = 0
 }
 
 -- Values take their data stacks as the program runs. Only the globals,
