@@ -4239,7 +4239,8 @@ fn memory_call f ref Func, s ref Builder, imports ref Imports, tree ref types.So
 
 -- A return inside an argument interrupts an ordinary call or a
 -- spawn before a callee is needed. Evaluate through that argument
--- in source order and discard the earlier operands.
+-- in source order. A call to a function drops what the earlier operands
+-- own, and a built-in one discards them.
 fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, first u32, direct bool, target int -> str = {
   var interrupted = false
   var args = arr 32 u32
@@ -4265,7 +4266,7 @@ fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source,
   if !interrupted then depth = instance.save stack (copy depth) Step { step.node, 1 }
   for i in 0..count {
     let k = count - 1 - i
-    if interrupted && i == 0 then depth = schedule stack (copy depth) args[k] s.count true else {
+    if interrupted && (i == 0 || !direct) then depth = schedule stack (copy depth) args[k] s.count true else {
       let want = if wants[k] == 0 then inferred[int args[k]] else wants[k]
       if direct then depth = schedule_owner t stack (copy depth) want
       depth = schedule_value t inferred stack (copy depth) args[k] wants[k]
