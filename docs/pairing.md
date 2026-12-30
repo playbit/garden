@@ -2,8 +2,8 @@
 
 What two Gardens say to each other before either trusts the connection between
 them. [The plan](pairing_plan.md) says what it is for and what comes next.
-**Nothing in Garden uses it yet.** It needs a review by a cryptographer before
-it goes on a network.
+**Nothing in Garden uses it yet.** Two AI models have reviewed it. It still needs a
+review by a human cryptographer before it goes on a network.
 
 Afterwards each end holds keys that only the two of them know, and one of these
 is true:
@@ -15,6 +15,31 @@ is true:
 [The module](../src/std/pair.g) has no network in it. It takes the other end's
 message and gives the next one. [How to test it](running.md#the-pairing-handshake).
 
+## What it protects
+
+**The attacker** owns the network. They read, change, hold back, repeat and make up
+messages, call any Garden and answer any call, as often as they like and several at once.
+
+**They can't** read or change DATA, be taken for a Garden that is known, or get two people
+to see the same symbols more often than chance. That is one in 16.7 million for each two
+attempts to meet, one at each end, that are open at the same time. With three attempts at
+each end, one after the other, that is at most five such pairs.
+
+**This rests on** SHA-256, HMAC, AES-GCM, X-Wing and HPKE, on fresh random bytes, on two
+Gardens that nobody else reads, on people who compare all four symbols, and on
+[the carrier](#what-the-carrier-must-do).
+
+**It doesn't hide or prevent:**
+
+- Two Gardens being kept apart, or a connection being cut. The end of a connection
+  isn't authenticated, so nothing may take a close to mean "complete".
+- Sizes and times, whether a caller wants to meet, and whether it was known. The time an
+  answer takes may tell how many Gardens an end knows.
+- Which of several Gardens answers a call that somebody passes on to them.
+- A person comparing with the wrong screen. The symbols carry no name.
+- Anything after a pair secret is stolen. Whoever has it can pose as either end to the
+  other and sit between them, until both forget it. Recordings from before stay closed.
+
 ## Messages, version 1
 
 One end is **called** and the other is the **caller**. The transport carries whole
@@ -23,7 +48,7 @@ messages, in order.
 | | From | Bytes | Content |
 | --- | --- | ---: | --- |
 | COMMIT | called | 33 | version byte 1, then a hash of what REVEAL will show |
-| ANSWER | caller | 1,248 | the caller's public key and nonce |
+| ANSWER | caller | 1,249 | the caller's public key and nonce, then 1 to meet or 0 to prove a pairing |
 | REVEAL | called | 2,417 | her public key and nonce, then a box with secret *a* |
 | OPENING | caller | 1,442 | a box with secret *b*, then the first record |
 | record | either | 17 to 16,400 | see [Records](#records) |
@@ -33,7 +58,7 @@ sequenceDiagram
   participant A as Called
   participant B as Caller
   A->>B: COMMIT
-  B->>A: ANSWER
+  B->>A: ANSWER, to meet or to prove
   A->>B: REVEAL
   Note over B: Has the symbols
   B->>A: OPENING, with MEET or PROOFS inside
@@ -52,12 +77,16 @@ message out of turn or repeated, a public key that ML-KEM or X25519 refuses, or 
 check that fails. That end then forgets its keys and says nothing about why. The two APPROVEs
 may come in either order. Compare hashes and proofs in constant time.
 
+The called end refuses an ANSWER that asks to meet unless its person is waiting for that. So
+nobody sees its key, and with it the symbols, for a meeting that can't happen.
+
 ## Values
 
 `||` joins bytes and `\0` is a zero byte. Text is ASCII. H is SHA-256 and MAC(key,
 message) is HMAC-SHA-256.
 
-Each end draws 192 fresh random bytes for each handshake and never uses them again:
+Each end draws 192 fresh random bytes for each handshake, never uses them again, and
+erases them when its keys are made:
 
 | Bytes | Use |
 | --- | --- |
@@ -112,7 +141,9 @@ same whoever calls later.
 AES-256-GCM with the key of its direction. The nonce is four zero bytes and the
 record's number in that direction, eight bytes with the highest first, from 1. The one in
 OPENING is the caller's number 1. There is no associated data. The plaintext is a kind byte and a body, and the 16-byte tag
-follows the ciphertext.
+follows the ciphertext. A direction ends with record 16,777,216 (2^24), well inside what AES-GCM
+allows for one key. The directions count separately. An end that would send or take one more
+ends the connection.
 
 | Kind | | Body |
 | ---: | --- | --- |
@@ -122,15 +153,15 @@ follows the ciphertext.
 | 4 | APPROVE | nothing |
 | 5 | DATA | 0 to 16,383 bytes |
 
-OPENING holds MEET or PROOFS. Both have the same length, so somebody listening can't
-tell a first meeting from a later one.
-
-- The called end refuses MEET unless its person is waiting for one. It takes PROOFS at any
-  time.
+- OPENING holds MEET if ANSWER asked to meet, and PROOFS if not. OPENING has one length.
 - A meeting is complete at an end that has sent APPROVE and received it. Only then
   does it hand out the pair secret.
 - A known caller is accepted when one of its eight values is the proof that the
-  other side of a known pair secret would make. The caller accepts PROOF the same way.
+  other side of a known pair secret would make. The caller accepts PROOF the same way. If
+  several match, the last in the receiver's own list counts.
+- An end's own list of known Gardens has at most eight. Each has a side of 1 or 2 and a secret
+  that isn't all zeros. It is checked with every message received, in a meeting too, and any other list ends
+  the handshake.
 - Until the meeting is complete or the proof accepted, no end sends DATA, and one that
   receives it ends the handshake.
 
@@ -141,15 +172,39 @@ SHAKE256(random bytes 160 to 191). Slot *i* starts as X[32*i* .. 32*i*+32]. Take
 where w is the 8-byte number at X[256+8*i*], highest byte first. The proof for the
 *n*th known Garden goes in the slot that entry *n* names.
 
+## What the carrier must do
+
+The carrier is whatever moves the messages and shows the page. The module can't see
+these, and the chance above depends on the first four.
+
+1. **Three attempts, then the page closes**, and says that somebody may be interfering. Count
+   one as soon as the other end can know the symbols, and not when it ends: at the called end when
+   `take` returns with `shown` true, and at the caller when ANSWER goes out.
+2. **One meeting at a time**, called or calling. While one is unfinished, refuse the next, and
+   end it when the page closes. This also keeps a Garden from meeting itself.
+3. **One press, one call to meet.** Never try again without a press.
+4. **Show symbols only at stage ASKING.** Only a person's press may approve. An agent's never does.
+5. **Set time limits** on an unproven connection and on symbols on a screen. Check a message's
+   length before setting memory aside for it.
+6. **Pairing again adds.** Keep the old secret beside the new one, with the new one later in the
+   list, until DATA arrives under the new one or a later call proves it. Then delete the old
+   one. Each end sends DATA as soon as it is READY. Otherwise one lost APPROVE leaves two
+   Gardens with different secrets. If a secret may be stolen, forget it first.
+7. **`who` is an index** into the list that went with that message, and -1 after a meeting.
+8. **Never fall back** to an older version because a newer one failed.
+9. **Another use of the pair secret** needs a label of its own, as here.
+
 ## Why it is so
 
 - **The hash goes first.** Somebody in the middle needs both screens to show the same 24
   bits. They have to choose the key they show each end before that end has shown
   its own, so one try succeeds once in 16.7 million.
 - **The caller's person pressed.** The called end is the first to know the symbols, and
-  could hang up and hope for better ones. So it never calls, and a call needs a press. The
-  called end says when its key has gone out (`shown`), so its page can count calls that
-  ended there.
+  could hang up and hope for better ones. So a call to meet needs a press, and both pages
+  count attempts.
+- **ANSWER says why.** A friend's Garden calls every candidate to look for Anna. Without
+  the last byte that looks like somebody who didn't like the symbols, and
+  three friends would close her page. An attacker who clears the byte can no longer meet.
 - **Two boxes.** Somebody in the middle can leave the public keys alone, so that the symbols
   match, and put a box of their own in the place of each. Then each end has one secret
   that they don't know, and the two ends have different keys.

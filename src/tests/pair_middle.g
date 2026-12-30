@@ -32,6 +32,8 @@ fn main = {
   uninvited ()
   hangs_up ()
   one_agrees ()
+  bad_lists ()
+  too_many ()
   print "pair_middle: ends that cheat refused\n"
   chance ()
   print "pair_middle: ok\n"
@@ -52,12 +54,10 @@ fn begin a ref End, b ref End, meeting bool = {
   b.known[0] = friend 0x22 2
   a.count = 1
   b.count = 1
-  var coins = arr pair.COINS byte
-  try randombytes coins
-  assert pair.listen (ref a.p) coins meeting a.out[0..pair.COMMIT]
+  assert pair.listen (ref a.p) meeting a.out[0..pair.COMMIT]
   a.p.reply = pair.COMMIT
-  try randombytes coins
-  assert pair.call (ref b.p) coins meeting
+  assert pair.call (ref b.p) meeting
+  assert a.p.who == -1 && b.p.who == -1
 }
 
 fn take e ref End, message view byte -> bool = {
@@ -83,7 +83,7 @@ fn zero s str -> bool = {
 
 -- A refusal leaves no key behind.
 fn refused e ref End, good bool = {
-  assert !good && e.p.stage == std.pair.OVER && e.p.reply == 0 && !e.p.data
+  assert !good && e.p.stage == std.pair.OVER && e.p.reply == 0 && !e.p.data && e.p.who == -1
   assert zero e.p.coins && zero e.p.secret && zero e.p.transcript
   for i in 0..60 {
     assert zero e.p.outward.cipher[4 * i..4 * i + 4] && zero e.p.inward.cipher[4 * i..4 * i + 4]
@@ -125,7 +125,8 @@ fn changed meeting bool = {
   }
 }
 
--- The hash in COMMIT is checked when there is something to check it with.
+-- The hash in COMMIT is checked when there is something to check it with. An
+-- ANSWER that no longer asks to meet gets the key, and never a meeting.
 fn tampered a ref End, b ref End, n int, i int, length int, bit byte = {
   var x = copy a
   var y = copy b
@@ -140,7 +141,7 @@ fn tampered a ref End, b ref End, n int, i int, length int, bit byte = {
     y.out[i] = y.out[i] ^ bit
     let good = take (ref x) y.out[0..length]
     if n == 1 && good then {
-      assert x.p.shown
+      assert x.p.shown == (x.p.meeting && i < std.pair.OFFER) && x.p.meeting == (y.p.meeting && i < std.pair.OFFER)
       refused (ref y) (pass (ref x) (ref y))
     } else refused (ref x) good
   }
@@ -275,9 +276,9 @@ fn own_boxes = {
   begin (ref a) (ref b) true
   advance (ref a) (ref b) 2
   var secret = arr 32 byte
-  let bound = pair.info (pair.digest (before (ref a) (ref b)) a.p.public a.out[pair.KEY..pair.ANSWER])
+  let bound = pair.info (pair.digest (before (ref a) (ref b)) a.p.public a.out[pair.KEY..pair.OFFER])
   var x = a
-  assert std.fs_wrap.sealinfo b.p.public bound coins secret x.out[pair.ANSWER..pair.REVEAL]
+  assert std.fs_wrap.sealinfo b.p.public bound coins secret x.out[pair.OFFER..pair.REVEAL]
   var y = b
   assert pass (ref x) (ref y)
   assert y.p.stage == pair.ASKING
@@ -354,7 +355,8 @@ fn early_data = {
   }
 }
 
--- DATA in place of the kind that should come, with all else right.
+-- DATA in place of the kind that should come, with all else right. Then PROOFS
+-- from a caller who asked to meet, and MEET from one who didn't.
 fn other_kinds = {
   use std.pair
   var a = End { }
@@ -384,6 +386,15 @@ fn other_kinds = {
     assert pair.record (ref b.p) kind body b.out[pair.BOX..pair.OPENING]
     if i == 0 then assert pass (ref b) (ref a) else refused (ref a) (pass (ref b) (ref a))
   }
+  for i in 0..2 {
+    begin (ref a) (ref b) (i == 0)
+    a.p.meeting = true
+    advance (ref a) (ref b) 3
+    b.p.sent = 0
+    var body = arr pair.HIDDEN byte
+    assert pair.record (ref b.p) (if i == 0 then pair.PROOFS else pair.MEET) body b.out[pair.BOX..pair.OPENING]
+    refused (ref a) (pass (ref b) (ref a))
+  }
 }
 
 -- A called end that speaks a later version, and otherwise this one.
@@ -395,8 +406,12 @@ fn other_version = {
   refused (ref b) (pass (ref a) (ref b))
 }
 
--- Nobody waits at the called end, or the caller is unknown.
--- Being ready to meet somebody doesn't let a stranger in as a friend.
+-- Nobody waits at the called end, which then keeps its key to itself.
+-- ANSWER asks for something else.
+-- The caller is unknown.
+-- Being ready to meet somebody doesn't let a stranger in as a friend, and
+-- doesn't count one who only looks for a friend.
+-- A friend is still let in then.
 -- A caller who knows nobody has nothing to prove.
 -- MEET with something in it.
 fn uninvited = {
@@ -405,7 +420,12 @@ fn uninvited = {
   var b = End { }
   begin (ref a) (ref b) true
   a.p.meeting = false
-  advance (ref a) (ref b) 3
+  advance (ref a) (ref b) 1
+  refused (ref a) (pass (ref b) (ref a))
+  assert !a.p.shown
+  begin (ref a) (ref b) true
+  advance (ref a) (ref b) 1
+  b.out[pair.OFFER] = 2
   refused (ref a) (pass (ref b) (ref a))
   begin (ref a) (ref b) false
   b.known[0] = friend 0x23 2
@@ -416,6 +436,12 @@ fn uninvited = {
   b.known[0] = friend 0x23 2
   advance (ref a) (ref b) 3
   refused (ref a) (pass (ref b) (ref a))
+  assert !a.p.shown
+  begin (ref a) (ref b) false
+  a.p.meeting = true
+  advance (ref a) (ref b) 5
+  assert a.p.stage == pair.READY && b.p.stage == pair.READY && a.p.who == 0 && !a.p.shown
+  if let _ = pair.pairing (ref a.p) then panic "pair_middle: a new secret for a friend\n"
   begin (ref a) (ref b) false
   b.count = 0
   advance (ref a) (ref b) 2
@@ -465,6 +491,49 @@ fn one_agrees = {
   refused (ref b) (pass (ref a) (ref b))
 }
 
+-- An entry that nobody filled in, a side that isn't one, and a ninth Garden.
+fn bad_lists = {
+  use std.pair
+  var a = End { }
+  var b = End { }
+  for i in 0..4 {
+    begin (ref a) (ref b) false
+    a.known[1] = match i {
+      0 => pair.Pairing { }
+      1 => pair.Pairing { side = 1 }
+      2 => friend 0x24 0
+      _ => friend 0x24 3
+    }
+    a.count = 2
+    advance (ref a) (ref b) 1
+    refused (ref a) (pass (ref b) (ref a))
+  }
+  var many = arr 9 pair.Pairing
+  for i in 0..9 { many[i] = friend (byte (i + 1)) 1 }
+  begin (ref a) (ref b) false
+  let n = a.p.reply
+  var x = b
+  assert pair.take (ref x.p) many[0..8] a.out[0..n] x.out
+  refused (ref b) (pair.take (ref b.p) many a.out[0..n] b.out)
+}
+
+-- The last record goes through. One more is neither sent nor taken.
+fn too_many = {
+  use std.pair
+  var a = End { }
+  var b = End { }
+  ready (ref a) (ref b)
+  a.p.sent = pair.LAST - 1
+  b.p.received = pair.LAST - 1
+  var line = arr 18 byte
+  assert pair.say (ref a.p) "1" line && take (ref b) line && b.p.data
+  line = arr 18 byte
+  line[0] = pair.DATA
+  assert std.ap.crypto.seal a.p.outward (pair.LAST + 1) "" line
+  refused (ref b) (take (ref b) line)
+  refused (ref a) (pair.say (ref a.p) "1" line)
+}
+
 type Tally = rec won int, early int
 
 -- Somebody in the middle has their own keys at each end and needs both screens
@@ -510,11 +579,11 @@ fn between early bool -> bool = {
   advance (ref n) (ref b) 3
   let want = eight (ref b.p)
   assert pass (ref a) (ref m)
-  var guess = arr pair.ANSWER byte
+  var guess = arr pair.OFFER byte
   if early then {
     std.blit guess[0..pair.KEY] a.p.public
-    std.blit guess[pair.KEY..pair.ANSWER] a.p.coins[32..64]
-  } else try randombytes guess[pair.KEY..pair.ANSWER]
+    std.blit guess[pair.KEY..pair.OFFER] a.p.coins[32..64]
+  } else try randombytes guess[pair.KEY..pair.OFFER]
   let first = pair.digest "garden.pair.v1 transcript\0" a.out[0..pair.COMMIT] ""
   var look = pair.Pair { }
   var found = false
@@ -522,7 +591,7 @@ fn between early bool -> bool = {
     m.out[pair.KEY] = byte (i % 256)
     m.out[pair.KEY + 1] = byte (i / 256)
     look.transcript = pair.digest first m.out[0..pair.ANSWER] ""
-    look.transcript = pair.digest look.transcript guess[0..pair.KEY] guess[pair.KEY..pair.ANSWER]
+    look.transcript = pair.digest look.transcript guess[0..pair.KEY] guess[pair.KEY..pair.OFFER]
     pair.look (ref look)
     if eight (ref look) == want then {
       found = true

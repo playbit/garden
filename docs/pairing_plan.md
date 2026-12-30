@@ -63,9 +63,9 @@ the pair secret instead.
 - **No quiet second try.** Whoever is called knows the symbols before the
   other end does, and could hang up and try again until they fit. So only a person's
   press makes a first call.
-  Anna's page shows each call that ended after her key went out, and closes
-  after three. If both choose each other at once, the made-up name that sorts
-  first is the one called. A page shows one set of symbols at a time.
+  Each page closes after three attempts, and one runs at a time. If both choose each
+  other at once, the made-up name that sorts first is the one called. These and more are
+  [rules for step 3](pairing.md#what-the-carrier-must-do).
 - **Eight proofs.** The caller doesn't know which candidate is Ben, so it sends a
   proof for each pairing and hides how many are real. Somebody who passes Anna's call
   on to other Gardens can still see which one answers.
@@ -74,14 +74,14 @@ the pair secret instead.
   bytes. The app could read the guest's memory anyway, but it needs no code
   that must be right.
 
-**No cryptographer has reviewed it.** That has to happen before step 4 puts it on
-a network, as [Spaces](spaces.md#implementation-plan) already requires.
+**No human cryptographer has reviewed it**, only two AI models. That has to happen
+before step 4 puts it on a network, as [Spaces](spaces.md#implementation-plan) already requires.
 
 If one side stops between the two approvals, one vault can hold a secret that
 the other lacks. The proof then fails. Home says only that it hasn't found Ben,
 since a stranger can cause the same silence. It never suggests pairing again. A
-person can start that from Ben's page. The new secret replaces the old one only
-after the symbols matched.
+person can start that from Ben's page. The old secret goes only once the new one
+[has worked](pairing.md#what-the-carrier-must-do). Both count toward the eight.
 
 **A connection that died quietly.** A sleeping laptop or a pulled cable leaves
 the other end waiting. Send a sealed ping when there is nothing else to send, and
@@ -108,7 +108,8 @@ showed that this path works between two Macs.
   can leave out. Blue Heron shows only while the page is open.
 - **Strangers who call.** Without a proof they are refused unless the page is
   open. A few may be unproven at a time, one for each address, for five seconds,
-  or a minute with symbols on screen. **Accepted:** somebody on the same network
+  or a minute with symbols on screen. Only one of them may ask to meet.
+  **Accepted:** somebody on the same network
   can still keep two Gardens apart. It gains them nothing else.
 - **When.** A Garden with no pairing announces nothing until somebody opens the page.
   One with pairings announces itself while it runs, so the other can find it.
@@ -137,7 +138,7 @@ follows stay the same.
 
 Two paired Gardens that aren't on one network can meet at the AP, as
 [Channels between instances](../ap/guest.md#channels-between-instances) do.
-Both derive the topic from the pair secret instead of the account key.
+Both derive the topic from the pair secret, under a label of its own, instead of the account key.
 Nobody else can compute it, and the handshake runs again inside, with side 1 as
 the one called. The AP sees which accounts meet, when, and how much they send.
 
@@ -198,13 +199,15 @@ Each is a change of its own with its own review.
 2. **The handshake. Built**, and nothing uses it yet. [`std.pair`](pairing.md) matches
    an independent Go program byte for byte, and two cells
    [pair and find each other again](running.md#the-pairing-handshake). Somebody in the
-   middle wins as often as chance says. **Not done:** a cryptographer's review.
+   middle wins as often as chance says. **Not done:** a review by a human cryptographer.
 3. **Pair in Home.** The Pair page, vault items, sealed records on the port and
    **Share with Ben...**, still between two Gardens on one Mac with
    `garden link`. The test Gardens need a vault that opens. **Accept** the story of
    `tests/home-link.py` with pairing in front. Link Carol instead of Ben: she gets
    no project, name or old byte. Decline on either side, and neither vault keeps
-   anything. This deletes the raw link in Home and its rules for left-over bytes.
+   anything. Test the [carrier's rules](pairing.md#what-the-carrier-must-do): several calls to
+   meet held open at once, and an APPROVE lost while pairing again.
+   This deletes the raw link in Home and its rules for left-over bytes.
 4. **Nearby.** Bonjour and TCP in Garden.app. **Accept** the opening story with two
    signed apps, no accounts and no internet. Repeat with the permission refused,
    after sleep, and on another network. The

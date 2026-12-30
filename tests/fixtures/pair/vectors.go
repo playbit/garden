@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 const (
@@ -34,11 +35,15 @@ const (
 	openingBodySize = 256 // MEET and PROOFS
 
 	commitSize    = 1 + 32
-	answerSize    = publicSize + nonceSize
-	revealSize    = publicSize + nonceSize + boxSize
+	shownSize     = publicSize + nonceSize // what ANSWER and REVEAL begin with
+	answerSize    = shownSize + 1
+	revealSize    = shownSize + boxSize
 	openingSize   = boxSize + 1 + openingBodySize + 16
 	recordSizeMin = 1 + 16
 	recordSizeMax = 16400
+	recordsMax    = 1 << 24 // in one direction
+
+	knownMax = 8
 )
 
 const (
@@ -213,6 +218,9 @@ type direction struct {
 }
 
 func (d *direction) nextNonce() []byte {
+	if d.count == recordsMax {
+		panic("the direction has ended")
+	}
 	d.count++
 	return binary.BigEndian.AppendUint64(make([]byte, 4), d.count)
 }
@@ -224,6 +232,9 @@ func (d *direction) seal(kind byte, body []byte) []byte {
 func (d *direction) open(record []byte) (kind byte, body []byte, err error) {
 	if len(record) < recordSizeMin || len(record) > recordSizeMax {
 		return 0, nil, errors.New("record length")
+	}
+	if d.count == recordsMax {
+		return 0, nil, errors.New("record after the last")
 	}
 	plain, err := aesGCM(d.key).Open(nil, d.nextNonce(), record, nil)
 	if err != nil {
@@ -237,6 +248,15 @@ func (d *direction) open(record []byte) (kind byte, body []byte, err error) {
 type garden struct {
 	secret []byte
 	side   byte // this end's own: 1 if it was called when the two met, else 2
+}
+
+func usable(known []garden) bool {
+	for _, g := range known {
+		if g.side != 1 && g.side != 2 || bytes.Equal(g.secret, make([]byte, 32)) {
+			return false
+		}
+	}
+	return len(known) <= knownMax
 }
 
 type state int
@@ -255,7 +275,8 @@ const (
 
 type end struct {
 	state   state
-	meeting bool // called: its person waits for a meeting. caller: sends MEET
+	waits   bool // called: its person waits for a meeting
+	meeting bool // what ANSWER asks: to meet, or to prove a pairing
 	known   []garden
 
 	keys        keyPair
@@ -278,9 +299,9 @@ type end struct {
 	finalT, pairBoth []byte // for printing: T5 and the pair secret of a meeting
 }
 
-func newEnd(first state, random []byte, meeting bool, known []garden) *end {
+func newEnd(first state, random []byte, known []garden) *end {
 	return &end{
-		state: first, meeting: meeting, known: known, matched: -1,
+		state: first, known: known, matched: -1,
 		keys:        newKeyPair(random[0:32]),
 		nonce:       random[32:64],
 		secret:      random[64:96],
@@ -289,12 +310,16 @@ func newEnd(first state, random []byte, meeting bool, known []garden) *end {
 	}
 }
 
-func newCalled(random []byte, meeting bool, known []garden) *end {
-	return newEnd(stateStart, random, meeting, known)
+func newCalled(random []byte, waits bool, known []garden) *end {
+	e := newEnd(stateStart, random, known)
+	e.waits = waits
+	return e
 }
 
 func newCaller(random []byte, meeting bool, known []garden) *end {
-	return newEnd(stateWaitCommit, random, meeting, known)
+	e := newEnd(stateWaitCommit, random, known)
+	e.meeting = meeting
+	return e
 }
 
 func commitHash(public, nonce []byte) []byte {
@@ -327,21 +352,22 @@ func (e *end) proof(secret []byte, side byte) []byte {
 	return mac(secret, []byte("garden.pair.v1 proof\x00"), []byte{side}, e.transcript)
 }
 
-// match gives the known Garden whose other side would make this proof, or -1.
-func (e *end) match(proof []byte) int {
+// match gives the last known Garden whose other side would make one of these
+// proofs, or -1.
+func (e *end) match(proofs []byte) int {
+	matched := -1
 	for i, g := range e.known {
-		if hmac.Equal(proof, e.proof(g.secret, 3-g.side)) {
-			return i
+		for proof := range slices.Chunk(proofs, 32) {
+			if hmac.Equal(proof, e.proof(g.secret, 3-g.side)) {
+				matched = i
+			}
 		}
 	}
-	return -1
+	return matched
 }
 
 // proofs is the body of PROOFS.
 func (e *end) proofs() []byte {
-	if len(e.known) > 8 {
-		panic("PROOFS has room for eight Gardens")
-	}
 	x := sha3.SumSHAKE256(e.hidesRandom, 320)
 	slots := x[:256]
 	order := [8]int{0, 1, 2, 3, 4, 5, 6, 7}
@@ -370,16 +396,18 @@ func (e *end) start() []byte {
 // receive takes a message of the other end and gives the reply, if the
 // handshake has one. An error ends the handshake and forgets everything.
 func (e *end) receive(message []byte) (reply []byte, err error) {
-	switch e.state {
-	case stateWaitCommit:
+	switch {
+	case !usable(e.known):
+		err = errors.New("unusable list of known Gardens")
+	case e.state == stateWaitCommit:
 		reply, err = e.onCommit(message)
-	case stateWaitAnswer:
+	case e.state == stateWaitAnswer:
 		reply, err = e.onAnswer(message)
-	case stateWaitReveal:
+	case e.state == stateWaitReveal:
 		reply, err = e.onReveal(message)
-	case stateWaitOpening:
+	case e.state == stateWaitOpening:
 		reply, err = e.onOpening(message)
-	case stateApproving, stateWaitProof, stateOpen:
+	case e.state == stateApproving, e.state == stateWaitProof, e.state == stateOpen:
 		err = e.onRecord(message)
 	default:
 		err = errors.New("message out of turn")
@@ -396,7 +424,11 @@ func (e *end) onCommit(message []byte) ([]byte, error) {
 		return nil, errors.New("COMMIT length or version")
 	}
 	e.commit = bytes.Clone(message)
-	answer := join(e.keys.public, e.nonce)
+	asks := byte(0)
+	if e.meeting {
+		asks = 1
+	}
+	answer := join(e.keys.public, e.nonce, []byte{asks})
 	e.transcript = hash([]byte("garden.pair.v1 transcript\x00"), message)
 	e.cover(answer)
 	e.state = stateWaitReveal
@@ -406,6 +438,16 @@ func (e *end) onCommit(message []byte) ([]byte, error) {
 func (e *end) onAnswer(message []byte) ([]byte, error) {
 	if len(message) != answerSize {
 		return nil, errors.New("ANSWER length")
+	}
+	switch message[shownSize] {
+	case 0:
+	case 1:
+		if !e.waits {
+			return nil, errors.New("nobody waits for a meeting")
+		}
+		e.meeting = true
+	default:
+		return nil, errors.New("ANSWER asks for something unknown")
 	}
 	e.otherPublic = bytes.Clone(message[:publicSize])
 	e.cover(message)
@@ -425,8 +467,8 @@ func (e *end) onReveal(message []byte) ([]byte, error) {
 		return nil, errors.New("REVEAL length")
 	}
 	public := message[:publicSize]
-	nonce := message[publicSize : publicSize+nonceSize]
-	box := message[publicSize+nonceSize:]
+	nonce := message[publicSize:shownSize]
+	box := message[shownSize:]
 	if !hmac.Equal(e.commit[1:], commitHash(public, nonce)) {
 		return nil, errors.New("REVEAL does not match COMMIT")
 	}
@@ -466,20 +508,15 @@ func (e *end) onOpening(message []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch kind {
-	case kindMeet:
-		if !e.meeting {
-			return nil, errors.New("nobody waits for a meeting")
-		}
+	switch {
+	case kind == kindMeet && e.meeting:
 		if !bytes.Equal(body, make([]byte, openingBodySize)) {
 			return nil, errors.New("MEET is not zero")
 		}
 		e.state = stateApproving
 		return nil, nil
-	case kindProofs:
-		for i := 0; i < openingBodySize && e.matched < 0; i += 32 {
-			e.matched = e.match(body[i : i+32])
-		}
+	case kind == kindProofs && !e.meeting:
+		e.matched = e.match(body)
 		if e.matched < 0 {
 			return nil, errors.New("unknown caller")
 		}
@@ -487,7 +524,7 @@ func (e *end) onOpening(message []byte) ([]byte, error) {
 		e.state = stateOpen
 		return e.send.seal(kindProof, e.proof(g.secret, g.side)), nil
 	}
-	return nil, errors.New("wrong kind in OPENING")
+	return nil, errors.New("OPENING is not what ANSWER asked for")
 }
 
 func (e *end) onRecord(record []byte) error {
@@ -543,7 +580,7 @@ func (e *end) data(text string) []byte {
 type conversation struct {
 	name                       string
 	calledRandom, callerRandom func(i int) byte
-	meeting                    bool
+	waits, meeting             bool
 	calledKnown, callerKnown   []garden
 }
 
@@ -562,6 +599,7 @@ func meetConversation() conversation {
 		name:         "meet",
 		calledRandom: func(i int) byte { return byte(i) },
 		callerRandom: func(i int) byte { return byte(255 - i) },
+		waits:        true,
 		meeting:      true,
 	}
 }
@@ -577,7 +615,7 @@ func knownConversation() conversation {
 }
 
 func (c conversation) ends() (called, caller *end) {
-	return newCalled(random(c.calledRandom), c.meeting, c.calledKnown),
+	return newCalled(random(c.calledRandom), c.waits, c.calledKnown),
 		newCaller(random(c.callerRandom), c.meeting, c.callerKnown)
 }
 
@@ -675,8 +713,8 @@ func checkRefusals() {
 			{1, publicSize, "caller refuses REVEAL"},       // nonce
 			{2, 0, "caller refuses REVEAL"},                // public key
 			{2, publicSize, "caller refuses REVEAL"},       // nonce
-			{2, answerSize, "caller refuses REVEAL"},       // box version
-			{2, answerSize + 1, "caller refuses REVEAL"},   // enc
+			{2, shownSize, "caller refuses REVEAL"},        // box version
+			{2, shownSize + 1, "caller refuses REVEAL"},    // enc
 			{2, revealSize - 1, "caller refuses REVEAL"},   // tag
 			{3, 0, "called refuses OPENING"},               // box version
 			{3, 1, "called refuses OPENING"},               // enc
@@ -689,24 +727,100 @@ func checkRefusals() {
 		}
 	}
 
-	// MEET at an end whose person waits for nobody, a caller nobody knows, and
-	// a proof from the side the called end is on itself.
-	c := meetConversation()
-	called, caller := c.ends()
-	called.meeting = false
-	checkOpeningRefused(called, caller, "MEET without a meeting")
-	c = knownConversation()
+	checkAnswerAsks()
+	checkLists()
+
+	// A caller nobody knows, a proof from the side the called end is on itself,
+	// and an OPENING that isn't what ANSWER asked for.
+	c := knownConversation()
 	c.calledKnown = c.calledKnown[:1]
-	called, caller = c.ends()
-	checkOpeningRefused(called, caller, "an unknown caller")
+	checkOpeningRefused(c, c.meeting, "an unknown caller")
 	c = knownConversation()
 	c.calledKnown[1].side = 2
-	called, caller = c.ends()
-	checkOpeningRefused(called, caller, "a proof from its own side")
+	checkOpeningRefused(c, c.meeting, "a proof from its own side")
+	c = knownConversation()
+	c.waits = true
+	checkOpeningRefused(c, true, "MEET after asking to prove")
+	c.meeting = true
+	checkOpeningRefused(c, false, "PROOFS after asking to meet")
+
+	// A direction ends with record 2^24.
+	from := direction{secretOf(1), recordsMax - 1}
+	to := from
+	_, _, err := to.open(from.seal(kindData, nil))
+	check(err == nil, "record 2^24 arrives")
+	_, _, err = to.open(make([]byte, recordSizeMin))
+	check(err != nil && to.count == recordsMax, "no record after 2^24")
 }
 
-func checkOpeningRefused(called, caller *end, what string) {
+// checkAnswerAsks is about the last byte of ANSWER.
+func checkAnswerAsks() {
+	expect := func(c conversation, flipMessage int, want string) {
+		got := endsWhere(c, flipMessage, shownSize)
+		check(got == want, fmt.Sprintf("%s waits %v flip %d: %q, not %q", c.name, c.waits, flipMessage, got, want))
+	}
+	c := meetConversation()
+	expect(c, 1, "caller refuses REVEAL")
+	c.waits = false
+	expect(c, -1, "called refuses ANSWER")
+
+	c = knownConversation()
+	expect(c, 1, "called refuses ANSWER")
+	c.waits = true
+	expect(c, -1, "")
+	expect(c, 1, "caller refuses REVEAL")
+
+	called, caller := c.ends()
+	answer := must(caller.receive(called.start()))
+	answer[shownSize] = 2
+	_, err := called.receive(answer)
+	check(err != nil && called.state == stateEnded, "ANSWER asks 2")
+}
+
+// checkLists is about the list of known Gardens at each end.
+func checkLists() {
+	fill := func(list []garden, size int) []garden {
+		for len(list) < size {
+			list = append(list, garden{secretOf(0x55), 1})
+		}
+		return list
+	}
+	c := knownConversation()
+	c.calledKnown, c.callerKnown = fill(c.calledKnown, knownMax), fill(c.callerKnown, knownMax)
+	check(endsWhere(c, -1, 0) == "", "eight known Gardens")
+
+	for i, spoil := range []func([]garden) []garden{
+		func(list []garden) []garden { return append(list, garden{secretOf(0x55), 0}) },
+		func(list []garden) []garden { return append(list, garden{secretOf(0x55), 3}) },
+		func(list []garden) []garden { return append(list, garden{secretOf(0), 1}) },
+		func(list []garden) []garden { return fill(list, knownMax+1) },
+	} {
+		c = knownConversation()
+		c.calledKnown = spoil(c.calledKnown)
+		check(endsWhere(c, -1, 0) == "called refuses ANSWER", fmt.Sprint("called has unusable list ", i))
+		c = knownConversation()
+		c.callerKnown = spoil(c.callerKnown)
+		check(endsWhere(c, -1, 0) == "caller refuses COMMIT", fmt.Sprint("caller has unusable list ", i))
+	}
+
+	// Of several that match, the last in the called end's list counts, in
+	// whatever order the caller has them. The caller has that one twice.
+	for _, last := range []byte{0x11, 0x22} {
+		c = knownConversation()
+		c.calledKnown = []garden{{secretOf(0x33 - last), 1}, {secretOf(last), 1}}
+		c.callerKnown = []garden{{secretOf(0x11), 2}, {secretOf(0x22), 2}, {secretOf(last), 2}, {secretOf(0x44), 2}}
+		called, caller := c.ends()
+		opening := must(caller.receive(must(called.receive(must(caller.receive(called.start()))))))
+		must(caller.receive(must(called.receive(opening))))
+		check(called.matched == 1 && caller.matched == 2, "the last match counts")
+	}
+}
+
+// checkOpeningRefused has the caller send MEET or PROOFS whatever it asked for.
+func checkOpeningRefused(c conversation, meet bool, what string) {
+	called, caller := c.ends()
 	reveal := must(called.receive(must(caller.receive(called.start()))))
+	caller.meeting = meet
 	_, err := called.receive(must(caller.receive(reveal)))
 	check(err != nil && called.state == stateEnded, what)
 }
