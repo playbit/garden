@@ -2963,24 +2963,20 @@ fn keep_loan t ref types.Table, tree ref types.Source, locals view Local, owner 
   for i in owner - 1..locals.len { locals[i].active = 0 }
 }
 
--- Retargeting a local cursor keeps any pin it has acquired.
--- The read type is a reference. The field stores a relative offset.
+-- A place loses what it holds, to a new value or to what takes it.
 -- Replacing a fixed handle invalidates earlier operands, but leaves
 -- references into the containing record valid.
 -- What was read out of a value is refused as that, and by nothing else.
-fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, access Access, destination Access, held u32, rhs_node u32, before_scope u32 = {
+fn replaces t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, destination Access, held u32, taking bool = {
   let whole = (through t target).kind
-  if types.recovering t && !reference t value && contains t tree value Handles then {
-    holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
-  }
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
   let resized = whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
   var read_out = false
-  if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer) then {
+  if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer || taking) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
   }
-  if (stack_sequence whole || types.recovering t && contains t tree target Handles) && !reference t value && destination.loan != 0 then {
+  if (stack_sequence whole || types.recovering t && contains t tree (referent t target) Handles) && !reference t value && destination.loan != 0 && (resized || !taking) then {
     let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
     if resized && !read_out && through != 0 then {
       let site = loan t { source = destination.loan, checked_place = destination.token, statement = t.statement }
@@ -2993,7 +2989,8 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   if !read_out && !reference t value && (resized || replaces_handle) then {
     let before = t.uses.len
     let dst = tree.nodes[int destination.token]
-    let receiver_slot = if dst.kind == parse.Field && tree.nodes[int dst.a].kind == parse.Name then local_slot tree locals tree.nodes[int dst.a] + 1 else 0
+    let base = if dst.kind == parse.Field || dst.kind == parse.Index then binding_of tree locals dst else u16 0
+    let receiver_slot = if base == ABSENT then 0 else int base
     var target_slot = if slot != 0 then slot else if receiver_slot != 0 then receiver_slot else int (destination.storage & PARTIAL - 1)
     if target_slot == 0 && destination.loan != 0 && types.recovering t then target_slot = int (destination.root & PARTIAL - 1)
     if (target_slot == 0 || target_slot > locals.len) && destination.loan != 0 && types.recovering t then {
@@ -3005,13 +3002,27 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
         source = item.source
       }
     }
-    let part = if slot == 0 && receiver_slot != 0 && destination.loan != 0 then t.loans[int destination.loan - 1].field else byte 0
+    let part = if slot == 0 && (receiver_slot != 0 || taking) && destination.loan != 0 then t.loans[int destination.loan - 1].field else byte 0
     shrink t tree locals target_slot 0 0 held 0 part
     if t.uses.len > before then {
       if slot == 0 && receiver_slot != 0 then t.uses[before].ordinal = destination.token
       if !resized then t.loans[int t.uses[before].statement - 1].live = 0
     }
   }
+  if read_out then {
+    let far = t.loans[int destination.loan - 1].far
+    let site = loan t { source = destination.loan, statement = t.statement, checked_place = destination.token, root_name = (if far then 0 else locals[slot - 1].token) }
+    push t.uses (use_site site value LoanCheck)
+  }
+}
+
+-- Retargeting a local cursor keeps any pin it has acquired.
+-- The read type is a reference. The field stores a relative offset.
+fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int, target u32, value u32, access Access, destination Access, held u32, rhs_node u32, before_scope u32 = {
+  if types.recovering t && !reference t value && contains t tree value Handles then {
+    holds.event t destination.token destination.loan (if slot != 0 then u16 slot else destination.storage & PARTIAL - 1) held true
+  }
+  replaces t tree locals slot target value destination held false
   if access.linked != 0 then {
     let owner = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
     let own = destination.loan == 0 && owner != 0 && owner <= locals.len && !reference t locals[owner - 1].ty
@@ -3021,11 +3032,6 @@ fn assign t ref types.Table, tree ref types.Source, locals view Local, slot int,
   }
   var stored = access
   stored.linked = 0
-  if read_out then {
-    let far = t.loans[int destination.loan - 1].far
-    let site = loan t { source = destination.loan, statement = t.statement, checked_place = destination.token, root_name = (if far then 0 else locals[slot - 1].token) }
-    push t.uses (use_site site value LoanCheck)
-  }
   var place = target
   var expected = place
   if slot != 0 && reference t place then {
@@ -4262,7 +4268,8 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       let index = types.count t t.items[int frame.call.signature].a - types.count t frame.param
       var input = local_loan t tree value access
       input.prior = frame.access.loan
-      input.source = if !borrows t value && access.temporary && !contains t tree value Mapping then 0 else access.loan
+      let made = access.temporary && !contains t tree value Mapping
+      input.source = if !borrows t value && access.loan != 0 && (made || t.loans[int access.loan - 1].given) then 0 else access.loan
       input.static_data = access.root == STATIC
       input.argument = byte index
       var formal = outer t (subst t frame.call item.a)
@@ -4455,6 +4462,34 @@ fn reserve_items t ref types.Table, sig u32, first int = {
   }
 }
 
+-- An arm that binds a handle takes it out of the value matched on, which
+-- is then gone on every path.
+fn arms_take t ref types.Table, tree ref types.Source, first u32, value u32 -> bool = {
+  var subject = outer t value
+  if reference t value || !contains t tree value Handles then return false
+  if subject.kind == types.Packed then subject = outer t subject.a
+  var id = first
+  while id != 0 {
+    let arm = tree.nodes[int id]
+    id = arm.next
+    if arm.a == 0 then continue
+    if subject.kind != types.Named then return true
+    let body = tree.nodes[int tree.nodes[int subject.a].a]
+    var variant = body.a
+    while variant != 0 && tree.nodes[int variant].token + 1 != tree.refs[int tree.nodes[int arm.c].token] {
+      variant = tree.nodes[int variant].next
+    }
+    if variant == 0 then continue
+    var field = tree.nodes[int variant].a
+    while field != 0 {
+      let f = tree.nodes[int field]
+      if contains t tree (field_type t tree f subject.b) Handles then return true
+      field = f.next
+    }
+  }
+  false
+}
+
 type Consumption = enum#byte Read#0 | Move#1 | Discard#2
 
 -- The destination may supply storage, take ownership or both.
@@ -4484,6 +4519,7 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
           if parent.kind == parse.Match then {
             let subject = matched_place tree child
             if subject.kind != parse.Name && subject.kind != parse.Field && subject.kind != parse.Index then return wrapped, Move
+            if arms_take t tree parent.b implied then return wrapped, Move
           }
           return wrapped, if parent.kind == parse.IfLet then Move else Read
         }
@@ -5356,7 +5392,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     return 0, Temporary
   }
   moves.use_handle t tree stack locals[slot] slot frame.node
-  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || types.recovering t && contains t tree locals[slot].ty Mapping && invalidates tree stack) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
+  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || types.recovering t && contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
   if types.recovering t && locals[slot].effect.moved && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
@@ -5428,15 +5464,28 @@ fn temporary_stack t ref types.Table, value u32, first int = {
 -- A borrowed handle needs a binding for the duration of the operation.
 -- A choice of existing record places can lend the selected address.
 -- A sendraw gift is cloned by the runtime, so sending one does
--- not invalidate a live mapping of the original handle.
-fn invalidates tree ref types.Source, stack slice Frame -> bool = {
+-- not invalidate a live mapping of the original handle. Neither does
+-- a function's result, which keeps what is mapped from it.
+fn invalidates tree ref types.Source, stack slice Frame, node u32 -> bool = {
   var depth = stack.len
+  var child = node
   while depth != 0 {
     depth = depth - 1
     let n = tree.nodes[int stack[depth].node]
-    if n.kind != parse.Call then return n.kind != parse.Return && n.kind != parse.Block
-    let name = types.spelling tree tree.nodes[int n.a]
-    if !lex.same name "Some" then return !lex.same name "sendraw"
+    match n.kind {
+      parse.Return => return false
+      parse.Block | parse.Construct | parse.Multi => { }
+      parse.If | parse.IfLet | parse.Match => if child == n.a then return true
+      parse.Select => if tree.nodes[int stack[depth].arg].c != child then return true
+      parse.Prefix => if tree.input.tokens[int n.token].kind != lex.Try then return true
+      parse.Call => {
+        if stack[depth].callbacks then return true
+        let name = types.spelling tree tree.nodes[int n.a]
+        if !lex.same name "Some" then return !lex.same name "sendraw"
+      }
+      _ => return true
+    }
+    child = stack[depth].node
   }
   false
 }
@@ -5473,11 +5522,11 @@ fn yields_place tree ref types.Source, locals view Local, node u32 -> bool = {
         todo[count] = n.c
         count = count + 1
       }
-      parse.Match => {
-        var arm = n.b
+      parse.Match | parse.Select => {
+        var arm = if n.kind == parse.Match then n.b else n.a
         while arm != 0 {
           if count == todo.len then return false
-          todo[count] = tree.nodes[int arm].b
+          todo[count] = if n.kind == parse.Match then tree.nodes[int arm].b else tree.nodes[int arm].c
           count = count + 1
           arm = tree.nodes[int arm].next
         }
@@ -6047,7 +6096,7 @@ fn builtin_result q ref Queue, t ref types.Table, tree ref types.Source, stack s
 
 -- A handle leaves a part only where the part can be left empty: an option
 -- of a var, or one that a reference reaches. A binding moves whole.
-fn moves_part t ref types.Table, tree ref types.Source, stack slice Frame, locals slice Local, node u32, value u32, global_init bool, result_type u32 = {
+fn moves_part t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local, node u32, value u32, access Access, global_init bool, result_type u32 = {
   if !t.recording_body || t.error.len != 0 || reference t value then return
   var place = node
   while tree.nodes[int place].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int place].token].kind == lex.Try {
@@ -6065,7 +6114,16 @@ fn moves_part t ref types.Table, tree ref types.Source, stack slice Frame, local
   }
   let slot = if base.kind == parse.Name then local_slot tree locals base else -1
   let taken = (outer t value).kind == types.Optional && !contains t tree value VariableSize && slot >= 0
-  if taken && (locals[slot].binding == Var || reference t locals[slot].ty) then return
+  let given = taken && locals[slot].binding == BlockParam && locals[slot].loan != 0 && t.loans[int locals[slot].loan - 1].given
+  if taken && !given && (locals[slot].binding == Var || reference t locals[slot].ty) then {
+    let resized = contains t tree value Mapping
+    if types.recovering t && (invalidates tree stack node || !resized) then {
+      var origin = access
+      origin.token = place
+      replaces t tree locals 0 value value origin (if resized && stack.len != 0 then stack[stack.len - 1].held else 0) true
+    }
+    return
+  }
   types.detail t 27 "move from a part" place (if taken then 1 else 0) 0
   let _ = types.collect t
 }
@@ -6077,7 +6135,7 @@ fn track_result t ref types.Table, tree ref types.Source, stack ref buffer Frame
     return false
   }
   join_result t tree.nodes[int completed].kind value
-  moves_part t tree stack[0..depth] locals completed value global_init body_result
+  moves_part t tree stack[0..depth] locals completed value (copy access) global_init body_result
   if types.recovering t then holds.result t tree stack[0..depth] locals completed value (copy access) body_result
   held = hold_temporary t tree stack depth completed value global_init body_result (copy held)
   if access.parts != 0 then tuple_pins t tree stack[0..depth] completed body_result value access

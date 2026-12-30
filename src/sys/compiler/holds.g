@@ -25,6 +25,7 @@ fn earlier t ref types.Table, first int, last int, source u32, handle bool = {
   }
 }
 
+-- An option out of a part is taken already. The record holds nothing there.
 fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, locals view instance.Local, node u32, value u32, access instance.Access, result_type u32 = {
   if frames.len == 0 || !t.recording_body then return
   let frame = ref frames[frames.len - 1]
@@ -46,6 +47,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   } else if parent.kind == parse.Construct then {
     if frame.owner_token != 0 && access.loan != 0 && instance.chosen t access.loan then return
     let handle = instance.contains t tree value instance.Handles
+    if handle && (n.kind == parse.Field || n.kind == parse.Index) && (instance.outer t value).kind == types.Optional && !instance.contains t tree value instance.VariableSize then return
     let sized = instance.contains t tree frame.call.signature instance.VariableSize
     if handle && (!sized || frame.deferred_field == parent.a) || instance.borrows t value || instance.contains t tree value instance.VariableSize then {
       frame.held = keep t tree locals frame.held node value access handle
@@ -90,7 +92,7 @@ fn check t ref types.Table, tree ref types.Source, item instance.Loan = {
     id = prior.live
     if !prior.handle then continue
     if item.far then {
-      types.detail t 22 "shrink read out" item.operation item.root_name 0
+      if item.writing then types.detail t 22 "shrink read out" item.operation item.root_name 0
       return
     }
     if prior.local == 0 || prior.local == instance.PARTIAL then continue

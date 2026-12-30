@@ -194,7 +194,12 @@ fn apply q ref Trace, t ref types.Table, frame ref instance.Frame, locals view i
     let path = q.owners[i]
     let left = path.after
     let right = locals[path.slot].effect
-    if left.read && right.moved then types.reject t 27 "use of moved handle after evaluation"
+    if left.read && right.moved then {
+      t.subject = locals[path.slot].token
+      t.actual = right.consumed
+      types.reject t 27 "handle already moved or dropped"
+      let _ = types.collect t
+    }
     if left.read && right.lent && !path.before.lent then types.detail t 27 "handle is lent" locals[path.slot].token 0 0
     let lent = if left.read || left.replaced then left.lent else right.lent
     locals[path.slot].effect = Effect { left.moved || !left.replaced && right.moved, (if left.moved then left.consumed else right.consumed), right.read || !right.replaced && left.read, right.replaced || left.replaced, lent }

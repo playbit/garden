@@ -872,7 +872,7 @@ fn global_overlap t ref types.Table, tree ref types.Source, mask u64, definition
   0
 }
 
-fn overlaps t ref types.Table, check instance.Loan, head u32 -> u32 = {
+fn overlaps t ref types.Table, check instance.Loan, head u32, whole bool -> u32 = {
   var id = head
   var earliest = u32 0
   while id != 0 {
@@ -886,7 +886,7 @@ fn overlaps t ref types.Table, check instance.Loan, head u32 -> u32 = {
       id = item.alternatives
       continue
     }
-    let same_field = item.field == 0 || item.wide || check.affected & (1 | u64 1 << u64 item.field) != 0
+    let same_field = whole && !item.handle && (check.operation == 0 || item.token != check.operation) || item.field == 0 || item.wide || check.affected & (1 | u64 1 << u64 item.field) != 0
     if same_field && id != check.source && item.receiver != check.receiver then {
       if item.holds_root then earliest = id else if check.through_parameter then {
         if item.sources & u32 1 << u32 (check.shrink - 1) != 0 || item.wide then earliest = id
@@ -1033,12 +1033,12 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           let shared = loan.shrink == instance.STATIC
           let place = if named tree site.ordinal then site.ordinal else 0
           if !shared && loan.invalidated then types.detail t 22 "shrink read out" site.token 0 0
-          var live = if shared then loan.live else overlaps t loan loan.live
+          var live = if shared then loan.live else overlaps t loan loan.live false
           if live != 0 && (!shared || loan.invalidated) && t.loans[int live - 1].token == 0 && t.loans[int live - 1].by_address then {
             if place != 0 then types.detail t 22 "shrink under held place" place 0 0 else types.detail t 22 "shrink under held reference" site.token 0 0
             live = 0
           }
-          let held_id = if shared then loan.held else overlaps t loan loan.held
+          let held_id = if shared then loan.held else overlaps t loan loan.held true
           if if shared then loan.invalidated else live != 0 || held_id != 0 then {
             var token = if site.token == 0 then loan.root_name else site.token
             if shared then {
@@ -1313,6 +1313,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         item.last_fixed = 0
         item.last_temp = 0
         item.static_data = false
+        item.root_name = 0
         item.source = 0
       }
     }
@@ -1369,7 +1370,8 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         item.root_name = joined_name t tree item
         item.other_name = prior.root_name
       }
-      if prior.field != item.field then item.field = 0
+      let rooted = prior.local != 0 || prior.sources != 0
+      if rooted && item.local == 0 && item.sources == 0 then item.field = prior.field else if rooted && prior.field != item.field then item.field = 0
       if prior.last_temp > item.last_temp then item.last_temp = prior.last_temp
       if prior.last_fixed > item.last_fixed then item.last_fixed = prior.last_fixed
       if prior.last_local > item.last_local then item.last_local = prior.last_local
