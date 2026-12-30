@@ -260,7 +260,8 @@ class Tree:
                 got = programs.main()
         finally:
             sys.argv, programs.compile_batch, os.environ["GARDEN_PROGRAM_CACHE"] = argv, compile_batch, here
-        assert got == status, said.getvalue()
+        self.said = said.getvalue()
+        assert got == status, self.said
         return count[0]
 
     def read(self, name):
@@ -423,6 +424,19 @@ def shared(tmp):
     assert one.build("plain", "gone", status=1) == 1 and b"beside" in one.read("plain")
     assert one.build("plain", "gone", status=1) == 0 and one.build("plain") == 0
 
+    # What lang says of a refused program is said once, whether two programs
+    # reach it or the whole tree does not read.
+    one.write("shared", "const WORD str = 5\n")
+    for name in ("bad", "worse"):
+        one.write(name, 'fn main = print shared.WORD "\\n"\n')
+    one.write("plain", text % "told")
+    assert one.build("bad", "worse", "plain", "gone", status=1) == 1 and b"told" in one.read("plain")
+    assert one.said.count("E008 shared.WORD") == 1 and one.said.count("no definition named gone.main") == 1, one.said
+    one.write("shared", "const WORD str = (\n")
+    assert one.build("bad", "worse", "plain", status=1) == 0 and b"told" in one.read("plain")
+    assert one.said.count("E001 shared.WORD") == 1 and "3 of 3 programs were not built" in one.said, one.said
+    one.write("shared", 'const WORD str = "x"\n')
+
     # A cache that cannot be written, or that goes away, fails no build.
     one.forget()
     os.chmod(cache.path, 0o500)
@@ -433,7 +447,7 @@ def shared(tmp):
     one.write("plain", text % "deleted")
     one.write("note", NOTE % "Deleted.")
     assert one.build(during=lambda: shutil.rmtree(cache.path)) == 2 and one.build() == 0
-    print("a missing root and a lost cache: the rest is built")
+    print("a refused program, an unreadable tree and a lost cache: the rest is built, an error is said once")
 
     # Two trees at once with nothing in the cache: one VM.
     shutil.rmtree(cache.path)
