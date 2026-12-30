@@ -10,6 +10,7 @@ import tempfile
 import time
 
 from compiler_checks import app_jobs
+from desktop.recovery import program_output, wait
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -73,6 +74,8 @@ def exercise():
                             if data != binary.read_bytes():
                                 (results / (program + ".bin")).write_bytes(data)
                                 raise RuntimeError(f"{program}: the guest's binary is not make's")
+                            wait(lambda: app_jobs(console.read_bytes()[offset:].decode(errors="replace")) == 1,
+                                 f"{program}'s job on the console")
                             log = console.read_bytes()[offset:].decode(errors="replace")
                             assert app_jobs(log) == 1 and "native: checking frozen application" in log, log
                             assert re.search(r"native: build " + data[-132:-100].hex() + r" [0-9a-f]{64}", log), log
@@ -85,8 +88,10 @@ def exercise():
                     _, code = re.findall(r"[0-9a-f]{64}", cli("src", "hash", "main", "tests.hello.main"))
                     labels = ("first-start", "warm-start") if boot == "cold" else ("persistent",)
                     for label in labels:
+                        offset = console.stat().st_size
                         if "exited with 0" not in cli("start", "-w", "100", code, label):
                             raise RuntimeError(label)
+                        program_output(console, offset, label)
                     log = console.read_text(errors="replace")
                     assert app_jobs(log) == (len(CASES) if boot == "cold" else 0), log
                     for marker in ("hello from cell", "sync: 1000000 ops", "batched: 1000000 ops"):

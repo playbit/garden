@@ -2555,6 +2555,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
                         'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
+        ("replaced_owners", Path("tests/compiler/replaced_owners.g").read_text()),
+        ("tried_records", Path("tests/compiler/tried_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2864,6 +2866,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
                                               b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
                                               b"handles 4096 8192 4, a global's 8192 12288 2\n",
+                          "replaced_owners": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/replaced_owners.g"), "run")).encode(),
+                          "tried_records": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/tried_records.g"), "run")).encode(),
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",

@@ -25,6 +25,23 @@ def wait(probe, what, timeout=30):
     raise RuntimeError("timed out waiting for " + what)
 
 
+def program_output(console, start, label):
+    """What the console holds from byte start until the exit of label's program.
+
+    garden start -w can return before vzrun has copied that output to the file.
+    Bedrock's exit line follows everything the program printed."""
+    end = rf"bedrock: cell (\d+): {re.escape(label)}, [\s\S]*bedrock: cell \1: exit "
+
+    def read():
+        return console.read_bytes()[start:].replace(b"\r", b"").decode(errors="replace")
+
+    try:
+        wait(lambda: re.search(end, read()), f"the exit of {label} on the console")
+    except RuntimeError as error:
+        raise RuntimeError(f"{error}, which holds:\n{read()[-4000:]}") from None
+    return read()
+
+
 HOME = "/garden/_build/apps/home.g.bin"
 
 

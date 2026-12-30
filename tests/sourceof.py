@@ -13,6 +13,7 @@ import time
 import uuid
 
 from compiler_checks import app_jobs, check_program
+from desktop.recovery import program_output
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
@@ -222,7 +223,7 @@ def guest(tmp):
         offset = console.stat().st_size
         result = garden("start", "-w", "100", code, label)
         assert "exited with 0" in result, result
-        assert ("session " + digest).encode() in console.read_bytes()[offset:]
+        assert "session " + digest in program_output(console, offset, label)
 
     link.symlink_to(disk)
     try:

@@ -39,6 +39,16 @@ became a program that native G builds. A one-line program still takes
 Checking the compiler's result for Home takes Source 1.5 ms, 3.5 ms
 before it read the result in place. [Dec 29, a result read in place](../compiler-result.md)
 
+From the compiler's end to init having committed Home takes 5.1 ms, down
+from 6.7, since both read the compiler's Memory in place. Init holds 1 MiB
+less. Whole builds did not measurably change.
+[Dec 29, one Memory for a result](../build-result-memory.md)
+
+A first launch reads its binary back from the store. Copying it from init's
+checked draft would save 4 ms for Home. Keeping the compiler's output would
+save little more and hold 4 MiB for every small program. Neither is in Garden.
+[Dec 29, a first launch's object](../first-launch-object.md)
+
 ## Raspberry Pi 5
 
 After reducing register allocation and parallel copy work, three full
