@@ -4,12 +4,13 @@
 -- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
 -- run: given a new owner closed closed, by address closed closed, in a loop closed closed, kept used closed
 -- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
--- run: mapped by a later operand 1 4103
+-- run: mapped by a later operand 1 4103, received into a field 8192
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
 type Loose = rec tx wchan int, n int
 type Region = rec memory cap Memory, data view byte in memory
+type Slot = rec mem opt cap Memory, n int
 type Name = rec text str, n int
 type Held = rec tx wchan int, name Name, n int
 
@@ -265,6 +266,13 @@ fn region n int -> int = {
   r.data[0] = 7
   r.data.len + int r.data[0]
 }
+fn received -> int = {
+  let tx, rx = channel cap Memory 1
+  var slot = Slot { n = 1 }
+  try send tx (try memcreate 8192)
+  slot.mem = recv rx
+  if let m = slot.mem then memsize m else slot.n
+}
 
 fn main = {
   replace ()
@@ -273,5 +281,5 @@ fn main = {
   headers ()
   renewed ()
   assigned ()
-  print "mapped by a later operand " (region 0) " " (region 1) "\n"
+  print "mapped by a later operand " (region 0) " " (region 1) ", received into a field " (received ()) "\n"
 }

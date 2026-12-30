@@ -16,10 +16,16 @@ fn schedule stack ref buffer Step, depth int, node u32, count int, statement boo
 
 -- An operand that owns something belongs to its form once it is evaluated.
 -- Until the form is complete, a path that leaves closes it (release).
--- This step below the operand's own ones records its type.
-const OWNED int = -0x100000000
-
-fn schedule_owner t ref types.Table, stack ref buffer Step, depth int, want u32 -> int = if owner t want then instance.save stack depth Step { 0, OWNED - int want } else depth
+-- Call this before scheduling the operand.
+fn mark_owner s ref Builder, t ref types.Table, depth int, want u32 = {
+  if !owner t want then return
+  if s.marked == s.marks.len then {
+    s.failed = 3
+    return
+  }
+  s.marks[s.marked] = Mark { depth, want }
+  s.marked = s.marked + 1
+}
 
 fn owner t ref types.Table, id u32 -> bool = {
   let item = instance.outer t id
@@ -832,7 +838,7 @@ fn kept_handle tree ref types.Source, t ref types.Table, inferred slice u32, for
   form.kind == parse.Construct && owns_fields t item && (cap_handle value || endpoint value) && tree.nodes[int source].kind == parse.Name
 }
 
-fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32, fresh bool -> str = {
+fn schedule_fields s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, fields ref buffer u32, item types.Type, n parse.Node, start u32, fresh bool -> str = {
   var count = 0
   var arg = n.a
   while arg != 0 {
@@ -856,7 +862,7 @@ fn schedule_fields imports ref Imports, tree ref types.Source, t ref types.Table
       stack[resume].phase = int operand + 1
     } else {
       let part = instance.outer t want
-      if !kept_handle tree t inferred n item operand then depth = schedule_owner t stack (copy depth) want
+      if !kept_handle tree t inferred n item operand then mark_owner s t (copy depth) want
       if stack_record t item && inline_value t part && !stack_record t part && !relative_link t part then depth = instance.save stack (copy depth) Step { 0, -3 - t.items.len - int want }
       depth = schedule_field tree t inferred stack (copy depth) operand want
     }
@@ -2974,7 +2980,7 @@ fn buffer_op f ref Func, s ref Builder, imports ref Imports, tree ref types.Sour
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     if field then depth = instance.save stack (copy depth) Step { n.b, 0 }
     if dst.next != 0 then {
-      depth = schedule_owner t stack (copy depth) seq.a
+      mark_owner s t (copy depth) seq.a
       depth = schedule_field tree t inferred stack (copy depth) dst.next seq.a
     }
     return ""
@@ -4268,7 +4274,7 @@ fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source,
     let k = count - 1 - i
     if interrupted && (i == 0 || !direct) then depth = schedule stack (copy depth) args[k] s.count true else {
       let want = if wants[k] == 0 then inferred[int args[k]] else wants[k]
-      if direct then depth = schedule_owner t stack (copy depth) want
+      if direct then mark_owner s t (copy depth) want
       depth = schedule_value t inferred stack (copy depth) args[k] wants[k]
     }
   }
@@ -4874,7 +4880,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
       let rhs = tree.nodes[int step.node].b
       if entry == 0 then {
         let want = (instance.through t inferred[int place.a]).a
-        depth = schedule_owner t stack (copy depth) want
+        mark_owner s t (copy depth) want
         depth = schedule_value t inferred stack (copy depth) rhs want
       } else depth = instance.save stack (copy depth) Step { rhs, 0 }
     }
@@ -5355,7 +5361,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     for i in 0..count {
       let index = count - 1 - i
-      depth = schedule_owner t stack (copy depth) inferred[int args[index]]
+      mark_owner s t (copy depth) inferred[int args[index]]
       if checks[index] != 0 then depth = instance.save stack (copy depth) Step { step.node, checks[index] }
       depth = instance.save stack (copy depth) Step { args[index], 0 }
     }
@@ -5449,7 +5455,7 @@ fn spawn_task f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     depth = instance.save stack (copy depth) Step { step.node, 1 }
     for i in 0..count {
       let id = args[count - 1 - i]
-      depth = schedule_owner t stack (copy depth) inferred[int id]
+      mark_owner s t (copy depth) inferred[int id]
       depth = instance.save stack (copy depth) Step { id, 0 }
     }
     return ""
@@ -5918,7 +5924,7 @@ fn lower_constructor f ref Func, s ref Builder, imports ref Imports, tree ref ty
     } else start = begin_variant f s tree item n
     let resume = if n.kind == parse.Multi then item.plain else if stack_record t item then u32 0 else start
     depth = instance.save stack (copy depth) Step { step.node, int resume + 1 }
-    let why = schedule_fields imports tree t inferred targets stack depth fields item n start (fresh_place targets writes step.node || owns_fields t item)
+    let why = schedule_fields s imports tree t inferred targets stack depth fields item n start (fresh_place targets writes step.node || owns_fields t item)
     if why.len != 0 then return why
   } else {
     let dynamic = stack_record t item
@@ -6001,7 +6007,7 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
     depth = instance.save stack (copy depth) Step { place.a, 0 }
     let target = instance.outer t inferred[int n.a]
     if stack_record t target && tree.nodes[int n.b].kind == parse.Construct && writes[int n.b] == ADDRESS then {
-      return schedule_fields imports tree t inferred targets stack depth fields target tree.nodes[int n.b] 0 false
+      return schedule_fields s imports tree t inferred targets stack depth fields target tree.nodes[int n.b] 0 false
     }
     if instance.stack_sequence target.kind then {
       let rhs = tree.nodes[int n.b]
@@ -6017,7 +6023,7 @@ fn store_field f ref Func, s ref Builder, imports ref Imports, tree ref types.So
         depth = instance.save stack (copy depth) Step { rhs.a, 0 }
       }
     } else {
-      depth = schedule_owner t stack (copy depth) inferred[int n.a]
+      mark_owner s t (copy depth) inferred[int n.a]
       depth = schedule_field tree t inferred stack (copy depth) n.b inferred[int n.a]
     }
   } else {
@@ -6383,6 +6389,10 @@ fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, 
   while depth > 0 {
     depth = depth - 1
     let step = stack[depth]
+    if s.marked != 0 && s.marks[s.marked - 1].depth > depth then {
+      s.marked = s.marked - 1
+      if s.path.current != 0 then s.owner[s.count - 1] = s.marks[s.marked].ty
+    }
     if step.node == 0 then {
       if step.phase <= -2 then {
         if s.path.current == 0 then continue
@@ -7724,7 +7734,7 @@ fn optional_head f ref Func, s ref Builder, imports ref Imports, tree ref types.
 -- captures fixed operands for a record with its own data stack.
 fn finish_argument f ref Func, s ref Builder, imports ref Imports, t ref types.Table, phase int -> str = {
   let id = -3 - phase
-  if phase <= OWNED then s.owner[s.count - 1] = u32 (OWNED - phase) else if phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if id >= t.items.len then {
+  if phase == -2 then put s (emit f s { op = CONST, ty = BOOL, imm = 1 }) else if id >= t.items.len then {
     let field = instance.outer t (u32 (id - t.items.len))
     let size = int t.layouts[int field.plain].size
     if size <= 0 || size > 4080 then return "unsupported field capture"

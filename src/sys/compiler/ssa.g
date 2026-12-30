@@ -136,6 +136,10 @@ type Frame = rec
   index int,
   exit int
 
+-- An operand that is still to be evaluated and will own a value of this
+-- type. It is ready when the source's steps are down to depth.
+type Mark = rec depth int, ty u32
+
 type Builder = rec
   globals int,
   places int,
@@ -150,6 +154,8 @@ type Builder = rec
   pending arr 256 int,
   origin arr 256 int,
   owner arr 256 u32,
+  marks arr 256 Mark,
+  marked int,
   top int,
   frames buffer Frame
 
