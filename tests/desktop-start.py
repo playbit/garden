@@ -210,6 +210,8 @@ fn writer out wchan int = {
         assert log().count("test: replace Home") > count
         assert log().count("its client is gone") > retired, log()[-2500:]
         conversation()
+        # Home starts its link cell after its first frame.
+        eventually(lambda: before.keys() - {"closing"} <= cell_records(name).keys(), "cells after replacement")
         after = cell_records(name)
         assert loans(after) == lent
         for label, identity in before.items():
