@@ -36,7 +36,8 @@ const LONGEST int = 16400
 -- Gardens that one keeps. PROOFS has room for as many.
 const LIMIT int = 8
 
--- The last record in a direction. AES-GCM allows about 2^24.5 full ones for a key.
+-- The last record in a direction. TLS 1.3 stops AES-GCM at about 2^24.5 full
+-- ones for a key (RFC 8446, 5.5).
 const LAST u64 = 16777216
 
 const MEET byte = 1
