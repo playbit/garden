@@ -1962,6 +1962,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       diagnostics[j] = issue_data
     }
   }
+  var cycle = buffer byte
   for i in 0..diagnostics.len {
     let item = diagnostics[i]
     if item.code == 0 then {
@@ -2022,6 +2023,12 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
     t.actual = item.actual
     t.variables = item.variables
     t.error = item.message
+    if lex.same message "type contains itself" then {
+      var line = buffer byte
+      diagnostic line cycles s tree t
+      if lex.same line[0..line.len] cycle[0..cycle.len] then continue
+      cycle = line
+    }
     diagnostic out cycles s tree t
     push out 10
   }
