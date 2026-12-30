@@ -1,7 +1,7 @@
 #!/bin/sh
 # lang/roundtrip.sh <tree>: acceptance 1 of docs/source.md 12, the mirror's
-# round trip, which the Makefile runs on src/ in every build and which fails
-# the build when it does not hold. The tree is imported into an empty graph
+# round trip, which `gmake test-host` runs on src/ and which fails
+# it when it does not hold. The tree is imported into an empty graph
 # and committed, the commit exported; every ".g" file of the export must be
 # byte for byte the tree's, and the two lists of them the same; and the
 # export imported into a second empty graph must give the same root.

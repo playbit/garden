@@ -144,7 +144,7 @@ Garden offers grapheme boundaries within Thai, Lao, Khmer and Myanmar
 words. A discretionary soft hyphen stays invisible and offers no break.
 [UAX #14, revision 53](https://www.unicode.org/reports/tr14/tr14-53.html)
 
-After `gmake`, run `python3 tests/text_line_break.py`. It boots the G
+After `gmake full`, run `python3 tests/text_line_break.py`. It boots the G
 implementation and compares every UTF-8 byte position with the pinned
 16,672-case fixture. Two Thai boundaries and seven soft-hyphen boundaries
 differ from the default rules. The test names each fixture line and byte

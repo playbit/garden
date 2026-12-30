@@ -1,4 +1,4 @@
-"""After gmake, run python3 tests/prepare.py. No compiler or launcher changes between editors."""
+"""After gmake full, run python3 tests/prepare.py. No compiler or launcher changes between editors."""
 import os
 from pathlib import Path
 import shutil
