@@ -39,6 +39,15 @@ class Garden(project.Desktop):
     def shot(self, name):
         super().shot(f"{name}-{self.who}")
 
+    def install(self, package):
+        super().install(package)
+        subprocess.run(["cp", "-c", self.profile / "disk.img", self.profile / "blank.img"], check=True)
+
+    def lose(self):
+        """Lose power, and the disk with it."""
+        self.cut()
+        shutil.copyfile(self.profile / "blank.img", self.profile / "disk.img")
+
     def cut(self):
         """Lose power."""
         pid = int((BUILD / (self.name + ".pid")).read_text())
@@ -253,11 +262,10 @@ def stop(anna, ben, link, at):
     print("Nothing came or went while she did not share", flush=True)
 
 
-def lose(anna, ben, link, blank):
+def lose(anna, ben, link):
     """Ben's disk is gone. His own saves come back from Anna's."""
     link.part()
-    ben.cut()
-    shutil.copyfile(blank, ben.profile / "disk.img")
+    ben.lose()
     ben.boot()
     link.join()
     ben.accept("Weather")
@@ -270,26 +278,31 @@ def lose(anna, ben, link, blank):
     print("Ben lost his disk and has the project again, his own saves too", flush=True)
 
 
-def story(tmp, shots, package):
+def story(anna, ben, link):
+    at = meet(anna, ben, link)
+    apart(anna, ben, link)
+    stop(anna, ben, link, at)
+    lose(anna, ben, link)
+
+
+def finish(garden):
+    assert not re.search(r": fault|assert failed|fspeer: refused\r?\n", garden.log()), garden.log()[-3000:]
+    garden.halt()
+
+
+def one_mac(tmp, shots, package):
     gardens = []
     for who in ("anna", "ben"):
         profile = tmp / who
         profile.mkdir()
         gardens.append(Garden(profile, shots, who))
-    anna, ben = gardens
-    link = Link(anna, ben)
+    link = Link(*gardens)
     try:
         for garden in gardens:
             garden.install(package)
-        blank = tmp / "blank.img"
-        subprocess.run(["cp", "-c", ben.profile / "disk.img", blank], check=True)
-        at = meet(anna, ben, link)
-        apart(anna, ben, link)
-        stop(anna, ben, link, at)
-        lose(anna, ben, link, blank)
+        story(*gardens, link)
         for garden in gardens:
-            assert not re.search(r": fault|assert failed|fspeer: refused\r?\n", garden.log()), garden.log()[-3000:]
-            garden.halt()
+            finish(garden)
     finally:
         link.part()
         for garden in gardens:
@@ -306,4 +319,4 @@ if __name__ == "__main__":
         args.out = args.out.resolve()
         args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="garden-link-") as directory:
-        story(Path(directory), args.out, args.package)
+        one_mac(Path(directory), args.out, args.package)

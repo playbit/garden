@@ -127,7 +127,7 @@ def service(bench):
         one = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         one.settimeout(30)
         one.connect(str(run / "peer.sock"))
-        check("the peer stream reaches the cell", one.recv(1) == b"R", "")
+        check("the peer stream reaches the cell", one.recv(1) == b"S", "")
         two = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         two.settimeout(30)
         two.connect(str(run / "peer.sock"))
