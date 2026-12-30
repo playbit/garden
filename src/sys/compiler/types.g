@@ -318,7 +318,7 @@ fn named t ref Table, s ref Source, frame ref Frame, reads Reads -> u32 = {
   let n = s.nodes[int frame.node]
   let target = s.refs[int n.token]
   if target == 0 || target >= 0x80000000 then {
-    fail t "unbound type"
+    detail t 5 "unbound type" n.token 0 0
     return 0
   }
   let index = member s.definitions (target - 1)
@@ -470,8 +470,8 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads
           if slot == 0 && n.b == 0 && word.len == 1 && lex.upper word[0] then {
             if t.pattern && aliases == 0 then result = variable t s n.token else if s.nodes[int f.node].kind == parse.Name then {
               result = t.letters[int word[0] - 65]
-              if result == 0 then fail t "unbound type"
-            } else fail t "unbound type"
+              if result == 0 then detail t 5 "unbound type letter" n.token 0 0
+            } else detail t 5 "unbound type letter" n.token 0 0
           } else if slot >= 0x80000000 then {
             var list = bindings
             var i = slot & 0x7fffffff

@@ -1951,7 +1951,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if t.items[int frame.call.signature].variable then frame.call.arity = 1
   } else {
     if head.kind != parse.Name && head.kind != parse.Field || token == 0 || token >= 0x80000000 then {
-      types.reject t 8 "expected a direct function call"
+      types.reject t 8 "the head of a call is a name"
       return
     }
     let i = types.member tree.definitions (token - 1)
@@ -1987,7 +1987,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
 fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word str, n parse.Node, context u32 -> bool = {
   if lex.same word "push" || lex.same word "trim" then {
     let expected = if lex.same word "push" then 2 else 1
-    if boot.count tree n.b != u32 expected then types.reject t 9 "wrong number of arguments"
+    if boot.count tree n.b != u32 expected then types.detail t 9 "wrong number of arguments" tree.nodes[int n.a].token (u32 expected) (boot.count tree n.b)
   } else if lex.same word "drop" || lex.same word "clone" || lex.same word "lend" then {
     if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "expected one handle argument"
   } else if lex.same word "Some" then {
@@ -2017,7 +2017,7 @@ fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word 
 fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
   let xs = through t value
   if xs.kind != types.Buffer && xs.kind != types.Bound then {
-    types.reject t 8 "expected a buffer"
+    types.mismatch t "expected a buffer" 0 value
     return 0
   }
   t.written = true
@@ -2108,7 +2108,7 @@ fn printable t ref types.Table, tree ref types.Source, frame ref Frame, arg pars
     }
   }
   let x = through t value
-  if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.fail t "cannot print this type"
+  if sized x.kind && t.items[int x.a].kind != types.Byte || (resolve.printer x.kind).len == 0 then types.mismatch t "cannot print this type" 0 value
   x.kind
 }
 
@@ -4760,7 +4760,7 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
       if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
       return context
     }
-    if resolve.builtin word then types.reject t 15 "a function is not a value" else types.reject t 7 "unresolved name"
+    if resolve.builtin word then types.detail t 15 "a function is not a value" n.token 0 0 else types.reject t 7 "unresolved name"
     return 0
   }
   let index = types.member tree.definitions (slot - 1)
@@ -6235,7 +6235,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if !frame.access.range then {
             let integer = types.intern t types.Int 0 0
             lend t integer value access
-            if !fits t integer value true then types.reject t 8 "index must be an int"
+            if !fits t integer value true then types.mismatch t "index must be an int" integer value
           }
           value_first t frame.use_start frame.use_split
           value = frame.param
@@ -6294,7 +6294,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       parse.Panic => {
         lend t frame.param value access
         access = Access { }
-        if !fits t frame.param value true then types.reject t 8 "expected a panic message"
+        if !fits t frame.param value true then types.mismatch t "expected a panic message" frame.param value
         value = types.intern t types.Never 0 0
       }
       parse.If | parse.IfLet | parse.Assert => {
