@@ -1,7 +1,7 @@
 """Exercise Source's production cache protocol on disposable stores.
 
 Keep init, Bedrock and the runner's manifest checks. Boot the installed
-G compiler and separately signed test images including the LLVM control.
+G compiler and separately signed test images.
 """
 from contextlib import contextmanager
 import hashlib
@@ -21,17 +21,15 @@ ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "_build"
 MAC = BUILD / "native/guest"
 WEB = BUILD / "web/native/guest"
-# Each image is a Source and a compiler. "normal" and "small" have one Source,
-# "frozen" and "incompatible" another, so only the compiler tells them apart.
+# Each image is a Source and a compiler. All but "normal" have the installed
+# Source, so only the compiler tells them apart.
 VERSIONS = {
     "frozen": ("frozen", "native/guest/compiler.bin"),
     "normal": ("checked", "tests/compiler/guest.g.bin"),
-    "small": ("checked", "native/guest/small.bin"),
     "incompatible": ("frozen", "tests/compiler/guest.g.bin"),
-    "llvm": ("llvm", "native/guest/compiler.bin"),
-    # Compilers for jobs.py.
-    "stuck": ("frozen", "tests/compiler/stuck.g.bin"),
-    "late_fault": ("frozen", "tests/compiler/late_fault.g.bin"),
+    # The compiler that replacement.py edits.
+    "edited": ("frozen", "native/replacement/compiler.bin"),
+    "answers": ("frozen", "tests/compiler/answers.g.bin"),  # For jobs.py.
 }
 MAKE = ["gmake", "-s", "-f", "Makefile"]
 for script in ("hello", "linker", "source"):
@@ -61,10 +59,9 @@ def image(build, sdk, version, *, measured=False):
     installed = sdk == MAC and version == "frozen"
     if installed:
         assert source == (BUILD / "apps/source.bin").read_bytes()
-    if version != "llvm":
-        # The three incbins in sdk.S must be the inputs we are about to sign.
-        support = (sdk / "sdk").read_bytes() + (sdk.parent / "linker/runtime.bin").read_bytes()
-        assert support + (sdk.parent / "target.bin").read_bytes() in source
+    # The three incbins in sdk.S must be the inputs we are about to sign.
+    support = (sdk / "sdk").read_bytes() + (sdk.parent / "linker/runtime.bin").read_bytes()
+    assert support + (sdk.parent / "target.bin").read_bytes() in source
     (build / "apps/init.bin").write_bytes(init)
     (build / "apps/source.bin").write_bytes(source)
     (build / "compiler.bin").write_bytes(compiler)
@@ -76,29 +73,21 @@ def image(build, sdk, version, *, measured=False):
         grants = digest((BUILD / "native/measure-bedrock").read_bytes()) + grants[32:]
     (build / "grants").write_bytes(grants[:64] + digest(source) + grants[96:224] + digest(compiler))
     listing = (BUILD / "initramfs.list").read_text()
-    if version == "llvm":
-        # Swap the complete worker manifest, including its SDK identity.
-        native = (BUILD / "cc-files").read_text()
-        assert listing.count(native) == 1
-        listing = listing.replace(native, (BUILD / "llvm-files").read_text())
-        identity = (BUILD / "llvm-files.digest").read_bytes()
-    else:
-        service, = re.findall(r"^file /cc-service (\S+) ", listing, re.M)
-        identity = sdk_id(sdk, Path(service).read_bytes())
-        if installed:
-            assert not (BUILD / "cc-files.objects").read_bytes()
-            assert "/cc/garden-llvm" not in listing
-            assert digest(source) == grants[64:96] and digest(compiler) == grants[224:]
-            assert identity == (BUILD / "cc-files.digest").read_bytes()
-            if not measured:
-                shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
-                sign(build)
-                return toolchain(source, compiler, identity)
-        (build / "identity").write_bytes(identity)
+    service, = re.findall(r"^file /cc-service (\S+) ", listing, re.M)
+    identity = sdk_id(sdk, Path(service).read_bytes())
+    if installed:
+        assert not (BUILD / "cc-files.objects").read_bytes()
+        assert "/cc/garden-llvm" not in listing
+        assert digest(source) == grants[64:96] and digest(compiler) == grants[224:]
+        assert identity == (BUILD / "cc-files.digest").read_bytes()
+        if not measured:
+            shutil.copyfile(BUILD / "initramfs.cpio", build / "initramfs.cpio")
+            sign(build)
+            return toolchain(source, compiler, identity)
+    (build / "identity").write_bytes(identity)
     names = {"/build-grants": "grants", "/apps/init.bin": "apps/init.bin",
-             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin"}
-    if version != "llvm":
-        names["/cc-sdk"] = "identity"
+             "/apps/source.bin": "apps/source.bin", "/compiler": "compiler.bin",
+             "/cc-sdk": "identity"}
     lines = []
     for row in listing.splitlines():
         fields = row.split()
@@ -185,10 +174,10 @@ def identities(runtime, build, profile):
     tools = set()
     profiles = {}
     with runtime["instance"](profile, build) as (_, console, garden):
-        # Change the application compiler, repeat the new selection and
-        # roll back to the original compiler with the same store.
+        # Change Source and its compiler, repeat the new selection and
+        # roll back to the original pair with the same store.
         for sdk, version in ((MAC, "normal"), (MAC, "frozen"), (MAC, "frozen"),
-                             (MAC, "normal"), (MAC, "small"), (WEB, "normal")):
+                             (MAC, "normal"), (WEB, "normal")):
             toolchain = image(build, sdk, version)
             hit = toolchain in tools
             tools.add(toolchain)
@@ -291,106 +280,7 @@ def identities(runtime, build, profile):
             assert b"cc-service: build " not in console.read_bytes()
             print("program", code, "toolchain", toolchain.hex(), "runtime digests", sorted(selected),
                   "hit" if hit else "miss", flush=True)
-    assert len(tools) == 4 and not profiles[MAC] & profiles[WEB]
-
-
-def recovery(runtime, build, profile):
-    """Exercise both toolchains against a single offline store and cache key."""
-    edit = runtime["APP"].replace("garden runtime sentinel", "Garden runtime sentinel")
-    app = "probe.main"
-    with runtime["instance"](profile, build) as (_, console, garden):
-        def boot(version, sdk=MAC):
-            tool = image(build, sdk, version)
-            garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
-                   "_build/apps/gateway.g.bin", "_build/apps/source.bin")
-            print(version, tool.hex(), flush=True)
-            return tool
-
-        def run(snapshot, visit, byte, tool, miss):
-            code = re.findall(runtime["HASH"], garden("src", "hash", snapshot, app))[1]
-            at = console.stat().st_size
-            result = garden("start", app, "edit", selected, "at=" + snapshot)
-            binary = re.search("linked (" + runtime["HASH"] + ")", result)[1]
-            output = f"runtime visit {visit} byte {byte}"
-            runtime["wait"](lambda: output.encode() in console.read_bytes()[at:], output)
-            log = console.read_bytes()[at:]
-            linked = digest(b"garden-link-v1" + tool + bytes.fromhex(page))
-            jobs = re.findall(rb"native: build (\w+) (\w+)", log)
-            expected = [(code.encode(), linked.hex().encode())]
-            assert jobs == (expected if miss and tool != llvm else []), log[-1000:]
-            assert log.count(b"cc-service: build ") == int(miss and tool == llvm), log[-1000:]
-            print(output, binary, "miss" if miss else "hit", flush=True)
-            return binary
-
-        # Import with the previous LLVM reader. Upgrade to the installed
-        # compiler, then test recovery with the same LLVM image and disk.
-        llvm = boot("llvm")
-        # Leave only the stored graph for editing and recovery.
-        with tempfile.TemporaryDirectory(dir=profile) as tmp:
-            tree = Path(tmp) / "src"
-            shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
-            (tree / "probe.g").write_text(runtime["APP"])
-            garden("src", "import", tree)
-        page = garden("src", "runtime")
-        selected = "runtime=" + page
-        original = run("main", 1, 103, llvm, True)
-        garden("pin", "rollback", original)
-        garden("halt")
-        installed = boot("frozen")
-        assert installed != llvm
-        first = run("main", 2, 103, installed, True)
-        assert first != original
-        garden("src", "open", "main", "trial")
-        garden("src", "put", "trial", "probe", stdin=edit)
-        changed = garden("src", "hash", "trial", app)
-        assert changed != garden("src", "hash", "main", app)
-        second = run("trial", 3, 71, installed, True)
-        assert second != first
-        garden("halt")
-
-        assert boot("frozen") == installed
-        assert run("trial", 4, 71, installed, False) == second
-        garden("halt")
-        alternate = MAC.with_name("reordered")
-        old, new = (MAC / "sdk").read_bytes(), (alternate / "sdk").read_bytes()
-        assert old != new
-        assert (MAC / "frozen.bin").read_bytes().replace(old, new) == (alternate / "frozen.bin").read_bytes()
-        reordered = boot("frozen", alternate)
-        assert reordered not in (installed, llvm)
-        other = run("trial", 5, 71, reordered, True)
-        assert other != second
-        assert run("trial", 6, 71, reordered, False) == other
-        garden("halt")
-        # A broken upgrade. This compiler expects a checked stream where the
-        # reader supplies a frozen source closure.
-        broken = boot("incompatible")
-        assert broken not in (installed, llvm, reordered)
-        failure = garden("start", app, "edit", selected, "at=trial", ok=False)
-        assert "bad checked input header" in failure, failure
-        assert "pin app/edit: " + other in garden("binaries")
-        runtime["wait"](lambda: b"native: build " in console.read_bytes(), "the refused job on the console")
-        log = console.read_bytes()
-        code = re.findall(runtime["HASH"], changed)[1]
-        linked = digest(b"garden-link-v1" + broken + bytes.fromhex(page))
-        assert re.findall(rb"native: build (\w+) (\w+)", log) == [(code.encode(), linked.hex().encode())]
-        assert b"cc-service: build " not in log
-        garden("halt")
-
-        assert boot("llvm") == llvm
-        assert garden("src", "hash", "trial", app) == changed
-        rebuilt = run("trial", 7, 71, llvm, True)
-        assert rebuilt != second
-        assert run("trial", 8, 71, llvm, False) == rebuilt
-        assert run("main", 9, 103, llvm, False) == original
-        garden("collect")
-        assert "pin app/edit: " + original in garden("binaries")
-        garden("halt")
-        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "buildport=0",
-               "_build/apps/gateway.g.bin")
-        garden("start", original, "edit")
-        runtime["wait"](lambda: b"runtime visit 10 byte 103" in console.read_bytes(), "offline rollback")
-        assert b"cc-service:" not in console.read_bytes() and b"native: build " not in console.read_bytes()
-        print("Recovered the edit, saved count and pinned original", flush=True)
+    assert len(tools) == 3 and not profiles[MAC] & profiles[WEB]
 
 
 def appliance(runtime, build, profile):
@@ -477,17 +367,15 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             dependencies.check(Path(tmp))
         # The disposable profile must be outside the runner's file share
-        # for the same cache key to authenticate all six boots.
+        # for the same cache key to authenticate every boot.
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             identities(runtime, build, Path(profile))
         with tempfile.TemporaryDirectory(dir=BUILD) as profile:
-            recovery(runtime, build, Path(profile))
-        with tempfile.TemporaryDirectory(dir=BUILD) as profile:
             appliance(runtime, build, Path(profile))
-        for version in ("llvm", "normal", "frozen"):
+        for version in ("normal", "frozen"):
             image(build, MAC, version)
             with tempfile.TemporaryDirectory(dir=BUILD) as profile:
-                runtime["exercise"](Path(profile), build, native=version != "llvm", checked=version == "normal")
+                runtime["exercise"](Path(profile), build, checked=version == "normal")
 
 
 if __name__ == "__main__":

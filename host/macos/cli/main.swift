@@ -32,13 +32,18 @@
 //   garden cells|spaces [-n <name>]
 //   garden tree [-n <name>] [glyphs]
 //   garden caps [-n <name>] <cell>
-//   garden instances
-//   garden halt [-n <name>]
+//   garden instances [<host>]
+//   garden halt [-n <name>] [cut=1]
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
 //   garden link [-w <seconds>] <a> <b>
 //   garden mcp | garden mcp graph [-n <name>] | garden mcp project [-n <name>]
 //   garden agent [-n <name>] [incognito=1]
+//   garden host instances | boot|halt|console|connect <name> [words]
+//   garden host only <name>...
+//
+// <name> can be <host>/<name>, an instance of another machine that ssh
+// reaches, whose garden host answers (remote.swift).
 //
 // The flags are taken wherever they stand on the line, and "--" ends them:
 // what follows is words, a text that looks like a flag among them, which is
@@ -67,7 +72,7 @@
 import Foundation
 import CryptoKit
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|choose|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|choose|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent|host [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 // A direct boot can report that it never handed the instance to macOS.
 // Once open is running, the VM can outlive both open and this command.
@@ -191,10 +196,35 @@ func bootCommand(_ instance: Instance) throws {
         return
     }
     if spec.size == "1" && !spec.console { spec.size = nil } // already the default
+    try bootAndSay(instance, spec)
+}
+
+func bootAndSay(_ instance: Instance, _ spec: BootSpec) throws {
     let r = try boot(instance, spec, didSpawnOpen: { failureExitStatus = 1 })
     close(r.connection.fd)
     if let path = r.created { say("garden: created \(path) (sparse, 1 TiB)") }
-    say("garden: \(name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
+    say("garden: \(instance.name) is up as pid \(r.pid) after \(r.ms) ms; pong in \(r.us) us")
+    showConsole(instance, lines)
+}
+
+// garden halt: an orderly end, or none: a gateway that does not answer
+// leaves the instance as it is, for cut=1 to end by hand.
+func haltAndSay(_ instance: Instance, _ words: [String]) throws {
+    if words == ["cut=1"] {
+        try cutPower(instance)
+        say("garden: \(instance.name) ended as by a power cut, not halted")
+    } else {
+        guard words.isEmpty else { throw Failure("garden halt [-n <name>] [cut=1]") }
+        do { try halt(try connect(instance)) }
+        catch let e as Failure where readPid(instance).map(alive) ?? false {
+            guard let fd = try? connectSocket(instance) else {
+                throw Failure(e.message + ". Its pid file names a live process: it is still starting, or the number is another process's by now")
+            }
+            close(fd)
+            throw Failure(e.message + ". It still runs: garden halt cut=1 ends it as a power cut does")
+        }
+        say("garden: \(instance.name) halted")
+    }
     showConsole(instance, lines)
 }
 
@@ -361,11 +391,12 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
     let condition = try expected.map(parseHash) ?? []
     if expected == nil { _ = try push(c, binary: bootstrap + "/bedrock") }
     var trial: RootInfo?
-    func stage() throws -> Int64? {
+    func stage() throws -> Int64 {
         try sendRecord(c, AGENT_STAGE_SOURCE, hash + condition)
-        return try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000) { type, p in
+        guard let result = try recvDone(c, for: AGENT_STAGE_SOURCE, timeoutMs: 2_550_000, onRecord: { type, p in
             if type == AGENT_ROOT { trial = try parseRoot(p) }
-        }
+        }) else { throw unanswered(c, "the stage", 2550) }
+        return result
     }
     // The checked root selects exactly one first cell before building.
     var result = try stage()
@@ -397,7 +428,7 @@ func stageSource(_ c: Connection, _ digest: String, expected: String? = nil) thr
         throw Failure("source stage failed: cannot prepare the public boot catalog (missing or oversized resource, too many assets or invalid manifest)")
     }
     guard result == 0, let t = trial, t.slot == 2, t.sourceRoot, t.root == hashHex(hash[...]) else {
-        throw Failure("source stage failed (\(result.map(String.init) ?? "timeout")): needs a local G root declaring its Bedrock digest, verified builds and both bootstrap binaries")
+        throw Failure("source stage failed (\(result)): needs a local G root declaring its Bedrock digest, verified builds and both bootstrap binaries")
     }
     for line in t.lines { say(line) }
     return true
@@ -464,10 +495,10 @@ func activateCommand(_ instance: Instance) throws {
     let r: ActivateResult
     switch try activate(c, root: rest[0]) {
     case .sent(let digest):
-        say("garden: sent activation for \(digest); commit unconfirmed. See \(instance.consolePath) for the boot")
+        say("garden: sent activation for \(digest); commit unconfirmed. See \(instance.consoleHint) for the boot")
         return
     case .committed(let digest):
-        say("garden: committed \(digest) to current for restart; see \(instance.consolePath) for the boot")
+        say("garden: committed \(digest) to current for restart; see \(instance.consoleHint) for the boot")
         return
     case .restarted(let result): r = result
     }
@@ -517,6 +548,7 @@ func srcCommand(_ instance: Instance) -> Never {
 func linkCommand() throws {
     guard rest.count == 2 else { throw Failure("garden link <a> <b>") }
     let a = try Instance(rest[0]), b = try Instance(rest[1])
+    guard a.host == nil && b.host == nil else { throw Failure("garden link joins two instances of this machine") }
     let link = try PeerLink(a.peerSocketPath, b.peerSocketPath)
     defer { link.end() }
     let start = DispatchTime.now().uptimeNanoseconds
@@ -529,6 +561,7 @@ func linkCommand() throws {
 
 do {
     let instance = try Instance(name)
+    if try remoteCommand(command, instance, rest, lines: lines) { exit(0) }
     switch command {
     case "boot": try bootCommand(instance)
     case "ping": try pingCommand(instance)
@@ -554,7 +587,7 @@ do {
         guard !label.isEmpty, label.count < BOOT_PATH_MAX, !label.contains(0) else { throw Failure("invalid data label") }
         try withConnection(instance) { c in
             try sendRecord(c, AGENT_RETIRE, label)
-            guard let r = try recvDone(c, for: AGENT_RETIRE, timeoutMs: 20000) else { throw Failure("no retirement reply", lost: true) }
+            guard let r = try recvDone(c, for: AGENT_RETIRE, timeoutMs: 20000) else { throw unanswered(c, "the retirement", 20) }
             if r == -38 { throw Failure("retirement pending (-38), unlock the vault and retry") }
             guard r == 0 else { throw Failure("data retirement refused (\(r))") }
         }
@@ -722,13 +755,13 @@ do {
             }
         }
     case "instances":
-        for info in try instances(held: [:]) { say(info.line) }
+        guard rest.count <= 1 else { throw Failure("garden instances [<host>]") }
+        for line in try rest.first.map(remoteInstances) ?? instances(held: [:]).map(\.line) { say(line) }
+    case "host": try hostCommand(rest)
     case "test":
         try withConnection(instance) { c in for line in try test(c) { say("garden: " + line) } }
     case "halt":
-        try halt(try connect(instance))
-        say("garden: \(name) halted")
-        showConsole(instance, lines)
+        try haltAndSay(instance, rest)
     case "console": showConsole(instance, lines)
     case "link": try linkCommand()
     case "agent":
