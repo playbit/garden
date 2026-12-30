@@ -102,7 +102,8 @@ def check(programs, tree, directory):
     for program, status in zip(programs, rows):
         program.want = (directory / (program.root + ".deps")).read_bytes() if status == "0" else None
         if program.want is None:
-            reports.append((directory / (program.root + ".err")).read_text() or f"{program.root}: lang ended with status {status}")
+            said = directory / (program.root + ".err")  # not there for a root that names no file
+            reports.append((said.read_text() if said.is_file() else run.stderr) or f"{program.root}: lang ended with status {status}")
     return reports
 
 

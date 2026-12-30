@@ -430,7 +430,7 @@ def shared(tmp):
     for name in ("bad", "worse"):
         one.write(name, 'fn main = print shared.WORD "\\n"\n')
     one.write("plain", text % "told")
-    assert one.build("bad", "worse", "plain", "gone", status=1) == 1 and b"told" in one.read("plain")
+    assert one.build("bad", "worse", "plain", "gone", "no/name", status=1) == 1 and b"told" in one.read("plain")
     assert one.said.count("E008 shared.WORD") == 1 and one.said.count("no definition named gone.main") == 1, one.said
     one.write("shared", "const WORD str = (\n")
     assert one.build("bad", "worse", "plain", status=1) == 0 and b"told" in one.read("plain")

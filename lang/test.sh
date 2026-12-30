@@ -613,7 +613,8 @@ fi
 
 # Many programs checked from one reading: each has the status, the
 # requirements and the diagnostics of a check of its own, whatever the one
-# before it was. A tree that does not read is said once, with no status.
+# before it was. A tree that does not read, or defines a name twice, is said
+# once, with no status.
 mkdir -p "$OUT/each/tree" "$OUT/each/alone" "$OUT/each/out"
 cp src/prelude.g "$OUT/each/tree/"
 cat > "$OUT/each/tree/util.g" <<'END'
@@ -638,7 +639,9 @@ diff -r "$OUT/each/alone" "$OUT/each/out" > "$OUT/each/diff" || each_same=0
 [ "$(tr '\n' ' ' < "$OUT/each/got")" = "1 0 2 1 1 " ] || each_same=0
 printf '%s\n' 'fn main = print (' > "$OUT/each/tree/bad.g"
 "$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names > "$OUT/each/broken" 2> "$OUT/each/broken.err" && each_same=0
-if [ $each_same = 0 ] || [ -s "$OUT/each/broken" ] || [ "$(grep -c . "$OUT/each/broken.err")" != 1 ]; then
+printf '%s\n' 'fn main = {}' 'fn main = {}' > "$OUT/each/tree/bad.g"
+"$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names >> "$OUT/each/broken" 2>> "$OUT/each/broken.err" && each_same=0
+if [ $each_same = 0 ] || [ -s "$OUT/each/broken" ] || [ "$(grep -c . "$OUT/each/broken.err")" != 2 ]; then
   cat "$OUT/each/want" "$OUT/each/got" "$OUT/each/diff" "$OUT/each/broken.err" >&2
   fail each "expected of many programs what a check of each says"
 else
