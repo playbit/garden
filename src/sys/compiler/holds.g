@@ -66,7 +66,8 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   } else if parent.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int parent.a]) "push" then {
     if node == parent.b then {
       frame.use_split = u32 t.uses.len
-      if instance.contains t tree (instance.through t value).a instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
+      let xs = instance.through t value
+      if (xs.kind == types.Buffer || xs.kind == types.Bound) && instance.contains t tree xs.a instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
     } else if !instance.contains t tree value instance.VariableSize then {
       let source = if access.linked != 0 then access.linked else if access.capture != 0 then access.capture else instance.stored_loan t tree value access
       earlier t (int frame.use_start) (int frame.use_split) source (instance.contains t tree value instance.Handles)
