@@ -2497,6 +2497,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     tasks.append(("option_leaves", Path("tests/compiler/option_leaves.g").read_text()))
     # The C build leaks most of the owners in these.
     tasks.append(("exits_calls", exits.program(exits.CALLS)))
+    tasks.append(("exits_computed", exits.program(exits.COMPUTED)))
     tasks.append(("exits_fields", exits.program(exits.FIELDS)))
     tasks.append(("exits_renewed", exits.program(exits.RENEWED)))
     tasks.append(("exits_unreached", exits.program(exits.UNREACHED)))

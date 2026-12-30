@@ -24,6 +24,8 @@ fn ints n int -> buffer int = { var xs = buffer int; for i in 0..n { push xs i }
 fn name n int -> Name = Name { (if n == 0 then "none" else "a text past fifteen bytes"), n }
 fn tap t ref Tap -> Tap = Tap { 2, clone t.tx }
 fn held t ref Tap -> Held = Held { clone t.tx, (name 1), 3 }
+fn held_at t ref Tap, n int -> Held = Held { clone t.tx, (name n), n }
+fn box_at t ref Tap, n int -> Box = Box { n, clone t.tx, ints n }
 fn may t ref Tap -> opt Tap = Some (tap t)
 fn take t Tap, n int -> int = t.n + n
 fn lent tx wchan int, n int -> int = n
@@ -77,6 +79,20 @@ RENEWED = {
     "renewed_maybe": "var c = Some (held t); let v = maybe c (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_chosen": "var c = Some (held t); let v = maybe (if n > 9 then Some (held t) else c) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_option": "var c = may t; let _ = take (try c) (if true then { c = may t; Q } else 0)",
+}
+# An assignment drops the old value once the whole new one is there. An operand
+# that leaves keeps it. A try leaves a received record in its data stack.
+COMPUTED = {
+    "choice": "var c = held t; c = if n > 9 then held t else held_at t Q; assert c.n == 5",
+    "choice_sized": "var c = box_at t 1; c = if n > 9 then box_at t 2 else box_at t Q; assert c.n == 5 && c.xs[4] == 4",
+    "called": "var c = held t; for i in 0..2 { c = held_at t i }; c = held_at t Q; assert c.name.n == 5",
+    "called_sized": "var c = box_at t 1; for i in 0..2 { c = box_at t i }; c = box_at t Q; assert c.xs.len == 5",
+    "named": "let d = held_at t Q; var c = held t; c = d; assert c.n == 5",
+    "dropped": "var c = held t; drop c; c = held_at t Q; assert c.n == 5",
+    "dropped_sized": "var c = box_at t 1; drop c; c = box_at t Q; assert c.xs.len == 5",
+    "argument": "var c = held t; let v = whole c (if true then { c = held_at t 7; Q } else 0); assert v == 6",
+    "tried": "let a, b = channel Held 1; try send a (held t); let v = whole (try recv b) Q; assert v == 6",
+    "tried_given": "let a, b = channel Held 1; try send a (held t); var c = held_at t 7; let v = whole c (if true then { c = try recv b; Q } else 0); assert v == 12",
 }
 # These calls never run. A borrowed operand stays with its variable then.
 # A second channel tells a value that closes twice from one that never does.
