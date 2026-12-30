@@ -1548,8 +1548,9 @@ sequenceDiagram
   can a new branch, once merges have moved some thousand files in open views. Two different views of a
   project with more than about 2,000 files cannot be open together.
 - **Devices that filled a branch apart keep their own files.** Where the files
-  of both do not fit into one branch, neither device takes the other's saves. It
-  asks for them again later, and takes them once enough files are deleted on both.
+  of both do not fit into one branch, each device takes only those of the
+  other's saves that fit. The rest are sent again later, and are taken once
+  enough files are deleted on both.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
 [Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
