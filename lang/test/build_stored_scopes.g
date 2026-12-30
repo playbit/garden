@@ -1,0 +1,29 @@
+-- A record may take a reference to any binding of its own scope or of one
+-- around it, in either order of declaration.
+type Item = rec n int, name view byte
+global base arr 4 byte
+type Count = rec n int, r ref int
+type Box = rec k int, count Count
+fn see v Item = print v.name
+fn fresh v Item = {
+  var u = v
+  let s = copy "past fifteen bytes"
+  if v.n > 1 then u = Item { 1, s }
+  if v.n > 2 then { u.name = s; u = Item { 2, s }; }
+  see u
+}
+fn main = {
+  var first = 1
+  var c = Count { 1, ref first }
+  var b = Box { 1, c }
+  var later = 3
+  c = Count { 2, ref later }
+  c.r = ref later
+  b.count = Count { 3, ref later }
+  b.count.r = ref later
+  let s = copy "past fifteen bytes"
+  var v = Item { 1, base }
+  for i in 0..3 { v = Item { i, s } }
+  fresh v
+  print c.r b.count.r
+}

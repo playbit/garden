@@ -1043,7 +1043,8 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           }
         } else if loan.first_closed != 0 then {
           let last = if loan.scope_end && (!loan.far || loan.local == instance.PARTIAL) then loan.last_fixed else loan.last_local
-          if last >= loan.first_closed || loan.last_temp > loan.before_scope then types.detail t 21 "reference outlives its block" (if !loan.scope_end then 0 else loan.root_name) loan.token (if loan.arm_end && loan.root_name != 0 then 2 else if loan.scope_end && loan.root_name != 0 then 1 else 0)
+          let deeper = loan.limit != 0 && loan.local != 0 && loan.local != instance.PARTIAL && loan.rank >= loan.limit
+          if last < loan.first_closed && loan.last_temp <= loan.before_scope && !deeper then { } else if loan.operation != 0 then types.detail t 21 "escape to place" (if deeper then loan.root_name else 0) loan.operation 0 else types.detail t 21 "reference outlives its block" (if !loan.scope_end then 0 else loan.root_name) loan.token (if loan.arm_end && loan.root_name != 0 then 2 else if loan.scope_end && loan.root_name != 0 then 1 else 0)
         } else if loan.retarget != 0 then {
           let original = t.loans[int loan.retarget - 1]
           let local = loan.local != 0 || loan.sources != 0
