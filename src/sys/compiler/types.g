@@ -325,7 +325,11 @@ fn named t ref Table, s ref Source, frame ref Frame, reads Reads -> u32 = {
   let def = s.definitions[index].node
   let decl = s.nodes[int def]
   if decl.kind != parse.Type || decl.token != target - 1 then {
-    if s.nodes[int frame.node].kind == parse.Name then detail t 5 "unknown type operand" n.token 0 0 else fail t "expected a type"
+    detail t 5 "unknown type operand" n.token 0 0
+    if s.nodes[int frame.node].kind != parse.Name then {
+      t.member = u32 (member s.definitions n.token)
+      t.statement = 0
+    }
     return 0
   }
   var arity = 0

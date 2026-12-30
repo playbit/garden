@@ -158,6 +158,7 @@ fn site out ref buffer byte, code str, input ref parse.Input, d snapshot.Definit
 
 -- A stored tree keeps a function without a body. The compiler refuses the
 -- program that reaches one.
+-- A declaration after the enum is the second of the two.
 fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, stored bool, out ref buffer byte -> str = {
   var collisions = buffer byte
   for i in 0..s.definitions.len {
@@ -217,13 +218,14 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
   }
   parse.put out collisions[0..collisions.len]
   bind.variants b s input p { i word reserved =>
-    let d = s.definitions[i]
-    let owner = parse.spelling input (int p.nodes[int d.node].token)
-    let first = d.end - owner.len
-    parse.put out (if word.len > 64 then "E004 " else "E006 ")
-    parse.put out input.source[d.name..first]
-    parse.put out word
-    parse.put out ":0 "
+    var d = s.definitions[i]
+    let ns = s.spaces[d.ns]
+    var path = buffer byte
+    parse.put path input.source[ns.start..ns.end]
+    parse.put path word
+    let sym = bind.lookup b s input path[0..path.len]
+    if sym.owner != 0 && s.definitions[int sym.owner - 1].token > d.token then d = s.definitions[int sym.owner - 1]
+    site out (if word.len > 64 then "E004" else "E006") input d 0
     if word.len > 64 then {
       parse.put out "Limit a name longer than 64 bytes\n"
       return true
@@ -1982,7 +1984,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       if named then continue
     }
     let message = item.message[0..item.message.len]
-    if lex.same message "unknown capability kind" || lex.same message "packed needs an enum" then {
+    if lex.same message "unknown capability kind" || lex.same message "packed needs an enum" || lex.same message "unknown type operand" then {
       var repeated = false
       for prior in diagnostics[0..i] {
         if prior.subject == item.subject && lex.same prior.message[0..prior.message.len] message then repeated = true
