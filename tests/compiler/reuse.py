@@ -7,8 +7,9 @@ Run after gmake, from the root of a checkout with a short path:
 One installed desktop is cloned for three policies that take turns: today's
 persistent cache, results reused only within the boot that made them, and
 the latter with selections kept by name. Each trial runs one edit trace over
-three boots, then a boot without a compiler and a collection. A line of JSON
-a step goes to --out, and --summary FILE prints the tables from it.
+three boots, keeps a discarded draft's program across a restart, boots twice
+without a compiler and collects. A line of JSON a step goes to --out, and
+--summary FILE prints the tables from it.
 
 The policy is a test-only copy of init (tests/fixtures/build-reuse.h). It
 turns a cache hit into a miss where a request can lead to a compiler job.
@@ -313,12 +314,12 @@ class Study:
     def reopen_sketch(self, kept):
         self.drawn("sketch", lambda: self.garden("start", kept["sketch"], "sketch", "client"))
 
-    def reopen_album(self, kept):
+    def reopen_album(self, kept, name="album", expect="40"):
         """Its child is a program of its own. Album says so when that cannot start."""
         at = self.console.stat().st_size
-        self.garden("start", kept["album"], "album")
-        said = until(lambda: re.search(rb"album (40|without encoder)", self.console.read_bytes()[at:]), "album", 60)
-        if said[1] != b"40":
+        self.garden("start", kept[name], name)
+        said = until(lambda: re.search(rb"album (\d+|without encoder)", self.console.read_bytes()[at:]), "album", 60)
+        if said[1] != expect.encode():
             raise RuntimeError(said[0].decode())
 
     def trace(self, visits):
@@ -349,20 +350,34 @@ class Study:
             self.row["disk"] = self.disk.stat().st_blocks * 512
         return kept
 
-    def offline(self, kept):
-        """No compiler and no key: what still opens?"""
-        def attempt(act):
-            at = self.console.stat().st_size
-            try:
-                act()
-                return {"result": "opened"}
-            except (AssertionError, RuntimeError) as error:
-                return {"result": "failed", "error": repr(error)[-300:], "texts": re.findall('"([^"]+)"', self.garden("tree")),
-                        "log": self.console.read_bytes()[at:].decode(errors="replace")}
+    def attempt(self, act):
+        at = self.console.stat().st_size
+        try:
+            act()
+            return {"result": "opened"}
+        except (AssertionError, RuntimeError) as error:
+            return {"result": "failed", "error": repr(error)[-300:], "texts": re.findall('"([^"]+)"', self.garden("tree")),
+                    "log": self.console.read_bytes()[at:].decode(errors="replace")}
 
+    def discard(self, kept):
+        """Keep an Album made in a draft, drop the draft and restart. The encoder it starts is in no tree now."""
+        self.row["visit"] = "draft kept"
+        self.boot()
+        self.edit("trip", "encoder", "fn main n int = exit (3 * n)\n")
+        kept["trip"] = self.text("draft album", "album.main", "trip", "album 60")
+        self.garden("pin", "keep/trip", kept["trip"])
+        self.garden("src", "abort", "trip")
+        self.garden("halt")
+        self.row["visit"] = "draft gone"
+        self.boot()
+        self.step("reopen draft album", lambda: self.attempt(lambda: self.reopen_album(kept, "trip", "60")))
+        self.garden("halt")
+
+    def offline(self, kept):
+        """No compiler, so no key either: init never asks its cache, whatever the policy. What still opens?"""
         self.row["visit"] = "installed, no compiler"
         self.boot("buildport=0")
-        self.drawing(0, lambda: attempt(lambda: self.enter(10)))
+        self.drawing(0, lambda: self.attempt(lambda: self.enter(10)))
         self.garden("halt")
         # An installed desktop without a compiler has no application management.
         # The same Home on a packaged line does (docs/running.md).
@@ -371,8 +386,8 @@ class Study:
         self.boot("buildport=0", *(f"{r}={i}" for i, r in enumerate(roles)),
                   *(f"_build/apps/{r}.bin" if r == "source" else f"_build/apps/{r}.g.bin" for r in roles),
                   shows="My Garden")
-        self.step("reopen sketch", lambda: attempt(lambda: self.reopen_sketch(kept)))
-        self.step("reopen album", lambda: attempt(lambda: self.reopen_album(kept)))
+        self.step("reopen sketch", lambda: self.attempt(lambda: self.reopen_sketch(kept)))
+        self.step("reopen album", lambda: self.attempt(lambda: self.reopen_album(kept)))
         self.garden("halt")
 
     def sizes(self, pinned=True):
@@ -398,6 +413,7 @@ class Study:
         self.row["disk"] = self.disk.stat().st_blocks * 512
         try:
             kept = self.trace(visits)
+            self.discard(kept)
             self.offline(kept)
             self.stored()
             print(f"trial {number} {policy}: {time.monotonic() - begin:.0f} s, load {os.getloadavg()[0]:.0f}", flush=True)

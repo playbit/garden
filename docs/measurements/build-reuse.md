@@ -1,27 +1,28 @@
-# 2026-12-29, forgetting compiler results at a restart, 4 to 5 s per boot
+# 2026-12-29, forgetting compiler results at a restart, 4.4 s per boot
 
 Study 1 of [making build results disposable](../source_plan.md#making-build-results-disposable).
 One edit trace ran with today's persistent cache, with results reused only
 inside the boot that made them, and with that plus selections kept by name.
 
-- **Forgetting costs six jobs per boot in this trace**, 8 in place of 2. It
-  adds a median 4.1 to 5.0 s of waiting, spread over five program starts.
-- **Kept selections save one of the six.** Opening an exact choice takes the
-  same time with or without the cache. Only its child needed a job.
-- **Forgetting loses no offline behavior that the trace has today.** What
-  fails without a compiler already fails with the persistent cache.
+- **Forgetting costs six jobs per boot in this trace**, 8 in place of 2. That
+  is a median 4.4 s of waiting, spread over five program starts.
+- **Forgetting also loses a program.** An Album made in a draft and kept
+  starts its encoder today after the draft is gone. With reuse confined to
+  the boot it does not, since nothing holds the source to build it from.
+- **Keeping the selection with its child fixes that** and saves one of the six
+  jobs. Two more belong to the saved drawing, which also deserves keeping.
 
 ## Setup
 
-Apple M4 Pro (14 CPUs, 48 GiB), macOS 27.2, 16 KiB host pages.
+Apple M4 Pro (14 CPUs, 48 GiB), macOS 27.0.1, 16 KiB host pages.
 Virtualization.framework, four vCPUs, 2 GiB RAM, Linux 7.3.3 with 4 KiB guest
-pages, EL0 cells, no nesting. Commit `48f6ced5d`, whose init, Bedrock,
-compiler and Home are main's. The network and Linux compiler service were off.
+pages, EL0 cells, no nesting. Main at `025d20d3a` with this change's test
+tools. The network and the Linux compiler service were off.
 
 Each trial cloned one installed desktop and ran the
-[trace](../../tests/compiler/reuse.py) over three boots. Five rounds took the
-three policies in rotating order. All 15 trials completed. The Mac was shared,
-with a load of 25 (13 to 58).
+[trace](../../tests/compiler/reuse.py). Five rounds took the three policies in
+rotating order. All 15 trials completed. The Mac was shared, with a load of 8
+(4 to 13).
 
 [A test-only copy of init](../../tests/fixtures/build-reuse.h) holds the policy.
 It can only turn a cache hit into a miss, at the three places where a request
@@ -38,11 +39,11 @@ service approval and collection were init's own.
 The fixture takes the closure of each binary that a `keep/` pin or the booted
 slot names, and finds the edges in the compiler rows of the running toolchain.
 So it needs the key, rows and compiler that made the choice. A request by
-source never uses a kept selection. The trace keeps Sketch and Album.
+source never uses a kept selection. The trace keeps Sketch and both Albums.
 
 As a control, two trials with the shipped init built the same programs at
-every step as `persistent`. They took 10.7 and 11.7 s, 6.5 and 8.3 s, then 6.5
-and 6.7 s after Home in the three boots, at a load of 52 (42 to 67).
+every step as `persistent`. They took 10.3 and 10.6 s, then 6.0 and 6.1 s in
+each later boot of the table below.
 
 ## Jobs and time
 
@@ -50,20 +51,23 @@ Steps after Home was on screen. Median (range) of five trials.
 
 | Boot | Policy | Jobs | Waiting, s | CPU of the VM, s |
 |---|---|---:|---:|---:|
-| 1, nothing built | persistent | 8 | 12.53 (9.94 to 13.78) | 11.59 (9.99 to 12.38) |
-| | boot | 8 | 12.85 (9.72 to 14.81) | 11.93 (9.73 to 12.35) |
-| | kept | 8 | 11.37 (10.47 to 14.84) | 11.20 (10.46 to 12.14) |
-| 2 | persistent | 2 | 6.77 (5.74 to 7.71) | 6.51 (5.70 to 6.94) |
-| | boot | 8 | 11.73 (10.33 to 15.96) | 11.17 (10.35 to 13.09) |
-| | kept | 7 | 10.02 (9.57 to 11.15) | 9.86 (9.51 to 10.19) |
-| 3 | persistent | 2 | 6.88 (5.78 to 7.41) | 6.50 (5.76 to 6.83) |
-| | boot | 8 | 11.02 (9.93 to 15.14) | 10.91 (9.92 to 13.25) |
-| | kept | 7 | 9.57 (8.72 to 9.80) | 9.55 (8.74 to 9.63) |
+| 1, nothing built | persistent | 8 | 10.22 (9.76 to 10.80) | 10.31 (9.74 to 10.94) |
+| | boot | 8 | 10.34 (10.08 to 11.97) | 10.47 (10.13 to 11.87) |
+| | kept | 8 | 10.33 (9.73 to 10.81) | 10.37 (9.65 to 10.99) |
+| 2 | persistent | 2 | 5.92 (5.76 to 6.07) | 5.87 (5.69 to 5.98) |
+| | boot | 8 | 10.37 (10.27 to 10.62) | 10.45 (10.30 to 10.78) |
+| | kept | 7 | 9.12 (8.60 to 9.84) | 9.17 (8.61 to 9.87) |
+| 3 | persistent | 2 | 6.00 (5.69 to 6.21) | 5.96 (5.56 to 6.19) |
+| | boot | 8 | 10.39 (10.25 to 10.76) | 10.42 (10.23 to 10.83) |
+| | kept | 7 | 9.15 (8.72 to 9.79) | 9.20 (8.68 to 9.81) |
 
-Job counts were the same in every trial. Paired by round, `boot` waited 4.96 s
-(3.89 to 8.25) longer than `persistent` in boot 2 and 4.12 s (3.69 to 9.35) in
-boot 3. `kept` waited 4.11 s (1.98 to 4.38) and 2.81 s (1.99 to 3.56) longer.
-`boot` and `kept` differ by less than the load moves them.
+Job counts were the same in every trial. Extra waiting, paired by round:
+
+| | Boot 2, s | Boot 3, s |
+|---|---:|---:|
+| `boot` over `persistent` | 4.35 (4.28 to 4.73) | 4.39 (4.04 to 4.88) |
+| `kept` over `persistent` | 3.07 (2.69 to 3.77) | 3.15 (2.73 to 3.79) |
+| `boot` over `kept` | 1.22 (0.54 to 2.02) | 1.24 (0.54 to 2.04) |
 
 Programs answered without a job, per boot after the first:
 
@@ -81,89 +85,116 @@ program, or its first printed line.
 
 | Step | persistent | boot | kept |
 |---|---|---|---|
-| Boot to Home's files | 0 · 949 (807 to 1254) · 788 | 0 · 980 (811 to 1107) · 799 | 0 · 928 (814 to 1078) · 754 |
-| Open a saved drawing in Home | 0 · 103 (85 to 122) · 82 | 2 · 821 (567 to 1732) · 750 | 2 · 683 (572 to 1266) · 679 |
-| **Reopen exact Sketch** | 0 · 94 (78 to 107) · 90 | 0 · 86 (80 to 469) · 82 | 0 · 92 (85 to 98) · 80 |
-| **Reopen exact Album, which starts a child** | 0 · 24 (18 to 30) · 9 | 1 · 1513 (1335 to 1827) · 1461 | 0 · 23 (20 to 34) · 9 |
-| Request Sketch by source | 0 · 532 (472 to 690) · 499 | 1 · 1631 (1387 to 2643) · 1566 | 1 · 1598 (1394 to 1698) · 1549 |
-| Request Album by source | 0 · 458 (386 to 535) · 442 | 1 · 1244 (1122 to 1675) · 1242 | 1 · 1258 (1119 to 1358) · 1244 |
-| Request the preview by source | 0 · 440 (391 to 477) · 428 | 1 · 1205 (1112 to 1551) · 1198 | 1 · 1211 (1112 to 1370) · 1211 |
-| Run Sketch after an edit | 1 · 2018 (1638 to 2478) · 1955 | 1 · 1947 (1622 to 2476) · 1932 | 1 · 1849 (1629 to 2534) · 1844 |
-| Run the preview after an edit | 1 · 1292 (1096 to 1341) · 1250 | 1 · 1254 (1098 to 1565) · 1241 | 1 · 1233 (1124 to 1511) · 1221 |
-| Sketch again | 0 · 509 (444 to 836) · 482 | 0 · 524 (447 to 800) · 496 | 0 · 492 (451 to 839) · 479 |
-| The preview again | 0 · 447 (386 to 473) · 435 | 0 · 434 (394 to 482) · 431 | 0 · 432 (414 to 451) · 424 |
-| Sketch after an unrelated edit | 0 · 867 (703 to 1061) · 839 | 0 · 848 (695 to 1355) · 796 | 0 · 806 (717 to 909) · 809 |
+| Boot to Home's files | 0 · 831 (793 to 948) · 659 | 0 · 847 (831 to 899) · 658 | 0 · 846 (786 to 938) · 675 |
+| Open a saved drawing in Home | 0 · 95 (86 to 123) · 87 | 2 · 605 (590 to 670) · 639 | 2 · 621 (573 to 676) · 660 |
+| **Reopen exact Sketch** | 0 · 101 (68 to 112) · 108 | 0 · 97 (79 to 111) · 103 | 0 · 99 (85 to 116) · 103 |
+| **Reopen exact Album, which starts a child** | 0 · 27 (21 to 28) · 10 | 1 · 1399 (1361 to 1447) · 1403 | 0 · 27 (17 to 30) · 9 |
+| Request Sketch by source | 0 · 476 (466 to 513) · 456 | 1 · 1460 (1448 to 1521) · 1451 | 1 · 1445 (1380 to 1601) · 1432 |
+| Request Album by source | 0 · 408 (394 to 433) · 399 | 1 · 1169 (1148 to 1222) · 1172 | 1 · 1211 (1123 to 1300) · 1212 |
+| Request the preview by source | 0 · 412 (394 to 433) · 403 | 1 · 1164 (1156 to 1207) · 1165 | 1 · 1212 (1107 to 1277) · 1210 |
+| Run Sketch after an edit | 1 · 1699 (1600 to 1768) · 1726 | 1 · 1703 (1670 to 1776) · 1726 | 1 · 1735 (1601 to 1892) · 1768 |
+| Run the preview after an edit | 1 · 1132 (1088 to 1184) · 1131 | 1 · 1148 (1126 to 1196) · 1146 | 1 · 1161 (1100 to 1264) · 1160 |
+| Sketch again | 0 · 461 (441 to 500) · 450 | 0 · 468 (457 to 481) · 466 | 0 · 481 (434 to 508) · 467 |
+| The preview again | 0 · 410 (394 to 440) · 401 | 0 · 421 (410 to 432) · 408 | 0 · 425 (394 to 456) · 416 |
+| Sketch after an unrelated edit | 0 · 730 (690 to 755) · 730 | 0 · 749 (721 to 794) · 763 | 0 · 751 (694 to 799) · 765 |
 
-- **A hit by source is not free.** Resolving and checking it takes about 0.45 s
-  and a job adds 0.8 to 1.1 s. An exact start skips both.
+- **A hit by source is not free.** Resolving and checking it takes about 0.4 s
+  and a job adds 0.75 to 1.0 s. An exact start skips both.
 - An unrelated edit caused no job and the same binary under every policy.
 - Home's own programs caused no request to init's cache at any boot. The slot
-  names them. Building the 14 of them took 12.2 s (10.7 to 12.4) and 11.1 s of
-  CPU (10.6 to 11.5) in three installs.
+  names them. Building its 14 programs took 9.7 s (9.1 to 10.0) and 9.8 s of
+  CPU (9.2 to 10.2) in three installs.
 
-## Memory and storage
+## What still opens
 
-| | persistent | boot | kept |
-|---|---:|---:|---:|
-| VM peak before the edits of boots 2 and 3, MiB | 560 (544 to 586) | 588 (579 to 599) | 584 (576 to 597) |
-| VM peak over boot 3, MiB | 672 (665 to 689) | 681 (679 to 692) | 682 (680 to 689) |
+After the trace, each trial changed Album's encoder in a draft, ran that
+Album, kept its exact binary, aborted the draft and restarted. The compiler,
+Source and key were present. Five trials of each policy agreed.
 
-The largest cell to end in a boot had held up to 84 MiB in boots 1 and 2 and
-144 MiB in boot 3, under every policy. The edits set the peak.
+| Policy | Start the kept Album |
+|---|---|
+| persistent | Opens, 27 ms (19 to 28) |
+| kept | Opens, 23 ms (20 to 27) |
+| boot | **Fails** after 16.0 s (15.7 to 18.7). "no checked local program has the requested code hash" |
 
-The fixture stores every result as init does, so the disks are alike: 82 MiB of
-blocks after three boots, from 45. The policies differ in what is worth keeping:
+Source holds the code of a program that some tree reaches. Once the draft is
+gone only the compiled encoder is left. The wait is Source searching the
+whole tree for a bare code hash. The first run of the draft Album also took
+12 s that way under every policy, with two jobs.
 
-| Binaries | Count | Bytes |
-|---|---:|---:|
-| The installed desktop, named by the slot | 18 | 9,452,810 |
-| All results of the trace | 12 | 3,057,808 |
-| The last Sketch, Album and its encoder | 3 | 611,628 |
-| The two programs of the saved drawing | 2 | 867,112 |
-| Left by `garden collect`, besides the desktop | 3 | 587,508 |
+Then the disks booted with `buildport=0`, which takes away the compiler and the
+key. Init answers before it looks in the cache, so these boots show what today's
+cache gives there and cannot tell the policies apart.
 
-A collection keeps a pinned binary and drops its child. After one, today's
-cache would also build Album's encoder and the drawing's programs again.
-
-## Without a compiler
-
-The same disks, booted with `buildport=0`. Every policy gave the same answers.
-
-| Attempt | Result |
+| Attempt with no compiler | Result |
 |---|---|
 | Boot the installed desktop | Opens |
 | Open the saved drawing in Home | "The saved program is unavailable." |
 | Start exact Sketch, on a packaged line | Opens in about 0.1 s |
 | Start exact Album, on a packaged line | Starts, but its encoder does not |
 
-The programs are on the disk. Init has no key in such a boot, so it cannot
-authenticate the row that leads to them. An installed desktop without a
-compiler also starts nothing through its gateway, hence the packaged line.
+The missing programs are on the disk. Without the key init cannot authenticate
+the row that leads to them. An installed desktop without a compiler also starts
+nothing through its gateway, hence the packaged line.
+
+## Memory and storage
+
+| | persistent | boot | kept |
+|---|---:|---:|---:|
+| VM peak before the edits of boots 2 and 3, MiB | 547 (544 to 581) | 583 (577 to 590) | 580 (569 to 589) |
+| VM peak over boot 3, MiB | 699 (698 to 701) | 709 (707 to 714) | 708 (703 to 712) |
+| Largest cell to end in boot 2, MiB | 79 (79 to 80) | 84 (84 to 84) | 84 (84 to 84) |
+| Largest cell to end in boot 3, MiB | 140 (140 to 140) | 144 (144 to 144) | 144 (144 to 144) |
+
+Forgetting raises the peak by about 35 MiB until the first edit, which needs a
+compiler anyway.
+
+The fixture stores every result as init does, so the disks are alike: 112 MiB of
+blocks after three boots, from 45. The policies differ in what is worth keeping:
+
+| Binaries | Count | Bytes |
+|---|---:|---:|
+| The installed desktop, named by the slot | 18 | 9,452,810 |
+| All results of the trace and the draft | 14 | 3,226,040 |
+| The last Sketch, and both Albums with their encoders | 5 | 779,860 |
+| The two programs of the saved drawing | 2 | 867,112 |
+
+`garden collect` left four results besides the desktop, 669,400 bytes: the last
+Sketch, both Albums and the last preview, which `garden run` pins by its label.
+It dropped both encoders and the drawing's programs. So after a collection
+today's cache is no better than `boot` for those.
 
 ## Recommendation
 
-Keep the persistent cache until exact selections own their children. Then
-confine lookups by source to one boot, if studies 2 and 3 agree.
+Keep the persistent cache until an exact selection owns its children and a
+document owns its programs. Then confine lookups by source to one boot, if
+studies 2 and 3 agree.
 
 | Program | Durable? | Why |
 |---|---|---|
-| The installed desktop | **Yes**, and the slot does it | 14 jobs, about 12 s, and no boot offline without it |
-| Children of an exact choice, such as Album's encoder | **Yes**, with the choice | 1.5 s at first use, and lost today without a compiler or after a collection |
-| The programs of a saved drawing | **Yes**, with the document | Two jobs at each boot's first open, and unavailable today without a compiler |
-| Sketch, Album or a preview asked for by source | No | One job of 0.8 to 1.1 s, once per boot |
-| Superseded edits and previews | No | Nothing asked for one after its next edit. They are 1.5 MB of the 3.1 MB |
+| The installed desktop | **Yes**, and the slot does it | 14 jobs, about 10 s, before Home could show |
+| Children of an exact choice, such as Album's encoder | **Yes**, with the choice | It may be impossible to build again. If not, 1.4 s at first use |
+| The programs of a saved drawing | **Yes**, with the document | Two jobs and 0.5 s at each boot's first open, and unavailable today without a compiler |
+| Sketch, Album or a preview asked for by source | No | One job of 0.75 to 1.0 s, once per boot. The request needs its source anyway |
+| Superseded edits and previews | No | The trace never returns to one, so this is a judgement: whoever wants one can keep it. 1.5 of the 3.2 MB here |
 
 The first three are choices somebody made, so they belong in a retained
 selection and not in a cache. With all three kept, this trace would leave
-three extra jobs per boot, about 2.7 s. That is an estimate from the table
-above. The `kept` policy did not retain the drawing.
+three extra jobs per boot, about 2.5 s. That is an estimate from the step
+table, since the `kept` policy did not retain the drawing.
+
+For [study 2](../source_plan.md#making-build-results-disposable) the kept draft
+is a ready case: exact bytes whose child has no source left. Today only an
+authenticated row leads to that child, and a collection loses it.
 
 ## Limits
 
+- The trace only moves forward. Undoing an edit or switching branches asks for
+  an earlier program again, which costs a job if that was before the restart.
 - The programs are small. A large one asked for by source would wait longer.
 - One Mac. A Raspberry Pi 5 was not measured and would wait longer per job.
-- Source always held each program's source. By reading init, a child whose
-  source was dropped starts from today's cache and would not under `boot`.
+- A rebuilt program's bytes were still on the disk, so init did not write them
+  again. Really forgotten results would add that write.
 - A new compiler misses every row today as well. The
   [replacement test](../running.md#replacing-the-installed-compiler) covers it.
 - Times include the `garden` command on the Mac.

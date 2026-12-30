@@ -2432,11 +2432,12 @@ root, program, executable, readiness and the child's two visits.
 
 #### Measuring what a restart forgets
 
-`python3 -u tests/compiler/reuse.py` compares the persistent cache, reuse
+After `gmake`, in a checkout with a short path, run
+`python3 -u tests/compiler/reuse.py`. It compares the persistent cache, reuse
 within one boot and that reuse with selections kept by name. It installs a
 desktop once and clones its disk for each trial. Five rounds take about
-20 minutes. Each trial is three boots of one edit trace, a boot without a
-compiler and a collection.
+25 minutes. A trial boots one edit trace three times, restarts after dropping a
+draft whose program it kept, boots twice without a compiler and collects.
 
 The policy lives in [a test-only copy of init](../tests/fixtures/build-reuse.h),
 which can turn a cache hit into a miss and nothing else. The tool stops if the
