@@ -229,7 +229,8 @@ fn measure t ref types.Table, tree ref types.Source, ty types.Type, aggregate_va
 -- A tuple's variable-size components have independent stacks.
 -- Only the pointer to each such component lives in the header.
 -- A rejected type must not leave an in-progress ancestor in
--- the layout cache for the next independent declaration.
+-- the layout cache for the next independent declaration. A type
+-- that contains itself is said once, for all that it is in.
 fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, values ref buffer Value, root u32 = {
   if t.error.len != 0 then return
   let id = t.items[int root].plain
@@ -294,8 +295,13 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       depth = depth - 1
     }
   }
-  for i in 0..depth { values[int stack[i].id].state = 0 }
+  let said = types.recovering t && cyclic t
+  for i in 0..depth {
+    values[int stack[i].id] = if said then Value { alignment = 1, state = COMPLETE } else Value { }
+  }
 }
+
+fn cyclic t ref types.Table -> bool = t.code == 25 && lex.same t.error[0..t.error.len] "type contains itself"
 
 -- A channel transfers at most sixteen capabilities. Only a
 -- record or fixed array gives every attachment a fixed offset.
@@ -734,7 +740,9 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
     t.member = u32 item.member
     t.statement = item.statement
     layout t tree fields values (u32 item.id)
-    if t.error.len == 0 then messages t tree fields values seen queued pending (u32 item.id)
+    if t.error.len == 0 then messages t tree fields values seen queued pending (u32 item.id) else if cyclic t then {
+      let _ = types.collect t
+    }
   }
 }
 
@@ -938,7 +946,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
       instance.Layout => layout t tree fields values id
       instance.BindingStack | instance.ReleaseStack | instance.HoldStack | instance.CopyStack => {
         layout t tree fields values id
-        if t.error.len != 0 then return
+        if t.error.len != 0 && !(cyclic t && types.collect t) then return
         let item = values[int id]
         let copied = site.kind == instance.CopyStack
         let count = if copied && site.token != 0 then 0 else if item.shape == FIXED then int item.parts else 1

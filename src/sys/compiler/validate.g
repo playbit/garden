@@ -41,17 +41,26 @@ fn child tree ref types.Source, b ref bind.Bindings, root int, cell bool, all bo
   }
 }
 
--- Whether a definition names another only to spawn a cell with it.
+-- Whether a definition names another only to start a cell or a program.
 fn only_spawned tree ref types.Source, member int, target int -> bool = {
   var spawns = 0
   for n in tree.nodes[int tree.definitions[member].node..end tree member] {
-    if n.kind == parse.Prefix && n.flags == 2 && spawned tree n == target then spawns = spawns + 1
+    if n.kind == parse.Prefix && n.flags == 2 && spawned tree n == target || started tree n == target then spawns = spawns + 1
   }
   if spawns == 0 then return false
   for n in tree.nodes[int tree.definitions[member].node..end tree member] {
     if (n.kind == parse.Name || n.kind == parse.Field) && fold.declaration tree n == target then spawns = spawns - 1
   }
   spawns == 0
+}
+
+-- The definition that a call of prog names, or -1. The parser gives a
+-- spawn prog such a call too.
+fn started tree ref types.Source, n parse.Node -> int = {
+  if n.kind != parse.Call then return -1
+  let head = tree.nodes[int n.a]
+  if head.kind != parse.Name || tree.refs[int head.token] != 0 || !lex.same (types.spelling tree head) "prog" then return -1
+  fold.declaration tree (types.operand tree n.b)
 }
 
 -- Whether a call works on the private records of the default store.
