@@ -415,7 +415,8 @@ static int64_t choice_of(const struct pin* p, struct sys_boot_slot* out) {
         if (active)
             return 0;
     }
-    /* A start by bytes binds no child, so those bytes are the whole choice. */
+    /* A start by bytes binds no child, so those bytes are the whole choice.
+     * A linked app whose row was collected looks the same. Its child is gone. */
     if (!found && !unclear && by_bytes)
         return historical(code, NULL, p->hash, out);
     return found == 1 ? 0 : found ? SYS_E_BUSY : INIT_E_NOBINARY;

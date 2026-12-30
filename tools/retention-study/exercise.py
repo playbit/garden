@@ -680,7 +680,13 @@ def requirements(lab):
         run = lab.boot(disk, plan, tag="runtime")
         equal(run.held(0), {digest(app), digest(needed)}, "runtime")
         assert run.collections[1][1] < 0 and run.refused == ["a runtime is missing"]
-        return "a runtime Bedrock does not embed is kept with its app, and refused when missing"
+        # The same for a slot whose programs name that runtime.
+        player, tone = (i[:24] + digest(needed) + i[56:] for i in (lab.player, lab.tone))
+        c = Choice((player, tone), (0b10, 0))
+        plan = Plan().put(lab.rock, lab.init, player, tone, needed, *lab.garbage(2))
+        run = lab.boot(lab.disk("slot-runtime"), plan.step("stage", c.header(lab, b"r")).collect(), tag="slot")
+        equal(run.held(), c.bytes() | {digest(i) for i in (lab.rock, lab.init, needed)}, "slot runtime")
+        return "a runtime Bedrock does not embed is kept with its app or slot, and refused when missing"
 
     def foundation():
         """A slot carries its own Bedrock, so its programs may need that one's runtime."""

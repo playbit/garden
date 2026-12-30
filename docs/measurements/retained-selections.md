@@ -117,7 +117,7 @@ store, counted after the next boot had walked its retired Spaces.
 Pins with rows are tested on rows the study writes, since its image never
 holds an installation's key.
 
-I also planted 22 mistakes in the collector, one at a time, such as
+I also planted 23 mistakes in the collector, one at a time, such as
 skipping previous or a child. Each made its group fail.
 
 ## Pins that name only P
@@ -133,8 +133,13 @@ nothing.
 | Two or more that differ | Refuses. Nothing records which one ran |
 | No key to check the rows with | Refuses |
 | `app/label` → B of a G program | As above, among selections whose entry is B |
-| The same with no such row, as when a person loads a file | Those bytes alone. A start by bytes binds no child |
+| The same with no such row, as when a person loads a file | Those bytes alone. A start by bytes binds no child, but see below |
 | Any other B | Stays a hold on exact bytes |
+
+Today's collector drops a linked app's row and children once the app
+closes. What is left looks like a loaded file, so the conversion records
+an app that fails when it starts its child. The bytes were already gone.
+A cutover has to say so to the person rather than call it a saved app.
 
 The second row matters most: the active T is already the new one at the
 first boot of an update. My conversion looks up each row in a snapshot of
@@ -154,8 +159,9 @@ them would avoid that.
 3. **A refusal needs a way out.** The [contract](../store.md#the-binary-cache)
    lets a pin or slot name bytes the cache lacks, for a later push to
    repair. The prototype refuses both. A pin can be released. Good and
-   previous can only be replaced, by making a working current good. At the
-   cache's cap a push collects first, so the repair is refused too.
+   previous can only be replaced. It takes two confirmed builds, since the
+   first moves the broken good to previous. At the cache's cap a push
+   collects first, so the repair is refused too.
 4. **Cover the owners above that the prototype leaves out.** Without the
    other desktop's bank a collection deletes that desktop's programs.
 5. **A record has 16 rows**, 15 with a public catalog. Files a program
@@ -169,7 +175,7 @@ them would avoid that.
 |---|---:|---:|
 | Marks | about 95 | about 150 |
 | Writing and reading a record | | about 45 |
-| Conversion, removable once no old pin is left | | about 135 |
+| Conversion, removable once no old pin is left | | about 140 |
 
 The 95 are the row walk, the slot hash list and its lookups. The
 sweep, runtime marks and holds on live objects stay. So do the row tags,
