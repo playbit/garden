@@ -2827,7 +2827,8 @@ header. Only version 4 assigns these bytes.
 |---|---|---|
 | 172 | 32 | Sixteen little-endian 16-bit masks. Bit j in mask i names direct dependency j of entry i. |
 | 204 | 1 | One if the final counted pair is a packed catalog, otherwise zero |
-| 205 | 51 | Zero |
+| 205 | 32 | Approval, or zero |
+| 237 | 19 | Zero |
 
 The count still includes the optional catalog. The graph excludes it.
 New selections for either first cell retain one such pair whenever
@@ -2843,6 +2844,22 @@ The checksum uses the version 3 field order with domain `GRDNBOOT4`,
 followed by the one-byte catalog flag and the counted masks, including
 the zero catalog mask when present. This binds kinds, order and all
 direct sets even when changing an edge leaves the reachable set intact.
+**The approval** is HMAC-SHA-256 under the installation key over the 18
+bytes `garden-selection-1`, one kind byte, the 16-byte installation
+identity and the 32-byte build binding. The kind is `p`, prepared, or `c`,
+chosen. Init writes the first at `STAGE` and the second at `CHOOSE` or
+`ACTIVATE`, in the slot's own commit. Both refuse with `INIT_E_UNTAGGED`
+(−43) a selection of its own that has neither. A copy of the header keeps
+its approval. On a boot without the key `ACTIVATE` copies it unchecked.
+[What the approval permits](system.md#keeping-software-independently-of-the-compiler-cache)
+
+The approval is outside the checksum, and Bedrock does not check it. A
+slot written before it has zeros there and no approval. Its own init runs
+it as before. A Bedrock or init from before it refuses a slot that has
+one, as it requires those bytes to be zero, and that init's collection
+deletes nothing while it cannot read a slot. Use an image from after this
+change to boot a selection staged by one.
+
 Attempts stay outside the checksum. Previous headers require the same
 version and both inline digests. The stored Bedrock and first cell run
 older slots with their original encodings. No reader reconstructs

@@ -495,23 +495,43 @@ no local capabilities.
 
 **What recognizes that decision after restart.** The [slot digest](../cell/boot.h)
 checks the table against a digest stored with it. An editable store cannot
-vouch for its own choice. In [the approval study](measurements/approval-study.md)
-init tagged the whole selection and its three services with the existing
-installation key, once when it prepared them and again when the owner
-chose or activated them, each in the slot's own commit. That is the
-proposed design. It cannot tell an older genuine disk from an authorized
-return. Detecting that needs a record outside the store. If approval is
-unavailable, withhold the sensitive grant and offer recovery. Never
-silently approve a copied store.
+vouch for its own choice. So init writes a keyed [approval](store.md#the-boot-space)
+into the slot: *prepared* when it stages a build and *chosen* when the
+owner asks for `CHOOSE` or `ACTIVATE`. The key belongs to the installation
+and lies outside its store. The approval covers the whole selection, so
+another child or edge has none.
 
-Today init authenticates [persistent build rows](store.md#the-binary-cache)
-with a private installation key. Privileged service admission and
-collection still consult them. Admission checks the gateway, clipboard
-and vault only. It does not notice another changed child or edge. Keep
-those checks until the [three studies](source_plan.md#making-build-results-disposable)
-establish a replacement. Only what the installation key vouches for is in
-question. Device identity, vault protection, membership and foundation
-approval retain their own requirements.
+```mermaid
+flowchart LR
+  S["STAGE<br/>a source hash"] -->|prepared| T[Trial slot]
+  T -->|"CHOOSE or ACTIVATE<br/>writes chosen"| C[Current]
+  C -->|"readiness copies it"| G[Good]
+  G -->|"next confirmation<br/>keeps the header"| P[Previous]
+  P -->|"system=previous<br/>copies it back"| C
+  C -->|"chosen, and the image's own service"| V["Gateway, clipboard, vault"]
+```
+
+| Boot | Services | Becomes good |
+|---|---|---|
+| Current or good, chosen | yes | yes |
+| Explicit trial, prepared | yes | no |
+| Current without a valid approval | no | no. After two attempts good runs |
+| Any, on a boot without the key | no | as before, since nothing can be checked |
+
+Recovery and a return copy the approval a slot already has. They never
+make one. Without services the desktop and its files still open, and its
+gateway can still list cells and halt, but not inspect slots, stage or
+choose. Approve
+a store that lost its key by staging and activating again on a management
+boot. The [approval study](measurements/approval-study.md) compares this
+with the build rows it replaced and with a digest kept outside the store.
+It cannot tell an older genuine disk from an authorized return. Detecting
+that needs a record outside the store.
+
+Collection still consults [persistent build rows](store.md#the-binary-cache).
+Keep them until the other [studies](source_plan.md#making-build-results-disposable)
+establish what a missing row may cost. Device identity, vault protection,
+membership and foundation approval retain their own requirements.
 
 ### Preparing and starting software
 

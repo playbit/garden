@@ -1237,8 +1237,9 @@ Init delivers restricted grants directly to the recipient.
   for Home. Init names that gateway to Home while withholding a management
   identity from Home on the other end.
 - On the source desktop, application management requires the
-  [verified compiler grant](source-build.md#the-private-compiler-endpoint)
-  and an authenticated build of the image's gateway. Otherwise HALT is
+  [verified compiler grant](source-build.md#the-private-compiler-endpoint),
+  the owner's [approval of the running selection](system.md#keeping-software-independently-of-the-compiler-cache)
+  and the image's own gateway in it. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
   verified operator can inspect slots, [stage a Source root and choose
   a prepared build](#staging-and-boot). Home can suggest a commit for

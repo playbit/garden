@@ -20,7 +20,7 @@ BUILD = ROOT / "_build"
 
 
 def exercise(profile):
-    name = "stage" + uuid.uuid4().hex[:8]
+    name = "st" + uuid.uuid4().hex[:8]
     env = dict(os.environ, GARDEN_PROFILE=str(profile))
     console = BUILD / (name + ".console")
     disk = BUILD / (name + ".store.img")
@@ -127,6 +127,13 @@ def exercise(profile):
                 assert struct.unpack("<IIIIq", f.read(24)) == (107, 16, 19, 0, 3)
                 return rows
 
+    # What init and the owner said of a selection, beside the selection.
+    def approval_of(header):
+        return header[205:237]
+
+    def unapproved(header):
+        return header[:205] + header[237:]
+
     def choice():
         return re.search(r"garden: choose ([0-9a-f]{64}) (if=[0-9a-f]{64})", garden("roots")).groups()
 
@@ -172,7 +179,8 @@ def exercise(profile):
         garden("collect")
         garden("activate", a)
         wait(lambda: "current copied to good" in log(), "confirmed desktop")
-        original = headers()[0]
+        original, _, first_trial = headers()
+        assert unapproved(original) == unapproved(first_trial) and original != first_trial
         assert "saved garden.txt 2 irises" in log()
         before = cell_records(name)
         assert before["source"][0] == 2 and "/garden/_build/apps/fs.g.bin" not in before, before
@@ -195,16 +203,16 @@ def exercise(profile):
         assert "Home requests sys.garden.main at commit " + commit in review
         installation = bytes.fromhex(re.search(r"installation ([0-9a-f]{32})", review)[1])
         another = bytes([installation[0] ^ 1]) + installation[1:]
-        selection = bytes.fromhex(b) + original + original
+        selection = bytes.fromhex(b) + original + first_trial
         approval = "if=" + sha256(installation + selection).hexdigest()
         assert f"stage {b} {approval}" in review
         foreign = "if=" + sha256(another + selection).hexdigest()
         assert "changed since review" in garden("stage", b, foreign, ok=False)
-        assert headers() == [original] * 3
+        assert headers() == [original, original, first_trial]
         other = condition(c)
         assert len({a, b, c}) == 3
         garden("stage", b, ok=False)
-        assert headers() == [original] * 3
+        assert headers() == [original, original, first_trial]
         assert "changed since review" in garden("stage", c, approval, ok=False)
         before_stage = app_jobs(log())
         assert b in garden("stage", b, approval)
@@ -254,16 +262,20 @@ def exercise(profile):
         assert "changed since review" in garden("choose", build, approval, ok=False)
         assert "-7" in garden("good", ok=False)
         garden("activate", b, ok=False)
-        garden("stage", c, "if=" + sha256(installation + bytes.fromhex(c) + prepared + prepared).hexdigest(), ok=False)
+        garden("stage", c, "if=" + sha256(installation + bytes.fromhex(c) + headers()[0] + prepared).hexdigest(), ok=False)
         pending = garden("roots")
         assert f"good: root {a}, attempts 0 (running)" in pending and pending.count("(running)") == 1
         assert f"current: root {b}, attempts 0" in pending
-        assert headers() == [prepared, original, prepared]
+        # The owner's choice changes the approval and nothing else.
+        chosen = headers()[0]
+        assert unapproved(chosen) == unapproved(prepared) and approval_of(chosen) != approval_of(prepared)
+        assert any(approval_of(prepared)) and any(approval_of(chosen))
+        assert headers() == [chosen, original, prepared]
         garden("src", "put", "scratch", "iris", stdin="fn idea -> int = 71\n")
         garden("collect")
         assert cell_records(name) == before
         assert "Requested local review" in garden("tree")
-        assert headers() == [prepared, original, prepared]
+        assert headers() == [chosen, original, prepared]
         assert jobs == app_jobs(log())
         print("committed", build, "A still running, saved draft after choice")
         garden("halt")
@@ -360,7 +372,9 @@ def exercise(profile):
                 client.connect(str(BUILD / (name + ".sock")))
                 client.sendall(message)
                 if message == record:
-                    wait(lambda: headers() == [trial, good, trial], "commit without reading reply")
+                    wait(lambda: unapproved(headers()[0]) == unapproved(trial), "commit without reading reply")
+                    picked = headers()[0]
+                    assert approval_of(picked) != approval_of(trial) and headers() == [picked, good, trial]
         assert f"good: root {b}, attempts 0 (running)" in garden("roots")
         assert "71" in garden("src", "show", "scratch", "iris.idea")
 
@@ -396,7 +410,7 @@ def exercise(profile):
         manage()
         garden("choose", build, approval, ok=False)
         recovered = headers()
-        assert recovered in ([current, good, trial], [trial, good, trial])
+        assert recovered in ([current, good, trial], [picked, good, trial])
         print("interrupted choice reopened", "B" if recovered[0] == current else "C")
         garden("halt")
 
@@ -444,7 +458,7 @@ def exercise(profile):
         garden("boot", *opts, *compiler_memory)
         wait(lambda: "init: G root ready" in log(), "B before restaging A")
         assert a in garden("stage", a, condition(a))
-        assert headers() == [current, good, original]
+        assert [unapproved(h) for h in headers()] == [unapproved(h) for h in (current, good, original)]
         build, approval = choice()
         garden("halt")
         assert "removed executable" in direct(image, "share=garden -- /garden/_build/apps/init.bin",
@@ -452,9 +466,76 @@ def exercise(profile):
         garden("boot", *opts, *compiler_memory)
         wait(lambda: "init: G root ready" in log(), "B with missing A")
         assert "missing or corrupt" in garden("choose", build, approval, ok=False)
-        assert headers() == [current, good, original]
+        assert [unapproved(h) for h in headers()] == [unapproved(h) for h in (current, good, original)]
         garden("halt")
         print("missing executable refused before live choice and return", flush=True)
+
+        # Edits by someone with the stopped disk and not the key. Bedrock
+        # and init accept each slot, whose binding is recomputed.
+        subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
+                        ROOT / "tests/fixtures/selection-edit.c", profile], check=True)
+        shutil.copyfile(profile / "app.bin", target / "init.bin")
+        shutil.copyfile(BUILD / "apps/gateway.g.bin", target / "gateway.g.bin")
+
+        def edited(edit):
+            fresh_copy()
+            cells = " ".join(["/garden/_build/apps/gateway.g.bin"] * edit + ["/garden/_build/apps/init.bin"])
+            out = direct(image, f"share=garden first={edit} -- " + cells, "share=" + str(profile / "share"))
+            assert "edited selection" in out, out
+
+        def boot_edited(why, *words):
+            garden("boot", *opts, *compiler_memory, *words)
+            wait(lambda: "init: G root ready" in log(), why)
+
+        refusal = "current was not chosen on this installation: good is unchanged"
+        edited(1)
+        boot_edited("B without build rows")
+        assert f"current: root {b}, attempts 0 (running)" in garden("roots")
+        garden("halt")
+        for edit, what in ((3, "added edge"), (4, "staged selection"), (2, "changed child")):
+            edited(edit)
+            boot_edited(what)
+            assert refusal in log() and "current copied to good" not in log(), log()
+            # Its gateway still lists cells and halts, as on any boot.
+            garden("roots", ok=False)
+            garden("stage", c, ok=False)
+            garden("halt")
+        boot_edited("changed child again")
+        wait(lambda: "Home: on screen" in log(), "changed child")
+        assert "attempt 2" in log() and refusal in log()
+        garden("halt")
+        boot_edited("B from good")
+        wait(lambda: "home: on screen" in log(), "original child")
+        assert "booting good" in log() and refusal not in log()
+        assert "gateway" in garden("cells")
+        garden("halt")
+        edited(5)
+        boot_edited("B with a changed trial")
+        assert "not prepared on this installation" in garden("choose", *choice(), ok=False)
+        assert headers()[:2] == [current, good]
+        garden("halt")
+        print("an edited or unchosen selection gets no services and never replaces good", flush=True)
+
+        # Without its key the disk keeps the person's desktop and files.
+        # Approving the same build again also renews what good holds.
+        fresh_copy()
+        key = profile / "build-cache.key"
+        kept = key.rename(profile / "kept.key")
+        boot_edited("B without its key")
+        assert "irises and poppies" in log()
+        garden("roots", ok=False)
+        garden("halt")
+        manage(True)
+        assert b in garden("stage", b)
+        garden("activate", b)
+        wait(lambda: "current copied to good" in log(), "B approved again")
+        renewed = headers()
+        assert renewed[0] == renewed[1] and unapproved(renewed[0]) == unapproved(current)
+        assert approval_of(renewed[0]) != approval_of(current)
+        condition(c)
+        garden("halt")
+        kept.replace(key)
+        print("a disk without its key can be approved again", flush=True)
 
         saved.replace(image)
         garden("boot", *opts, "buildport=0", "system=previous")

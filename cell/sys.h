@@ -1932,8 +1932,9 @@ struct sys_boot_slot {
     uint32_t program_count;    /* v3/v4: root followed by its local program closure */
     uint8_t  binding[32];      /* v3/v4: checksum of source and staged build identities */
     uint16_t direct[SYS_BOOT_LINE_MAX / 64]; /* v4 only: bit j names pair j */
-    uint8_t  has_catalog; /* v4 only: final pair is the packed catalog, outside the graph */
-    uint8_t  zero[51];    /* v2/v3: all 84 bytes from offset 172 remain zero */
+    uint8_t  has_catalog;  /* v4 only: final pair is the packed catalog, outside the graph */
+    uint8_t  approval[32]; /* v4 only: init's keyed tag, prepared or chosen, or zero */
+    uint8_t  zero[19];     /* v2/v3: all 84 bytes from offset 172 remain zero */
     union {
         char line[SYS_BOOT_LINE_MAX]; /* v2: NUL-padded role words */
         struct sys_boot_program {
@@ -2294,6 +2295,7 @@ _Static_assert(
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
 _Static_assert(offsetof(struct sys_boot_slot, direct) == 172, "v4 dependency masks");
+_Static_assert(offsetof(struct sys_boot_slot, approval) == 205, "v4 approval tag");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
 _Static_assert(
     sizeof(struct sys_boot_slot) <= SYS_BOOT_SLOT_BEDROCK, "a slot's header before its Bedrock");

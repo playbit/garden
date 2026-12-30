@@ -51,7 +51,7 @@ let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): the lar
 let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
-let INIT_E_NOGBOOT: Int64 = -41
+let INIT_E_NOGBOOT: Int64 = -41, INIT_E_UNTAGGED: Int64 = -43
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
 let INIT_E_ASSETS: Int64 = -35
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
@@ -1706,6 +1706,7 @@ private func activateSource(_ c: Connection, hash: [UInt8], digest: String) thro
         return .sent(digest)
     }
     guard let result else { throw unanswered(c, "the activation of \(digest)", 30) }
+    if result == INIT_E_UNTAGGED { throw Failure("this build was not prepared on this installation. Stage it again") }
     if result != 0 { throw Failure("source root activation refused (\(result))") }
     do { try sendRecord(c, AGENT_ACTIVATE, []) }
     catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }

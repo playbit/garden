@@ -155,6 +155,7 @@ _Static_assert(
 #define INIT_ROOTS_NONE SYS_BOOT_SLOTS
 
 /* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
+#define INIT_E_UNTAGGED  (-43) /* CHOOSE, ACTIVATE: init has no tag of its own on the selection */
 #define INIT_E_CHANGED   (-42) /* selection or slots changed since review */
 #define INIT_E_NOGBOOT   (-41) /* STAGE_SOURCE: supply the pinned G first cell */
 #define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */

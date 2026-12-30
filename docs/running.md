@@ -1812,6 +1812,7 @@ use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
 Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
+It also edits stopped copies of the disk without the key, and starts one that lost its key.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with
