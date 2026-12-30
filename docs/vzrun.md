@@ -277,7 +277,7 @@ or for USB.
   while it waits for the window to be fullscreen, leaves
   `<image>.<pid>` behind, to remove by hand. `garden boot incognito=1` and `run.sh
   incognito=1` pass it (docs/m6.md 7).
-- A run with the build port copies the kernel and the initramfs to a
+- A run of a verified installation copies the kernel and the initramfs to a
   directory of its own, `vzrun-<pid>-<UUID>` in the Mac user's temporary
   directory, and boots the copies it verified. It removes them once the
   VM has started and holds them open, so a `vzrun` that is killed later
@@ -671,7 +671,7 @@ none, whatever the Finder shows for it.
 | file | what |
 |---|---|
 | `Image` | the kernel |
-| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the compiler startup service, the G compiler as `/compiler` and the management binaries including Source |
+| `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the G compiler as `/compiler` and the management binaries including Source |
 | `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |

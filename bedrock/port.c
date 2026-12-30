@@ -27,7 +27,6 @@
 struct port {
     int      open;
     int64_t  fd;
-    int64_t  writer;        /* same fd for a console, separate pipe for the guest worker */
     int      reading;       /* EPOLLIN is armed: the endpoint's queue has room */
     uint64_t close_key;     /* nonzero for ports that report a host disconnect as EOF */
     int      eof;           /* one empty message after buffered input, once the queue has room */
@@ -57,11 +56,9 @@ _Alignas(SYS_PAGE_SIZE) static uint8_t
     peer_ring[(PEER_BURST + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE * SYS_PAGE_SIZE];
 _Alignas(SYS_PAGE_SIZE) static uint8_t out_rings[PORT_COUNT - 1][SYS_PAGE_SIZE];
 
-#define BUILD_KEY        ((UINT64_C(1) << 32) + 3) /* independent of fd reuse after a close */
-#define WORKER_WRITE_KEY ((UINT64_C(1) << 32) + 6)
 #define BLOB_KEY ((UINT64_C(1) << 32) + 5) /* the browser may close independently of Bedrock */
 
-static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "build", "vault" };
+static const char* const port_names[PORT_COUNT] = { "agent", "peer", "GPU", "vault" };
 
 static struct port* port_at(uint32_t which) {
     if (which >= PORT_COUNT) {
@@ -76,11 +73,8 @@ static void interest(struct port* p) {
     if (p->reading) {
         events |= LINUX_EPOLLIN;
     }
-    uint32_t writable = p->out_len ? LINUX_EPOLLOUT : 0;
-    if (p->writer != p->fd)
-        bedrock_watch_event(p->writer, LINUX_EPOLL_CTL_MOD, writable, WORKER_WRITE_KEY);
-    else
-        events |= writable;
+    if (p->out_len)
+        events |= LINUX_EPOLLOUT;
     if (p->close_key)
         bedrock_watch_event(p->fd, LINUX_EPOLL_CTL_MOD, events, p->close_key);
     else
@@ -197,6 +191,30 @@ int64_t port_host_open(uint32_t node) {
     return wait_writable(node, path);
 }
 
+bool port_read_key(uint8_t key[32]) {
+    int64_t fd = port_host_open(8);
+    if (fd < 0)
+        return false;
+    uint64_t have = 0, deadline = bedrock_host_ns() + UINT64_C(2000000000);
+    while (have < 32 && bedrock_host_ns() < deadline) {
+        int64_t n = linux_read(fd, key + have, 32 - have);
+        if (n > 0) {
+            have += (uint64_t)n;
+            continue;
+        }
+        /* virtio_console fill_readbuf can return zero with nothing there. */
+        if (n < 0 && n != -LINUX_EAGAIN && n != -LINUX_EINTR)
+            break;
+        struct linux_timespec ms = { .nsec = 1000000 };
+        n = linux_ppoll(NULL, 0, &ms);
+        if (n < 0 && n != -LINUX_EINTR)
+            bedrock_die("port: waiting for the installation key failed");
+    }
+    if (linux_close(fd) < 0)
+        bedrock_die("port: cannot close the key port");
+    return have == 32;
+}
+
 void port_boot_report(void) {
     char    path[PORT_NODE_SIZE];
     int64_t fd = wait_writable(BOOT_REPORT_NODE, path);
@@ -253,35 +271,6 @@ void port_stop_services(void) {
                 bedrock_die("operator: cannot stop local service");
         }
     }
-}
-
-// Private pipes have no name to open. exec leaves the worker with stdin,
-// stdout and the console only. The parent keeps its two ends nonblocking.
-struct worker_pipes {
-    int request[2], reply[2];
-};
-
-static void exec_worker(void* arg) {
-    struct worker_pipes* pipes = arg;
-    const char* const    argv[] = { "/cc-service", NULL };
-    const char* const    env[] = { NULL };
-    if (linux_dup3(pipes->request[0], 0, 0) == 0 && linux_dup3(pipes->reply[1], 1, 0) == 1
-        && linux_call6(436 /* close_range */, 3, UINT32_MAX, 0, 0, 0, 0) == 0)
-        (void)linux_execve(argv[0], argv, env);
-    linux_exit_thread(1);
-}
-
-static int64_t open_worker(int64_t* writer) {
-    struct worker_pipes p;
-    if (linux_call6(59 /* pipe2 */, (intptr_t)p.request, LINUX_O_CLOEXEC, 0, 0, 0, 0) < 0
-        || linux_call6(59, (intptr_t)p.reply, LINUX_O_CLOEXEC, 0, 0, 0, 0) < 0
-        || !port_start_service(PORT_BUILD, exec_worker, &p) || linux_close(p.request[0]) < 0
-        || linux_close(p.reply[1]) < 0
-        || linux_call6(NR_FCNTL, p.request[1], 4 /* F_SETFL */, LINUX_O_NONBLOCK, 0, 0, 0) < 0
-        || linux_call6(NR_FCNTL, p.reply[0], 4, LINUX_O_NONBLOCK, 0, 0, 0) < 0)
-        bedrock_die("cannot start guest build worker");
-    *writer = p.request[1];
-    return p.reply[0];
 }
 
 int            port_debug;
@@ -361,10 +350,7 @@ static int open_node(uint32_t which, uint32_t node) {
     }
     char    path[PORT_NODE_SIZE];
     int64_t r;
-    int     local = which == PORT_BUILD;
-    if (local) {
-        r = open_worker(&p->writer);
-    } else if (which == PORT_AGENT && (port_review || port_debug)) {
+    if (which == PORT_AGENT && (port_review || port_debug)) {
         r = open_debug();
         memcpy(path, "/dev/debug", sizeof "/dev/debug");
     } else if (which == PORT_GPU && gpu_local) {
@@ -379,10 +365,6 @@ static int open_node(uint32_t which, uint32_t node) {
     }
     p->open = 1;
     p->fd = r;
-    if (local)
-        bedrock_watch_event(p->writer, LINUX_EPOLL_CTL_ADD, 0, WORKER_WRITE_KEY);
-    else
-        p->writer = r;
     if (which == PORT_PEER) {
         p->out = peer_ring;
         p->out_max = sizeof peer_ring;
@@ -392,13 +374,13 @@ static int open_node(uint32_t which, uint32_t node) {
     }
     p->endpoint = UINT32_MAX;
     p->port_endpoint = UINT32_MAX;
-    p->close_key = node == WEB_BLOB_VSOCK ? BLOB_KEY : which == PORT_BUILD ? BUILD_KEY : 0;
+    p->close_key = node == WEB_BLOB_VSOCK ? BLOB_KEY : 0;
     if (p->close_key)
         bedrock_watch_event(p->fd, LINUX_EPOLL_CTL_ADD, 0, p->close_key);
     else
         bedrock_watch(p->fd);
     print_str(BEDROCK_STDERR, "bedrock: port: ");
-    print_str(BEDROCK_STDERR, local ? "/cc-service" : path + 5);
+    print_str(BEDROCK_STDERR, path + 5);
     print_str(BEDROCK_STDERR, ": the ");
     print_str(BEDROCK_STDERR, node == WEB_BLOB_VSOCK ? "blob read" : port_names[which]);
     print_str(BEDROCK_STDERR, " port\n");
@@ -429,8 +411,7 @@ void port_bind(uint32_t which, uint32_t endpoint, uint32_t port_endpoint) {
 }
 
 static void close_port(struct port* p) {
-    if (!p->close_key || !p->open || linux_close(p->fd) < 0
-        || (p->writer != p->fd && linux_close(p->writer) < 0))
+    if (!p->close_key || !p->open || linux_close(p->fd) < 0)
         bedrock_die("port: close failed");
     p->open = 0;
     p->out_len = 0;
@@ -488,7 +469,7 @@ static void flush_out(struct port* p) {
         if (p->out_head + n > p->out_max) {
             n = p->out_max - p->out_head; /* up to the ring's end; the rest next time */
         }
-        int64_t w = linux_write(p->writer, p->out + p->out_head, n);
+        int64_t w = linux_write(p->fd, p->out + p->out_head, n);
         if (w == -LINUX_EAGAIN) {
             break;
         }
@@ -560,7 +541,7 @@ static void read_in(struct port* p) {
         int64_t n = linux_read(p->fd, p->in, sizeof p->in);
         /* virtio_console fill_readbuf can consume an empty input buffer.
          * Only EPOLLHUP denotes a disconnected host (port_fops_poll). */
-        if (n == -LINUX_EAGAIN || (n == 0 && p->writer == p->fd && p->close_key != BLOB_KEY)) {
+        if (n == -LINUX_EAGAIN || (n == 0 && !p->close_key)) {
             break;
         }
         if (n <= 0 && p->close_key) {
@@ -587,11 +568,9 @@ static void read_in(struct port* p) {
 }
 
 int port_readable(int64_t which, uint32_t events) {
-    if ((uint64_t)which == BUILD_KEY || (uint64_t)which == BLOB_KEY
-        || (uint64_t)which == WORKER_WRITE_KEY)
-    {
+    if ((uint64_t)which == BLOB_KEY) {
         bedrock_lock();
-        struct port* p = which == BLOB_KEY ? &ports[PORT_PEER] : &ports[PORT_BUILD];
+        struct port* p = &ports[PORT_PEER];
         if (p->open && p->reading && (events & LINUX_EPOLLIN))
             read_in(p);
         if (p->open && (events & ~(LINUX_EPOLLIN | LINUX_EPOLLOUT)))
