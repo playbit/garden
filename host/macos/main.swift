@@ -1602,16 +1602,22 @@ if !fullscreen {
     startVM()
     armRunTimeout()
 }
-// The first call of shared makes the one application, of this class.
-let app = Application.shared
-// In the Dock only with a window. With background=1 the application may
+// Without a window, an application only when open launched it, which makes it
+// launchd's child: macOS counts that launch as an application's whatever it
+// does, and shows it in the Dock until it says otherwise. Started by a script
+// or a test it is none, since every application that starts leaves a port
+// behind in WindowServer, and when those run out macOS ends the login session
+// (docs/vzrun.md 2). The first call of shared makes the one application, of
+// this class. In the Dock only with a window. With background=1 it may
 // not be activated while it launches: macOS activates a program that the
 // application in front started, as run.sh from a terminal there does,
 // whatever the program asks for, and a window that was to stay behind
 // then has the keyboard. An accessory is activated all the same; one
 // that is prohibited is not, and it becomes a regular application once
 // the launch is over (below).
-app.setActivationPolicy(displaySize == nil || background ? .prohibited : .regular)
+if displaySize != nil || getppid() == 1 {
+    Application.shared.setActivationPolicy(displaySize == nil || background ? .prohibited : .regular)
+}
 timePort.observeClockChanges()
 
 // The window's surface, when there is a window: the layer
@@ -1619,7 +1625,7 @@ timePort.observeClockChanges()
 // since Dawn speaks to the view from the ring's thread: when a stream
 // took the surface and when it is free again, when a drawable is wanted
 // and when one was presented. The view is put in the window below.
-let screenHz = NSScreen.main?.maximumFramesPerSecond ?? 60
+let screenHz = displaySize == nil ? 0 : NSScreen.main?.maximumFramesPerSecond ?? 60
 if let size = displaySize {
     let layer = SurfaceLayer()
     // Two drawables and not the layer's three: a frame that is presented
@@ -1640,6 +1646,7 @@ if wgpuNull { garden_gpu_null() }
 gpuPort?.didConfigureBackend()
 if fullscreen { armRunTimeout() }
 if let size = displaySize {
+    let app = Application.shared
     // A window with the surface's view and, over it, the event view,
     // each over all of the window whatever its size: the surface is the
     // window's size, and the stream that has it is told when that has
