@@ -943,6 +943,14 @@ static int64_t rows_of(const char* s, size_t n) {
     return rows;
 }
 
+static int64_t births(const struct set* s, int i);
+
+/* The files and folders of a branch or revision, at most. A folder that gave its
+ * contents up doesn't list what is in it. */
+static int64_t rows_most(const struct replica* r, const char* s, size_t n) {
+    return s && memmem(s, n, " list 10", 8) ? 1 + births(&r->have, -1) : rows_of(s, n);
+}
+
 /* The files and folders of a revision that some device showed, or NULL. */
 static const char* text_of(const struct revision* v) {
     struct revision one;
@@ -990,7 +998,7 @@ static bool show(struct replica* r) {
             if (size < 7 || memcmp(s, "view 4\n", 7))
                 continue;
             s = section(r->d->answer, id, &size);
-            if (in[i] || rows_of(s, size) <= room)
+            if (in[i] || rows_most(r, s, size) <= room)
                 fail(
                     "wrong answer: device %d had room for %lld files and did not open branch %lld",
                     n,
@@ -1319,7 +1327,8 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
     const int64_t        branch = saves[i].branch ? saves[i].branch : saves[i].file;
     size_t               n = 0;
     const char*          s = section(r->shown, branch, &n);
-    const int64_t        now = rows_of(s, n), any = 1 + births(&r->have, i);
+    const int64_t        now = rows_most(r, s, n), any = 1 + births(&r->have, i);
+    struct entry         e, unused;
     uint32_t             count, removed = 0;
     made(from, i, &count);
     if (!small)
@@ -1331,12 +1340,19 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
         const uint32_t  at = 108 + 24 * (uint32_t)(b[104] | b[105] << 8) + b[106];
         struct revision v = { .len = b[107] };
         memcpy(v.bytes, b + at, v.len <= sizeof v.bytes ? v.len : 0);
+        /* If each has files that the other has not, a merge can bring back a
+         * folder that neither shows. */
         const char* text = text_of(&v);
-        most = text ? now + rows_of(text, strlen(text)) - 1 : any;
+        const size_t size = text ? strlen(text) : 0;
+        int64_t      more = 0, others = 0;
+        for (const char* at = text; entry_next(&at, text + size, &e);)
+            more += !entry_of(s, n, e.id, &unused);
+        for (const char* at = s; entry_next(&at, s + n, &e);)
+            others += !entry_of(text, size, e.id, &unused);
+        most = !text || memmem(text, size, " list 10", 8) || (more && others) ? any : now + more;
     } else if (saves[i].branch) {
         /* Deleted folders come back with what is saved in them. */
         const int64_t parent = word_at(b + (small ? 80 : 88));
-        struct entry  e;
         const bool    back = (!births(&none, i) && !entry_of(s, n, saves[i].file, &e))
                        || (parent > 1 && !entry_of(s, n, parent, &e));
         most = back ? any : now + births(&none, i);
@@ -2786,7 +2802,7 @@ static void keep_late(struct replica* r) {
                 fail("fault: a look met a planned cut");
             int save = save_find(one.bytes + 8);
             if (r->room != room && r->d->answer[0] == 'r'
-                && rows_of(r->d->answer, r->d->answer_size) <= room)
+                && rows_most(r, r->d->answer, r->d->answer_size) <= room)
                 fail(
                     "wrong answer: device %d had room for %lld files and did not open %s",
                     (int)(r - replica),

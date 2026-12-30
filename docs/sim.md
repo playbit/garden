@@ -367,8 +367,8 @@ answer and what it may change.
 | **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
 | **a made-up record** | it is refused, or left for later as it names something that is not there. Either changes nothing. Or it is one that some other writer could have made. Then it is kept as it was sent, is there after a restart, and every other device takes it too. It is never in the name of the device that gets it, and its new files have IDs that the link allows |
-| **a limit** | what does not fit is answered `Full` and changes nothing. What fits by what the device shows is never `Full`. A record that does not fit is left for later. What is closed gives all its room back |
-| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, everyone deletes files, and then they agree. That is not asked of a device whose journal has filled up meanwhile, or that shows a made-up name which no operation can give |
+| **a limit** | what does not fit is answered `Full` and changes nothing. What fits by what the device shows is not, but for a move when few changes are left. A record that does not fit is left for later. What is closed gives all its room back |
+| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, everyone deletes files, and then they agree. That is not asked of a device whose journal has little room left for saves or changes, or that shows a made-up name which no operation can give |
 
 A selection of a whole revision and the choice between two saves of one file
 are different things. A branch has one revision, which holds all the saves
