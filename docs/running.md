@@ -2020,6 +2020,34 @@ it lets a retry use the verified descriptor with no new GET. The corrupt
 response stays open while four readers wait, a fifth faults `Full` and
 an unrelated ping finishes. The four admitted readers then report `Damaged`.
 
+### One large input in two Gardens
+
+Use the same AP test peer and host address. After `gmake`, from the
+Garden checkout run
+
+```sh
+python3 tests/shared-storage.py --host "$(ipconfig getifaddr en0)"
+python3 tests/shared-storage.py --host "$(ipconfig getifaddr en0)" --size 32 --faults
+```
+
+The first command has two guests hash every byte of a generated 256 MiB
+input in three arrangements. Each guest fetches it into its own store,
+each fetches it through a host cache of verified objects, or each boots
+an APFS clone of a store that holds just the input. It prints the disk
+bytes held by all layers, counting an extent that several files name once,
+with each guest's writes, reads, CPU time and memory and the bytes taken
+from the origin. Both guests then restart with no network and read again,
+started one after the other. Last, one store and the shared layer are
+deleted and the other guest reads again. `--payload FILE` reads an existing public file in place
+of the generated one, and `--only` picks the arrangements, which run one
+after another and delete their stores as they end.
+
+The second command checks two guests that miss the same object together,
+an object missing at the origin, wrong bytes from the cache, a damaged
+cache file, a cache emptied during a read, a damaged block in one clone, a
+put in one clone and clones that read after the backing is deleted.
+[Results](measurements/shared-storage.md)
+
 ### Run an atlas by source hash
 
 Use the same AP fixture and host address to run the two-Garden proof.
@@ -2368,7 +2396,7 @@ worktrees](source-build.md#programs-shared-between-worktrees): damaged and
 evicted entries, killed and simultaneous publishers, a changed compiler,
 `sourceof` and an edit during a build. `--host` leaves the VM out.
 
-After `gmake`, place the [pinned emoji font](../tests/noto/README.md#run)
+After `gmake full`, place the [pinned emoji font](../tests/noto/README.md#run)
 at `_build/noto/Noto-COLRv1.ttf` for the offline Home panel fixture.
 Run from the root on Apple silicon. The scripts share build artifacts.
 Run each after the previous one succeeds.
@@ -2757,7 +2785,7 @@ warning, the values after an exit with and without a commit, and the
 objects left in the store. [rootseed](../tests/rootseed.c) puts entries
 and objects into a version 1 form and damages one entry between boots.
 
-Run `python3 -Bu tests/compiler/corpus.py` after `gmake` and the
+Run `python3 -Bu tests/compiler/corpus.py` after `gmake full` and the
 [pinned Noto setup](../tests/noto/README.md) for the N8.5 positive
 programs. The host imports the trees and freezes stored records without
 requesting a checked manifest. A standalone file also supplies the roots
@@ -2782,8 +2810,8 @@ For a focused rerun with an existing compiler use
 `python3 -Bu tests/compiler/corpus.py --compiler _build/native/selfhost/stock3.bin layout.codec`.
 Include the full set to exercise scenarios that need several programs.
 
-Run `python3 -Bu tests/compiler/selfhost.py` to rebuild the standalone
-source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
+Run `python3 -Bu tests/compiler/selfhost.py` after `gmake full` to rebuild
+the standalone source compiler. Freeze stock and edited closures of `tests.compiler.scan.main`
 once. Starting with the C-built G seed, use each output as the next
 compiler in a fresh VM. Compare stages two and three of each revision,
 check a changed MOVZ for 42, then restore the stock inputs and require
@@ -3415,7 +3443,7 @@ position, object kind, source mask, requested mask and core decision
 operations run in the harness without a Lean comparison.
 
 For [Track C](bedrock_plan.md#a-freestanding-rights-check), run
-`python3 -Bu tests/compiler/bedrock.py` after `gmake` on the Mac with
+`python3 -Bu tests/compiler/bedrock.py` after `gmake full` on the Mac with
 the same Lean version. It runs `gmake conform`, builds the isolated
 [capability trials through all three discard passes](bedrock_plan.md#discard-unbinding-and-pair-teardown-together)
 and runs each alone under Linux. To repeat just the comparisons and
