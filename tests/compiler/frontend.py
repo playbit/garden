@@ -124,6 +124,16 @@ def regressions():
         ("dotted_owner", "global g int\nfn f x T = g.Box.a\nfn h x int = nope. -- why\n  Box.a\nfn i x T = 1f\n"
                          "fn main = { print it.Box.a }", "", False),
         ("no_argument", "fn f b (fn) = b ()\nfn main = f { let y = it; print y }", "", False),
+        # A type letter behind at is the caller's. Only what a program reaches has to be free of raw code.
+        ("raw_letter", "fn main = peek 4096 1\nfn peek a int, x T = { let r = at a T; let _ = copy r; let _ = x }", "", False),
+        ("raw_letter_build", "fn main = peek 4096 1\nfn peek a int, x T = { let r = at a T; let _ = copy r; let _ = x }", "app.main", True),
+        ("raw_unreached", "raw fn flush = asm \"dsb ishst\"\nfn unused = flush ()\nfn main = { let _ = at 4096 int }", "app.main", True),
+        # A mistake in a named type is told there, and what follows it where it stands.
+        ("named_buffer", "type Q = arr 0 int\nfn main = { let c = 1; let b = buffer Q; let d = 1 }", "", False),
+        ("named_raw", "type Q = arr 0 int\nfn main = { let c = 1; let b = at 4096 Q; let d = 1 }", "", False),
+        # A name defined twice is not followed by what is wrong with the program.
+        ("twice_no_main", "fn a = { }\nfn a = { }", None, True),
+        ("twice_bad_main", "fn a = { }\nfn a = { }\nfn main -> int = 1", None, True),
         # A loop variable's printer is chosen again for each root.
         ("printed_loop", "fn main = { var b = buffer int; push b 1; f b }\nfn f x T = { for i in x { print i } }", "", False),
         ("dotted", "", "", False),

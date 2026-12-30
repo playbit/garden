@@ -1192,7 +1192,8 @@ fn has_zero t ref types.Table, tree ref types.Source, root u32, storage bool -> 
 fn construct t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, expected u32 = {
   let token = tree.refs[int n.token]
   if token == 0 || token >= 0x80000000 then {
-    types.reject t 8 "expected a constructor"
+    let word = types.spelling tree n
+    if word.len == 1 && lex.upper word[0] then types.detail t 7 "unresolved name" n.token 0 0 else types.reject t 8 "expected a constructor"
     return
   }
   let owner = types.member tree.definitions (token - 1)
@@ -1995,7 +1996,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
     if resolve.typed word tree.nodes[int n.b].next then {
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
-    } else if parse.primitive word || parse.constructor word then {
+    } else if parse.primitive word || parse.constructor word || word.len == 1 && lex.upper word[0] then {
       types.detail t 7 "unresolved function" head.token 0 0
       return
     } else {
@@ -3529,7 +3530,7 @@ fn number_heads t ref types.Table, tree ref types.Source, frame ref Frame, seen 
         let _ = fold.count t tree tree.definitions[index].node 0
       }
       if index < 0 || t.values[index].state != fold.FOLDED then {
-        types.fail t "expected an integer constant"
+        if index < 0 && (types.spelling tree n).len == 1 then types.detail t 7 "unresolved name" n.token 0 0 else types.fail t "expected an integer constant"
         return top
       }
       let decl = tree.nodes[int tree.definitions[index].node]
@@ -6057,7 +6058,9 @@ fn checked_arguments t ref types.Table, tree ref types.Source, frame ref Frame, 
 
 -- Only an outer statement boundary can discard all the unfinished
 -- expression frames. Never resume a partially checked expression.
-fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local -> bool = {
+-- A mistake in a named type is told at that type, and the walk goes on
+-- in statement number of member.
+fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame, locals view Local, member u32, number u32 -> bool = {
   if stack.len == 0 || tree.nodes[int stack[0].node].kind != parse.Block then return false
   let n = tree.nodes[int stack[0].arg]
   if t.error.len != 0 then {
@@ -6069,6 +6072,8 @@ fn recover_statement t ref types.Table, tree ref types.Source, stack slice Frame
       if !types.collect t then return false
     }
   }
+  t.member = member
+  t.statement = number
   let d = tree.definitions[int t.member]
   let _, first, end = unit.locate tree.input d tree.input.tokens.len (int t.statement)
   for token in first..end {
@@ -6188,6 +6193,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var dropped = byte 0
   var reads = arr 3 int
   t.statement = 1
+  var number = u32 1
   var all_literal = false
   var ranges = buffer FieldUse
   var range_count = 0
@@ -6198,7 +6204,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var facts = buffer Narrowing
   var narrowed = 0
   var place = Temporary
-  if q.check_only && decl.kind == parse.Function && decl.flags == 1 then return
   let global_init = decl.kind == parse.Global || decl.kind == parse.Constant
   var id = if global_init then decl.b else decl.c
   let body_result = if global_init then field_type t tree decl 0 else result t fnc.signature
@@ -6216,7 +6221,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       t.written = false
     }
     if t.error.len != 0 || unresolved_statement t tree stack[0..depth] id then {
-      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] then return
+      if global_init || !recover_statement t tree stack[0..depth] locals[0..count] fnc.member number then return
       id = tree.nodes[int stack[0].arg].next
       if id == 0 then return
       depth = 1
@@ -6231,7 +6236,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       heads = 0
       range_count = 0
       t.scope = 1
-      t.statement = t.statement + 1
+      number = number + 1
+      t.statement = number
       reading = false
       context = if tree.nodes[int id].next == 0 then body_result else types.intern t types.Unit 0 0
       continue
@@ -6446,11 +6452,15 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           context = 0
           continue
         }
-        parse.At => {
-          if !t.check_only then types.fail t "unsupported expression in specialization"
-          value = types.intern t types.Ref (types.read t tree n.b 0) 0
-          access.writable = true
-          access.root = STATIC
+        parse.At | parse.Assembly => {
+          if !types.recovering t then types.fail t "unsupported expression in specialization"
+          context = if n.kind == parse.At then types.intern t types.Int 0 0 else 0
+          frame.arg = if n.kind == parse.At then n.a else n.b
+          if frame.arg == 0 then value = types.intern t types.Unit 0 0 else {
+            depth = save stack depth frame
+            id = frame.arg
+            continue
+          }
         }
         _ => types.fail t "unsupported expression in specialization"
       }
@@ -6539,6 +6549,26 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
             moves.finish tracking frame locals[0..count] true
           }
           value = binary_value t tree n frame op value all_literal
+        }
+      }
+      parse.At => {
+        let integer = types.intern t types.Int 0 0
+        lend t integer value access
+        if !fits t integer value true then types.mismatch t "index must be an int" integer value
+        t.in_body = true
+        value = types.intern t types.Ref (types.read t tree n.b 0) 0
+        t.in_body = false
+        if t.member == fnc.member then t.statement = number
+        access = Access { writable = true, root = STATIC }
+      }
+      parse.Assembly => {
+        lend t 0 value access
+        access = Access { }
+        frame.arg = tree.nodes[int frame.arg].next
+        if frame.arg == 0 then value = types.intern t types.Unit 0 0 else {
+          depth = save stack depth frame
+          id = frame.arg
+          context = 0
         }
       }
       parse.Panic => {
@@ -6787,7 +6817,8 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           held = end_statement t frame.heads held
           if depth == 0 && !global_init then {
             frame.outer_locals = count
-            t.statement = t.statement + 1
+            number = number + 1
+            t.statement = number
           }
           depth = save stack depth frame
           id = frame.arg
@@ -6949,7 +6980,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
       continue
     }
     if n.kind == parse.Global then {
-      if !q.check_only && n.c != 0 then types.fail t "placed global requires raw code"
+      if !types.recovering t && n.c != 0 then types.fail t "placed global requires raw code"
       if n.b != 0 then {
         if s.definitions[int member].mark == 0 then return member + 1
       } else global_zero t tree member (field_type t tree n 0)
@@ -6971,7 +7002,7 @@ fn pending q ref Queue, t ref types.Table, tree ref types.Source, s ref snapshot
 
 fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, member u32, bodies ref buffer Body, inferred opt view u32 = {
   let d = tree.definitions[int member]
-  if !q.check_only && tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
+  if !types.recovering t && tree.nodes[int d.node].c != 0 then types.fail t "placed global requires raw code"
   let first = sites.len
   let begin = t.reads.len
   t.read_cursor = u32 begin

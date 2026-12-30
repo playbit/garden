@@ -1885,40 +1885,6 @@ fn prelude_signatures out ref buffer byte, names ref Names, b ref bind.Bindings,
 
 type Mode = enum#byte Declarations#0 | Program#1 | Definition#2 | Named#3 | Text#4 | Whole#5
 
--- Each program needs a fresh stack budget and an independent set
--- of persistence keys. Declarations are checked together first.
-fn raw_sites tree ref types.Source, out ref buffer byte = {
-  for member in tree.program {
-    let d = tree.definitions[int member]
-    let decl = tree.nodes[int d.node]
-    if decl.kind == parse.Global && decl.c != 0 then {
-      site out "E031" tree.input d 0
-      parse.put out (if tree.nodes[int decl.c].kind == parse.Align then "Raw align on a global (A9)\n" else "Raw section on a global (A9)\n")
-    }
-    if decl.kind != parse.Function || decl.flags == 1 then continue
-    var token = d.token
-    while token < tree.input.tokens.len && tree.input.tokens[token].kind != lex.End {
-      if int member + 1 < tree.definitions.len && token >= tree.definitions[int member + 1].token then break
-      let target = tree.refs[token]
-      if target != 0 && target < 0x80000000 then {
-        let owner = types.member tree.definitions (target - 1)
-        let callee = tree.nodes[int tree.definitions[owner].node]
-        if callee.kind == parse.Function && callee.flags == 1 then {
-          site out "E031" tree.input d (statement tree.input d token)
-          parse.put out "Raw raw fn "
-          parse.put out (types.spelling tree callee)
-          parse.put out " (A9)\n"
-        }
-      }
-      if tree.input.tokens[token].kind == lex.At then {
-        site out "E031" tree.input d (statement tree.input d token)
-        parse.put out "Raw at (A9)\n"
-      }
-      token = token + 1
-    }
-  }
-}
-
 fn duplicate_parameters out ref buffer byte, tree ref types.Source, d snapshot.Definition, first u32, kind str = {
   var id = first
   while id != 0 {
@@ -2280,10 +2246,6 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     tree.program = valid[0..valid.len]
   }
   if out.len != previous_errors && (mode != Whole || previous_errors != 0) || !s.standalone && previous_errors != 0 then return 1
-  if mode == Text || mode == Program then {
-    raw_sites tree out
-    if out.len != 0 then return 1
-  }
   for member in tree.program {
     let decl = tree.nodes[int tree.definitions[int member].node]
     if decl.kind != parse.Type then continue
@@ -2309,6 +2271,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   if entry && diagnostics.len == 0 && t.error.len == 0 then {
     let d = s.definitions[s.root]
     if !instance.checked_program_target t tree d then {
+      if out.len != 0 then return 1
       site out "E008" tree.input d 0
       parse.put out "Type a program needs a body, no result and at most one transferable argument\n"
       return 1
@@ -2333,7 +2296,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   }
   if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder messages (if typed then Some inferred[0..inferred.len] else None)
   if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
-  if t.error.len == 0 && diagnostics.len == 0 && entry then {
+  if t.error.len == 0 && diagnostics.len == 0 && out.len == 0 && entry then {
     validate.spawned_programs out tree b q
     if out.len != 0 then return 1
     if executable.len != 0 then tree.program = executable[0..executable.len]
@@ -2352,7 +2315,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     push out 10
     return 1
   }
-  if mode == Text && (bind.lookup b s tree.input "main").owner == 0 then {
+  if mode == Text && out.len == 0 && (bind.lookup b s tree.input "main").owner == 0 then {
     parse.put out "E007 ?:0 Unresolved fn main (pending)\n"
     return 1
   }
