@@ -17,6 +17,7 @@ type Box = rec n int, tx wchan int, xs buffer int
 type Name = rec text str, n int
 type Held = rec tx wchan int, name Name, n int
 type Deep = rec held Held, n int
+type Mix = rec tap Tap, name Name, n int
 type May = rec tx opt wchan int, n int
 fn ints n int -> buffer int = { var xs = buffer int; for i in 0..n { push xs i }; xs }
 fn name n int -> Name = Name { (if n == 0 then "none" else "a text past fifteen bytes"), n }
@@ -46,6 +47,7 @@ CALLS = {
     "named": "let c = tap t; let _ = take c Q",
     "inner": "let _ = take (tap t) (take (tap t) Q)",
     "element": "var a = arr 2 opt Tap; a[0] = Some (tap t); let _ = given a[0] Q",
+    "pushed": "var b = buffer Mix; push b Mix { (tap t), N, 3 }; assert b[0].name.n == 5",
     "start": "let b = spawn coro hold (tap t) Q; let _ = await b",
     "awaited": "let b = spawn coro later (clone t.tx); let _ = take (try await b) Q",
     "renewed": "var c = tap t; let _ = take c (if true then { c = tap t; Q } else 0)",

@@ -5863,6 +5863,7 @@ fn nested f ref Func, s ref Builder, imports ref Imports, tree ref types.Source,
         if !aggregate.transfer_bytes f s addr 0 (int t.layouts[int item.plain].size) imports.clear imports.move then return "nested reset capacity"
         put s addr
       }
+        if owns_fields t item then s.owner[s.count - 1] = item.plain
     } else if home >= int ADDRESS then {
       let dst = if home == int ADDRESS then take s else s.path.slots[home - int ADDRESS]
       if home == int ADDRESS then first = first - 1
