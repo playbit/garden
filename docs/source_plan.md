@@ -756,10 +756,11 @@ proceed independently.
    target. The Pi and hosted installation were simulated.
 
 **Decision.** Require all three results before removing the build tags
-or their rows. The third found no cheaper replacement for the key. Show the cost of rebuilding is acceptable, offline and recovery
-promises hold, and service admission is at least as strict with an empty
-cache. Keep the existing mechanism if the alternative only moves its
-complexity elsewhere. Track separately what can disappear sooner.
+or their rows. The third found no cheaper replacement for the key. Show
+the cost of rebuilding is acceptable, offline and recovery promises hold,
+and service admission is at least as strict with an empty cache. Keep the
+existing mechanism if the alternative only moves its complexity elsewhere.
+Track separately what can disappear sooner.
 
 | When this works | Candidate deletion |
 |---|---|

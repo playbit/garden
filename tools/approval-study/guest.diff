@@ -1,5 +1,5 @@
 diff --git a/apps/init.c b/apps/init.c
-index e14ad2c7a..55f31f067 100644
+index e14ad2c7a..662109c78 100644
 --- a/apps/init.c
 +++ b/apps/init.c
 @@ -166,6 +166,7 @@ static uint64_t      compiler_size; /* of the Memory it holds until compiler_pre
@@ -20,7 +20,7 @@ index e14ad2c7a..55f31f067 100644
          case SYS_BOOT_CLIPBOARD: clipboard_device = cap; return;
          case SYS_BOOT_AGENT:     agent = cap; return;
          case SYS_BOOT_PEER:      peer = cap; return;
-@@ -5731,6 +5735,82 @@ static int64_t stage_binary(
+@@ -5731,6 +5735,83 @@ static int64_t stage_binary(
      return r < 0 ? r : (int64_t)e.size;
  }
  
@@ -78,9 +78,10 @@ index e14ad2c7a..55f31f067 100644
 +
 +/* Kind a: init prepared this selection. Kind c: the owner chose it, and
 + * only a prepared one can be. Each goes in the same SYNC as the slot, so
-+ * they agree on both sides of a power cut. A leftover of a refused commit
-+ * names a selection init did build. The console line is what a runner that
-+ * kept the decision itself would have to be told, before this returns. */
++ * they agree on both sides of a kill. After a refused commit the tag stays
++ * in the cache, and a later commit can keep it. The console line is what a
++ * runner that kept the decision itself would have to be told, before this
++ * returns. */
 +static int64_t approve(uint8_t kind, const struct sys_boot_slot* h) {
 +    if (!build_jobs || !boot_source(h)
 +        || (kind == 'c' && seal_verdict('a', h->binding)[0] != 'a'))
@@ -103,7 +104,7 @@ index e14ad2c7a..55f31f067 100644
  /* The rest of the slot is private until all builds have succeeded. Restore
   * the old trial on a cache read or commit failure. */
  static int64_t stage_write(struct sys_boot_slot* h) {
-@@ -5739,8 +5819,11 @@ static int64_t stage_write(struct sys_boot_slot* h) {
+@@ -5739,8 +5820,11 @@ static int64_t stage_write(struct sys_boot_slot* h) {
          && (!boot_source(h) || memcmp(h->init_hash, bootstrap_digest, 32)
              || memcmp(h->bedrock_hash, bedrock_digest, 32)))
          return SYS_E_UNSUPPORTED;
@@ -116,19 +117,42 @@ index e14ad2c7a..55f31f067 100644
      if (r < 0)
          return r;
      memcpy(slot_save, b, SYS_BLOCK_SIZE);
-@@ -6013,7 +6096,10 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
- /* Replacing just the header requires identical, checked inline regions. */
- static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes) {
-     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
--    int64_t               res = cell_space_prepare(current);
-+    int64_t               res = approve('c', target);
-+    if (res < 0)
-+        return res;
-+    res = cell_space_prepare(current);
-     if (res < 0)
-         return res;
-     memcpy(slot_save, current, bytes);
-@@ -7944,7 +8030,7 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
+@@ -6098,6 +6182,16 @@ static int64_t check_build(const struct sys_boot_slot* target) {
+ 
+ /* Keep the checked inline bytes of the running system. Selection spends
+  * no attempt and does not authorize a restart or confirmation. */
++/* STUDY: only the owner's own requests come here. Recovery and a return
++ * install what was chosen before, so they write no tag. */
++static int64_t write_chosen(const struct sys_boot_slot* target, uint64_t bytes) {
++    if (study[0] == 'c' && build_jobs && boot_source(target)
++        && seal_verdict('a', target->binding)[0] != 'a')
++        return INIT_E_CHANGED;
++    int64_t r = approve('c', target);
++    return r < 0 ? r : write_current(target, bytes);
++}
++
+ static int64_t choose(const struct init_request* q) {
+     const struct sys_boot_slot* trial = slot_at(SYS_BOOT_SLOT_TRIAL);
+     if (!reviewed(q) || memcmp(q->hash, trial->binding, 32))
+@@ -6106,7 +6200,7 @@ static int64_t choose(const struct init_request* q) {
+         || !memcmp(trial->binding, launch_build, 32))
+         return SYS_E_INVALID;
+     int64_t r = check_build(trial);
+-    return r < 0 ? r : write_current(trial, sizeof *trial);
++    return r < 0 ? r : write_chosen(trial, sizeof *trial);
+ }
+ 
+ /* A boot from good normally leaves the failed selection for inspection.
+@@ -6169,7 +6263,7 @@ static int64_t activate(const uint8_t root[SHA256_SIZE]) {
+     if (k < 0) {
+         return INIT_E_NOBINARY;
+     }
+-    return write_current(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
++    return write_chosen(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+ }
+ 
+ /* Rotate the single previous header in the same SYNC as good. Return
+@@ -7944,7 +8038,7 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
  /* A slot pins bytes. To grant authority, additionally require the local
   * program's authenticated build to name that very object. Never compile
   * while deciding which services can receive management endpoints. */
@@ -137,7 +161,7 @@ index e14ad2c7a..55f31f067 100644
      if (!build_jobs || memcmp(code, expected, 32))
          return false;
      uint8_t             key[COMPILED_KEY];
-@@ -7956,6 +8042,71 @@ static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t
+@@ -7956,6 +8050,71 @@ static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t
          && !memcmp(result.meta.binary, p->binary, 32);
  }
  
@@ -209,7 +233,7 @@ index e14ad2c7a..55f31f067 100644
  /* sys.desktop.root.Services. Init keeps the administration channels. */
  struct services {
      uint8_t source[32], gateway[32], vault[32], clipboard[32], gpu[32];
-@@ -7972,6 +8123,7 @@ static void source_services(const struct services* q) {
+@@ -7972,6 +8131,7 @@ static void source_services(const struct services* q) {
      home_cell = display_owner = root_slot_for_role[ROLE_HOME];
      int64_t mounted = fs != NONE ? start_filesystem() : NONE;
      int64_t index = start_source();
@@ -217,7 +241,7 @@ index e14ad2c7a..55f31f067 100644
      system_root.managed = agent && verified_service(gateway, q->gateway, gateway_code);
      /* An offline desktop can run a local session. Only the authenticated
       * service may receive the device or serve operator-launched clients. */
-@@ -8195,6 +8347,12 @@ static bool source_event(const struct sys_event* e) {
+@@ -8195,6 +8355,12 @@ static bool source_event(const struct sys_event* e) {
      if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
          || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
          fail("invalid source root message");

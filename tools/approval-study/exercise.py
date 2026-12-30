@@ -383,6 +383,19 @@ def cases(only):
                 g.close()
         raise RuntimeError("never interrupted before readiness")
 
+    def unprepared(label):
+        """The owner chooses a staged selection whose prepared tag is gone."""
+        g = Garden(label, "pending", key)
+        try:
+            g.tamper("unprepare")
+            assert observe(g, study="choice")["build"] == build["b"]
+            said = g.cli("choose", *choice(g), ok=False)
+            assert "changed" in said, said
+            g.halt()
+            return observe(g, study="choice")
+        finally:
+            g.close()
+
     def cut_choice(delay):
         def run(label):
             g = Garden(label, "pending", key)
@@ -478,6 +491,7 @@ def cases(only):
         "edited gateway, choice": simple("other", None, "choice"),
         "prepared tag used as chosen": simple("pending", "promote", "choice"),
         "changed child, key present": altered,
+        "choice without a prepared tag": unprepared,
         "fallback without rows": lambda label: fallback(label, "rows"),
         "interrupted confirmation without rows": lambda label: unconfirmed(label, "rows"),
         "fallback to good": fallback,
@@ -520,6 +534,7 @@ def cases(only):
         "edited gateway, rows": dict(build="D", granted=clip),
         "edited gateway, choice": dict(build="D", choice="approved", granted=clip),
         "prepared tag used as chosen": dict(build="C", seal="approved", choice="refused", granted=[], confirmed=False),
+        "choice without a prepared tag": dict(build="B", choice="approved", granted=all3),
         "changed child, key present": dict(build="B", granted=all3, child="same"),
         "fallback to good": dict(build="A", granted=all3, confirmed=False),
         "fallback without rows": dict(build="A", granted=all3, rows="refused", confirmed=False),

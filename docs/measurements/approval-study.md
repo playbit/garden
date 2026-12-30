@@ -32,14 +32,18 @@ flowchart LR
     Init -->|not chosen| Local["Local desktop,<br/>files intact"]
 ```
 
-Staging names a source hash. Choosing or activating names the exact build.
-So init writes a *prepared* tag when it stages and a *chosen* tag when the
-owner chooses, and only a prepared selection can become chosen. Each tag is
-32 bytes of HMAC-SHA-256 under the existing installation key. It covers its
-kind, the installation ID, the slot's binding and the three service codes
-the image permits. The binding covers Bedrock, init, every ordered P and B,
-the catalog and the child edges. Current and good need the chosen tag. An
-explicit trial needs the prepared one, since the boot line names it.
+Staging names a source hash. `choose` names the exact build. `activate`
+names a source hash and takes the staged build that has it. So init writes
+a *prepared* tag when it stages and a *chosen* tag when the owner asks for
+`choose` or `activate`. Both refuse a selection whose prepared tag fails.
+Recovery and a return install an earlier choice and write no tag.
+
+Each tag is 32 bytes of HMAC-SHA-256 under the existing installation key. It
+covers its kind, the installation ID, the slot's binding and the three
+service codes the image permits. The binding covers Bedrock, init, every
+ordered P and B, the catalog and the child edges. Current and good need the
+chosen tag. An explicit trial needs the prepared one, since the boot line
+names it.
 
 ## Who decides, and what remembers it
 
@@ -94,6 +98,7 @@ More cases with both tags:
 | Killed before confirmation, with and without compiler rows | B's second attempt, confirmed, all |
 | Both attempts of B spent, with and without compiler rows | A from good, all |
 | Authorized return, `system=previous`, with and without compiler rows | A confirmed. No services in that boot, all after the next restart |
+| C chosen after its prepared tag was deleted | refused, B stays with all |
 | Changed child, key present | two attempts without services, never good, then B with all |
 | Changed child confirmed by a boot without the key, then a return | B, all after the next restart |
 | Tags deleted | none |
@@ -102,24 +107,27 @@ More cases with both tags:
 | Unkeyed digest in place of the tags | none |
 | Gateway edited, staged and chosen by the owner | clipboard only. The image permits its own gateway |
 | Disk without its key, then stage and activate again | none, then all under a new key, about 13 s with the compiles |
-| Killed 0 to 120 ms after `choose`, 24 times in four runs | B or C, both seen, chosen tag present every time |
-| Killed 100 to 1,000 ms into `stage`, 48 times in four runs | no slot and no tag, or both |
+| Killed 0 to 120 ms after `choose`, 36 times in six runs | B or C, both seen, chosen tag present every time |
+| Killed 100 to 1,000 ms into `stage`, 72 times in six runs | no slot and no tag, or both |
 
 Apart from that recovery, no boot compiled anything, and every boot read back the
 note written before the update. The kills are SIGKILL of the VM. They test
 the order of commits. Writes already handed to the Mac survive them, so they
 say nothing about a lost device flush.
 
-Three of four runs passed all 72 cases. The other missed one, where Home was
-ready before the kill. The driver now repeats that case. Earlier
-runs of a smaller table timed out on the trial and fallback cases, because
-the probe asked for slots, which init answers only on a confirmed current.
+The final patch passed all 73 cases in two runs. Four runs before it wrote
+the chosen tag in every change of current, recovery included, and had no
+case for a deleted prepared tag. Three of those passed all 72. The other
+missed one, where Home was ready before the kill. The driver now repeats
+that case. Earlier runs of a smaller table timed out on the trial and
+fallback cases, because the probe asked for slots, which init answers only
+on a confirmed current.
 
 **A boot without the key cannot check a tag.** It gives no services, and it
 confirms as it does today. The Mac runner gives the key only to command
 lines it recognizes, so a typed `system=previous` is such a boot. Refusing
-to confirm it would undo an authorized return after two attempts. Init
-refuses promotion only when it has the key and the tag fails.
+to confirm it would undo an authorized return if the next boot had no key
+either. Init refuses promotion only when it has the key and the tag fails.
 
 ## What a digest outside the store costs
 
@@ -134,15 +142,19 @@ A real one needs:
   Compare the two again after a crash
 - a way to approve a restore.
 
+The record must keep the trial apart from current. The test told init only
+of B and A, so C got nothing. A plain list that also held the staged C would
+admit it as current.
+
 The boots show why the order matters:
 
 | Runner's record | Disk | Services |
 |---|---|---|
-| B and A | power lost before B was chosen | all, for A |
+| B and A | killed before B was chosen | all, for A |
 | A only | B already chosen | **none**, B still confirmed itself |
 | C and B | restored backup of A | **none** until told |
 
-In two of the 48 stage kills init had announced the selection and the
+In three of the 72 stage kills init had announced the selection and the
 store had not committed. The middle row turns a lost message into a desktop that
 cannot be managed.
 
@@ -170,7 +182,7 @@ original, since the installation ID is in the store.
 
 One disk with A, B and C had 16 compiler rows, 3,692 bytes of keys and
 values. Three prepared and two chosen tags take 325 bytes. Neither includes
-KV pages. 135 boots spent a median 23 µs reading three rows and 12 µs
+KV pages. 205 boots spent a median 24 µs reading three rows and 13 µs
 reading one tag. The slowest took ten times longer or more, so read these as
 "both small".
 
@@ -182,6 +194,12 @@ reading one tag. The slowest took ten times longer or more, so read these as
 - A copy of the whole profile is the same installation.
 - A boot without the key confirms a changed selection, which replaces good.
   The one it replaced stays reachable as previous.
+- Falling back to B relies on an intact good slot. An editor of the disk can
+  change good as well. The desktop then stays changed, without services.
+- Panel recovery on the Pi copies good to current by itself. The Mac cannot
+  start it, so that path was read and not run. It writes no tag.
+- After a choice whose commit failed, its tag stays in the cache and a later
+  commit can keep it. Production should remove it.
 - The study keeps old tags. Production should drop those no slot names.
 - A changed image with other service codes was not tried. The statement names
   them, so it would need a new choice, as today's exact code check needs

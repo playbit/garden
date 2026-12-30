@@ -498,7 +498,7 @@ checks the table against a digest stored with it. An editable store cannot
 vouch for its own choice. In [the approval study](measurements/approval-study.md)
 init tagged the whole selection and its three services with the existing
 installation key, once when it prepared them and again when the owner
-chose that exact build, each in the slot's own commit. That is the
+chose or activated them, each in the slot's own commit. That is the
 proposed design. It cannot tell an older genuine disk from an authorized
 return. Detecting that needs a record outside the store. If approval is
 unavailable, withhold the sensitive grant and offer recovery. Never

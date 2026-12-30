@@ -106,6 +106,12 @@ void cell_main(const struct sys_boot_info* boot) {
         n = drop_keys('i', COMPILED_KEY);
     } else if (op("unseal")) {
         n = drop_keys('a', APPROVAL_KEY) + drop_keys('c', APPROVAL_KEY);
+    } else if (op("unprepare")) {
+        /* Only the staged selection loses its tag. */
+        uint8_t key[APPROVAL_KEY] = { 'a' };
+        memcpy(key + 1, slot_at(SYS_BOOT_SLOT_TRIAL)->binding, 32);
+        cell_assert(!cache_write(key, sizeof key, NULL, 0));
+        n = 1;
     } else if (op("child")) {
         n = change(current, "home: on screen", true);
     } else if (op("gateway")) {
