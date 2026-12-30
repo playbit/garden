@@ -3829,8 +3829,7 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     let parent = tree.nodes[int next.node]
     if parent.kind != parse.Index && parent.kind != parse.Field && !split_buffer t (instance.outer t value) then return "unsupported handle buffer use"
     let result = next.node == 0 && next.phase >= 0 || parent.kind == parse.Return
-    let chosen = sequence_choice tree next.node && parent.a != id
-    if writes[int id] & BORROW_HANDLE == 0 && (result || chosen) then consume_owner f s tree n
+    if writes[int id] & BORROW_HANDLE == 0 && result then consume_owner f s tree n
   }
   if slot > 0x80000000 && slot <= 0x80000000 + u32 locals then {
     let local = int (slot - 0x80000000)
