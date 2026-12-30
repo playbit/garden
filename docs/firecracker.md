@@ -64,7 +64,9 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
   the drive says `Writeback`, so the runner always does.
 - **A staged system** boots from its store with `root.cpio` and the line
   `system=ROOT`. [`stage.py`](../tests/firecracker/stage.py) stages one on a
-  Mac, where the trusted build is.
+  Mac, where the trusted build is. The root is the caller's choice, not a
+  verified installed system: an earlier copy of the store, put back, boots
+  just as well.
 - **RUN/agent.sock** carries the guest's [agent records](../cell/agent.h) and
   **RUN/peer.sock** the peer's bytes, both raw and for one client at a time.
   `vzrun` serves many agent clients over one such stream. Here that is the
