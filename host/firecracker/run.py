@@ -68,7 +68,8 @@ class Port:
         self.on_open = on_open
         self.guest = self.client = None
         self.changed = asyncio.Condition()
-        self.done = asyncio.Event()  # the guest's stream has ended and its client has the rest
+        self.done = asyncio.Event()  # no guest's stream is on, and its client has the rest
+        self.done.set()
 
     async def wake(self):
         async with self.changed:
@@ -117,7 +118,7 @@ class Port:
 
     async def drain(self):
         """What the guest sent last is still on its way to a slow client."""
-        if self.guest and self.client:
+        if self.client:
             try:
                 await asyncio.wait_for(self.done.wait(), DRAIN_SECONDS)
             except asyncio.TimeoutError:
