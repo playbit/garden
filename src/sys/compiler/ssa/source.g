@@ -8341,17 +8341,25 @@ fn settle_owners tree ref types.Source, t ref types.Table, inferred slice u32, w
   var stack = u32 0
   var room = true
   lending.places tree lending.Place { arg, false } { place =>
-    let n = tree.nodes[int place.node]
-    let tries = n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try
-    let source = if tries then tree.nodes[int n.a] else n
-    let settled = source.kind == parse.Name && assigned tree t inferred tree.refs[int source.token] item.plain
-    if settled then {
+    let choice = holds_choice tree place.node
+    if !choice && replaced tree t inferred place.node item.plain then {
       if stack == 0 then stack = stack_run 1 active need
       if stack == 0 then room = false else push writes Write { place.node, stack | SETTLED_VALUE }
     }
-    !tries && !settled
+    choice
   }
   room
+}
+
+-- Whether a value may lie in a local that is given such a record.
+fn replaced tree ref types.Source, t ref types.Table, inferred slice u32, node u32, record u32 -> bool = {
+  var found = false
+  lending.places tree lending.Place { node, false } { place =>
+    let n = tree.nodes[int place.node]
+    if n.kind == parse.Name && assigned tree t inferred tree.refs[int n.token] record then found = true
+    !found
+  }
+  found
 }
 
 -- Whether any assignment gives a local in this slot such a record. It can be
