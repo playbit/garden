@@ -1,6 +1,6 @@
 """Compare Garden's UTF-8 break map with Unicode 16 LineBreakTest, byte by byte.
 
-After gmake, run python3 tests/text_line_break.py. To run the guest on another
+After gmake full, run python3 tests/text_line_break.py. To run the guest on another
 Mac, use --build-only, boot the resulting binary with incognito=1, then pass
 the guest console to --check. The fixture's Unicode License V3 is beside it.
 """
