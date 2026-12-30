@@ -284,7 +284,7 @@ fn layout t ref types.Table, tree ref types.Source, fields ref buffer u32, value
       }
     } else {
       values[int v.id] = measure t tree ty stack[depth - 1].value values[0..values.len]
-      if t.error.len != 0 && (t.code == 25 || t.code == 26) && t.actual == 0 then {
+      if t.error.len != 0 && (t.code == 4 || t.code == 25 || t.code == 26) && t.actual == 0 then {
         t.actual = v.id
         if ty.kind == types.Slice || ty.kind == types.Array || ty.kind == types.Buffer then {
           t.subject = u32 values[int ty.a].flags
@@ -414,10 +414,14 @@ fn first_part t ref types.Table, fields slice u32, values slice Value, root u32,
 -- The first reference in a type, one that a refused holder hides too.
 fn first_reference t ref types.Table, tree ref types.Source, fields ref buffer u32, root u32, slices bool -> u32 = {
   var stack = buffer u32
+  var seen = buffer bool
   var depth = instance.save stack 0 root
   while depth != 0 {
     depth = depth - 1
     let id = stack[depth]
+    while seen.len <= int id { push seen false }
+    if seen[int id] then continue
+    seen[int id] = true
     let ty = t.items[int id]
     if ty.kind == types.Ref || ty.kind == types.View || slices && ty.kind == types.Slice then return id
     match ty.kind {
@@ -459,6 +463,7 @@ fn check_message t ref types.Table, tree ref types.Source, fields ref buffer u32
     return
   }
   if seen.len == 256 then {
+    values[int message].laid = values[int message].laid | REFUSED
     types.reject t 4 "more than 256 message types"
     return
   }
@@ -478,11 +483,16 @@ fn mailbox_message t ref types.Table, tree ref types.Source, fields ref buffer u
     while visited.len <= int id { push visited 0 }
     if visited[int id] != 0 then continue
     visited[int id] = 1
+    let ty = t.items[int id]
+    if ty.kind == types.Array then {
+      layout t tree fields values ty.a
+      if t.error.len != 0 then return
+      let element = values[int ty.a]
+      if element.shape == FIXED && element.flags & HANDLE == 0 then continue
+    }
     layout t tree fields values id
     if t.error.len != 0 then return
     let item = values[int id]
-    let ty = t.items[int id]
-    if ty.kind == types.Array && values[int ty.a].shape < SIZED && item.flags & HANDLE == 0 then continue
     if item.shape >= SIZED then {
       t.actual = id
       types.reject t 29 "variable-size mailbox message"
@@ -1056,14 +1066,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           let _ = types.collect t
         } else mark_mapped t fields[0..fields.len] values[0..values.len] element
       }
-      instance.Message | instance.MailboxMessage => {
-        check_message t tree fields values seen id
-        if !t.check_only && t.error.len == 0 && site.kind == instance.MailboxMessage then {
-          mailbox_message t tree fields values id
-          unit.application_error t tree
-          let _ = types.collect t
-        }
-      }
+      instance.Message => check_message t tree fields values seen id
       instance.Encoded | instance.Stored | instance.Spawned => {
         check_message t tree fields values seen id
         if t.error.len == 0 then {

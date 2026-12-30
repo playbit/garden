@@ -113,6 +113,7 @@ def regressions():
                          "let t = spawn coro empty; let _ = await t; let _ = now () }", None, False),
         # The default store has one writer.
         ("two_stores", "persist p int\nfn main = { print p (recordstage 1) }", "app.main", True),
+        ("two_stores_initializer", "persist p int\nglobal g int = recordstage 1\nfn main = print p g", "app.main", True),
         ("unit_and_space", "const app u64 = 5\nfn main = app.f ()", "", False),
         ("used_for", "fn main = { use app; for app in 0..2 { print app } }", "", False),
         ("used_if", "fn o -> opt int = Some 1\nfn main = { use app; if let app = o () then print app }", "app.main", True),

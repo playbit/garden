@@ -1207,7 +1207,7 @@ fn whole out ref buffer byte, t ref types.Table, tree ref types.Source -> int = 
         if lex.same (types.spelling tree tree.nodes[int prior]) (types.spelling tree tree.nodes[int decl.b]) then known = true
       }
       if !known then push blobs decl.b
-    } else if decl.kind == parse.Function && !records then {
+    } else if (decl.kind == parse.Function || decl.kind == parse.Global) && !records then {
       for node in tree.nodes[int d.node..validate.end tree (int member)] {
         if validate.record_call tree node then records = true
       }
