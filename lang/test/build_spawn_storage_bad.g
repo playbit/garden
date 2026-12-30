@@ -3,7 +3,8 @@
 -- build: E030 b:1 Persistent y writes bb
 -- What the spawned cell of a child reads is no store of the child's (a),
 -- and opening an object writes its store, which only its own cell may (b).
-type Log = rec o obj int
+type Slot = rec o obj int
+type Log = rec s arr 2 Slot
 persist p int in aa
 persist log Log in bb
 fn grand n int = print n p
@@ -12,7 +13,7 @@ fn child n int = {
   drop g
 }
 fn opens n int = {
-  let o = try openobj log.o
+  let o = try openobj log.s[0].o
   print n (objref o)
   drop o
 }

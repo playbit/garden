@@ -181,7 +181,9 @@ fn spawn_site out ref buffer byte, tree ref types.Source, b ref bind.Bindings, n
       while arg != 0 && left != 0 {
         let param = types.operand tree arg
         var base = param
-        while base.kind == parse.Field { base = types.operand tree base.a }
+        while base.kind == parse.Field || base.kind == parse.Index {
+          base = types.operand tree base.a
+        }
         let dest = fold.declaration tree base
         if dest >= 0 then {
           let obj = tree.nodes[int tree.definitions[dest].node]
