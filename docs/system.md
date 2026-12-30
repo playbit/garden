@@ -493,22 +493,25 @@ changed child, role or resource request cannot inherit approval just
 because the root executable stayed the same. A shared result carries
 no local capabilities.
 
-**Open question.** What trusted state lets the boot owner recognize
-that decision after restart? The [slot digest](../cell/boot.h) checks
-the table against a digest stored with it. An editable store cannot
-vouch for its own choice. Try an expected identity held by the existing
-trusted boot owner, covering the exact result and allowed use. Specify
-how it survives a power cut, a new foundation, an authorized return and
-a restored backup. If approval is unavailable, withhold the sensitive
-grant and offer recovery. Never silently approve a copied store.
+**What recognizes that decision after restart.** The [slot digest](../cell/boot.h)
+checks the table against a digest stored with it. An editable store cannot
+vouch for its own choice. In [the approval study](measurements/approval-study.md)
+init tagged the whole selection and its three services with the existing
+installation key, once when it prepared them and again when the owner
+chose or activated them, each in the slot's own commit. That is the
+proposed design. It cannot tell an older genuine disk from an authorized
+return. Detecting that needs a record outside the store. If approval is
+unavailable, withhold the sensitive grant and offer recovery. Never
+silently approve a copied store.
 
 Today init authenticates [persistent build rows](store.md#the-binary-cache)
 with a private installation key. Privileged service admission and
-collection still consult them. Keep those checks until the
-[three studies](source_plan.md#making-build-results-disposable) establish
-a replacement. Only the dedicated build-cache secret is in question.
-Device identity, vault protection, membership and foundation approval
-retain their own requirements.
+collection still consult them. Admission checks the gateway, clipboard
+and vault only. It does not notice another changed child or edge. Keep
+those checks until the [three studies](source_plan.md#making-build-results-disposable)
+establish a replacement. Only what the installation key vouches for is in
+question. Device identity, vault protection, membership and foundation
+approval retain their own requirements.
 
 ### Preparing and starting software
 
