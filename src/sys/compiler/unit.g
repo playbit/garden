@@ -1502,6 +1502,61 @@ fn report out ref buffer byte, s ref snapshot.Snapshot, tree ref types.Source, t
   }
 }
 
+-- The token past an argument: a group, a name or a literal, and what is
+-- read from it.
+fn past_argument input ref parse.Input, first int -> int = {
+  var i = first
+  while input.tokens[i].kind == lex.Full || !parse.starts input.tokens[i].kind && input.tokens[i].kind != lex.Lbrace && parse.starts_expression input i parse.Normal { i = parse.after input i }
+  loop {
+    var depth = 0
+    loop {
+      match input.tokens[i].kind {
+        lex.Lparen | lex.Lbrace | lex.Lbracket => depth = depth + 1
+        lex.Rparen | lex.Rbrace | lex.Rbracket => depth = depth - 1
+        lex.End => return i
+        _ => { }
+      }
+      i = parse.after input i
+      if depth <= 0 then break
+    }
+    if input.tokens[i].kind == lex.Dot then i = parse.after input i else if input.tokens[i].kind != lex.Lbracket then return i
+  }
+}
+
+-- The checker reads no argument of a call with too few or too many, nor
+-- one that stands where a block belongs. Their names stay unreported.
+fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse.Node, first_param u32, caller int = {
+  var params = 0
+  var args = 0
+  var id = first_param
+  while id != 0 {
+    params = params + 1
+    id = p.nodes[int id].next
+  }
+  id = call.b
+  while id != 0 {
+    args = args + 1
+    id = p.nodes[int id].next
+  }
+  var at_token = parse.after input (int p.nodes[int call.a].token)
+  while input.tokens[at_token].kind == lex.Dot { at_token = parse.after input (parse.after input at_token) }
+  var param = first_param
+  id = call.b
+  while id != 0 {
+    let next = past_argument input at_token
+    let blocks = param != 0 && p.nodes[int p.nodes[int param].a].kind == parse.FunctionType
+    if params != args || blocks && p.nodes[int id].kind != parse.Block then {
+      for j in 0..names.issues.len {
+        let issue = names.issues[j]
+        if issue.member == caller && issue.token >= at_token && issue.token < next && !issue.dependent then names.issues[j].end = issue.start
+      }
+    }
+    at_token = next
+    id = p.nodes[int id].next
+    if param != 0 then param = p.nodes[int param].next
+  }
+}
+
 -- In argument position an empty block or one assignment can denote
 -- a record. Resolve the nominal type in the callee's namespace. A use
 -- of the field name as the left side was provisional during the walk.
@@ -1524,6 +1579,7 @@ fn constructors names ref Names, b ref bind.Bindings, s ref snapshot.Snapshot, p
       push names.issues Issue { member = caller, token = int call.token, dependent = true }
       break
     }
+    if names.issues.len != 0 then unread names p input call fnc.a (types.member s.definitions[0..s.definitions.len] call.token)
     var param = fnc.a
     var arg = call.b
     while param != 0 && arg != 0 {
@@ -1778,6 +1834,12 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
         if diagnostics[j].member == item.member && diagnostics[j].subject == item.subject then repeated_tag = true
       }
       if repeated_tag then continue
+    }
+    if item.code == 7 && lex.same item.message[0..item.message.len] "unresolved name" then {
+      -- The binding pass named it. An initializer has just the one statement.
+      var named = false
+      for prior in diagnostics { if prior.code == 0 && prior.member == item.member then named = true }
+      if named then continue
     }
     if item.code == 7 && lex.same item.message[0..item.message.len] "expected a local" && i > 0 && diagnostics[i - 1].member == item.member then continue
     let joined = item.code == 21 && item.actual == 1 && lex.same item.message[0..item.message.len] "a shrinkable global needs a single root"

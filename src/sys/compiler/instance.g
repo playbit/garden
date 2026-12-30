@@ -4323,7 +4323,7 @@ fn next_argument q ref Queue, graph ref buffer Vertex, t ref types.Table, tree r
         if arg.kind == parse.Block && !frame.explicit then types.detail t 8 "expected a value argument" 0 0 wanted
         return wanted
       }
-      if arg.kind != parse.Block then types.mismatch t "expected a block argument" 0 wanted
+      if arg.kind != parse.Block then types.mismatch t "expected a block argument" 0 item.a
       if frame.local_call then types.fail t "a block cannot take another block"
       if frame.heads == 4 then types.reject t 4 "more than 4 block parameters"
       if t.error.len != 0 then return 0
@@ -6726,6 +6726,7 @@ fn initializer q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref
   let first_use = t.uses.len
   let first_loan = u32 t.loans.len
   body q graph t tree { member = member } b s sites calls pins inferred
+  let _ = types.collect_type t
   let checks = finish_uses t first_use
   t.recording_body = false
   if t.error.len != 0 then return
