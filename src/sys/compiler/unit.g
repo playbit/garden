@@ -1802,6 +1802,21 @@ fn issue_after tree ref types.Source, q ref instance.Queue, prior types.Issue, i
 
 -- The body and placement passes run in dependency order. A
 -- standalone check presents errors in declaration order.
+-- Whether a report about a reference follows from an earlier one of its
+-- statement. A clash of roots says nothing of the reports after it. Two
+-- values that outlive a block or copy links are two reports.
+fn repeats prior types.Issue, item types.Issue -> bool = {
+  if prior.function != item.function || prior.member != item.member || prior.statement != item.statement || prior.code != item.code then return false
+  let before = prior.message[0..prior.message.len]
+  let message = item.message[0..item.message.len]
+  let same = lex.same before message
+  if item.code == 23 then return same && prior.subject == item.subject
+  if !same && lex.same before "a shrinkable global needs a single root" then return false
+  let outlives = "reference outlives its block"
+  if same && lex.same message outlives && item.subject != 0 && prior.subject != item.subject then return false
+  prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same before outlives
+}
+
 fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue = {
   var merge = false
   var last = 3
@@ -1845,10 +1860,7 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
     let joined = item.code == 21 && item.actual == 1 && lex.same item.message[0..item.message.len] "a shrinkable global needs a single root"
     if (item.code == 21 || item.code == 23) && !joined then {
       var duplicate = false
-      for j in 0..i {
-        let prior = diagnostics[j]
-        if prior.function == item.function && prior.member == item.member && prior.statement == item.statement && prior.code == item.code && !(lex.same prior.message[0..prior.message.len] "a shrinkable global needs a single root" && !lex.same item.message[0..item.message.len] "a shrinkable global needs a single root") && (prior.subject == item.subject || item.code == 21 && !lex.same item.message[0..item.message.len] "reference outlives its block" || !lex.same prior.message[0..prior.message.len] item.message[0..item.message.len]) && (prior.expected == item.expected || item.expected == 0 || prior.actual != 0 && lex.same prior.message[0..prior.message.len] "reference outlives its block") then duplicate = true
-      }
+      for prior in diagnostics[0..i] { if repeats prior item then duplicate = true }
       if duplicate then continue
     }
     if item.code == 22 && i != 0 then {
