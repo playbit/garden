@@ -25,6 +25,7 @@ fn earlier t ref types.Table, first int, last int, source u32, handle bool = {
   }
 }
 
+-- An option out of a part is taken already. The record holds nothing there.
 fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, locals view instance.Local, node u32, value u32, access instance.Access, result_type u32 = {
   if frames.len == 0 || !t.recording_body then return
   let frame = ref frames[frames.len - 1]
@@ -32,7 +33,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   let n = tree.nodes[int node]
   let endpoint = (frame.send || frame.raw_send || frame.device) && node == parent.b || parent.kind == parse.Select && frame.arg != 0 && node == tree.nodes[int frame.arg].a && tree.nodes[int frame.arg].b != 0
   let choice = n.kind == parse.If || n.kind == parse.Match
-  if !(choice && (endpoint && (instance.outer t value).kind != types.Send || parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try || parent.kind == parse.Field && n.kind == parse.Match)) then instance.inplace t tree frames node value access result_type
+  if !(choice && (endpoint && (instance.outer t value).kind != types.Send || parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try)) then instance.inplace t tree frames locals node value access result_type
   if (n.kind == parse.Index || n.kind == parse.Field) && !endpoint && parent.kind == parse.Call && instance.contains t tree value instance.Handles then {
     let _, usage = instance.destination t tree frames node value false result_type
     if usage == instance.Move then event t node access.loan (access.storage & instance.PARTIAL - 1) frame.held false
@@ -46,6 +47,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   } else if parent.kind == parse.Construct then {
     if frame.owner_token != 0 && access.loan != 0 && instance.chosen t access.loan then return
     let handle = instance.contains t tree value instance.Handles
+    if handle && (n.kind == parse.Field || n.kind == parse.Index) && (instance.outer t value).kind == types.Optional && !instance.contains t tree value instance.VariableSize then return
     let sized = instance.contains t tree frame.call.signature instance.VariableSize
     if handle && (!sized || frame.deferred_field == parent.a) || instance.borrows t value || instance.contains t tree value instance.VariableSize then {
       frame.held = keep t tree locals frame.held node value access handle
@@ -64,7 +66,8 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   } else if parent.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int parent.a]) "push" then {
     if node == parent.b then {
       frame.use_split = u32 t.uses.len
-      if instance.contains t tree (instance.through t value).a instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
+      let xs = instance.through t value
+      if (xs.kind == types.Buffer || xs.kind == types.Bound) && instance.contains t tree xs.a instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
     } else if !instance.contains t tree value instance.VariableSize then {
       let source = if access.linked != 0 then access.linked else if access.capture != 0 then access.capture else instance.stored_loan t tree value access
       earlier t (int frame.use_start) (int frame.use_split) source (instance.contains t tree value instance.Handles)
@@ -90,7 +93,7 @@ fn check t ref types.Table, tree ref types.Source, item instance.Loan = {
     id = prior.live
     if !prior.handle then continue
     if item.far then {
-      types.detail t 22 "shrink read out" item.operation item.root_name 0
+      if item.writing then types.detail t 22 "shrink read out" item.operation item.root_name 0
       return
     }
     if prior.local == 0 || prior.local == instance.PARTIAL then continue
