@@ -732,6 +732,11 @@ proceed independently.
    and existing pins that name P alone before proposing any cutover.
    Reuse [Music Box](../tools/share-study/README.md) for the two child
    choices and the [boot tests](../tests/boot-source.py) for recovery.
+   **Result.** [Exact selections keep and collect the right bytes](measurements/retained-selections.md)
+   with no compiler row, also after the compiler is replaced or removed.
+   The change alone adds code and saves no reads or memory. A cutover
+   first needs a rollback that keeps the new records' bytes and storage
+   for a runtime only the old Bedrock embeds.
 3. **Durable approval.** Identify who decides, what they approve and
    where the trusted expectation lives for a local edit, a deployed Pi
    and a hosted job. Compare the current grant with the smallest choice
