@@ -54,15 +54,15 @@ final class PeerLink {
 
 func fetchSource(_ c: Connection, _ hash: String, peer: String?, onDemand: Bool = false) throws {
     func request(_ kind: UInt32) throws -> String {
-        var output = Data(), diagnostic = Data()
+        var output: [UInt8] = [], diagnostic: [UInt8] = []
         let status = try sourceRequest(c, SourceRequest(kind: kind, at: hash),
-                                       out: { output.append(contentsOf: $0) },
-                                       err: { diagnostic.append(contentsOf: $0) })
+                                       out: { output += $0 },
+                                       err: { diagnostic += $0 })
         guard status == 0 else {
-            throw Failure("source fetch failed (\(status)): " + String(decoding: diagnostic, as: UTF8.self))
+            throw Failure("source fetch failed (\(status)): " + sourceReason(c, status, diagnostic))
         }
         // Status succeeds even when the transfer it describes has failed.
-        if kind == SOURCE_STATUS { output.append(diagnostic) }
+        if kind == SOURCE_STATUS { output += diagnostic }
         return String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
