@@ -1,10 +1,11 @@
--- expect: E026 main:1 Stacks a value of arr byte has no stack
--- expect: E026 main:2 Stacks a value of arr byte has no stack
--- expect: E026 main:3 Stacks a value of opt arr byte has no stack
--- expect: E026 main:4 Stacks a value of arr byte has no stack
--- expect: E026 main:5 Stacks a value of arr byte has no stack
--- expect: E026 main:5 Stacks a value of arr byte has no stack
--- expect: E026 main:6 Stacks a value of arr byte has no stack
+-- expect: ok
+-- build: E026 main:1 Stacks a value of arr byte has no stack
+-- build: E026 main:2 Stacks a value of arr byte has no stack
+-- build: E026 main:3 Stacks a value of opt arr byte has no stack
+-- build: E026 main:4 Stacks a value of arr byte has no stack
+-- build: E026 main:5 Stacks a value of arr byte has no stack
+-- build: E026 main:5 Stacks a value of arr byte has no stack
+-- build: E026 main:6 Stacks a value of arr byte has no stack
 -- A new array has a stack where it is an argument, and none where a
 -- field takes a view of it.
 type Item = rec n int, name view byte
