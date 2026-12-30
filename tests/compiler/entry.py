@@ -2757,7 +2757,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
-                          "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
+                          "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n"
+                                           b"1318 2427 1338 2447 1348 35512000\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
                           "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
                           "block_field": b"block 1 21 21 41 41\n",

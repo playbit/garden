@@ -70,7 +70,7 @@ def restart(tmp):
     assert "read the reviewed hash on the first computer" in third
     # No Mac directory was ever read. The hash is on Garden's own disk.
     fourth = boot(tmp, "review_restart", 4, until=": exit 337:")
-    assert "review: launched by the reviewed hash" in fourth
+    assert "review: launching the reviewed hash" in fourth
     return first + second + third + fourth
 
 

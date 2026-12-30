@@ -20,10 +20,8 @@ def build(work, kind, saves):
     text = text.replace("const KIND int = 0", f"const KIND int = {kind}")
     (tree / "tests/branches.g").write_text(text.replace("const SAVES int = 64", f"const SAVES int = {saves}"))
     shutil.copyfile(ROOT / "tests/fixtures/fs-store/fs_prefix_fork.g", tree / "tests/fs_prefix_fork.g")
-    source = work / "app.c"
-    with source.open("wb") as out:
-        subprocess.run([BUILD / "lang", "build", tree, "tests.branches.main"], stdout=out, check=True)
-    subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env", source, work], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", work, "--inputs", BUILD / "native",
+                    "--tree", tree, "tests.branches.main=app.bin"], cwd=ROOT, check=True)
     return (work / "app.bin").relative_to(ROOT)
 
 

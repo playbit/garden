@@ -10,6 +10,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -45,15 +46,12 @@ def run(host):
         artifacts.mkdir()
 
         def compile_client(binary):
-            out = artifacts / binary
+            out = artifacts / (binary + ".bin")
             if not out.exists():
-                out.mkdir()
-                with (out / "fixture.c").open("w") as source:
-                    subprocess.run([pong.BUILD / "lang", "build", tree, "tests.accounttier." + binary + ".main"],
-                                   stdout=source, check=True)
-                subprocess.run([pong.BUILD / "app-backend", "--direct", pong.BUILD / "app.env",
-                                out / "fixture.c", out], check=True)
-            return (out / "app.bin").relative_to(pong.REPO)
+                subprocess.run([sys.executable, "-B", pong.REPO / "tools/programs.py", "--build", artifacts,
+                                "--inputs", pong.BUILD / "native", "--tree", tree,
+                                f"tests.accounttier.{binary}.main={binary}.bin"], check=True)
+            return out.relative_to(pong.REPO)
 
         owner = subprocess.run(["./run.sh", "incognito=1", compile_client("owner")], cwd=pong.REPO,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
