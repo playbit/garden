@@ -1,4 +1,4 @@
-"""Programs that any tree of this person built, and one large build at a time.
+"""Programs that any tree of this person built, and two large builds at a time.
 
 An entry is one file named by its key, which tools/programs.py makes from all
 that decides a program's bytes. It holds a digest of the key and the image,
@@ -22,6 +22,7 @@ import sys
 HOME = "~/Library/Caches/garden-programs"
 BUDGET = 1 << 30  # bytes on disk: ten trees with every test
 ENTRY_MAX = 32 + (4 << 20)  # a digest and sys.compiler.linker.PROGRAM_MAX
+TURNS = 2  # large builds at once: each VM takes a GiB and up to eight CPUs
 BLOCK = 4096  # what APFS allocates by
 
 
@@ -110,14 +111,16 @@ class Cache:
             os.close(lock)
 
     @contextmanager
-    def turn(self, programs):
-        """Hold this person's one large build. The kernel ends the turn with
-        this process, and the VM follows by itself. A build of one program
-        takes one CPU and waits for nobody."""
+    def turn(self, keys):
+        """Hold one of this person's large builds while it compiles these keys.
+        The smallest picks which. So two trees that miss much the same
+        programs most often meet, and the second finds them here. The kernel
+        ends the turn with this process, and the VM follows by itself. A build
+        of one program takes one CPU and waits for nobody."""
         lock = None
-        if self.path and programs > 1:
+        if self.path and len(keys) > 1:
             try:
-                lock = os.open(self.path / "turn", os.O_RDWR | os.O_CREAT, 0o600)
+                lock = os.open(self.path / f"turn{int(min(keys), 16) % TURNS}", os.O_RDWR | os.O_CREAT, 0o600)
                 try:
                     flock(lock, LOCK_EX | LOCK_NB)
                 except BlockingIOError:

@@ -6,8 +6,8 @@ PATH is the binary under --build, such as tests/hello.g.bin. lang checks every
 root, and a root whose source and compiler are those of the binary already
 there is left alone, so an unchanged file keeps its time. What another tree of
 this person built from the same source and compiler is taken from
-tools/program_cache.py. The others go to tools/native-build.py in one batch, a
-batch at a time on this Mac. A result is published, with its .g.deps, only if
+tools/program_cache.py. The others go to tools/native-build.py in one batch, two
+batches at a time. A result is published, with its .g.deps, only if
 it is the program lang checked. Exit 1 if any root was refused, with its
 diagnostic. The files it had stay, out of date. Exit 2 if the VM failed.
 Nothing falls back to C.
@@ -229,7 +229,7 @@ def run():
         failed = len(stale) - len(checked)
         missing = share(checked, cache, checker if steady() else None) if checked else []
         if missing:
-            with cache.turn(len(missing)):
+            with cache.turn([p.key for p in missing if p.key]):
                 # The build before this one may have been of the same source.
                 missing = share(missing, cache, checker if steady() else None)
                 failed += build(missing, args, directory, cache, checker, steady) if missing else 0

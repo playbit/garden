@@ -376,7 +376,7 @@ flowchart TD
     L -->|other| C["lang check: identity, requirements"]
     C --> H{"Entry in<br/>the cache?"}
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
-    H -->|no| T["Wait for the one build turn, look again"]
+    H -->|no| T["Wait for a build turn, look again"]
     T --> V["One VM for all that is missing"]
     V -->|"admitted, tree unchanged"| E["Added to the cache"]
     V --> P
@@ -395,9 +395,12 @@ flowchart TD
   were unused for longest. It can be deleted at any time.
 - **An edit during a build** leaves its programs usable, but the next run
   compiles them again, since nobody can say which text each was built from.
-- **One batch** of these programs compiles at a time for each person. The turn is a
-  file lock, which the kernel ends with its last holder. The one that waited
-  looks in the cache again, so two worktrees that start together compile once.
+- **Two batches** of these programs at most compile at a time for each person.
+  A turn is a file lock, which the kernel ends with its holder. A batch takes
+  the turn that its smallest missing key picks, so two worktrees that miss the
+  same programs take the same one. The second looks in the cache again and
+  compiles only what is still missing. Batches of different programs wait for
+  each other half of the time. One at a time took as much CPU and up to three times as long.
   A build of one program does not wait, nor does a build without the cache or
   `tools/native-build.py` run by itself.
 - **Trust** stays within one person's account. The directory is closed to others

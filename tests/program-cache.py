@@ -48,7 +48,7 @@ def names(count):
 
 
 def used(path):
-    return sum(entry.stat().st_blocks * 512 for entry in os.scandir(path) if entry.name != "turn")
+    return sum(entry.stat().st_blocks * 512 for entry in os.scandir(path) if not entry.name.startswith("turn"))
 
 
 def entries(tmp):
@@ -173,7 +173,7 @@ HOLDER = '''import sys, time
 sys.path.insert(0, "tools")
 from pathlib import Path
 from program_cache import Cache
-with Cache(Path(sys.argv[1])).turn(int(sys.argv[2])):
+with Cache(Path(sys.argv[1])).turn(sys.argv[2:]):
     print("holds", flush=True)
     time.sleep(60)
 '''
@@ -183,20 +183,22 @@ def turns(tmp):
     """The turn ends with its holder, however that ends."""
     path = tmp / "turns"
     path.mkdir(mode=0o700)
-    start = lambda n: subprocess.Popen([sys.executable, "-B", "-c", HOLDER, path, str(n)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    # Keys of one parity share a turn. The smallest counts.
+    start = lambda *keys: subprocess.Popen([sys.executable, "-B", "-c", HOLDER, path, *keys], cwd=ROOT, stdout=subprocess.PIPE, text=True)
 
     def stop(holder):
         holder.kill()
         holder.wait()
         holder.stdout.close()
-    first = start(2)
+    first = start("b", "3")
     assert first.stdout.readline() == "holds\n"
-    second = start(2)
+    second = start("5", "c")
     assert "waits for another build" in second.stdout.readline()
-    # A build of one program waits for nobody.
-    one = start(1)
-    assert one.stdout.readline() == "holds\n"
+    # A build of one program waits for nobody, nor do two of other programs.
+    one, other = start("3"), start("d", "2")
+    assert one.stdout.readline() == other.stdout.readline() == "holds\n"
     stop(one)
+    stop(other)
     os.set_blocking(second.stdout.fileno(), False)
     time.sleep(.5)
     assert not second.stdout.readline(), "two builds at once"
@@ -207,11 +209,11 @@ def turns(tmp):
 
     # Without a lock a build goes on, and its own error is its own.
     said = io.StringIO()
-    with redirect_stderr(said), Cache(tmp / "deleted").turn(2):
+    with redirect_stderr(said), Cache(tmp / "deleted").turn(["2", "4"]):
         pass
     assert "without the shared programs" in said.getvalue()
     try:
-        with Cache(path).turn(2):
+        with Cache(path).turn(["2", "4"]):
             raise OSError("mine")
     except OSError as error:
         assert str(error) == "mine"
@@ -329,7 +331,7 @@ def shared(tmp):
 
     # Damage, and a whole entry that holds another program.
     cache = Cache.open()
-    keys = {cache.get(entry.name): entry.name for entry in os.scandir(cache.path) if entry.name != "turn"}
+    keys = {cache.get(entry.name): entry.name for entry in os.scandir(cache.path) if not entry.name.startswith("turn")}
     for bad in ((cache.path / keys[first["plain"]]).read_bytes()[:-9],
                 seal(keys[first["plain"]], first["note"]) + first["note"],
                 seal(keys[first["plain"]], b"no program") + b"no program"):
