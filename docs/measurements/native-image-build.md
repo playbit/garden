@@ -27,6 +27,17 @@ M5 Max, macOS 27.2, downloads in place. Clean rows are one run each,
 C first. Load average was 8 to 22 over the last minute from other work.
 Through C is 31927d007, native is 9f0a14342.
 
+## Memory of the build
+
+| Programs in one VM | Time | Peak resident memory of the VM's process |
+|---|---:|---:|
+| The 35 of the default build | 5.9, 5.4 s | 1,067, 1,050 MiB |
+| Home alone | 3.1, 3.2 s | 231, 231 MiB |
+
+Two runs each, `ps` read every 50 ms, all programs compiled anew at
+959d0d982 with 69fed8d6b merged. Other VMs came and went at a load of 8 to
+9. The rows are the process that both runs had in common.
+
 ## What it costs at run time
 
 The image and Garden.app now carry the native `sys.fs`. It opens a project
