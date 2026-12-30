@@ -2022,10 +2022,10 @@ guest reads again. `--payload FILE` reads an existing public file in place
 of the generated one, and `--only` picks the arrangements, which run one
 after another and delete their stores as they end.
 
-The second command checks an object missing at the origin, wrong bytes
-from the cache, a damaged cache file, two readers filling the cache
-together, a cache emptied during a read, a damaged block in one clone, a
-put in one clone and a backing deleted under its readers.
+The second command checks two guests that miss the same object together,
+an object missing at the origin, wrong bytes from the cache, a damaged
+cache file, a cache emptied during a read, a damaged block in one clone, a
+put in one clone and clones that read after the backing is deleted.
 [Results](measurements/shared-storage.md)
 
 ### Run an atlas by source hash

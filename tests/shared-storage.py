@@ -141,12 +141,12 @@ class Payload:
         with self.index.open("w") as f:
             for i, d in enumerate(digests):
                 n = min(CHUNK, self.size - i * CHUNK)
-                f.write(f"{self.chunks[i]} {d.hex()} {i * CHUNK} {n} {path}\n")
+                f.write(f"{self.chunks[i]} {d.hex()} {i * CHUNK} {n}\t{path}\n")
             for name, data in (("manifest", manifest), ("descriptor", descriptor)):
                 meta = tmp / f"{path.name}.{name}"
                 meta.write_bytes(data)
                 digest = hashlib.sha256(data).digest()
-                f.write(f"{blob.blob_key(digest)} {digest.hex()} 0 {len(data)} {meta}\n")
+                f.write(f"{blob.blob_key(digest)} {digest.hex()} 0 {len(data)}\t{meta}\n")
 
 
 def generate(path, size):
@@ -191,7 +191,9 @@ class Server:
                  "GARDEN_TEST_INDEX": str(payload.index), "GARDEN_TEST_LISTEN": f"{host}:0",
                  "GARDEN_TEST_CERT": str(tmp / "tls.crt"), "GARDEN_TEST_KEY": str(tmp / "tls.key")})
         line = self.proc.stdout.readline().strip()
-        assert line.startswith(host + ":"), line
+        if not line.startswith(host + ":"):
+            self.stop()
+            raise RuntimeError(f"the origin did not start: {line}")
         self.base = f"https://garden.test:{line.rsplit(':', 1)[1]}/objects"
 
     def transfers(self, what):
@@ -289,10 +291,12 @@ class Guest:
         return blob.capacity(self.disk) * 4096
 
     def close(self):
-        self.halt()
-        for path in BUILD.glob(self.name + ".*"):
-            if path.suffix != ".console":
-                path.unlink()
+        try:
+            self.halt()
+        finally:
+            for path in BUILD.glob(self.name + ".*"):
+                if path.suffix != ".console":
+                    path.unlink()
 
 
 class Bench:
@@ -330,8 +334,14 @@ class Bench:
         return g.disk, took
 
     def close(self):
+        errors = []
         for end in reversed(self.open):
-            end()
+            try:
+                end()
+            except (OSError, RuntimeError) as error:
+                errors.append(str(error))
+        if errors:
+            raise RuntimeError("; ".join(errors))
 
 
 def compare(b, kind):
@@ -431,47 +441,49 @@ def cache_faults(b):
     p, cache = b.payload, b.tmp / "cache"
     cache.mkdir()
     s = b.server(cache)
-    one, two = b.guest("fault-a"), b.guest("fault-b")
+    one, two, three, four = [b.guest(f"fault-{i}") for i in range(4)]
     for g in (one, two):
         g.boot(s.base)
+    with s.flag("hold", p.chunks[0]):
+        for g in (one, two):
+            g.start(b.v2)
+        paging.until(lambda: s.transfers("asked").count((p.chunks[0], 0)) == 2, "both guests to ask", 25)
+    for g in (one, two):
+        g.finish(p)
+        g.halt()
+    upstream = s.transfers("upstream")
+    assert len(upstream) == len(set(upstream)) == len(p.chunks) + 2, upstream
+    print("two guests miss the same object together: one fetch, and one for each other object", flush=True)
+
     raw = hashlib.sha256((b.tmp / (p.path.name + ".descriptor")).read_bytes()).hexdigest()
-    lost, wrong = p.chunks[2], p.chunks[4]
-
-    def at(i, why):
-        return f"remote blob {raw} offset {i * CHUNK} {why}"
-
+    lost, wrong, bad = p.chunks[2], p.chunks[4], p.chunks[6]
+    three.boot(s.base)
+    (cache / lost).unlink()
     with s.flag("origin-down", lost):
-        one.refused(b.v2, at(2, "Unavailable"))
+        three.refused(b.v2, f"remote blob {raw} offset {2 * CHUNK} Unavailable")
     assert not (cache / lost).exists()
     print("missing at the origin: the reader ends Unavailable, nothing is cached", flush=True)
     with s.flag("damage", wrong):
-        one.refused(b.v2, at(4, "Damaged"))
+        three.refused(b.v2, f"remote blob {raw} offset {4 * CHUNK} Damaged")
     print("a cache that serves wrong bytes: the guest ends the reader Damaged", flush=True)
-    upstream = s.transfers("upstream")
-    assert upstream.count((lost, CHUNK)) == 1 and max(map(upstream.count, upstream)) == 1
-    (cache / p.chunks[0]).write_bytes(bytes(CHUNK))
-    for g in (one, two):
-        g.start(b.v2)
-    for g in (one, two):
-        g.finish(p)
-    assert s.transfers("dropped") == [(p.chunks[0], CHUNK)]
-    upstream = s.transfers("upstream")
-    assert upstream.count((p.chunks[0], CHUNK)) == 2
-    assert all(upstream.count(o) == 1 for o in upstream if o[0] != p.chunks[0])
-    print("two readers at once: each object came from upstream once, a damaged cache file twice", flush=True)
-    late = b.guest("fault-c")
-    late.boot(s.base)
-    seen, before = len(s.transfers("served")), len(upstream)
-    late.start(b.v2)
-    paging.until(lambda: len(s.transfers("served")) >= seen + 4, "the third reader's first objects")
+    (cache / bad).write_bytes(bytes(CHUNK))
+    three.scan(b.v2, p)
+    three.halt()
+    assert s.transfers("dropped") == [(bad, CHUNK)]
+    assert sorted(s.transfers("upstream")[len(upstream):]) == sorted([(lost, CHUNK), (bad, CHUNK)])
+    print("both mended: the scan finishes, a damaged cache file is dropped and fetched again", flush=True)
+
+    four.boot(s.base)
+    seen, before = len(s.transfers("served")), len(s.transfers("upstream"))
+    four.start(b.v2)
+    paging.until(lambda: len(s.transfers("served")) >= seen + 4, "the fourth reader's first objects")
     for f in list(cache.iterdir()):
         f.unlink(missing_ok=True)
-    late.finish(p)
+    four.finish(p)
+    four.halt()
     refilled = len(s.transfers("upstream")) - before
     assert refilled > 0
     print(f"cache emptied during a read: the read finishes, {refilled} objects fetched again", flush=True)
-    for g in (one, two, late):
-        g.halt()
 
 
 def backing_faults(b):
@@ -503,7 +515,7 @@ def backing_faults(b):
         g.start(b.v1)
     for g in (one, two):
         g.finish(p)
-    print("the backing's name deleted under two readers: both finish", flush=True)
+    print("the backing deleted: two clones read all of it", flush=True)
     for g in (one, two, bad):
         g.halt()
     shared = allocated(one.disk, two.disk)
@@ -525,7 +537,8 @@ def main():
     args = cli.parse_args()
     os.umask(0o077)
     size = args.payload.stat().st_size if args.payload else args.size << 20
-    copies = 2 if args.faults else max({"private": 2, "cache": 3, "backing": 1}[k] for k in args.only)
+    # With --faults, the cache, four guests and the backing.
+    copies = 6 if args.faults else max({"private": 2, "cache": 3, "backing": 1}[k] for k in args.only)
     need = copies * size + (0 if args.payload else size) + (20 << 30)
     if shutil.disk_usage(BUILD).free < need:
         cli.error(f"needs {need >> 30} GiB free on this disk, 20 of them to spare")

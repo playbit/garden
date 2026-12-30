@@ -530,12 +530,14 @@ commits every fetched chunk in each guest, so a cache holds one more copy
 than private stores do. It halved the bytes two guests took from the origin.
 Add one when that traffic costs enough to matter.
 
-**Before clones join one account.** Clones have the same store identity.
-The source graph's replica ID follows from it (`cell_space_tree_key`,
-[cell/kv.c](../cell/kv.c)), so two clones that sync would write as one
-replica. Bedrock has to draw a new identity at a clone's first boot, which
-also moves every entry of the [index of ids](store.md#object-1-the-index-of-ids).
-Until then, use clones for instances that do not sync the source graph.
+**Before clones join one account.** The guest that seals the store also
+makes an empty source graph there. The graph keeps a replica ID, derived
+from the store's identity when it is made. Every clone has both, so two
+clones that sync through an account would write as one replica. A new
+identity at a clone's first boot is not enough by itself. The store also
+has to be sealed without a source graph, or the graph's replica ID and
+its refs rewritten. Until then, use clones for instances that do not sync
+the source graph.
 
 **Open.** A parent on Linux needs a file system that shares extents, such
 as XFS. An instance that already has a store cannot take a new input by a

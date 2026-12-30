@@ -56,6 +56,9 @@ func (c *rangeCache) flag(name, key string) bool {
 }
 
 func (c *rangeCache) upstream(key string) ([]byte, error) {
+	for c.flag("hold", key) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if c.flag("origin-down", key) {
 		return nil, errors.New("origin unavailable")
 	}
@@ -80,19 +83,28 @@ func (o rangeObject) matches(body []byte) bool {
 	return fmt.Sprintf("%x", sha256.Sum256(body)) == o.digest
 }
 
-// A cached object is checked each time it is served. One that fails is
-// dropped and filled again. Requests that miss together share one fill.
+// A cached object is checked each time it is served. One that fails is dropped.
+func (c *rangeCache) cached(key string) []byte {
+	path := filepath.Join(c.dir, key)
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	if !c.objects[key].matches(body) {
+		c.note("dropped", key, len(body))
+		os.Remove(path)
+		return nil
+	}
+	return body
+}
+
+// Requests that miss together share one fill.
 func (c *rangeCache) object(key string) ([]byte, error) {
 	if c.dir == "" {
 		return c.upstream(key)
 	}
-	path := filepath.Join(c.dir, key)
-	if body, err := os.ReadFile(path); err == nil {
-		if c.objects[key].matches(body) {
-			return body, nil
-		}
-		c.note("dropped", key, len(body))
-		os.Remove(path)
+	if body := c.cached(key); body != nil {
+		return body, nil
 	}
 	c.Lock()
 	fill := c.fills[key]
@@ -104,11 +116,14 @@ func (c *rangeCache) object(key string) ([]byte, error) {
 	fill = &rangeFill{done: make(chan struct{})}
 	c.fills[key] = fill
 	c.Unlock()
-	fill.body, fill.err = c.upstream(key)
-	if fill.err == nil {
-		partial := path + ".partial"
-		if fill.err = os.WriteFile(partial, fill.body, 0600); fill.err == nil {
-			fill.err = os.Rename(partial, path)
+	// Another fill can have ended between the miss above and the lock.
+	if fill.body = c.cached(key); fill.body == nil {
+		fill.body, fill.err = c.upstream(key)
+		if fill.err == nil {
+			path := filepath.Join(c.dir, key)
+			if fill.err = os.WriteFile(path+".partial", fill.body, 0600); fill.err == nil {
+				fill.err = os.Rename(path+".partial", path)
+			}
 		}
 	}
 	c.Lock()
@@ -124,6 +139,7 @@ func (c *rangeCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	c.note("asked", key, 0)
 	body, err := c.object(key)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
@@ -140,7 +156,7 @@ func (c *rangeCache) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // tests/shared-storage.py supplies the payload, its index and the control
-// directory. The index has a line an object: key, digest, offset, size, path.
+// directory. The index has a line an object: key, digest, offset and size, then a tab and the path.
 func TestRangeCache(t *testing.T) {
 	control := os.Getenv("GARDEN_TEST_CONTROL")
 	if control == "" {
@@ -156,9 +172,11 @@ func TestRangeCache(t *testing.T) {
 	for lines.Scan() {
 		var key string
 		var o rangeObject
-		if _, err := fmt.Sscan(lines.Text(), &key, &o.digest, &o.offset, &o.size, &o.path); err != nil {
+		row, path, _ := strings.Cut(lines.Text(), "\t")
+		if _, err := fmt.Sscan(row, &key, &o.digest, &o.offset, &o.size); err != nil {
 			t.Fatal(err)
 		}
+		o.path = path
 		c.objects[key] = o
 	}
 	index.Close()
