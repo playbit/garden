@@ -4,10 +4,10 @@ The owners that the operands before it gave close then, whether or not they
 had a name. Only native G is checked. The C build leaks most of them, and is
 retiring.
 
-Q leaves in one of four ways or gives 5. S and N do that in a field that is
-built in its destination. Each form runs in a function of its own and in one
-that its call expands. The main function reports every form that gives the
-wrong value or leaves its channel open.
+Q leaves in one of three ways or gives 5, and A always leaves. S and N do as Q
+in a field that is built in its destination. Each form runs in a function of
+its own and in one that its call expands. The main function reports every form
+that gives the wrong value or leaves its channel open.
 """
 import re
 
@@ -29,6 +29,10 @@ fn lent tx wchan int, n int -> int = n
 fn whole t Held, n int -> int = t.name.n + n
 fn given t opt Tap, n int -> int = if let v = t then v.n + n else n
 fn see tx ref wchan int = { print "" }
+fn seen tx ref wchan int, n int = { print n }
+fn again t ref opt Tap, n int = { print n }
+fn look t ref Held, n int = { print t.name.n n }
+fn both a Tap, t ref Tap, b opt Tap, n int = { print a.n t.n n; if b then print "" }
 fn later tx wchan int -> Tap = { yield (); Tap { 2, tx } }
 fn hold t Tap, n int = { yield (); assert t.n == 2 && n == 5 }
 fn closed rx rchan int -> bool = select {
@@ -61,6 +65,14 @@ CALLS = {
     "renewed_found": "var c = Some (held t); let v = whole (if let z = c then z else held t) (if true then { c = Some Held { clone t.tx, (name 7), 3 }; Q } else 0); assert v == 6",
     "renewed_option": "var c = may t; let _ = take (try c) (if true then { c = may t; Q } else 0)",
 }
+# An operand that a parameter borrows stays with its variable.
+BORROWS = {
+    "tap": "var c = tap t; both (tap t) c (tap t) A",
+    "handle": "var c = clone t.tx; seen c A",
+    "option": "var c = may t; again c A",
+    "record": "var c = held t; look c A",
+    "field": "var c = Two { (tap t), (tap t) }; both (tap t) c.b (tap t) A",
+}
 FIELDS = {
     "fixed": "let b = Tap { tx = clone t.tx, n = Q }; assert b.n == 5",
     "nested": "let b = Two { Tap { 1, clone t.tx }, Tap { Q, clone t.tx } }; assert b.b.n == 5",
@@ -84,6 +96,7 @@ def program(forms):
         form = re.sub(r"\bS\b", "{ let k = Q; ints k }", form)
         form = re.sub(r"\bN\b", "{ let k = Q; name k }", form)
         form = re.sub(r"\bQ\b", leave, form)
+        form = re.sub(r"\bA\b", leave.replace("else 5", "else return 5"), form)
         text += f"fn f_{name} t ref Tap, n int, how int -> int = {{ for _ in 0..2 {{ {form}; return 5 }}; 6 }}\n"
         text += f"fn g_{name} t ref Tap, n int, how int, end (fn int -> int) -> int = {{ for _ in 0..2 {{ {form}; return end 4 }}; 6 }}\n"
         main += f"  for how in 0..8 {{\n    let tx, rx = channel int\n    var t = Tap {{ 1, tx }}\n"

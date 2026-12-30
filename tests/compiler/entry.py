@@ -2495,9 +2495,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # An option built in its place is None if its value leaves. The C build
     # leaks the next owner there, or closes the last one twice.
     tasks.append(("option_leaves", Path("tests/compiler/option_leaves.g").read_text()))
-    # The C build leaks most of the owners in these two.
+    # The C build leaks most of the owners in these.
     tasks.append(("exits_calls", exits.program(exits.CALLS)))
     tasks.append(("exits_fields", exits.program(exits.FIELDS)))
+    tasks.append(("exits_borrows", exits.program(exits.BORROWS)))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The

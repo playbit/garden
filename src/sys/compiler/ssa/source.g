@@ -2470,6 +2470,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
         let placed = arm_placed arms[0..pending] pending (u32 id)
         if stop != 0 then {
           targets[id] = if why.len != 0 then u32 input.FUNCTIONS + 1 else u32 0
+          push writes Write { n.a, q.functions[target].signature }
           continue
         }
         if why.len != 0 then return why
@@ -4258,12 +4259,13 @@ fn memory_call f ref Func, s ref Builder, imports ref Imports, tree ref types.So
 -- A return inside an argument interrupts an ordinary call or a
 -- spawn before a callee is needed. Evaluate through that argument
 -- in source order. A call to a function drops what the earlier operands
--- own, and a built-in one discards them.
-fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, first u32, direct bool, target int -> str = {
+-- own, and a built-in one discards them. An operand for a parameter that
+-- borrows still belongs to its variable.
+fn schedule_arguments s ref Builder, tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth ref int, step Step, first u32, direct bool, signature u32 -> str = {
   var interrupted = false
   var args = arr 32 u32
   var wants = arr 32 u32
-  var param = if target == 0 then u32 0 else t.items[int imports.signatures[target - 1].ty].a
+  var param = if signature == 0 then u32 0 else t.items[int signature].a
   var count = 0
   var id = first
   while id != 0 {
@@ -4280,14 +4282,14 @@ fn schedule_arguments s ref Builder, imports ref Imports, tree ref types.Source,
     }
     id = tree.nodes[int id].next
   }
-  if direct && target == 0 && !interrupted then return "missing call target"
+  if direct && signature == 0 && !interrupted then return "missing call target"
   if !interrupted then depth = instance.save stack (copy depth) Step { step.node, 1 }
   for i in 0..count {
     let k = count - 1 - i
     if interrupted && (i == 0 || !direct) then depth = schedule stack (copy depth) args[k] s.count true else {
-      let want = if wants[k] == 0 then inferred[int args[k]] else wants[k]
+      let want = if wants[k] == 0 || interrupted && !instance.borrows t wants[k] then inferred[int args[k]] else wants[k]
       if direct then mark_owner s t (copy depth) want
-      depth = schedule_value t inferred stack (copy depth) args[k] wants[k]
+      depth = schedule_value t inferred stack (copy depth) args[k] (if interrupted then u32 0 else wants[k])
     }
   }
   ""
@@ -4502,7 +4504,8 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
     let sequence = instance.stack_sequence item.kind
     if target == 1 || target > input.FUNCTIONS || ty < 0 && !inline_value t item && !sequence then return "unsupported direct call"
     if phase == 0 then {
-      return schedule_arguments s imports tree t inferred stack depth step n.b direct target
+      let signature = if target != 0 then imports.signatures[target - 1].ty else if direct then writes[int n.a] else u32 0
+      return schedule_arguments s tree t inferred stack depth step n.b direct signature
     }
     let copied = copy_arguments f s imports tree t inferred n target (if printing then 0 else int writes[int n.a])
     if copied.len != 0 then return copied
@@ -5643,7 +5646,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
   if n.kind == parse.Await then return wait_tasks f s imports tree t inferred targets stack depth step n (int flags)
   if token.kind == lex.Spawn && targets[int step.node] == 0 && (n.flags == 1 || n.flags == 2) then {
     let call = resolve.invocation tree.nodes n
-    return schedule_arguments s imports tree t inferred stack depth step call.b true 0
+    return schedule_arguments s tree t inferred stack depth step call.b true 0
   }
   if token.kind == lex.Spawn && n.flags == 3 then return start_program f s imports pool tree t inferred stack depth step n
   if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports pool tree t inferred targets stack depth step n
