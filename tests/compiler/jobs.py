@@ -117,7 +117,6 @@ def answers(garden, console, build, tree):
         assert handles(garden) == held, ask
     # A runtime has checks of its own.
     assert "invalid runtime build" in garden("src", "runtime", "trial", ok=False)
-    RUNTIME["wait"](lambda: b"late fault" in console.read_bytes(), "the late fault on the console")
     assert console.read_bytes().count(b"late fault") == 1
     assert handles(garden) == held
     settled(garden, before)
