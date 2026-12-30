@@ -43,8 +43,10 @@ RELEASES = set("""
     view_field_ref
 """.split())
 # Assigning a whole record with slices appends to its stack. The checked
-# stream still starts that stack over, so these differ from their control.
-APPENDS = {"held_copy", "set_copy", "set_literal", "set_record"}
+# stream still starts that stack over. It also clears a nested record that
+# is given every field. So these differ from their control.
+DIFFERENT = {"held_copy", "set_copy", "set_literal", "set_record",
+             "nested_order", "nested_replace", "nested_slices"}
 
 
 def inputs(directory):
@@ -2305,14 +2307,14 @@ def qualify(model_dir, scanners):
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E{code:03} probe.main:{site} "))
 
-    # C has E021 for a view of what the block itself holds or makes, and
-    # E027 for a part of a global that its function gives away.
+    # A view of what the block itself holds or makes is refused where C
+    # refuses it, and so is a part of a global that its function gives away.
     block = """global shared arr 2 byte
 fn make n int -> arr byte = encode n
 fn view body (fn -> str) -> int = (body ()).len
 fn main = { assert (view { TAIL }) == 5 }"""
     for text, why in [
-        *((block.replace("TAIL", tail), "a block's result outlives its storage") for tail in (
+        *((block.replace("TAIL", tail), "E021 probe.main:1 ") for tail in (
             "var a = arr 24 byte; a[0] = 1; a", "let a = encode 5; a", "let a = encode 5; a[0..3]",
             "encode 5", "make 5", "{ let n = 1; let _ = n; encode 5 }",
             "let a = encode 5; if a.len == 5 then a else \"abc\"",
@@ -2320,7 +2322,7 @@ fn main = { assert (view { TAIL }) == 5 }"""
             "{ let n = 1; let _ = n; shared }", "if shared[0] == 0 then shared else shared",
             "let a = arr 2 byte; if a[0] == 0 then a else shared", "match 1 { 1 => encode 6; _ => encode 5 }")),
         ("global ports arr 3 opt wchan int\nfn take i int -> opt wchan int = ports[i]\n"
-         "fn main = { if let _ = take 1 then assert false }", "moved a part of a value"),
+         "fn main = { if let _ = take 1 then assert false }", "E027 probe.take:1 "),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
@@ -2546,6 +2548,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
+        ("rebuilt_records", Path("tests/compiler/rebuilt_records.g").read_text()),
+        ("left_records", Path("tests/compiler/left_records.g").read_text()),
         ("sized_order", 'type E = rec id u16, body arr byte\n'
                         'fn main = { let tx, rx = channel E 1; var e = E { 42, copy "hi" }; '
                         'select { send tx e ok => assert ok; until { e = E { 7, copy "other" }; '
@@ -2585,7 +2589,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
-        own = RELEASES | APPENDS
+        own = RELEASES | DIFFERENT
         assert own <= set(cases), own - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
@@ -2612,7 +2616,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                 assert diagnostics.setdefault((i, target), why) == why, (i, why)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
-        print(len(images), "complete application images,", len(RELEASES | APPENDS), "that differ on purpose")
+        print(len(images), "complete application images,", len(RELEASES | DIFFERENT), "that differ on purpose")
 
     scanners(check)
     # Each sequence keeps the same program path on its own disk.
@@ -2624,7 +2628,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     for name in ("packet_channel", "child_records", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
-                 "replaced_arrays"):
+                 "replaced_arrays", "rebuilt_records"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2842,6 +2846,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "inlined_values": b"to a task 13 left 7, of a fixed record 5 left 1, then 13 left 8, its text A3 left Z\n",
                           "task_frames": b"task frames: 42\n", "nested_drop": b"nested drop: ok\n",
                           "stack_sizes": b"stack sizes: ok\n",
+                          "left_records": b"closed " * 20 + b"loops 20000 2500\n",
                           "replaced_records": b"from a call 3:1234, a call with a block 4:1234, itself 5:1234, through a reference 2:1234, a global 6:1234\n"
                                               b"grown to 104 ending 99, emptied to 0\n"
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
@@ -2948,7 +2953,6 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                             runtime.wait(lambda: hello.HELLO.search(console.read_bytes()[start:].decode(
                                 errors="replace").replace("\r\n", "\n")), name)
                 print(len(runs) - len(faults), "normal exits and", len(faults), "fault sites passed")
-            assert b"cc-service:" not in console.read_bytes()
 
 
 if __name__ == "__main__":

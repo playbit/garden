@@ -477,8 +477,9 @@ def exercise(profile):
         shutil.copyfile(profile / "app.bin", target / "init.bin")
         shutil.copyfile(BUILD / "apps/gateway.g.bin", target / "gateway.g.bin")
 
-        def edited(edit):
-            fresh_copy()
+        def edited(edit, copy=True):
+            if copy:
+                fresh_copy()
             cells = " ".join(["/garden/_build/apps/gateway.g.bin"] * edit + ["/garden/_build/apps/init.bin"])
             out = direct(image, f"share=garden first={edit} -- " + cells, "share=" + str(profile / "share"))
             assert "edited selection" in out, out
@@ -519,7 +520,15 @@ def exercise(profile):
         boot_edited("B after a refused commit")
         assert unapproved(headers()[2]) == unapproved(trial) and headers()[:2] == [current, good]
         garden("halt")
+        # The boot line may name what init prepared, and only that.
+        boot_edited("the prepared trial", "system=" + c)
+        assert "revision 3 Iris Studio" in log()
+        garden("binaries")
+        garden("halt")
         edited(5)
+        boot_edited("a changed trial", "system=" + c)
+        garden("binaries", ok=False)
+        garden("halt")
         boot_edited("B with a changed trial")
         assert "not prepared on this installation" in garden("choose", *choice(), ok=False)
         assert headers()[:2] == [current, good]
@@ -541,6 +550,27 @@ def exercise(profile):
         garden("halt")
         manage()
         assert headers() == [current, good, other]
+        garden("halt")
+        # A root that never asks for services is judged like any other.
+        fresh_copy()
+        boot_edited("B before staging a root without services")
+        garden("src", "open", "main", "plain")
+        garden("src", "put", "plain", "plain", stdin="""fn main ready wchan int = {
+  bedrock sys.platform.BEDROCK
+  sendraw ready 1
+  loop { select { until (monotime () + 1000000000) => { } } }
+}
+""")
+        garden("src", "commit", "plain", "A root without services")
+        plain = garden("src", "hash", "main", "plain.main").split()[0]
+        garden("stage", plain, condition(plain))
+        garden("halt")
+        edited(4, copy=False)
+        boot_edited("a root without services")
+        assert plain in log() and refusal in log() and "current copied to good" not in log(), log()
+        power_cut()
+        manage()
+        assert headers()[1] == good
         garden("halt")
         print("an edited or unchosen selection gets no services and never replaces good", flush=True)
 
@@ -586,6 +616,15 @@ def exercise(profile):
         assert renewed[0] == renewed[1] and unapproved(renewed[0]) == unapproved(trial)
         assert approval_of(renewed[0]) != approval_of(picked)
         condition(b)
+        garden("halt")
+        # Activating what already runs keeps its approval without the key.
+        manage()
+        garden("activate", c)
+        wait(lambda: "init: G root ready" in log(), "C activated without the key")
+        garden("halt")
+        boot_edited("C with its key")
+        condition(b)
+        assert headers() == renewed
         garden("halt")
         kept.replace(key)
         print("a disk without its key can be approved again", flush=True)

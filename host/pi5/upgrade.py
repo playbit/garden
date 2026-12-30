@@ -176,8 +176,8 @@ def check_image(image):
     # Compare the actual packed files, in linux/build.sh archive order,
     # with the toolchain about to build the candidate desktop.
     data = subprocess.check_output(["/opt/homebrew/bin/zstd", "-dc", image / "garden.cpio"])
-    packed = subprocess.check_output(["tar", "-xOf", "-", "init", "cc-sdk", "build-grants"], input=data)
-    expected = b"".join((build / n).read_bytes() for n in ("bedrock", "cc-files.digest", "build-grants"))
+    packed = subprocess.check_output(["tar", "-xOf", "-", "init", "build-grants"], input=data)
+    expected = b"".join((build / n).read_bytes() for n in ("bedrock", "build-grants"))
     require(packed == expected, "Rebuild pi5-kms with the current toolchain")
     check_trial((image / "tryboot.txt").read_text().splitlines())
 

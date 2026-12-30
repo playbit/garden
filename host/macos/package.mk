@@ -14,14 +14,8 @@ ifeq ($(TARGET),macos)
 SDK_PROGRAMS := apps/gateway.g apps/gpu.g apps/fs.g programs/sys/home/drawings.g apps/clipboard.g apps/quicprovider.g apps/gardenap.g apps/vault.g apps/replicator.g tests/counter.g
 SDK_PROGRAM_OBJS := $(SDK_PROGRAMS:%=$(SDK_REF)/%.o)
 endif
-ifeq ($(TARGET),web)
-SDK_GUEST_NOTICES := $(LLVM_SOURCE)/source.ok linux/compiler/musl-COPYRIGHT
-else
-SDK_GUEST_NOTICES := deps/llvm/guest-package $(GUEST_LLVM_PKG)/package.ok
-endif
 
-# The Mac release package bakes in its cc1 flags. The web helper is built
-# locally using the browser target's flags.
+# The Mac release package bakes in its cc1 flags.
 .PHONY: check-release-compiler
 check-release-compiler: $(LLVM_PKG)/package.ok
 ifeq ($(TARGET),macos)
@@ -29,21 +23,11 @@ ifeq ($(TARGET),macos)
 	  echo "CELL_FLAGS changed: rebuild and pin the LLVM package (docs/running.md)" >&2; exit 1; }
 endif
 
-$(SDK_REF)/clang.ok: deps/llvm/package $(LLVM_PKG)/package.ok host/macos/package.mk $(SDK_GUEST_NOTICES) | check-release-compiler
-ifneq ($(TARGET),web)
-	@cmp $(LLVM_PKG)/cell.flags $(GUEST_LLVM_PKG)/cell.flags
-endif
+$(SDK_REF)/clang.ok: deps/llvm/package $(LLVM_PKG)/package.ok host/macos/package.mk | check-release-compiler
 	@mkdir -p $(SDK_REF)/lib
 	@rm -rf $(SDK_REF)/lib/clang $(SDK_REF)/licenses
 	@cp -R $(LLVM_PKG)/lib/clang $(SDK_REF)/lib/
-ifeq ($(TARGET),web)
 	@cp -R $(LLVM_PKG)/licenses $(SDK_REF)/
-	@set -e; for lib in libcxx libcxxabi libunwind compiler-rt; do \
-	  cp $(LLVM_SOURCE)/$$lib/LICENSE.TXT $(SDK_REF)/licenses/$$lib.txt; done
-	@cp linux/compiler/musl-COPYRIGHT $(SDK_REF)/licenses/musl.txt
-else
-	@cp -R $(GUEST_LLVM_PKG)/licenses $(SDK_REF)/
-endif
 	@touch $@
 
 $(addprefix $(SDK_REF)/,$(CELL_C_OBJS)): $(SDK_REF)/$(B)/obj/cell/%.o: cell/%.c

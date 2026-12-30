@@ -296,7 +296,10 @@ if let dashes = args[3].range(of: " -- ") {
     ordinaryLine = args[3] + " " + guestOptions
 }
 guard ordinaryLine.utf8.count < 2048 else { fail("guest command line exceeds 2047 bytes") }
-let trustedLine = "buildworker=1 " + ordinaryLine
+// Bedrock takes this word as the runner's own statement that it checked the
+// image. Linux drops quotes around a word, so look for it anywhere.
+guard !ordinaryLine.contains("cachekey=") else { fail("cachekey= is the runner's own word") }
+let trustedLine = "cachekey=saved " + ordinaryLine
 let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
     && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
 let compilerBoot = allowBuild ? CompilerBoot.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil

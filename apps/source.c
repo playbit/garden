@@ -248,21 +248,16 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 
 /* Only verified emitter output enters the backend. The graph reader remains
  * open across the job. The gateway owns the request slot until DONE. */
-static int64_t             compiler, build_jobs;
-static uint8_t             sdk_digest[32], frontend[32], backend[32]; /* Source and compiler */
-static const uint8_t*      job_binary; /* a build's binary, until its request is answered */
-static int64_t             job_memory; /* the compiler's Memory, which holds job_binary */
+static int64_t             build_jobs;    /* init's, in a verified installation only */
+static uint8_t             toolchain[32]; /* what init keeps these builds under */
+static const uint8_t*      job_binary;    /* a build's binary, until its request is answered */
+static int64_t             job_memory;    /* the compiler's Memory, which holds job_binary */
 static struct build_result job;
 
-static uint64_t retired_compiler;
-static uint32_t build_id;
 /* The serialized build reuses the resolved tree's model for its input. */
 _Static_assert(EDIT_BYTES_MAX <= BUILD_C_MAX, "the build buffer holds canonical source");
-static uint8_t*            build_buffer;
-static uint32_t            unit_size, received;
-static struct build_header build_reply;
-static const char*         port_failure;
-static int                 info_ready, awaiting_binary, complete;
+static uint8_t* build_buffer;
+static uint32_t unit_size;
 
 static void emit_bytes(void* arg, const char* bytes, uint32_t n) {
     (void)arg;
@@ -274,95 +269,26 @@ static void emit_bytes(void* arg, const char* bytes, uint32_t n) {
     unit_size += n;
 }
 
-static void retire_compiler(void) {
-    if (!compiler)
-        return;
-    retired_compiler = (uint64_t)compiler;
-    if (cell_cap_drop(compiler) < 0)
-        fail("drop build port");
-    compiler = 0;
-}
-
-static int reply_header(void) {
-    if (build_reply.magic != BUILD_MAGIC)
-        return 0;
-    if (!info_ready)
-        return build_reply.kind == BUILD_INFO && !build_reply.id && build_reply.size == 32;
-    if (!awaiting_binary || build_reply.id != build_id)
-        return 0;
-    if (build_reply.kind == BUILD_BINARY)
-        return build_reply.size > 32 && build_reply.size <= 32 + BUILD_BINARY_MAX;
-    return build_reply.kind == BUILD_ERROR && build_reply.size >= sizeof(struct build_error)
-        && build_reply.size <= sizeof(struct build_error) + BUILD_DIAG_MAX;
-}
-
 static int peer_event(const struct sys_event* e);
 
-static int compiler_event(const struct sys_event* e) {
-    if (e->kind == SYS_EVENT_ROOM) {
-        /* NOW | ROOM senders share the cell-wide retry at the pending
-         * limit. The raw peer may need it during a compiler wait too. */
-        if (!e->endpoint) {
-            peer_event(e);
-            return 1;
-        }
-        return e->endpoint == (uint64_t)compiler || e->endpoint == retired_compiler;
-    }
-    if (e->kind != SYS_EVENT_MESSAGE)
-        return 0;
-    if (build_jobs && e->endpoint == (uint64_t)build_jobs) {
-        if ((e->size != sizeof(struct build_request) && e->size != 32
-             && e->size != sizeof(struct build_choice))
-            || e->ncaps != 1)
-            fail("invalid competing build request");
-        cell_msg_recv(build_jobs, 1);
-        int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
-        int64_t sent = cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
-        if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
-            fail("busy build reply");
+/* What can come from init, or for the raw peer, while a request is served. */
+static int job_event(const struct sys_event* e) {
+    if (e->kind == SYS_EVENT_ROOM && !e->endpoint) {
+        /* NOW | ROOM senders share the cell-wide retry at the pending limit. */
+        peer_event(e);
         return 1;
     }
-    if (retired_compiler && e->endpoint == retired_compiler)
-        return 1;
-    if (!compiler || e->endpoint != (uint64_t)compiler)
+    if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
-    const uint8_t* p = e->payload;
-    uint32_t       left = e->size;
-    if (!left || e->ncaps) {
-        port_failure = "build port closed";
-        retire_compiler();
-    }
-    while (compiler && left) {
-        if (complete || (info_ready && !awaiting_binary)) {
-            port_failure = "unsolicited compiler reply";
-            retire_compiler();
-            break;
-        }
-        int      header = received < sizeof build_reply;
-        uint32_t offset = header ? received : received - sizeof build_reply;
-        uint8_t* dst = header ? (uint8_t*)&build_reply : info_ready ? build_buffer : sdk_digest;
-        uint32_t n = (header ? sizeof build_reply : build_reply.size) - offset;
-        if (n > left)
-            n = left;
-        memcpy(dst + offset, p, n);
-        p += n;
-        left -= n;
-        received += n;
-        if (received >= sizeof build_reply && !reply_header()) {
-            port_failure = "invalid compiler reply header";
-            retire_compiler();
-        } else if (
-            received == sizeof build_reply + build_reply.size && received >= sizeof build_reply)
-        {
-            if (info_ready)
-                complete = 1;
-            else
-                info_ready = 1;
-            received = 0;
-        }
-    }
-    if (compiler)
-        cell_msg_recv(compiler, 1);
+    if ((e->size != sizeof(struct build_request) && e->size != 32
+         && e->size != sizeof(struct build_choice))
+        || e->ncaps != 1)
+        fail("invalid competing build request");
+    cell_msg_recv(build_jobs, 1);
+    int64_t reply = (int64_t)e->caps[0], busy = SYS_E_BUSY;
+    int64_t sent = cell_msg_send(reply, &busy, sizeof busy, NULL, 0, SYS_MSG_NOW);
+    if ((sent < 0 && sent != SYS_E_CLOSED) || cell_cap_drop(reply) < 0)
+        fail("busy build reply");
     return 1;
 }
 
@@ -378,65 +304,6 @@ static uint32_t boot_kind(const struct sys_event* e) {
 static uint64_t build_now(void) {
     return (uint64_t)hcall(SYS_OP_CLOCK, 0, 0, 0, 0, 0, 0);
 }
-
-enum compiler_wait { WAIT_INFO, WAIT_ROOM, WAIT_REPLY };
-
-/* Leave unrelated events for the ordinary loop. Wait for arrivals after
- * the scan, even if those events are still unread. */
-static const char* wait_compiler(enum compiler_wait want, uint64_t until) {
-    while (compiler && build_now() < until) {
-        uint32_t head = cell_event_head();
-        bool     handled = false;
-        for (uint32_t i = 0; i < SYS_CQ_ENTRIES; i++) {
-            const struct sys_event* e = cell_event_peek(i);
-            if (!e)
-                break;
-            if (compiler_event(e)) {
-                bool room = e->kind == SYS_EVENT_ROOM;
-                cell_event_remove(i);
-                if (want == WAIT_ROOM && room)
-                    return NULL;
-                handled = true;
-                break;
-            }
-        }
-        if (compiler && ((want == WAIT_INFO && info_ready) || (want == WAIT_REPLY && complete)))
-            return NULL;
-        if (!handled && cell_wait_after(head, until) == SYS_E_FULL)
-            return "build completion queue is full";
-    }
-    if (!compiler)
-        return port_failure ? port_failure : "build port unavailable";
-    if (want == WAIT_ROOM)
-        return "compiler upload deadline expired";
-    return want == WAIT_INFO ? "compiler INFO deadline expired" : "compiler reply deadline expired";
-}
-
-#ifdef LLVM_CONTROL
-static char* emit_passes; /* the graph's have no room for the emitter */
-
-/* A ROOM is a hint. Retain this slice until the port accepts it. */
-static const char* send_unit(const void* data, uint32_t size, uint64_t until) {
-    const uint8_t* p = data;
-    while (size) {
-        if (build_now() >= until)
-            return "compiler upload deadline expired";
-        uint32_t n = size > SYS_MSG_MAX ? SYS_MSG_MAX : size;
-        int64_t  r = cell_msg_send(compiler, p, n, NULL, 0, SYS_MSG_NOW | SYS_MSG_ROOM);
-        if (r == SYS_E_AGAIN) {
-            const char* failure = wait_compiler(WAIT_ROOM, until);
-            if (failure)
-                return failure;
-            continue;
-        }
-        if (r != 0)
-            return "build port send failed";
-        p += n;
-        size -= n;
-    }
-    return NULL;
-}
-#endif
 
 /* Stop new deliveries and release any reply already in the CQ. */
 static void cancel_reply(int64_t reply) {
@@ -481,62 +348,6 @@ static void job_release(void) {
     job_memory = 0;
     job_binary = NULL;
 }
-
-#ifdef LLVM_CONTROL
-/* The service's binary in a Memory of its own, as the G compiler's comes. */
-static bool service_memory(void) {
-    int64_t writer = cell_mem_create((job.meta.size + SYS_PAGE_SIZE - 1) & ~(SYS_PAGE_SIZE - 1));
-    void*   to = writer < 0 ? NULL : cell_mem_map(writer, NULL);
-    if (to) {
-        memcpy(to, job_binary, job.meta.size);
-        job_memory = cell_cap_clone(writer, SYS_RIGHT_READ | SYS_RIGHT_DELEGATE);
-        if (job_memory < 0)
-            job_memory = 0;
-    }
-    if (writer > 0)
-        cell_cap_drop(writer);
-    job_binary = job_memory ? cell_mem_frozen(job_memory, NULL) : NULL;
-    return job_binary;
-}
-
-/* The service's framed reply: a binary with its digest, or a diagnostic. */
-static int service_result(void) {
-    if (build_reply.kind == BUILD_BINARY) {
-        uint8_t digest[32];
-        job_binary = build_buffer + sizeof digest;
-        job.meta.size = build_reply.size - sizeof digest;
-        sha256(job_binary, job.meta.size, digest);
-        if (!memcmp(digest, build_buffer, sizeof digest) && service_memory())
-            return 0;
-        out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
-    } else {
-        struct build_error error;
-        memcpy(&error, build_buffer, sizeof error);
-        int valid =
-            error.stage == BUILD_SERVICE
-                ? error.status >= BUILD_SETUP && error.status <= BUILD_OUTPUT
-                : error.stage <= BUILD_FLATTEN && (error.status & 255)
-                      && !(error.status & 0x7fffff00u);
-        if (valid && error.truncated <= 1) {
-            out_printf(
-                &sink_err,
-                "source: backend stage %u status %u%s: ",
-                error.stage,
-                error.status,
-                error.truncated ? " (diagnostic truncated)" : "");
-            out_bytes(
-                &sink_err, (char*)build_buffer + sizeof error, build_reply.size - sizeof error);
-            out_put(&sink_err, "\n");
-            if (error.stage == BUILD_SERVICE && error.status == BUILD_TIMEOUT)
-                retire_compiler();
-            return 2;
-        }
-        out_put(&sink_err, "source: invalid compiler diagnostic\n");
-    }
-    retire_compiler();
-    return 2;
-}
-#endif
 
 /* Check job_binary, of job.meta.size bytes, against the request, and name
  * it by its digest. Init checks the bytes it receives on its own. */
@@ -608,8 +419,8 @@ static int build_files(struct graph* g) {
     return parse(u) || check_begin(g->ck, u);
 }
 
-/* Reserve the host's complete job and terminal-reply budget before sending
- * any frame. Expiring a source search leaves the compiler available on retry. */
+/* A source search that runs past this leaves too little of the request's
+ * time for a full compiler job and its answer. */
 static uint64_t lookup_deadline;
 static int      lookup_expired(void) {
     return build_now() >= lookup_deadline;
@@ -792,7 +603,7 @@ static int64_t cache_reply(
             if (!e)
                 break;
             if (e->endpoint != (uint64_t)channel) {
-                if (compiler_event(e)) {
+                if (job_event(e)) {
                     cell_event_remove(i);
                     handled = true;
                     break;
@@ -831,42 +642,13 @@ static int64_t cache_reply(
     return INIT_E_BUILD;
 }
 
-#ifndef LLVM_CONTROL
-    #include "apps/source_native.h"
-#else
-/* Never interpolate graph text into the assembler. Only fixed symbol
- * names and numeric values from init's checked, frozen artifact. */
-static void emit_link(struct out* sink, const uint8_t runtime[32], const struct build_link* link) {
-    static const char* const names[3] = { "memcmp", "memcpy", "memset" };
-    for (uint32_t i = 0; i < 3; i++)
-        out_printf(
-            sink,
-            "__asm__(\".global garden_%s\\n.set garden_%s, 0x%llx\");\n",
-            names[i],
-            names[i],
-            (unsigned long long)link->address[i]);
-    for (uint32_t i = 0; i < 4; i++) {
-        uint64_t word;
-        memcpy(&word, runtime + 8 * i, 8);
-        out_printf(
-            sink,
-            "__asm__(\".global garden_digest%u\\n.set garden_digest%u, 0x%llx\");\n",
-            i,
-            i,
-            (unsigned long long)word);
-    }
-}
-#endif
+#include "apps/source_native.h"
 
 static int compile_program(
     struct graph*              g,
     const char*                name,
     const struct build_export* x,
     const struct build_link*   link) {
-    if (!compiler) {
-        out_put(g->err, "source: build port unavailable\n");
-        return 2;
-    }
     int status;
     build_buffer = graph_emit_buffer(g, BUILD_C_MAX);
     /* Leave a small closure intact for subsequent misses. A full
@@ -878,7 +660,7 @@ static int compile_program(
         out_put(g->err, "source: graph workspace is too small for compiler input\n");
         return 2;
     }
-#if !defined(LLVM_CONTROL) && !defined(NATIVE_CHECKED)
+#ifndef NATIVE_CHECKED
     uint8_t roots[96];
     if (native_roots(g, name, roots))
         return 2;
@@ -888,37 +670,22 @@ static int compile_program(
         goto expired;
     if (status)
         return status;
-#if defined(LLVM_CONTROL) || defined(NATIVE_CHECKED)
+#ifdef NATIVE_CHECKED
     struct out sink = { emit_bytes, NULL };
 #endif
     unit_size = 0;
-#ifndef LLVM_CONTROL
     bool                  runtime = x && x->kind == EXPORT_RUNTIME;
     struct native_request request = { 0 };
-    #ifdef NATIVE_CHECKED
+#ifdef NATIVE_CHECKED
     status = native_checked(g, &sink, runtime, name, &request);
-    #else
+#else
     status = native_frozen(g, name, roots, &request);
-    #endif
+#endif
     if (runtime && !status)
         goto submit;
-#else
-    if (x && x->kind == EXPORT_RUNTIME) {
-        uint32_t isa;
-        memcpy(&isa, (const void*)(uintptr_t)(SYS_CELL_ENTRY_IPA + SYS_BINARY_ISA), 4);
-        out_printf(&sink, "#define CELL_ISA 0x%x\n", isa);
-        status = run_runtime(g->ck, emit_passes, &sink);
-        if (status)
-            return status;
-        goto submit;
-    }
-    if (link)
-        emit_link(&sink, x->runtime, link);
-    status = run_program(g->ck, emit_passes, name, 1, &sink);
-#endif
     if (status)
         return status;
-    uint8_t  actual[32];
+    uint8_t  expected[32];
     uint32_t declaration = g->ck->defs[g->ck->root].bedrock;
     if (declaration) {
         char digest[65] = { 0 };
@@ -926,13 +693,14 @@ static int compile_program(
             || !graph_unhex(digest, job.meta.bedrock))
             return 2;
     }
-    build_toolchain(frontend, backend, sdk_digest, actual);
     if (link)
-        link_toolchain(actual, x->runtime, actual);
-    if (memcmp(actual, job.identity.toolchain, 32)
+        link_toolchain(toolchain, x->runtime, expected);
+    else
+        memcpy(expected, toolchain, 32);
+    if (memcmp(expected, job.identity.toolchain, 32)
         || memcmp(g->ck->program_hash[g->ck->root], job.identity.program, 32))
     {
-        out_put(g->err, "source: checked program or active SDK changed\n");
+        out_put(g->err, "source: checked program or toolchain changed\n");
         return 2;
     }
     uint32_t targets[BUILD_EDGES_MAX];
@@ -956,49 +724,17 @@ static int compile_program(
     }
 submit:
     if (!unit_size || unit_size > BUILD_C_MAX) {
-        out_put(g->err, "source: compiler input exceeds build port bounds\n");
+        out_put(g->err, "source: compiler input exceeds its bounds\n");
         return 2;
     }
     if (private_build && lookup_expired())
         goto expired;
-    uint64_t            until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
-    struct build_header h = { BUILD_MAGIC, BUILD_C, ++build_id, unit_size };
-    complete = 0;
-    const char* failure = wait_compiler(WAIT_INFO, until);
-    if (!failure && !h.id)
-        failure = "compiler job ID exhausted";
-#ifndef LLVM_CONTROL
+    uint64_t    until = build_now() + BUILD_SECONDS * UINT64_C(1000000000);
+    const char* failure = native_build(&request, x, link, until);
     if (!failure)
-        failure = native_build(&request, x, link, until);
-#else
-    if (!failure)
-        failure = send_unit(&h, sizeof h, until);
-    if (!failure)
-        failure = send_unit(build_buffer, unit_size, until);
-    awaiting_binary = !failure;
-    /* The worker enforces the job deadline. Leave one second for its terminal
-     * timeout record to traverse the queues before retiring a silent peer. */
-    if (awaiting_binary)
-        failure = wait_compiler(WAIT_REPLY, until + UINT64_C(1000000000));
-#endif
-    if (!failure) {
-        awaiting_binary = 0;
-#ifdef LLVM_CONTROL
-        status = service_result();
-        if (!status)
-#endif
-            status = build_result(x);
-        complete = 0;
-    } else {
-#ifdef LLVM_CONTROL
-        /* An interrupted job can still have reply bytes in the stream.
-         * A full queue that cannot admit them aborts the exchange like a timeout. */
-        retire_compiler();
-#endif
-        out_printf(g->err, "source: %s\n", failure);
-        status = 2;
-    }
-    return status;
+        return build_result(x);
+    out_printf(g->err, "source: %s\n", failure);
+    return 2;
 expired:
     diagnostic_size = 0;
     out_put(g->err, "source: deadline expired checking the requested program\n");
@@ -1067,6 +803,8 @@ static int export_cached(
             cell_cap_drop(memory);
         if (link && r == SYS_E_UNSUPPORTED)
             out_put(g->err, "source: the program requires a different Bedrock binary\n");
+        else if (r == INIT_E_COMPILER)
+            out_put(g->err, "source: no kept build, and this installation has no compiler\n");
         else if (r < 0)
             out_printf(g->err, "source: cache lookup failed (%lld)\n", (long long)r);
         return r < 0 ? 2 : 0;
@@ -1076,8 +814,9 @@ static int export_cached(
 
 static int source_build(
     struct graph* g, const struct source_request* q, const uint8_t* draft, const uint8_t* derived) {
-    if (!compiler && !info_ready) {
-        out_put(g->err, "source: build port unavailable\n");
+    if (!build_jobs) {
+        out_put(
+            g->err, "source: builds need a verified installation and the Source its image names\n");
         return 2;
     }
     bool         kept = private_build && g->closure_kept && !memcmp(g->read_root, job_source, 32);
@@ -1136,14 +875,7 @@ static int source_build(
         memcpy(job.identity.program, g->ck->program_hash[g->ck->root], 32);
     else if (run_code_hash(g->ck, g->passes, name, job.identity.program))
         return graph_end(g, 2);
-    if (!info_ready) {
-        const char* failure = wait_compiler(WAIT_INFO, build_now() + UINT64_C(1000000000));
-        if (failure) {
-            out_printf(g->err, "source: %s\n", failure);
-            return graph_end(g, 2);
-        }
-    }
-    build_toolchain(frontend, backend, sdk_digest, job.identity.toolchain);
+    memcpy(job.identity.toolchain, toolchain, 32);
     if (link && !q->other[0]) {
         x.kind = EXPORT_HASH;
     } else if (link) {
@@ -1699,12 +1431,6 @@ static void store_open(void) {
     struct kv* s = cell_store();
     s->prepare = store_prepare;
     store = cell_store_handle();
-#ifdef LLVM_CONTROL
-    emit_passes = cell_pool_run(
-        (uint32_t)((run_pass_bytes(RUN_BUILD) + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE));
-    if (!emit_passes)
-        fail("no room for the emitter");
-#endif
     uint32_t pages = (uint32_t)((graph_work_start() + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE);
     char*    work = cell_pool_run(pages);
     if (!work || (uintptr_t)work + graph_work_bytes() > SYS_BOOT_BLOCK_IPA)
@@ -2626,7 +2352,7 @@ static void wait_taken(void) {
             cell_event_done();
             continue;
         }
-        if (asset_event(e) || compiler_event(e) || peer_event(e)) {
+        if (asset_event(e) || job_event(e) || peer_event(e)) {
             cell_event_done();
             continue;
         }
@@ -2736,16 +2462,13 @@ void cell_main(const struct sys_boot_info* boot) {
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway)
             cell_msg_recv(gateway, 1);
         if (e->kind == SYS_EVENT_MESSAGE && e->endpoint == (uint64_t)gateway
-            && boot_kind(e) == SYS_BOOT_BUILD && e->ncaps == 2 && !build_jobs)
+            && boot_kind(e) == SYS_BOOT_BUILD && e->ncaps == 1 && !build_jobs)
         {
             struct sys_boot_message m;
             memcpy(&m, e->payload, sizeof m);
-            compiler = (int64_t)e->caps[0];
-            build_jobs = (int64_t)e->caps[1];
+            build_jobs = (int64_t)e->caps[0];
             cell_msg_recv(build_jobs, 1);
-            cell_msg_recv(compiler, SYS_CQ_ENTRIES);
-            memcpy(frontend, m.path, 32);
-            memcpy(backend, m.path + 32, 32);
+            memcpy(toolchain, m.path, 32);
             cell_event_done();
             continue;
         }
@@ -2793,19 +2516,12 @@ void cell_main(const struct sys_boot_info* boot) {
             int status = 2;
             if (lookup_expired())
                 out_put(&sink_err, "source: checked build request expired in the queue\n");
-            else {
-                const char* failure = wait_compiler(WAIT_INFO, build_now() + UINT64_C(1000000000));
-                if (failure)
-                    out_printf(&sink_err, "source: %s\n", failure);
-                else
-                    status = source_build(&graph, NULL, NULL, NULL);
-            }
+            else
+                status = source_build(&graph, NULL, NULL, NULL);
             /* A failed private build can also have tried to pin a root. */
             if (store_settle(&before) != 0)
                 status = 2;
             private_build = 0;
-            if (!compiler)
-                build_failure.status = INIT_E_COMPILER;
             int64_t sent =
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
@@ -2816,7 +2532,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 fail("private build completion");
             continue;
         }
-        if (asset_event(e) || compiler_event(e) || peer_event(e)) {
+        if (asset_event(e) || job_event(e) || peer_event(e)) {
             cell_event_done();
             continue;
         }

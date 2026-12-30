@@ -63,8 +63,8 @@ static void refused_choice(void) {
     struct sys_boot_slot*       trial = slot_at(SYS_BOOT_SLOT_TRIAL);
     memcpy(&before, current, sizeof before);
     memset(cache_secret, 7, sizeof cache_secret);
-    memcpy(bootstrap_digest, trial->init_hash, sizeof bootstrap_digest);
-    build_jobs = 1;
+    memcpy(approved.init, trial->init_hash, sizeof approved.init);
+    installation_granted = true;
     struct sys_boot_slot* good = slot_at(SYS_BOOT_SLOT_GOOD);
     uint8_t               theirs[32];
     memcpy(theirs, good->approval, sizeof theirs);
@@ -101,7 +101,7 @@ void cell_main(const struct sys_boot_info* boot) {
     cell_msg_recv(boot_cap, SYS_CQ_ENTRIES);
     read_boot();
     self_look();
-    cell_assert(!build_jobs && slots_map());
+    cell_assert(!installation_granted && slots_map());
     struct sys_boot_slot* s = slot_at(SYS_BOOT_SLOT_CURRENT);
     struct sys_boot_slot* trial = slot_at(SYS_BOOT_SLOT_TRIAL);
     uint32_t              i;

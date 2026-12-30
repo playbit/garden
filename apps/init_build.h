@@ -66,12 +66,16 @@ static void approval_tag(enum approval kind, const uint8_t binding[32], uint8_t 
 }
 
 /* False too when this boot has no key to check with. */
-static bool approved(const struct sys_boot_slot* s, enum approval kind) {
-    if (!build_jobs || s->version != SYS_BOOT_SLOT_APPROVED)
+static bool tagged(const struct sys_boot_slot* s, enum approval kind) {
+    if (!installation_granted || s->version != SYS_BOOT_SLOT_APPROVED)
         return false;
     uint8_t tag[32];
     approval_tag(kind, s->binding, tag);
     return same_tag(tag, s->approval);
+}
+
+static bool vouched(const struct sys_boot_slot* s) {
+    return tagged(s, PREPARED) || tagged(s, CHOSEN);
 }
 
 static uint32_t metadata_size(const struct build_metadata* m) {
@@ -82,7 +86,7 @@ static uint32_t metadata_size(const struct build_metadata* m) {
 
 static int authenticated(
     const uint8_t key[COMPILED_KEY], const uint8_t* row, int64_t len, struct build_metadata* m) {
-    if (!build_jobs || len < (int64_t)(BUILD_TAG_SIZE + sizeof *m))
+    if (!installation_granted || len < (int64_t)(BUILD_TAG_SIZE + sizeof *m))
         return 0;
     memcpy(m, row + BUILD_TAG_SIZE, sizeof *m);
     uint32_t n = metadata_size(m);
@@ -259,7 +263,7 @@ static int64_t mark_cache(struct kv* s, int64_t t) {
             return SYS_E_FULL;
         /* Without the authenticated edges even v1 children may be live.
          * Refuse before the sweep writes anything. A v1-only store still collects. */
-        if (c.key_len == COMPILED_KEY && !build_jobs)
+        if (c.key_len == COMPILED_KEY && !installation_granted)
             return INIT_E_COMPILER;
         if (c.key_len == BINARY_KEY && rooted(c.key + 1) && !mark_key(c.key, c.key_len))
             return SYS_E_FULL;

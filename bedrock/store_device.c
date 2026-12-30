@@ -74,32 +74,32 @@ static void check_private_file(int64_t fd, uint64_t bytes) {
         bedrock_die("store: invalid private SD file");
 }
 
-/* Provide the same one-profile input as the Mac runner to the identical
- * packaged compiler service. Only root can read it, before job confinement.
- * Never put it in the boot partition, store or command line. */
-static void install_compiler_key(int64_t dir) {
+/* The installation key kept beside an installed Pi's store, until the boot
+ * grant takes it. Never put it in the boot partition, store or command line. */
+static uint8_t installation_key[32];
+static bool    installation_key_read;
+
+static void read_installation_key(int64_t dir) {
     int64_t fd = linux_openat(
         dir,
         "build-cache.key",
         LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW);
-    uint8_t key[32];
     if (fd < 0)
-        bedrock_die("store: missing compiler key");
-    check_private_file(fd, sizeof key);
-    if (linux_read(fd, key, sizeof key) != sizeof key || linux_close(fd) < 0)
-        bedrock_die("store: cannot read compiler key");
-    fd = linux_call6(
-        LINUX_NR_openat,
-        LINUX_AT_FDCWD,
-        (intptr_t)"/dev/vport0p8",
-        LINUX_O_CREAT | 0x80 /* O_EXCL */ | LINUX_O_WRONLY | LINUX_O_CLOEXEC,
-        0400,
-        0,
-        0);
-    if (fd < 0 || linux_write(fd, key, sizeof key) != sizeof key || linux_close(fd) < 0)
-        bedrock_die("store: cannot provide compiler key");
-    for (uint32_t i = 0; i < sizeof key; i++)
-        ((volatile uint8_t*)key)[i] = 0;
+        bedrock_die("store: missing installation key");
+    check_private_file(fd, sizeof installation_key);
+    if (linux_read(fd, installation_key, sizeof installation_key) != sizeof installation_key
+        || linux_close(fd) < 0)
+        bedrock_die("store: cannot read the installation key");
+    installation_key_read = true;
+}
+
+bool host_store_key(uint8_t key[32]) {
+    if (!installation_key_read)
+        return false;
+    memcpy(key, installation_key, sizeof installation_key);
+    memset(installation_key, 0, sizeof installation_key);
+    installation_key_read = false;
+    return true;
 }
 
 static void* open_sd_store(const char* path, const char* directory, uint64_t* size) {
@@ -112,7 +112,7 @@ static void* open_sd_store(const char* path, const char* directory, uint64_t* si
             LINUX_O_RDONLY | LINUX_O_CLOEXEC | LINUX_O_NOFOLLOW | 0x4000 /* arm64 O_DIRECTORY */);
         if (dir < 0)
             bedrock_die("store: missing desktop directory");
-        install_compiler_key(dir);
+        read_installation_key(dir);
     }
     sd_fd = linux_openat(
         dir,

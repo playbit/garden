@@ -152,7 +152,7 @@ let tools: [Tool] = [
              + "the instance boots the root that its boot space holds as current (garden_stage, garden_activate), or the one "
              + "system names; without gateway, compositor, gpu and home, which then come from the root.",
          properties: ["binaries": strings("the binaries, in cell order; none boots the boot space"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
+                      "buildport": prop("boolean", "false boots without the installation key and compiler, as a root using another Bedrock needs"),
                       "system": prop("string", "with no binaries: the root to boot, 64 hexadecimal digits, from whichever slot holds it"),
                       "gateway": prop("integer", "the cell that serves this port"),
                       "compositor": prop("integer", "the cell that holds the Display"),
@@ -434,7 +434,7 @@ let tools: [Tool] = [
              + "clone of the instance's store image, booted from the boot space with system set to the root. End it with "
              + "garden_halt of <instance>-try.",
          properties: ["root": prop("string", "the root's hash"), "offscreen": prop("boolean", "no window; false by default"),
-                      "buildport": prop("boolean", "false boots without the compiler device for a root using another Bedrock"),
+                      "buildport": prop("boolean", "false boots without the installation key and compiler, as a root using another Bedrock needs"),
                       "background": prop("boolean", "the window without the keyboard; false by default")],
          required: ["root"], readOnly: false),
     Tool(name: "garden_activate",
