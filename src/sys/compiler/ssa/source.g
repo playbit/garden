@@ -2769,7 +2769,10 @@ fn bind_value f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     let base = aggregate.slot f s bytes
     if !aggregate.transfer_bytes f s base value bytes imports.clear imports.move then return "array binding capacity"
     s.path.slots[locals] = base
-    if owner then retain f s imports locals item.plain
+    if owner then {
+      lastset[locals] = 0 - int (writes[int head] & ADDRESS - 1)
+      retain f s imports locals item.plain
+    }
   } else {
     if (cap_handle item || endpoint item) && writes[int head] & ADDRESS != 0 then {
       let addr = aggregate.slot f s 8
@@ -6243,6 +6246,7 @@ fn lower_binding f ref Func, s ref Builder, pool ref Pool, imports ref Imports, 
     }
   } else if instance.stack_sequence item.kind then {
     if phase == 0 then {
+      lastset[locals] = 0 - int (writes[int n.a] & ADDRESS - 1)
       let operand, error = sequence_operand tree t inferred targets n.b item.kind
       if error.len != 0 then return error
       if operand != 0 then {

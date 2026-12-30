@@ -4,6 +4,7 @@
 -- run: left the header of a loop closed, of one over a call closed, in a spawn closed, by a select closed used
 -- run: given a new owner closed closed, by address closed closed, in a loop closed closed, kept used closed
 -- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
+-- run: records assigned in a loop closed
 -- run: mapped by a later operand 1 4103, received into a field 8192
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
@@ -242,6 +243,22 @@ fn each_turn a wchan int, bs rchan wchan int = {
   for b in bs { tx = b }
   see (ref tx)
 }
+type Named = rec text str, tx wchan int
+fn records tx wchan int, how int = {
+  var tap = Tap { 9, clone tx }
+  var may = Some (clone tx)
+  var named = Named { "a text past fifteen bytes", clone tx }
+  drop tap
+  drop may
+  drop named
+  for i in 0..3 {
+    tap = Tap { i, clone tx }
+    may = Some (clone tx)
+    for _ in 0..2 { named = Named { "b", clone tx } }
+    if i == how then return
+  }
+  assert tap.n == 2 && named.text.len == 1
+}
 fn assigned = {
   let a, was_a = channel int 1
   let b, was_b = channel int 1
@@ -257,6 +274,10 @@ fn assigned = {
   print ", after a move " (state was_c) " " (state was_d)
   each_turn e (one g)
   print ", in a loop " (state was_e) " " (state was_g) "\n"
+  let h, was_h = channel int
+  for how in 0..4 { records (clone h) how }
+  drop h
+  print "records assigned in a loop " (state was_h) "\n"
 }
 
 -- A construction can map a Memory that it has taken by name.

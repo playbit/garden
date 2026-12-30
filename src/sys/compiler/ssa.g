@@ -326,6 +326,8 @@ fn join f ref Func, s ref Builder, frame ref Frame = {
 -- A binding cannot vary around the back edge if its final assignment
 -- preceded the loop. Skip those phis while reserving the header. Memory
 -- and a counted loop's induction variable always have a back edge.
+-- A negative position means that only the live flag varies: an owner in a
+-- fixed place, whose address stays the same.
 fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref arr input.BINDINGS int, start int = {
   let h = reserve f s s.path.current 0
   finish f s JUMP 0 h 0
@@ -337,7 +339,8 @@ fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref a
   for i in 0..s.path.slots.len {
     if s.path.slots[i] == 0 then continue
     let local = if i > input.LOCALS then i - input.LOCALS else i
-    if i == 0 || i == index || lastset[local] > start then s.path.slots[i] = phi f s s.path.slots[i] 0
+    let last = if i > input.LOCALS && lastset[local] < 0 then -lastset[local] else lastset[local]
+    if i == 0 || i == index || last > start then s.path.slots[i] = phi f s s.path.slots[i] 0
   }
   frame.saved = s.path
 }
