@@ -166,7 +166,7 @@ arbitrary capabilities between revisions.
 
 **G bootstrap, v4.** A successful stage leaves everything needed for
 offline startup on the instance. Stage the [headless example](../tests/fixtures/bootstrap/offline/system.g),
-disconnect the build port and network, then cold boot. The selected root
+boot without the installation key and network from cold. The selected root
 starts a [child](../tests/fixtures/bootstrap/offline/child.g) and checks that it replies
 with 7. The root sends readiness and exits immediately.
 
@@ -201,7 +201,7 @@ sequenceDiagram
 compiler and network are available. At boot use exactly the selected
 [slot](store.md#the-boot-space) and local bytes. Fail on a missing or
 corrupt required image. Calling the build resolver here would make
-even a hit depend on a running compiler service.
+even a hit depend on a running compiler.
 
 ### Managed boot, v4
 
@@ -227,7 +227,7 @@ flowchart LR
 Each service gets only its subgraph. Its Images must already be held
 by the running selection. Init keeps restart handles for the display
 and filesystem. The native Source leaf remains separate. Its measured
-identity and the installation's compiler grant still control the build
+identity and the installation's manifest still control the build
 port. An authenticated local row for the exact service P, B and size
 is additionally required for privileged gateway, clipboard and vault
 grants. An ordinary child consults only its selection.

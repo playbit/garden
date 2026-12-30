@@ -2,7 +2,8 @@
 # linux/build.sh: builds the Garden host kernel packages. docs/m1.md section 1.1.
 #
 # With pi5, build the Pi 5 trial boot files. With virt, build the two arm64
-# EFI files for the disk boot test. With no arguments, build the Mac packages.
+# EFI files for the disk boot test. With firecracker, build the Image a Nitro
+# Sandbox boots. With no arguments, build the Mac packages.
 #
 #   /tmp/linux-<version>.tar.xz          the stable tarball from kernel.org,
 #                                        verified against the published sum
@@ -70,8 +71,13 @@ case ${1-} in
     TARBALL="$OUT/linux-$VERSION.tar.xz"
     CONFIG="$OUT/virt.config"
     ;;
+  firecracker)
+    OUT="$REPO/_build/linux-firecracker"
+    TARBALL="$OUT/linux-$VERSION.tar.xz"
+    CONFIG="$OUT/firecracker.config"
+    ;;
   "") ;;
-  *) echo "usage: linux/build.sh [virt|pi5]" >&2; exit 1 ;;
+  *) echo "usage: linux/build.sh [virt|pi5|firecracker]" >&2; exit 1 ;;
 esac
 IMAGE="$OUT/src.sparseimage"
 MNT="$OUT/src"
@@ -209,6 +215,8 @@ if [ "${2-}" = selector ]; then
 elif [ -n "${1-}" ]; then
   # Kbuild manages its own parallelism and flags.
   unset MAKEFLAGS
+fi
+if [ "${1-}" = pi5 ] || [ "${1-}" = virt ]; then
   cat > "$OUT/root.list" <<EOF
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -242,16 +250,16 @@ elif [ "${1-}" = pi5 ]; then
       xcrun swift "$REPO/host/pi5/logo.swift" "$REPO/host/macos/Garden.icon/Assets/garden.svg" "$OUT/logo.xrgb" "$OUT/recovery.xrgb"
       need /opt/homebrew/bin/zstd "brew install zstd"
       bins="/apps/home.g.bin /apps/gpu.g.bin /apps/clipboard.g.bin /apps/fs.g.bin /apps/gateway.g.bin /apps/source.bin /apps/init.bin"
-      devices="panel=2 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6 buildworker=1"
-      compiler=pi-gpu/cc-files
+      devices="panel=2 home=0 gpu=1 clipboard=2 fs=3 gateway=4 source=5 first=6"
+      key=new
       disk=/initial.store
       if [ -n "${PI5_STORE-}" ]; then
         disk=/sd/garden.store
         if [ "$PI5_STORE" = installed ]; then
           disk=/sd/garden-dev/store
-          compiler=cc-files
+          key=saved
           bins=
-          devices="panel=2 buildworker=1"
+          devices="panel=2"
           echo "file /recovery.xrgb $OUT/recovery.xrgb 0400 0 0" >> "$OUT/root.list"
           echo "dir /review 0750 65534 65533" >> "$OUT/root.list"
           echo "file /review/type $REPO/_build/kms/type 0444 0 0" >> "$OUT/root.list"
@@ -262,7 +270,7 @@ elif [ "${1-}" = pi5 ]; then
         fi
         echo "dir /sd 0700 0 0" >> "$OUT/root.list"
       fi
-      awk -v repo="$REPO/" '$1 == "file" { $3 = repo $3 } { print }' "$REPO/_build/$compiler" >> "$OUT/root.list"
+      devices="$devices cachekey=$key"
       cat >> "$OUT/root.list" <<EOF
 dir /sys 0755 0 0
 dir /tmp 1777 0 0
@@ -299,6 +307,8 @@ EOF
   if [ -n "${PI5_STORE-}" ]; then
     cat "$REPO/linux/pi5-store.config" >> "$CONFIG"
   fi
+elif [ "${1-}" = firecracker ]; then
+  cat "$REPO/linux/garden.config" "$REPO/linux/firecracker.config" > "$CONFIG"
 elif [ "${1-}" = virt ]; then
   # Use the board UART so the kernel banner and Bedrock share one console.
   # The only block device on virt is this disk, with the store second.
@@ -350,6 +360,17 @@ if [ "${1-}" = virt ]; then
     $MAKE LOCALVERSION="-garden-$id" vmlinuz.efi
     cp arch/arm64/boot/vmlinuz.efi "$OUT/$id.efi"
   done
+  exit 0
+fi
+if [ "${1-}" = firecracker ]; then
+  # The same inputs give the same bytes: a fixed stamp in the banner and in
+  # the empty initramfs the kernel links in. usr/gen_initramfs.sh asks GNU
+  # date for the latter, and the Mac's date has no -d.
+  sed -i 's/^\(\t*timestamp=\)"$(date .*/\11767225600/' usr/gen_initramfs.sh
+  grep -q '^\t*timestamp=1767225600$' usr/gen_initramfs.sh
+  KBUILD_BUILD_TIMESTAMP='Thu Jan  1 00:00:00 UTC 2026' KBUILD_BUILD_VERSION=1 \
+    $MAKE LOCALVERSION=-garden-firecracker Image
+  cp arch/arm64/boot/Image "$OUT/Image"
   exit 0
 fi
 if [ "${1-}" = pi5 ]; then
