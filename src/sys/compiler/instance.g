@@ -1939,7 +1939,7 @@ fn begin_call q ref Queue, t ref types.Table, tree ref types.Source, frame ref F
       frame.explicit = lex.same word "load" || lex.same word "decode"
       frame.call.signature = typed_signature q t tree frame n word ordinals calls
     } else if parse.primitive word || parse.constructor word then {
-      types.reject t 7 "unresolved function"
+      types.detail t 7 "unresolved function" head.token 0 0
       return
     } else {
       frame.call.signature = system_signature t q.clock word
@@ -1989,13 +1989,13 @@ fn operand_call t ref types.Table, tree ref types.Source, frame ref Frame, word 
     let expected = if lex.same word "push" then 2 else 1
     if boot.count tree n.b != u32 expected then types.detail t 9 "wrong number of arguments" tree.nodes[int n.a].token (u32 expected) (boot.count tree n.b)
   } else if lex.same word "drop" || lex.same word "clone" || lex.same word "lend" then {
-    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "expected one handle argument"
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "expected one handle argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
   } else if lex.same word "Some" then {
     if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "Some takes one argument"
     let want = outer t context
     if want.kind == types.Optional then frame.param = want.a
   } else if numeric (types.scalar word) then {
-    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.reject t 9 "conversion takes one argument"
+    if n.b == 0 || tree.nodes[int n.b].next != 0 then types.detail t 9 "conversion takes one argument" tree.nodes[int n.a].token 0 (boot.count tree n.b)
     let kind = types.scalar word
     frame.expected = types.intern t kind 0 0
     frame.param = if fold.maximum kind != 0 then types.intern t types.IntOperand frame.expected 0 else frame.expected
@@ -2021,7 +2021,9 @@ fn buffer_element t ref types.Table, value u32, access Access -> u32 = {
     return 0
   }
   t.written = true
-  if (outer t value).kind != types.Ref && !access.writable then types.reject t 14 "buffer is not writable"
+  if (outer t value).kind != types.Ref && !access.writable then {
+    if access.readonly || access.token != 0 then immutable t access false else types.reject t 14 "buffer is not writable"
+  }
   if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
   if access.made then types.detail t 14 "field only set at construction" access.made_field 0 access.made_type
   xs.a
@@ -3205,8 +3207,9 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, token u32, left
   let x = outer t left
   let y = outer t right
   if op == lex.And || op == lex.Or then {
-    if x.kind != types.Bool && x.kind != types.Never || y.kind != types.Bool && y.kind != types.Never then types.reject t 8 "expected boolean operands"
-    return types.intern t types.Bool 0 0
+    let boolean = types.intern t types.Bool 0 0
+    if x.kind != types.Bool && x.kind != types.Never then types.mismatch t "expected boolean operands" boolean left else if y.kind != types.Bool && y.kind != types.Never then types.mismatch t "expected boolean operands" boolean right
+    return boolean
   }
   if span t left != 0 || span t right != 0 then {
     let point = if span t left != 0 then left else right
@@ -3223,7 +3226,8 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, token u32, left
   }
   let bits = op == lex.Amp || op == lex.Bar || op == lex.Caret || op == lex.Shl || op == lex.Shr
   if bits && (fold.maximum x.kind == 0 || fold.signed x.kind) then types.detail t 8 "expected unsigned operands" token 0 left
-  if types.recovering t && (x.kind == types.Ref || x.kind == types.Optional) then types.detail t 8 "expected numeric operands" token 0 left
+  let equal = (op == lex.Eq || op == lex.Ne) && (x.kind == types.Bool || tag_only tree x)
+  if !numeric x.kind && !equal then types.detail t 8 "expected numeric operands" token 0 left
   let scale = op == lex.Star || op == lex.Slash
   let named_left = t.items[int left].kind == types.Alias
   let named_right = t.items[int right].kind == types.Alias
@@ -3233,8 +3237,6 @@ fn binary t ref types.Table, tree ref types.Source, op lex.Kind, token u32, left
       if !named_left && op == lex.Slash then types.detail t 8 "cannot divide a scalar by a quantity" token 0 right
     } else if !(if named_left then b else a) then types.mismatch t "incompatible operands" left right
     if named_right then result = right
-  } else if !numeric x.kind then {
-    if !(op == lex.Eq || op == lex.Ne) || !(x.kind == types.Bool || tag_only tree x) then types.detail t 8 "expected numeric operands" token 0 left
   } else if scale && named_left then {
     if op == lex.Star then types.detail t 8 "cannot multiply two quantities" token left right
     result = unnamed t left
@@ -3824,7 +3826,7 @@ fn next_case t ref types.Table, tree ref types.Source, clock u32, frame ref Fram
         }
         let item = if wait then types.intern t types.Int 0 0 else channel_type.a
         binding = types.intern t types.Optional item 0
-      } else if !fits t frame.expected value true then types.reject t 8 "incompatible send value"
+      } else if !fits t frame.expected value true then types.mismatch t "incompatible send value" frame.expected value
       let _ = reserve_value t binding t.uses.len
       pattern_binding t binding tree.nodes[int arm.d].token
       locals[frame.mark] = declare t tree locals[0..frame.mark] frame.narrowed tree.nodes[int arm.d].token binding false
@@ -4119,7 +4121,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   }
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
-  if types.count t frame.param != boot.count tree frame.arg then types.reject t 9 "wrong number of arguments"
+  if types.count t frame.param != boot.count tree frame.arg then types.detail t 9 "wrong number of arguments" tree.nodes[int n.a].token (types.count t frame.param) (boot.count tree frame.arg)
 }
 
 -- A callback borrows tuple parts by its declaration, before
@@ -5535,7 +5537,7 @@ fn trim_place t ref types.Table, tree ref types.Source, dst parse.Node, access A
 fn buffer_argument t ref types.Table, tree ref types.Source, frame ref Frame, value u32, access Access, pushing bool, dst parse.Node, locals view Local, unchecked ref bool -> u32 = {
   if frame.param != 0 then {
     lend t frame.param value access
-    if !fits t frame.param value true then types.reject t 8 "incompatible buffer element"
+    if !fits t frame.param value true then types.mismatch t "incompatible buffer element" frame.param value
     let result = push_result t tree frame value
     if types.recovering t && frame.access.loan != 0 && access.loan != 0 && contains t tree value Roots then {
       let site = loan t { source = access.loan, operation = tree.nodes[int frame.node].b, retarget = frame.access.loan, statement = t.statement }
@@ -6453,7 +6455,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           id = n.b
           context = integer
         } else {
-          if !fits t integer frame.param true || !fits t integer value true then types.reject t 8 "range needs int endpoints"
+          if !fits t integer frame.param true then types.mismatch t "range needs int endpoints" integer frame.param else if !fits t integer value true then types.mismatch t "range needs int endpoints" integer value
           access = Access { }
           value = types.intern t types.Range 0 0
         }
@@ -7557,10 +7559,11 @@ fn close_branch tracking ref moves.Trace, frame ref Frame, locals view Local, dr
 fn unary_value t ref types.Table, tree ref types.Source, n parse.Node, value u32, all_literal ref bool -> u32 = {
   let kind = (outer t value).kind
   if tree.input.tokens[int n.token].kind == lex.Bang then {
-    if kind != types.Bool && kind != types.Never then types.reject t 8 "expected a boolean operand"
+    let boolean = types.intern t types.Bool 0 0
+    if kind != types.Bool && kind != types.Never then types.mismatch t "expected a boolean operand" boolean value
     all_literal = false
-    return types.intern t types.Bool 0 0
-  } else if span t value != 0 && !copy all_literal then types.detail t 8 "expected a numeric operand" 0 0 value else if !numeric kind then types.reject t 8 "expected a numeric operand"
+    return boolean
+  } else if span t value != 0 && !copy all_literal then types.detail t 8 "expected a numeric operand" 0 0 value else if !numeric kind then types.detail t 8 "expected numeric operands" n.token 0 value
   value
 }
 

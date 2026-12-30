@@ -217,12 +217,17 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
   }
   parse.put out collisions[0..collisions.len]
   bind.variants b s input p { i word reserved =>
+    let d = s.definitions[i]
+    let owner = parse.spelling input (int p.nodes[int d.node].token)
+    let first = d.end - owner.len
+    parse.put out (if word.len > 64 then "E004 " else "E006 ")
+    parse.put out input.source[d.name..first]
+    parse.put out word
+    parse.put out ":0 "
     if word.len > 64 then {
-      site out "E004" input s.definitions[i] 0
       parse.put out "Limit a name longer than 64 bytes\n"
       return true
     }
-    site out "E006" input s.definitions[i] 0
     parse.put out "Duplicate "
     parse.put out word
     parse.put out (if reserved then " is the opt constructor\n" else " is defined twice\n")
@@ -466,7 +471,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       }
       parse.put label input.source[start + (if alias then word.len else 0)..int end.offset + int end.length]
       let plain = first == token && !absolute && last && !importing
-      let pending = !blocked && !taken && space == 0 && (!lex.same word "it" || importing) && (!absolute || lex.lower word[0]) && (plain || s.standalone && absolute && first == token && last || !s.standalone && (prefix.len == 0 || first == token && !absolute || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
+      let pending = !blocked && !taken && space == 0 && (!lex.same word "it" || importing) && (first == token && (!absolute || last) || !s.standalone && (prefix.len == 0 || path.len >= prefix.len && lex.same path[0..prefix.len] prefix))
       missing names r s input token label[0..label.len] pending unknown
       names.issues[names.issues.len - 1].bare = plain && !unknown
       names.issues[names.issues.len - 1].required = importing
@@ -1153,7 +1158,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
       parse.put out ", declared "
       type_name out t tree t.actual
     }
-  } else if t.code == 9 && (t.expected != 0 || t.subject != 0 && lex.same message "wrong number of arguments") then {
+  } else if t.code == 9 && (t.expected != 0 || t.subject != 0 && (lex.same message "wrong number of arguments" || lex.same message "wrong number of fields")) then {
     if lex.same message "wrong number of bindings" then {
       parse.decimal out (int t.expected)
       parse.put out (if t.expected == 1 then " value for " else " values for ")
@@ -1169,7 +1174,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     }
     parse.decimal out (int t.expected)
     parse.put out (if fields then " field" else if block then " name" else " argument")
-    if t.expected != 1 || !block && !fields then push out 115
+    if t.expected != 1 || !block then push out 115
     parse.put out ", got "
     parse.decimal out (int t.actual)
   } else if t.code == 12 then {
@@ -1209,7 +1214,14 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "cannot print this type" then {
     parse.put out "cannot print "
     type_name out t tree t.actual
-  } else if lex.same message "expected a buffer" then {
+  } else if lex.same message "unresolved function" then {
+    parse.put out (parse.spelling tree.input (int t.subject))
+    parse.put out " (pending)"
+  } else if lex.same message "expected one handle argument" || lex.same message "conversion takes one argument" then {
+    parse.put out (parse.spelling tree.input (int t.subject))
+    parse.put out " takes 1 argument, got "
+    parse.decimal out (int t.actual)
+  } else if lex.same message "buffer is not writable" then parse.put out "not writable" else if lex.same message "expected a buffer" then {
     parse.put out "push needs a buffer, got "
     type_name out t tree t.actual
   } else if lex.same message "expected a range, collection or receive channel" then {
@@ -1233,7 +1245,8 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     parse.put out "no field "
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out " in "
-    type_name out t tree t.actual
+    let item = instance.outer t t.actual
+    type_name out t tree (if item.kind == types.Ref then item.a else t.actual)
   } else if t.code == 8 && t.expected != 0 then {
     parse.put out "expected "
     type_name out t tree t.expected
@@ -1611,13 +1624,21 @@ fn unread names ref Names, p ref parse.Parser, input ref parse.Input, call parse
 
 -- A count is a literal or a constant, and the type that has it says so.
 -- The first operand of a typed builtin is a type, also behind type words.
--- The walk saw both as values.
+-- The walk saw both as values. The head of a call that is a field, and what
+-- a spawn starts when it is no function, are refused for what they are.
 fn type_words names ref Names, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, first int, end int = {
   for i in first..end {
     let n = p.nodes[i]
     var id = n.a
-    let count = n.kind == parse.Fixed
-    if !count then {
+    var refused = n.kind == parse.Fixed
+    if n.kind == parse.Call && p.nodes[int n.a].kind == parse.Field then {
+      refused = true
+      while p.nodes[int id].kind == parse.Field { id = p.nodes[int id].a }
+    } else if n.kind == parse.Prefix && (n.flags == 1 || n.flags == 2) then {
+      refused = true
+      if p.nodes[int id].kind == parse.Call then id = p.nodes[int id].a
+    }
+    if !refused then {
       if n.kind != parse.Call || n.b == 0 then continue
       let head = p.nodes[int n.a]
       if head.kind != parse.Name || head.a != 0 then continue
@@ -1632,12 +1653,12 @@ fn type_words names ref Names, s ref snapshot.Snapshot, p ref parse.Parser, inpu
     let operand = p.nodes[int id]
     if operand.kind != parse.Name || operand.a != 0 then continue
     let word = parse.spelling input (int operand.token)
-    if !count && !lex.upper word[0] then continue
+    if !refused && !lex.upper word[0] then continue
     for j in 0..names.issues.len {
       let issue = names.issues[j]
       if issue.token != int operand.token || issue.start == issue.end then continue
       let start = names.messages.len
-      if !count then unknown_type names s input issue.member issue.token word
+      if !refused then unknown_type names s input issue.member issue.token word
       names.issues[j].start = start
       names.issues[j].end = names.messages.len
     }
@@ -1960,8 +1981,15 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       }
       if named then continue
     }
+    let message = item.message[0..item.message.len]
+    if lex.same message "unknown capability kind" || lex.same message "packed needs an enum" then {
+      var repeated = false
+      for prior in diagnostics[0..i] {
+        if prior.subject == item.subject && lex.same prior.message[0..prior.message.len] message then repeated = true
+      }
+      if repeated then continue
+    }
     if item.code == 5 then {
-      let message = item.message[0..item.message.len]
       if lex.same message "unbound type" && names.issues.len != 0 then continue
       if lex.same message "unbound type letter" && types.member tree.definitions item.subject != int item.member then continue
     }

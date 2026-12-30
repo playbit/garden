@@ -536,6 +536,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads
             } else {
               let code = capability name
               if arg.kind != parse.NamedType || code == 0 then {
+                if t.error.len == 0 then t.subject = arg.token
                 fail t "unknown capability kind"
                 type_error t s f.node 5
               } else result = intern t Cap code 0
@@ -613,6 +614,7 @@ fn read_until t ref Table, s ref Source, start u32, bindings u32, end u32, reads
       base = f.count
     } else if f.kind == Packed then {
       result = packed_type t s result
+      if result == 0 && t.subject == 0 then t.subject = s.nodes[int f.node].token
       type_error t s f.node 8
     } else if f.kind != Invalid then result = intern t f.kind result f.size
   }
