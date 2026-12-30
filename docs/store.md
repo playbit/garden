@@ -2859,7 +2859,7 @@ chosen. Init writes the first at `STAGE` and the second at `CHOOSE` or
 key, both refuse with `INIT_E_UNTAGGED` (−43) a selection of init's own
 that has neither. Otherwise they copy it as it is, and it gets no
 services. A copy of the header keeps its approval.
-[What the approval permits](system.md#keeping-software-independently-of-the-compiler-cache)
+[What the approval permits](system.md#approving-a-system-on-one-instance)
 
 The approval is outside the checksum, and Bedrock does not check it. Init
 stages version 5 only. It reads a version 4 slot as a selection without

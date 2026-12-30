@@ -1238,7 +1238,7 @@ Init delivers restricted grants directly to the recipient.
   identity from Home on the other end.
 - On the source desktop, application management requires the
   [verified installation](source-build.md#verified-installations),
-  the owner's [approval of the running selection](system.md#keeping-software-independently-of-the-compiler-cache)
+  the owner's [approval of the running selection](system.md#approving-a-system-on-one-instance)
   and the image's own gateway in it. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
   verified operator can inspect slots, [stage a Source root and choose
