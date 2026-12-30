@@ -2000,6 +2000,34 @@ it lets a retry use the verified descriptor with no new GET. The corrupt
 response stays open while four readers wait, a fifth faults `Full` and
 an unrelated ping finishes. The four admitted readers then report `Damaged`.
 
+### One large input in two Gardens
+
+Use the same AP test peer and host address. After `gmake`, from the
+Garden checkout run
+
+```sh
+python3 tests/shared-storage.py --host "$(ipconfig getifaddr en0)"
+python3 tests/shared-storage.py --host "$(ipconfig getifaddr en0)" --size 32 --faults
+```
+
+The first command has two guests hash every byte of a generated 256 MiB
+input in three arrangements. Each guest fetches it into its own store,
+each fetches it through a host cache of verified objects, or each boots
+an APFS clone of a store that holds just the input. It prints the disk
+bytes held by all layers, counting an extent that several files name once,
+with each guest's writes, reads, CPU time and memory and the bytes taken
+from the origin. Both guests then restart with no network and read
+together. Last, one store and the shared layer are deleted and the other
+guest reads again. `--payload FILE` reads an existing public file in place
+of the generated one, and `--only` picks the arrangements, which run one
+after another and delete their stores as they end.
+
+The second command checks an object missing at the origin, wrong bytes
+from the cache, a damaged cache file, two readers filling the cache
+together, a cache emptied during a read, a damaged block in one clone, a
+put in one clone and a backing deleted under its readers.
+[Results](measurements/shared-storage.md)
+
 ### Run an atlas by source hash
 
 Use the same AP fixture and host address to run the two-Garden proof.

@@ -59,10 +59,9 @@ shows. Discarding an active thread drops its conversation.
   each page of it takes 25 to 27 s, [measured](measurements/blob-33g.md)).
   A store without the blob starts no llm cell: the role is gone, and the
   outside agent answers Home's threads.
-  For [two hosted readers](machines_plan.md#sharing-large-public-inputs),
-  measure storage reuse below the blob interface. Keep the program's
-  ordinary blob constant and grant. The model is a test of the general
-  storage design, with no separate distribution protocol.
+  [Two hosted readers](machines_plan.md#sharing-large-public-inputs) each
+  boot a clone of a store that holds just this blob, and share its disk
+  bytes. The program's blob constant and grant stay as they are.
 - **A conversation is text, never tokens.** `sys.llm.chat` renders the
   template's control tokens by id and tokenizes a message's text with
   control tokens off. A person's `<|im_end|>` stays text.

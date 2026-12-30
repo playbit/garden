@@ -497,29 +497,51 @@ The goal is to store the immutable weights once while each instance
 keeps its own programs, conversations and writes. The host cache is
 optional. A cache hit grants no access, retention promise or boot approval.
 
-1. Establish the cost with two private stores. Compare a host cache of
-   verified public objects using [range reads](file_system.md#verified-public-range-reads)
-   and a single immutable, read-only backing shared by the guests.
-   Start with public test data. Keep private and writable data out.
-2. Reuse [blob identities and pins](blobs.md). The existing whole model
-   has a v1 Blob ID. A v2 range ID names a separate descriptor and must
-   come from a trusted publication. Keep the grant and verification in
-   each guest. Never mount another instance's store or add a model API.
-3. [First touch](file_system.md#first-touch-of-a-public-range) currently
-   commits fetched chunks in each guest. A proxy alone can save downloads
-   while still leaving one full copy per reader. Measure after both guests
-   scan **every** chunk. Count unique physical disk bytes, guest writes,
-   upstream bytes, RAM and cold and warm read times separately.
-4. Aim for just metadata and bounded working space per additional
-   reader. Account for all layers and show what scales per guest.
-   Reject corrupt bytes. Exercise concurrent fills, a missing origin,
-   eviction during a read, restart and removal of either instance.
-   Protect active readers and preserve promised offline access. Charge
-   logical retention independently of who else happens to cache a blob.
+**Clone a sealed store.** A guest with no network, vault or account puts
+the input into an empty store once and halts. Each new instance boots its
+own copy-on-write clone of that file. The clones name the same disk
+extents, and what a guest writes goes to extents of its own.
+[Measured](measurements/shared-storage.md) with every byte read from two
+guests, a clone adds 0.4 MB of disk for the 33.5 GB model. This needs no
+change to Garden: the reader names the v1 [Blob ID](blobs.md), and each
+guest's store checks each block it loads.
 
-Keep this experiment independent of the first hosted build. Retain a
-shared backing only if it saves enough storage to justify its lifetime
-and failure rules.
+```mermaid
+flowchart LR
+  I[Public input] -->|one put, no network| T[Sealed store]
+  T -->|clone| A["Instance A • own writes, grants and quota"]
+  T -->|clone| B["Instance B • own writes, grants and quota"]
+  A -->|"block fails its hash"| R[That reader ends]
+```
+
+- **Lifetime.** A clone holds the bytes by itself. Deleting the sealed
+  store or another instance takes nothing from it, so it keeps its offline
+  promise. The disk gets the bytes back when the last clone goes.
+- **Charge.** Each instance's volume counts the whole input as its own.
+- **Names.** A v2 range ID names a separate descriptor. A program that
+  names it finds nothing in a store sealed with the v1 blob.
+- **Memory.** Guests share disk only. Each has its own block pool, and the
+  Mac's page cache holds each clone's pages apart.
+- **Never seal a store that has been signed in or used.** Every clone would
+  carry its keys and private data.
+
+**A host cache is not a storage saving.** [First touch](file_system.md#first-touch-of-a-public-range)
+commits every fetched chunk in each guest, so a cache holds one more copy
+than private stores do. It halved the bytes two guests took from the origin.
+Add one when that traffic costs enough to matter.
+
+**Before clones join one account.** Clones have the same store identity.
+The source graph's replica ID follows from it (`cell_space_tree_key`,
+[cell/kv.c](../cell/kv.c)), so two clones that sync would write as one
+replica. Bedrock has to draw a new identity at a clone's first boot, which
+also moves every entry of the [index of ids](store.md#object-1-the-index-of-ids).
+Until then, use clones for instances that do not sync the source graph.
+
+**Open.** A parent on Linux needs a file system that shares extents, such
+as XFS. An instance that already has a store cannot take a new input by a
+clone. Serving verified chunks from a second, read-only device without
+committing them would cover that, and needs a new interface. Wait for an
+instance that needs it.
 
 ## 3) Steps
 
