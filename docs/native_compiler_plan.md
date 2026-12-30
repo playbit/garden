@@ -178,24 +178,19 @@ proceed independently of the Bedrock port.
 
 The Linux service is gone. A [verified installation](source-build.md#verified-installations)
 gets its key and manifest from Bedrock, and its kept builds start without a
-compiler. Two pieces of the old path are left inside Source, the framed
-reply and the chunked transfer to init.
+compiler. One piece of the old path is left inside Source, the chunked
+transfer to init.
 
-**Result.** Return the exact length and one Memory capability on success.
-A diagnostic carries no executable. Require both the reply and successful
-child completion within the deadline. Source must obtain a frozen mapping.
-A read-only handle or the child's exit alone cannot exclude other writers.
-Check length, trailer, runtime and asset bindings. Give init read access
+**Result.** Source maps the compiler's Memory frozen and checks it
+[in place](source-build.md#a-build). Next, give init read access
 to those same bytes. Init independently verifies the bytes and direct
 requirements it admits and commits a private durable entry. Release
 temporary references on every path, including cancellation and late
 replies. An export may need its own reader until delivery completes.
 
-Remove the synthetic reply, redundant digest pass, staging buffer and
-offset requests between Source and init once every consumer of that
-buffer has moved. Keep external streaming where a transport requires it.
-Test reply followed by fault, a surviving writer, short or oversized
-results and repeated jobs. Measure copied bytes, mapped address space,
+Remove the staging buffer and offset requests between Source and init
+once every consumer of that buffer has moved. Keep external streaming
+where a transport requires it. Measure copied bytes, mapped address space,
 peak charged memory and how long exports hold the owner's resources.
 
 **Experiment after transfer.** A capability transfer leaves the charge

@@ -1475,6 +1475,10 @@ namespaces and runs their callers to check that each reaches its original functi
 `gmake test-mirror-root-macos` exercises host writeback after renaming the
 locked directory.
 
+Run `python3 tests/remote-instances.py` for [instances of another machine](m6.md#an-instance-on-another-machine).
+It plays both machines on this Mac. To use a second one, build this
+checkout there and name it, as in `--host me@studio.local:/Users/me/garden`.
+
 A boot with binaries is a test run. On a store with a staged root,
 `_build/garden boot` boots current and `system=<root>` selects a slot by
 hash. The `roots`, `stage`, `try`, `activate` and `good` operations, including
@@ -2373,8 +2377,8 @@ python3 -Bu tests/source-runtime.py
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
-   `jobs.py` has compiler jobs succeed, fail and hang and checks that no
-   cell or Space stays. It also boots images whose compiler is missing or
+   `jobs.py` has compiler jobs succeed, fail, hang and answer wrongly and checks
+   that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    `installation.py` starts kept builds on an image that omits its
    compiler, under another key, under a damaged one and on an image that

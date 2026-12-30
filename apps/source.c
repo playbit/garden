@@ -251,16 +251,14 @@ static struct out sink_err = { sink_write, (void*)(uintptr_t)AGENT_SOURCE_ERR };
 static int64_t             build_jobs;    /* init's, in a verified installation only */
 static uint8_t             toolchain[32]; /* what init keeps these builds under */
 static uint8_t*            job_bytes;
-static const uint8_t*      job_binary; /* a private build's binary, in the build buffer */
+static const uint8_t*      job_binary; /* a build's binary, until its request is answered */
+static int64_t             job_memory; /* the compiler's Memory, which holds job_binary */
 static struct build_result job;
 
-/* A build reuses the resolved tree's model for the compiler's input, then its reply. */
-_Static_assert(
-    32 + BUILD_BINARY_MAX <= BUILD_C_MAX && EDIT_BYTES_MAX <= BUILD_C_MAX,
-    "the build buffer holds canonical source or one complete binary reply");
-static uint8_t*            build_buffer;
-static uint32_t            unit_size;
-static struct build_header build_reply;
+/* The serialized build reuses the resolved tree's model for its input. */
+_Static_assert(EDIT_BYTES_MAX <= BUILD_C_MAX, "the build buffer holds canonical source");
+static uint8_t* build_buffer;
+static uint32_t unit_size;
 
 static void emit_bytes(void* arg, const char* bytes, uint32_t n) {
     (void)arg;
@@ -376,78 +374,53 @@ static int64_t job_answer(int64_t reply, uint64_t deadline) {
     return at == job.meta.size || sent < 0 ? sent : SYS_E_CLOSED;
 }
 
+/* The request is over: its result goes, and the mapping with it. */
+static void job_release(void) {
+    if (job_memory && cell_cap_drop(job_memory) < 0)
+        fail("drop build result");
+    job_memory = 0;
+    job_binary = NULL;
+}
+
+/* Check job_binary, of job.meta.size bytes, against the request, and name
+ * it by its digest. Init checks the bytes it receives on its own. */
 static int build_result(const struct build_export* x) {
-    if (build_reply.kind == BUILD_BINARY) {
-        uint8_t  digest[32];
-        uint32_t n = build_reply.size - sizeof digest;
-        sha256(build_buffer + sizeof digest, n, digest);
-        if (!memcmp(digest, build_buffer, sizeof digest)) {
-            job.meta.size = n;
-            memcpy(job.meta.binary, digest, 32);
-            job_binary = build_buffer + sizeof digest;
-            if (x && x->kind == EXPORT_RUNTIME) {
-                if (n >= SYS_RUNTIME_HEADER + 4 && n <= SYS_RUNTIME_MAX
-                    && !memcmp(job_binary, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
-                    return 0;
-                out_put(&sink_err, "source: invalid runtime build\n");
-                return 2;
-            }
-            if (x && x->kind == EXPORT_LINK
-                && (n < SYS_BINARY_SHARED
-                    || memcmp(job_binary + SYS_BINARY_RUNTIME, x->runtime, 32)))
-            {
-                out_put(&sink_err, "source: wrong runtime in linked app\n");
-                return 2;
-            }
-            struct sys_program trailer;
-            if (n < sizeof trailer)
-                return 2;
-            memcpy(&trailer, build_buffer + sizeof digest + n - sizeof trailer, sizeof trailer);
-            if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
-                || memcmp(trailer.key.code, job.identity.program, 32))
-            {
-                out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
-                return 2;
-            }
-            struct cell_asset_manifest m;
-            if (!cell_assets(build_buffer + sizeof digest, n, &m)) {
-                out_put(&sink_err, "source: malformed executable blob manifest\n");
-                return 2;
-            }
-            static uint8_t slots[BLOBS_MAX][32];
-            uint32_t       count = blob_slots(graph.ck, slots);
-            if (count != m.count || (count && memcmp(m.slots, slots, count * sizeof slots[0]))) {
-                out_put(
-                    &sink_err,
-                    "source: executable blob manifest differs from the checked program\n");
-                return 2;
-            }
+    uint32_t n = job.meta.size;
+    sha256(job_binary, n, job.meta.binary);
+    if (x && x->kind == EXPORT_RUNTIME) {
+        if (n >= SYS_RUNTIME_HEADER + 4 && n <= SYS_RUNTIME_MAX
+            && !memcmp(job_binary, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
             return 0;
-        }
-        out_put(&sink_err, "source: compiler returned a binary with the wrong digest\n");
-    } else {
-        struct build_error error;
-        memcpy(&error, build_buffer, sizeof error);
-        int valid =
-            error.stage == BUILD_SERVICE
-                ? error.status >= BUILD_SETUP && error.status <= BUILD_OUTPUT
-                : error.stage <= BUILD_FLATTEN && (error.status & 255)
-                      && !(error.status & 0x7fffff00u);
-        if (valid && error.truncated <= 1) {
-            out_printf(
-                &sink_err,
-                "source: backend stage %u status %u%s: ",
-                error.stage,
-                error.status,
-                error.truncated ? " (diagnostic truncated)" : "");
-            out_bytes(
-                &sink_err, (char*)build_buffer + sizeof error, build_reply.size - sizeof error);
-            out_put(&sink_err, "\n");
-            return 2;
-        }
-        out_put(&sink_err, "source: invalid compiler diagnostic\n");
+        out_put(&sink_err, "source: invalid runtime build\n");
+        return 2;
     }
-    return 2;
+    if (x && x->kind == EXPORT_LINK
+        && (n < SYS_BINARY_SHARED || memcmp(job_binary + SYS_BINARY_RUNTIME, x->runtime, 32)))
+    {
+        out_put(&sink_err, "source: wrong runtime in linked app\n");
+        return 2;
+    }
+    struct sys_program trailer = { 0 };
+    if (n >= sizeof trailer)
+        memcpy(&trailer, job_binary + n - sizeof trailer, sizeof trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
+        || memcmp(trailer.key.code, job.identity.program, 32))
+    {
+        out_put(&sink_err, "source: compiler returned the wrong program trailer\n");
+        return 2;
+    }
+    struct cell_asset_manifest m;
+    if (!cell_assets(job_binary, n, &m)) {
+        out_put(&sink_err, "source: malformed executable blob manifest\n");
+        return 2;
+    }
+    static uint8_t slots[BLOBS_MAX][32];
+    uint32_t       count = blob_slots(graph.ck, slots);
+    if (count != m.count || (count && memcmp(m.slots, slots, count * sizeof slots[0]))) {
+        out_put(&sink_err, "source: executable blob manifest differs from the checked program\n");
+        return 2;
+    }
+    return 0;
 }
 
 /* Emitted fault locations name lines in the person's canonical files.
@@ -2282,7 +2255,8 @@ static void serve(const struct source_request* q) {
     struct kv_stat before;
     kv_stat(graph.s, &before);
     int64_t status = request_fields(q) ? run(q) : SYS_E_INVALID;
-    int     settled = store_settle(&before);
+    job_release();
+    int settled = store_settle(&before);
     if (status >= 0 && settled != 0 && status != 2) {
         status = settled;
     }
@@ -2512,6 +2486,7 @@ void cell_main(const struct sys_boot_info* boot) {
                 status ? cell_msg_send(
                              reply, &build_failure, sizeof(int64_t) + diagnostic_size, NULL, 0, 0)
                        : job_answer(reply, q.deadline);
+            job_release();
             if ((sent < 0 && sent != SYS_E_CLOSED && sent != SYS_E_FULL)
                 || cell_cap_drop(reply) < 0)
                 fail("private build completion");
