@@ -42,6 +42,8 @@ done
 
 # Collect the notices of what the guest's build service links.
 gmake _build/release-sdk/clang.ok
+# A test, which make leaves out, to compare the guest's build of it with.
+tools/build-app.sh tests.counter.main > /dev/null
 
 part=$out/part
 app=$out/Garden.app

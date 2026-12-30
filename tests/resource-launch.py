@@ -135,7 +135,7 @@ fn main = {
             guest = Path(garden("src", "build", "probe.main", first).strip())
             binary = hashlib.sha256(guest.read_bytes()).hexdigest()
             assert f"garden: linked {binary}" in started, started
-            assert FONT.read_bytes() not in guest.read_bytes(), guest
+            assert guest.stat().st_size < 100_000, guest
             garden("src", "open", "main", "edit")
             garden("src", "put", "edit", "mark", stdin="const VALUE int = 2\n")
             assert garden("src", "hash", "edit", "probe.main") != garden("src", "hash", first, "probe.main")

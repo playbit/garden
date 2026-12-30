@@ -62,5 +62,6 @@ $(SDK_REF)/cell/cell.ld: cell/cell.ld Makefile host/macos/package.mk
 ifeq ($(TARGET),macos)
 .PHONY: test-compiler-parity
 test-compiler-parity: build
+	tools/build-app.sh tests.hello.main
 	python3 tests/compiler-parity.py
 endif
