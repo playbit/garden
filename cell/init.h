@@ -160,7 +160,7 @@ _Static_assert(
 #define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
 #define INIT_E_NOSOURCE  (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
 #define INIT_E_RETIRING  (-38) /* retirement recorded; this label waits for completion */
-#define INIT_E_COMPILER  (-36) /* no trusted source and SDK pair on this boot */
+#define INIT_E_COMPILER  (-36) /* no kept build, and none can be made on this boot */
 #define INIT_E_BUILD     (-37) /* the checked build failed; diagnostic in the console */
 #define INIT_E_ASSETS    (-35) /* START: required executable resources could not be verified */
 #define INIT_E_NOBINARY  (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */

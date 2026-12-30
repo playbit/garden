@@ -762,6 +762,9 @@ the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A record's `buffer` or `arr` field can
 read the record that the construction replaces, unless it holds handles.
+So can a field holding slices. In a variable, a field or through a `ref`, it
+finds the fields written before it replaced: `t = Two { a = t.b, b = t.a }`
+gives both the old `t.b`.
 A variable-size `T`, including a
 record that holds a slice, becomes `opt T` implicitly only as a field, a
 pushed element or an assigned value. As a function's result, a branch's
@@ -2464,6 +2467,7 @@ the leading `@`.
 | `lang check src` | Check the whole tree, including unused definitions and every check of each program. Print definition and program counts. |
 | `lang hash src name` | Check the definition and its dependencies and print text hash, code hash (or `-`) and name. Skips the checks of stacks, coroutines and programs. |
 | `lang mains src` | List the fully qualified name of each `main` function outside the root namespace, one per line. The build uses this list to discover programs. |
+| `lang sources src name...` | Print the [bound source hash](#source-identity) of each definition, one per line, from one reading of the tree. A name without a definition, or one that reaches a `use` that does not resolve, gives `-`. It checks no body. |
 | `lang cursor` | Answer [cursor](#the-cursor) requests on stdin, one line each on stdout. |
 | `lang cursor src` | Cut every definition of the tree at each token's end and middle and each line's end, and print how many cuts were judged wrong. Status 1 when any was. |
 

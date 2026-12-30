@@ -46,7 +46,7 @@ const params = new URLSearchParams(location.search);
 const names = (params.get("run") || "hello").split(",").filter(Boolean);
 const words = params.has("words") ? [params.get("words")] : [];
 const compiler = params.get("compiler") === "1";
-if (compiler) words.unshift("buildworker=1");
+if (compiler) words.unshift("cachekey=new");
 const memoryMiB = Number(params.get("mem") || 2048);
 const status = document.getElementById("status");
 const out = document.getElementById("out");

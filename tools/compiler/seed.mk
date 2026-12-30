@@ -56,7 +56,7 @@ $(SEED)/image.cpio: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(SEED)/b
 	@_build/linux/gen_init_cpio -t 0 $(SEED)/image.list > $@
 
 # The bundle's signature covers a manifest of the packaged image. Sign a copy
-# of the runner alone. Without that manifest it opens no build port.
+# of the runner alone. Without that manifest it boots no verified installation.
 $(SEED)/vzrun: $(GARDEN_BIN)/GardenVM host/macos/Garden.entitlements tools/compiler/seed.mk
 	@echo "sign $@"
 	@mkdir -p $(@D)

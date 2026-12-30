@@ -575,16 +575,6 @@ static void completions(void) {
     llm_cell = 0; /* an optional service followed by an ordinary start */
     a->launch.role = ROLE_LLM;
     ended(a, 7, false, false);
-    /* The private compiler preface must leave the earlier ENDED queued. */
-    struct build_grant grant = { .magic = BUILD_KEY_MAGIC };
-    int64_t            worker;
-    pair_or_fail(&build_port, &worker);
-    cell_assert(cell_msg_send(worker, &grant, sizeof grant, NULL, 0, 0) >= 0);
-    cell_assert(receive_build_grant());
-    drop(worker);
-    drop(build_port);
-    build_port = 0;
-
     struct cell* b = launch(0, 0, 0);
     cell_assert(a != b && a->incarnation != b->incarnation && cell_of(0) == b);
     uint32_t first = (uint32_t)a->incarnation, second = (uint32_t)b->incarnation;
