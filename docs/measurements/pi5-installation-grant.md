@@ -177,7 +177,29 @@ A test on the Mac later the same day gave a likely cause. A desktop whose
 gateway init does not recognise, as after a compiler change, halted
 without committing the binary cache. `tests/kept-build.py` rebuilds after
 a halt on 8d9f9a8c2 and on 46b4f4423, which still had the Linux service,
-and does not with 8e64e5118. The fix has not run on a Pi.
+and does not with 8e64e5118.
+
+## Replacement compiler after the halt fix
+
+Repeat on the Pi at 00aa31d8a, after `tests/kept-build.py` passed on
+the Mac. Use one fresh test store. Edit the clock once with the original
+compiler. Change only the compiler and its approved digest for the
+next two boots, then restore both. Between boots, ask Garden to halt
+through the paired gateway, return to Pi OS and check the installation
+key in place. No collection was requested.
+
+| Run Snapshot in boot order | Visible in ms | Native jobs |
+| --- | ---: | ---: |
+| Original compiler, new edit | 1046–1088 | 1 |
+| Replacement compiler | 1022–1080 | 1 |
+| Same replacement after clean restart | 196–250 | 0 |
+| Original compiler restored | 209–259 | 0 |
+
+The retained Source logs showed the same program (`2485a28acf47`)
+and toolchains (`5eef0c048dd3` and `fc1c244906e2`) as the earlier
+trial. No compiler jobs appeared before Run Snapshot. The four clock
+captures were byte-identical. Both compilers' builds survived a clean
+halt. This test did not interrupt power.
 
 ## Automatic fallback
 
