@@ -203,8 +203,14 @@ or for USB.
   it is not on the screen after this either, `vzrun` says so.
   `pid=<file>` writes the process id first thing, since `vzrun` is then
   launchd's child and not `garden`'s. Without `display=` there is no
-  window. Headless runs keep the `.prohibited` policy, and
-  `garden boot offscreen=1` also uses `open -g`.
+  window. `garden boot offscreen=1` also uses `open -g`, and keeps the
+  `.prohibited` policy: macOS shows what `open` launched in the Dock
+  until it says otherwise.
+- **A headless run started directly**, as `run.sh` and the tests do, makes
+  no `NSApplication`. Each application that starts leaves about one Mach
+  port behind in WindowServer. At about 305,000 macOS ends WindowServer
+  and the login session with it, which stops a CI Mac's runners. A VM
+  still leaves about one: Virtualization's own service is an application.
 - The guest console reads stdin. A Unix socket pair connects its output
   to one thread that copies up to 16 KiB at a time to stdout. This lets
   the VM service return a small write to `hvc0` while stdout is busy.
