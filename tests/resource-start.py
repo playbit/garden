@@ -350,20 +350,18 @@ def main():
             both = sorted([blob_id(b""), blob_id(first_bytes)])
             listed = subprocess.check_output([BUILD / "lang", "assets", tree, "probe.main"], text=True)
             assert listed == "".join(f"{i} {base58(b)}\n" for i, b in enumerate(both)), listed
-            generated = subprocess.check_output([BUILD / "lang", "build", tree, "gradient.main"])
             ref_render = at_ref("gradient.main", first)
             checkout = temp / "checkout"
             checkout.mkdir()
-            (checkout / "gradient.c").write_bytes(generated)
-            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
-                            checkout / "gradient.c", checkout], cwd=ROOT, check=True)
+            subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", checkout, "--inputs", BUILD / "native",
+                            "--tree", tree, "gradient.main=app.bin"], cwd=ROOT, check=True)
             control = (checkout / "app.bin").read_bytes()
             reference = ref_render.read_bytes()
             check_program(reference, control)
             guest_render = Path(garden("src", "build", "gradient.main", first))
             assert guest_render.read_bytes() == reference, "guest exports differ"
             print(f"native gradient SHA-256 {hashlib.sha256(reference).hexdigest()}", flush=True)
-            for data in [generated, control, reference]:
+            for data in [control, reference]:
                 assert first_bytes not in data and b"@builtin(vertex_index)" not in data
             success("load", at_ref("other.main", first))
             app = at_ref("probe.main", first)

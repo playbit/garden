@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -39,23 +40,16 @@ def build_guests(private, output):
                           consent.read_text(), flags=re.MULTILINE)
     assert count == 1
     consent.write_text(text)
-    programs = {}
-    for name, entry in (("invite", "sys.fs.invite.main"), ("delivery", "sys.fs.invite.delivery.main"),
-                        ("remove", "sys.fs.invite.removal.main"), ("read", "tests.reader.main"),
-                        ("copy", "tests.reader.copyfolder"),
-                        ("history", "tests.after_removal.history"), ("write", "tests.after_removal.main"),
-                        ("shared", "tests.after_removal.shared"),
-                        ("replaced", "tests.after_removal.replaced"), ("recovered", "tests.reader.recovered"),
-                        ("exclusion", "tests.exclusion.main")):
-        out = output / name
-        out.mkdir()
-        source = out / "program.c"
-        with source.open("wb") as stream:
-            subprocess.run([pong.BUILD / "lang", "build", tree, entry], stdout=stream, check=True)
-        subprocess.run([pong.BUILD / "app-backend", "--direct", pong.BUILD / "app.env",
-                        source, out], check=True)
-        programs[name] = str((out / "app.bin").relative_to(pong.REPO))
-    return programs
+    programs = {"invite": "sys.fs.invite.main", "delivery": "sys.fs.invite.delivery.main",
+                "remove": "sys.fs.invite.removal.main", "read": "tests.reader.main",
+                "copy": "tests.reader.copyfolder",
+                "history": "tests.after_removal.history", "write": "tests.after_removal.main",
+                "shared": "tests.after_removal.shared",
+                "replaced": "tests.after_removal.replaced", "recovered": "tests.reader.recovered",
+                "exclusion": "tests.exclusion.main"}
+    subprocess.run([sys.executable, "-B", pong.REPO / "tools/programs.py", "--build", output, "--inputs", pong.BUILD / "native",
+                    "--tree", tree, *(f"{entry}={name}.bin" for name, entry in programs.items())], check=True)
+    return {name: str((output / (name + ".bin")).relative_to(pong.REPO)) for name in programs}
 
 
 def run(host, private, programs, accept):

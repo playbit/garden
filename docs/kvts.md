@@ -477,7 +477,7 @@ never named and gets no transport. Personal cannot be shared.
 
 ## 7) Acceptance
 
-1. `_build/kvtstest` passes on every build under the sanitizers, with
+1. `_build/kvtstest` passes in the host tests under the sanitizers, with
    every check of section 6.
 2. Two `tests/kvsync` in one Garden: both print one root hash after the two
    pulls; a reboot of both prints it again.

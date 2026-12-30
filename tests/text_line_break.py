@@ -1,6 +1,6 @@
 """Compare Garden's UTF-8 break map with Unicode 16 LineBreakTest, byte by byte.
 
-After gmake, run python3 tests/text_line_break.py. To run the guest on another
+After gmake full, run python3 tests/text_line_break.py. To run the guest on another
 Mac, use --build-only, boot the resulting binary with incognito=1, then pass
 the guest console to --check. The fixture's Unicode License V3 is beside it.
 """
@@ -71,12 +71,8 @@ def build(vectors):
                                   for _, text, _ in vectors[i:i + 32])
                 out.write(f'  if block == {i // 32} then return "{packed.hex()}"\n')
             out.write('  ""\n}\n')
-        source = stage / "guest.c"
-        with source.open("w") as out:
-            subprocess.run([builddir / "lang", "build", tree, "lineprobe.main"],
-                           stdout=out, check=True)
-        subprocess.run([builddir / "app-backend", "--direct", builddir / "app.env",
-                        source, stage], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", stage, "--inputs", builddir / "native",
+                        "--tree", tree, "lineprobe.main=app.bin"], cwd=ROOT, check=True)
         binary.parent.mkdir(exist_ok=True)
         shutil.copy2(stage / "app.bin", binary)
     return binary

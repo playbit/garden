@@ -1,6 +1,6 @@
 """Check Garden's own TIFF strips and PNG samples, independently of ImageIO.
 
-From the repository root after gmake:
+From the repository root after gmake full:
     _build/garden boot -n edr offscreen=1 incognito=1 frames=2 compositor=0 gateway=1 gpu=2 \
         _build/apps/compositor.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin _build/tests/edr.g.bin
 After the compositor reports its second pictured frame in _build/edr.console:

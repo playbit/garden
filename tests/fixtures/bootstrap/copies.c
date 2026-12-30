@@ -1,5 +1,5 @@
 /* Measure successful writes into Memory in the test first cell.
- * Both the cache reader and init's object_copy write from offset zero. */
+ * The cache reader writes from offset zero. */
 #include "cell/cell.h"
 
 int __real_cell_mem_copy(int64_t h, int64_t offset, uint8_t* data, int64_t size, uint32_t right);

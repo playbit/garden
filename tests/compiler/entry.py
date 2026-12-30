@@ -18,6 +18,30 @@ import suite
 import test
 
 
+# The checked stream has the C compiler's stack releases. Native G gives a
+# stack back earlier, so these differ from their control. All but guest run.
+# Its compile function runs in rebuild's image.
+RELEASES = set("""
+    arg_hold arg_set arr_try array_clone array_params array_receive_loop array_recv array_ref array_ref_copy
+    array_select array_send buffer_param buffer_record buffer_ref_copy build_arr build_buffer build_lend_some
+    build_move build_trim build_trim_return build_type_names byte_loop byte_results bytes_grow cap_kind
+    channel_bytes channel_options channel_record channel_replace channel_retire choice_name compiler.bytes
+    compiler.messages compiler.multi compiler.packets compiler.ssa copy_records dead_copy each_row
+    encode_argument encode_block_iter event_enum event_fixed event_lost event_scalar event_tag generic_buffer
+    grow grow_arms grow_calls grow_closed grow_copy grow_copy_trim grow_disjoint grow_held grow_index
+    grow_init grow_iterable grow_length grow_loop grow_nested grow_outer grow_param grow_rebind grow_replace
+    grow_scalar grow_scope guest index_scene mail_batch matrix_push maybe_pack memio_dyn memory_atomic
+    model.tests.llm_gguf.main model.tests.llm_tok.main opt_array opt_bytes opt_call opt_encode packed_empty
+    packed_end packed_for packed_inbox packed_lost packed_owned packed_queued packed_recv packed_result
+    receive_again record_append record_buffer_call record_entry record_iterator record_pending ride_cases
+    rows_replace sel_block sel_later sel_name sel_optname sequence_length sequence_print sequence_project
+    sequence_return sized_bind sized_direct sized_msg sized_offer sized_select split_messages
+    split_raw_return split_send splitbuf_assign splitbuf_copy splitbuf_ctor splitbuf_local splitbuf_param
+    splitbuf_run splitbuf_value src.tests.llm_gguf.main src.tests.llm_tok.main stack_sizes tails task_buffers task_pair
+    task_reuse trim_after_call trim_convert trim_element trim_generic trim_match trim_other_param trim_pair
+    trim_record_assign trim_record_read trim_result trim_then_push try_gate tuple_buffer view_field_buffer
+    view_field_ref
+""".split())
 # Assigning a whole record with slices appends to its stack. The checked
 # stream still starts that stack over, so these differ from their control.
 APPENDS = {"held_copy", "set_copy", "set_literal", "set_record"}
@@ -2389,7 +2413,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # The source and checked paths number some descriptors of these
     # differently. Compare whole images across stages.
     source_cases = {}
-    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main")):
+    for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main"),
+                          ("rebuild", "tests.compiler.rebuild.main")):
         root, pack, _, _ = snapshot.freeze(Path("src"), program)
         source_cases[name] = struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2492,6 +2517,14 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
+        ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
+        ("source_stacks", Path("tests/compiler/source_stacks.g").read_text()),
+        ("select_values", Path("tests/compiler/select_values.g").read_text()),
+        # One call gives all 64 stacks back.
+        ("all_stacks", "fn fill n int -> buffer int = { var b = buffer int; push b n; b }\n"
+                       "fn main = for i in 0..3 { if i >= 0 then { print i; continue }; " +
+                       "; ".join(f"let a{i} = fill {i}" for i in range(64)) + "; assert 0 < " +
+                       " + ".join(f"a{i}[0]" for i in range(64)) + " }"),
         ("global_record_init", Path("tests/compiler/global_record_init.g").read_text()),
         ("handle_buffer", Path("tests/compiler/handle_buffer.g").read_text()),
         ("return_choices", Path("tests/compiler/return_choices.g").read_text()),
@@ -2519,6 +2552,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'monotime () + 1000000000 } => panic "timeout" }; let v = try recv rx; '
                         'assert v.id == 42 && v.body.len == 2 && e.id == 7 }'),
         ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
+        ("replaced_owners", Path("tests/compiler/replaced_owners.g").read_text()),
+        ("tried_records", Path("tests/compiler/tried_records.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2550,12 +2585,13 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     diagnostics = {}
 
     def check(peer, matches=operator.eq):
-        assert APPENDS <= set(cases), APPENDS - set(cases)
+        own = RELEASES | APPENDS
+        assert own <= set(cases), own - set(cases)
         for name, (request, _) in cases.items():
             for target, sdk, page in profiles:
                 data = request + target + lex.unit(page) + sdk
                 actual = test.exchange(peer, data, linker.PROGRAM_MAX)
-                if name in APPENDS:
+                if name in own:
                     assert expected[name, target] != actual, (name, target, "matches again")
                 else:
                     assert matches(expected[name, target], actual), (name, target)
@@ -2576,7 +2612,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                 assert diagnostics.setdefault((i, target), why) == why, (i, why)
         test.exchange(peer, request[:-1], 0, "short source pack")
         test.exchange(peer, request + target, 0, "invalid application support")
-        print(len(images), "complete application images matched")
+        print(len(images), "complete application images,", len(RELEASES | APPENDS), "that differ on purpose")
 
     scanners(check)
     # Each sequence keeps the same program path on its own disk.
@@ -2665,6 +2701,26 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         test.session(rebuild, parent=driver, batch=True)
         del source_cases["driver"]
         print("source-built driver linked hello on both profiles")
+        # A cell of this image compiles a whole program for each request.
+        worker = home / "rebuild.bin"
+        worker.write_bytes(images["rebuild", profiles[0][0]])
+        parent = Path("_build/tests/compiler/bootstrap.g.bin")
+        choice = subprocess.check_output(["python3", "tools/selection.py", "0", parent, "--bind",
+                                          f"tests.compiler.rebuild.main={worker}", "--fixture", worker], text=True)
+
+        def recompile(peer):
+            body = cases["hello"][1]
+            for target, sdk, page in profiles:
+                sizes = struct.pack("<III56x", len(body), len(page), len(sdk))
+                request = target + bytes([1, 0]) + sizes + body + page + sdk
+                assert test.exchange(peer, request, linker.PROGRAM_MAX) == expected["hello", target]
+
+        log = test.session(recompile, parent=parent, batch=True, selection=choice.strip())
+        size = worker.stat().st_size
+        assert size != Path("_build/tests/compiler/rebuild.g.bin").stat().st_size
+        assert log.count(f"#0, {size} bytes".encode()) == len(profiles), log[-1800:]
+        del source_cases["rebuild"]
+        print("source-built compiler cell built hello on both profiles")
         # The worker receives Memory and a reply channel in one record.
         caller = home / "job_caller.bin"
         caller.write_bytes(images["job_caller", profiles[0][0]])
@@ -2684,8 +2740,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         for name in arguments:
             del source_cases[name]
         print("program arguments passed between both compilers")
-        # The guest compiler itself needs a Source job. Check its
-        # complete bytes above and exercise its reply path with a peer.
+        # The guest compiler itself needs a Source job, so its image is not
+        # run. Exercise its reply path with a peer.
         del cases["guest"]
         packets = home / "packets.bin"
         packets.write_bytes(images["compiler.packets", profiles[0][0]])
@@ -2754,8 +2810,11 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "kept_channels": b"kept: true true 42\n",
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
+                          "one_stack": b"one stack\n", "source_stacks": b"source stacks\n", "all_stacks": b"012",
+                          "select_values": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/select_values.g"), "run")).encode(),
                           "global_record_init": b"changed 9 past fifteen bytes, given 8 past fifteen bytes\nmore 40\n",
-                          "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n",
+                          "handle_buffer": b"passed on 3 5 19 32\nchosen 3 2 53 5 4\nset 4 2 4 7 17\nglobals 6 1 6\nreplaced 4\nread 160003\n"
+                                           b"1318 2427 1338 2447 1348 35512000\n",
                           "return_choices": b"56 7 8\n61 63 7 past fifteen bytes\n5 1\n",
                           "kept_values": "\n".join(suite.markers(Path("tests/compiler/kept_values.g"), "run")).encode(),
                           "block_field": b"block 1 21 21 41 41\n",
@@ -2788,6 +2847,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                                               b"2 a text past fifteen bytes, part text, its part ex\n"
                                               b"an enum's 3 ending 2\na pair 1 2 beside 2\n"
                                               b"handles 4096 8192 4, a global's 8192 12288 2\n",
+                          "replaced_owners": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/replaced_owners.g"), "run")).encode(),
+                          "tried_records": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/tried_records.g"), "run")).encode(),
                           "build_blocks": b"2 2.5 206 6 3.5 30 -1 5 1\n",
                           "build_names": b"2 2.5 101 13 6 8 12 7\n",
                           "select_words": b"words: 42\n", "compiler.multi": b"multi: ok\n",
