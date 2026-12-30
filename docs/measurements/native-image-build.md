@@ -27,6 +27,23 @@ M5 Max, macOS 27.2, downloads in place. Clean rows are one run each,
 C first. Load average was 8 to 22 over the last minute from other work.
 Through C is 31927d007, native is 9f0a14342.
 
+## What it costs at run time
+
+The image and Garden.app now carry the native `sys.fs`. It opens a project
+with 500 saves in 250 ms, and the one built through C in 147 ms. Reading
+the saves copies many records with slices, and the native runtime does that
+by a table of each type's layout. [Where the time goes](native-slice-copies.md)
+
+| `tests/record-lookup.py`'s project of 500 saves | Median | Range |
+|---|---:|---:|
+| Service through C | 146.7 ms | 145.4–147.4 |
+| Native service | 249.7 ms | 247.0–251.9 |
+
+Twelve boots of each, turn and turn about, on the same kernel, client and
+Bedrock. Load average 5. Home's first frame [does not differ](native-default.md).
+
+## Run it
+
 ```sh
 gmake -j8 build
 tools/build-app.sh tests.hello.main

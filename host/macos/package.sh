@@ -5,7 +5,7 @@
 # the loader, and the first disk with its version (host/macos/standalone.swift
 # says what each is). The loader carries the G compiler, Source its link inputs.
 # Signed ad hoc, so it runs on this Mac as it is;
-# host/macos/notarize.sh signs it for other Macs. Run by hand, after a make.
+# host/macos/notarize.sh signs it for other Macs. Run by hand.
 # The last run's app is removed first, and this one is made in
 # _build/release/part and moved into place last, when every step and
 # check has passed: a run that fails, however early, leaves no app, which
@@ -28,20 +28,14 @@ rm -rf "$out"
 
 garden=_build/garden
 bundle=_build/Garden.app
-for f in _build/Garden.app.ok _build/loader.cpio _build/linux/Image _build/bedrock \
-  _build/apps/init.bin _build/apps/gateway.g.bin \
-  _build/apps/source.bin _build/apps/gpu.g.bin _build/apps/replicator.g.bin _build/apps/fs.g.bin _build/programs/sys/home/drawings.g.bin _build/apps/clipboard.g.bin \
-  _build/apps/quicprovider.g.bin _build/apps/gardenap.g.bin _build/apps/vault.g.bin \
-  _build/app.env; do
-  [ -f "$f" ] || _err "$f: no such file (did you run make?)"
-done
+# Make what ships from the sources there are now, and collect the notices
+# of what the guest's build service links.
+gmake build _build/release-sdk/clang.ok
 [ -f $bundle/Contents/Resources/Assets.car ] \
   || _err "$bundle has no icon: make builds it with actool, which is Xcode's"
 [ -f $bundle/Contents/Resources/skill/SKILL.md ] && [ -x $bundle/Contents/Resources/skill/garden ] \
-  || _err "$bundle has no skill, or its link to garden leads nowhere (did you run make?)"
+  || _err "$bundle has no skill, or its link to garden leads nowhere"
 
-# Collect the notices of what the guest's build service links.
-gmake _build/release-sdk/clang.ok
 # A test, which make leaves out, to compare the guest's build of it with.
 tools/build-app.sh tests.counter.main > /dev/null
 

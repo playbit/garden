@@ -581,12 +581,14 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 # link to nothing, an editor's lock file. No namespace's file is any of
 # them (the compiler refuses the first two by name), and the directory,
 # which is listed, changes with each.
-# A file missing from a pair runs the step again.
+# A file missing from a pair runs the step again. The stamp takes the time
+# the step began: a source saved while the VM compiles is newer than it.
 MISSING = $(if $(filter-out $(wildcard $1 $(1:.bin=.deps)),$1 $(1:.bin=.deps)),missing-programs)
 .PHONY: missing-programs
 $(B)/%.programs: | $(G_VM) $(FORMAT_G)
+	@rm -f $@ && touch $@.began
 	@$(BUILD_G) --build $(B) --tree $(G_TREE) $(G_FLAGS) $(G_PROGRAMS)
-	@touch $@
+	@mv $@.began $@
 
 # The tests are a group of their own: the default build makes none of them.
 $(B)/src.programs $(B)/tests.programs: private G_TREE := src

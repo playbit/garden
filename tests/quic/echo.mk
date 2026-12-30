@@ -9,7 +9,7 @@ quic-echo: $(QUIC_PROVIDER) $(B)/offline-network.cpio
 	go -C tests/quic/peer build -mod=readonly -o ../../../$(B)/quic-peer .
 	$(B)/quic-peer -host "$(QUIC_HOST)" -provider "$(QUIC_PROVIDER)" -case "$(QUIC_CASE)" -mac "$(QUIC_MAC)"
 
-quic-echo-client quic-h3-client: $(APP_OBJS) cell/cell.ld $(G_TOOLS)
+quic-echo-client quic-h3-client: $(APP_OBJS) cell/cell.ld $(G_TOOLS) | $(G_VM)
 	@set -e; build="$(BUILD_G) --build $(QUIC_TEST_DIR) --inputs $(B)/native --tree $(QUIC_TEST_DIR)/src fixture.main=caller.bin"; \
 	if test "$@" = quic-h3-client; then \
 	  $$build; \

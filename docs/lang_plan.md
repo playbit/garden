@@ -19,8 +19,8 @@ Settled here unless marked as open.
   in a separate cell. The repository build and the SDK use `lang mains src`
   to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
 - **Compile G programs in Garden.** The [image build](running.md#g-programs)
-  uses the same G compiler. The host emits C11 only for the compiler's
-  seed and for [comparisons](native_compiler_plan.md#3-keep-image-programs-native).
+  uses the same G compiler. The host emits C11 only for
+  [what the native plan lists](native_compiler_plan.md#3-keep-image-programs-native).
   Keep checked arithmetic, explicit wrapping, bounds checks and
   initialized values on both paths while those remain.
 - **Every number stays in `cell/sys.h`.** The emitted C includes it. The
@@ -39,9 +39,10 @@ Settled here unless marked as open.
 
 ## 2) The compiler
 
-The host bootstrap still follows this path. [Building in Garden](source-build.md)
-describes the installed compiler. A check, a review, an asset lookup
-and a source share stop before the C emitter, so its limits cannot refuse them.
+The host compiler follows this path. The image's programs stop at the last
+checks here, and the [native compiler](source-build.md) makes their binaries.
+A check, a review, an asset lookup and a source share stop there too, so the
+C emitter's limits cannot refuse them.
 
 ```mermaid
 flowchart LR
