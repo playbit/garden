@@ -736,7 +736,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
       type_name out t tree t.actual
     }
   } else if lex.same message "block return escapes" then {
-    parse.put out (instance.local_name tree t.subject)
+    parse.put out (if t.subject == 0 then "a temporary" else instance.local_name tree t.subject)
     parse.put out " -> the block's result"
   } else if lex.same message "escape to place" then {
     if t.subject == 0 then parse.put out "a temporary" else parse.put out (instance.local_name tree t.subject)
@@ -1351,7 +1351,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
       parse.put out (instance.local_name tree t.expected)
       return
     }
-    parse.put out (if lex.same message "reference outlives its storage" then " -> the result" else if t.actual == 2 then " -> the arm's value" else if t.actual == 1 then " -> the block's value" else " -> the branch's value")
+    parse.put out (if lex.same message "reference outlives its storage" then " -> the result" else if t.actual == 3 then " -> the case's value" else if t.actual == 2 then " -> the arm's value" else if t.actual == 1 then " -> the block's value" else " -> the branch's value")
   } else if (lex.same message "shrink under argument" || lex.same message "shrink under held reference" || lex.same message "shrink under live reference") && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " under "

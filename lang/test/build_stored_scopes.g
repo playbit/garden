@@ -21,6 +21,24 @@ fn nested x ref int, y ref int -> int = {
   if let a = o then { let _ = a }
   n
 }
+fn cond -> bool = true
+fn wrap s view byte -> Item = Item { 1, s }
+fn chosen = {
+  var v = wrap base
+  let w = v
+  v = if cond () then w else v
+  v = match 1 { 1 => w; _ => v }
+  v = { let n = 1; let _ = n; w }
+  print v.name
+}
+-- The caller's own value comes back out of its block.
+fn passed x T, body (fn T -> T) = { let _ = body x }
+fn given = {
+  let o = copy "past fifteen bytes"
+  let k = wrap o
+  passed k { it }
+  passed o[0..4] { it }
+}
 fn main = {
   var first = 1
   var c = Count { 1, ref first }
@@ -35,4 +53,6 @@ fn main = {
   for i in 0..3 { v = Item { i, s } }
   fresh v
   print c.r b.count.r (nested later later)
+  chosen ()
+  given ()
 }
