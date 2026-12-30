@@ -361,10 +361,10 @@ and stores the name for the warning about data it drops. So check a cached
 binary against the digest noted when it was built, not against a new build. To
 compare two builders, give them the same files.
 
-The code hash also leaves out comments, the names of locals and fields, and
-definitions the program does not reach. They count where the program keeps
-them: all the text of what `sourceof` names, comments included, and the field
-names of a persisted type.
+The code hash also leaves out comments, the names of locals, fields and
+variants, and definitions the program does not reach. They count where the
+program keeps them: all the text of what `sourceof` names and of what that
+reaches, comments included, and the field and variant names of a persisted type.
 
 **The compiler has to be from this checkout.** With an older one, a comment
 changed in a prelude printer leaves every compared input the same, but a program
