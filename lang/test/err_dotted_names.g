@@ -11,3 +11,10 @@ fn started x T = { spawn coro std.nope 1 }
 fn headed x T, p Pair = { p.a std.nope }
 fn plain = std.nope 1
 fn main = { }
+
+-- C reads no further into such a function. A field of a name it does not know
+-- and a name bound twice are both let be.
+fn unread x T = {
+  let y = nope.a
+  let y = 1
+}

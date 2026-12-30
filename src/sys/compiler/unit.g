@@ -2242,7 +2242,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       let node = p.nodes[int d.node]
       if !s.standalone && d.ns == 1 && node.kind == parse.Function && node.c == 0 then continue
       if d.roles & resolve.LIVE == 0 then continue
-      if d.deferred && d.roles & resolve.CALLED == 0 && decl.kind == parse.Function && (item.bare || item.cause != 0) then continue
+      if d.deferred && d.roles & resolve.CALLED == 0 && decl.kind == parse.Function && !item.dotted && !item.required && (item.bare || item.cause != 0 || statement input d item.token != 0) then continue
       if item.start == item.end && !item.dependent then continue
       if mode == Whole && decl.kind == parse.Type && item.token != 0 && (input.tokens[item.token - 1].kind == lex.Lower && (lex.same (parse.spelling input (item.token - 1)) "arr" || lex.same (parse.spelling input (item.token - 1)) "buffer")) && input.tokens[parse.after input item.token].kind == lex.Lower then {
         let next = parse.spelling input (parse.after input item.token)
