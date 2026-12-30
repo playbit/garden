@@ -13,7 +13,6 @@ import os
 from pathlib import Path
 import random
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile

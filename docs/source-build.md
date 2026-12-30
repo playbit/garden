@@ -378,7 +378,7 @@ flowchart TD
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
     H -->|no| T["Wait for the one build turn, look again"]
     T --> V["One VM for all that is missing"]
-    V -->|"admitted, source as in the key"| E["Added to the cache"]
+    V -->|"admitted, tree unchanged"| E["Added to the cache"]
     V --> P
 ```
 
@@ -386,8 +386,8 @@ flowchart TD
   covers names, comments and `sourceof`. A code hash is not enough. Renaming
   the type of a persistent root keeps the code hash and changes the binary.
   So a comment rebuilds the programs that reach it, once for all worktrees.
-  The compiler checks each source record against the hash it was sent, and
-  only a program whose hash is the key's is added.
+  The driver reads the tree and the compiler prepares the source, so both are
+  in the key. `lang sources` must give the hash that the compiler finds.
 - **An entry** is one file, a digest and the image, that appears whole. A
   reader checks the digest, and `programs.py` that the image is the program
   `lang check` found. Anything else is a miss, and is built and replaced.
