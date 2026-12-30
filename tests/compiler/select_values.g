@@ -6,10 +6,10 @@
 -- run: other b one two other other
 -- run: bound 10 6 402724
 -- run: x kept v
--- run: 2 3 5 9
+-- run: 2 3 5 9 3 6
 -- run: rounds 1436250
 
-type Held = rec name str, n int, m cap Memory
+type Held = rec name str, m cap Memory
 
 fn main = {
   results ()
@@ -24,6 +24,7 @@ fn main = {
 fn text s str -> arr byte = copy s
 
 global senders buffer wchan arr byte
+global quiet buffer wchan int
 
 -- A channel that holds s, or nothing. It stays open.
 fn sent s str -> rchan arr byte = {
@@ -129,10 +130,15 @@ fn inlined = {
 }
 
 fn held n int -> buffer Held = {
+  let h = Held { "a name past fifteen bytes", try memcreate 4096 }
+  if let v = map h.m then v[0] = byte n
   var xs = buffer Held
-  push xs Held { "a name past fifteen bytes", n, try memcreate 4096 }
+  push xs h
   xs
 }
+
+-- What the memory holds, or 99 if its handle was dropped.
+fn number xs ref buffer Held -> int = if let v = map xs[0].m then int v[0] else 99
 
 -- The arm that is not taken leaves its buffer to be dropped.
 fn owned rx rchan int, n int -> buffer Held = {
@@ -144,24 +150,45 @@ fn owned rx rchan int, n int -> buffer Held = {
   }
 }
 
+-- The variable that gave the buffer ends before the buffer is used.
+fn moved rx rchan int, n int -> buffer Held = {
+  let a = held n
+  let b = held (n + 1)
+  let c = select {
+    recv rx _ => a
+    default => b
+  }
+  c
+}
+
 fn handles = {
   let tx, rx = channel int 1
-  let a = owned (clone rx) 1
+  var a = owned (clone rx) 1
   try send tx 1
-  let b = owned (clone rx) 3
+  var b = owned (clone rx) 3
   try send tx 2
-  let c = owned (clone rx) 6
-  let d = select {
+  var c = owned (clone rx) 6
+  var d = select {
     recv rx _ => held 8
     default => { let e = held 9; e }
   }
-  print a[0].n " " b[0].n " " c[0].n " " d[0].n "\n"
+  try send tx 3
+  var e = moved (clone rx) 3
+  var g = moved (clone rx) 5
+  print (number (ref a)) " " (number (ref b)) " " (number (ref c)) " " (number (ref d)) " " (number (ref e)) " " (number (ref g)) "\n"
+}
+
+fn sent_none -> rchan int = {
+  let tx, rx = channel int 1
+  trim quiet
+  push quiet tx
+  rx
 }
 
 fn round n int -> int = {
   let tx, rx = channel int 1
   if n != 0 then try send tx n
-  let a = owned rx 1
+  var a = owned rx 1
   let b = next (sent (if n == 1 then "" else "abc"))
   let full = sent "de"
   let empty = sent ""
@@ -173,5 +200,7 @@ fn round n int -> int = {
     recv empty m => try m
     default => if n == 3 then { return 1000 } else text "fgh"
   }
-  a[0].n * 100 + b.len * 10 + c.len + d.len
+  var e = moved (sent_none ()) 1
+  assert number (ref e) == 2
+  number (ref a) * 100 + b.len * 10 + c.len + d.len
 }
