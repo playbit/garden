@@ -79,7 +79,7 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
   `garden start` it by the SHA-256 of its bytes. That hash names an
   executable. It is no claim that a given source was built into it, which
   takes a [trusted build](source-build.md#the-private-compiler-endpoint). The
-  host has no key for one.
+  host has no key for one, and the worker refuses a start that asks for one.
 - **Shutdown.** On SIGTERM the runner ends its clients and sends the gateway
   `AGENT_HALT`. It kills the VM ten seconds later if it still runs, and at
   once if there is no agent stream. SIGUSR1 kills it at once, also during a halt.
