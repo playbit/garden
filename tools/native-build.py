@@ -34,7 +34,6 @@ LINE = "console=hvc0 driver_async_probe=virtio-pci peer=0 first=1 -- /batch /fir
 PROGRAM_MAX = 4 << 20  # sys.compiler.linker.PROGRAM_MAX
 SOURCE_MAX = 16 << 20  # SOURCE_IMPORT_MAX, lang/mirror_format.h
 DIAGNOSTIC_MAX = 65536
-HEADER = 104  # struct native_request, apps/source_native.h
 FAULTED = b"the compiler cell faulted"  # batch.g
 SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
 STALLED = 3  # vzrun ended a guest that stalled before Bedrock was up
@@ -136,31 +135,6 @@ class Batch:
         for index, root in enumerate(self.roots):
             yield struct.pack("<II", index, len(root)) + root.encode()
 
-    def frozen(self):
-        """The records of each root, prepared in C. The pinned seed cannot
-        prepare source and builds only this checkout's compiler from these."""
-        run = subprocess.run([SEED / "freeze", self.args.tree, *self.roots], capture_output=True)
-        # Status 1 is a tree that was refused, with the report alone.
-        if run.returncode not in (0, 1) or bool(run.returncode) == bool(run.stdout):
-            sys.stderr.write(run.stderr.decode(errors="replace"))
-            raise Failure(f"the source freezer ended with status {run.returncode}")
-        support, data = self.support[HEADER:], run.stdout
-        jobs = [struct.pack("<III", len(support), self.args.jobs, self.args.deadline) + support]
-        for index in range(len(self.roots)):
-            if run.returncode:
-                self.finish(index, ".err", run.stderr)
-                continue
-            status, size = struct.unpack("<II", data[:8]) if len(data) >= 8 else (0, 0)
-            source, data = data[8:8 + size], data[8 + size:]
-            if not size or len(source) != size:
-                raise Failure("the source freezer stopped early")
-            if status:
-                self.finish(index, ".err", source)
-                continue
-            request = self.support[:36] + struct.pack("<I", size) + self.support[40:HEADER] + source
-            jobs.append(struct.pack("<II", index, HEADER + size) + request)
-        return jobs
-
     def send(self, peer, parts):
         """Send a batch while the answers arrive."""
         try:
@@ -193,9 +167,8 @@ class Batch:
                 peer = connect(path, self.vm)
                 peer.settimeout(60)
                 greeting = receive(peer, 1)
-                if greeting not in (b"S", b"R"):
+                if greeting != b"S":
                     raise Failure("the compiler image speaks another protocol than this driver")
-                self.records = greeting == b"R"
                 return peer
             except (Failure, OSError):
                 if peer:
@@ -214,8 +187,7 @@ class Batch:
         # The guest ends a job at its deadline. Only this limits the cell that
         # prepares the source.
         peer.settimeout(self.args.deadline + 60)
-        parts = self.frozen() if self.records else self.names()
-        sender = threading.Thread(target=self.send, args=(peer, parts), daemon=True)
+        sender = threading.Thread(target=self.send, args=(peer, self.names()), daemon=True)
         sender.start()
         try:
             while True:

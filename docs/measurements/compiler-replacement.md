@@ -48,7 +48,7 @@ shared directory or Source process participated. The parent used
 the child protocol below. The worker reproduced its own 2,125,188
 bytes with SHA-256
 `9850a4de36c96918186a2bc7438f34fd4532f3c1e1136ab856d24bb9ab32cdb9`.
-The [freezer](../../tools/compiler/freeze.c) produced identical
+The [freezer](https://github.com/playbit/garden/blob/f76e75167/tools/compiler/freeze.c) produced identical
 2,802,997-byte records including its status and length from the
 minimal seed tree and the full tree.
 

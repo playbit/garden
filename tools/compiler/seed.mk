@@ -34,7 +34,7 @@ $(RETAINED):
 SEED_LIBS := std/base58.g std/cell.g std/mailbox.g
 .PHONY: missing-batch
 $(SEED)/batch.ok: $(RETAINED) $(SEED_PIN) tools/compiler/batch.g src/prelude.g src/std.g $(SEED_LIBS:%=src/%) \
-    $(shell find src/sys/compiler -name '*.g' -o -type d) $(SEED)/freeze $(GUEST)/sdk.o tools/native-build.py \
+    $(shell find src/sys/compiler -name '*.g' -o -type d) $(GUEST)/sdk.o tools/native-build.py \
     tools/compiler/seed.mk $(if $(wildcard $(SEED)/batch.bin),,missing-batch) | $(SEED)/vzrun _build/linux/Image
 	@echo "native batch.main"
 	@rm -rf $(SEED)/src && mkdir -p $(SEED)/src/std $(SEED)/src/sys
@@ -47,12 +47,6 @@ $(SEED)/batch.ok: $(RETAINED) $(SEED_PIN) tools/compiler/batch.g src/prelude.g s
 	@cmp -s $(SEED)/stage/batch.main.bin $(SEED)/batch.bin || mv -f $(SEED)/stage/batch.main.bin $(SEED)/batch.bin
 	@touch $@
 $(SEED)/batch.bin: $(SEED)/batch.ok ;
-
-$(SEED)/freeze: tools/compiler/freeze.c $(filter-out lang/main.c lang/cmdgraph.c,$(LANG_SOURCES)) tools/compiler/seed.mk Makefile
-	@echo "build $@"
-	@$(HOST_CC_CHECK)
-	@mkdir -p $(@D)
-	@$(HOST_CC) $(HOST_COMMON) -fsanitize=undefined -fsanitize-trap=undefined -march=armv8.2-a+crypto $(LANG_C) -o $@
 
 $(SEED)/image.cpio: $(B)/bedrock $(B)/cell-launcher $(B)/apps/init.bin $(SEED)/batch.bin _build/linux/gen_init_cpio tools/compiler/seed.mk
 	@echo "build $@"
@@ -70,6 +64,6 @@ $(SEED)/vzrun: $(GARDEN_BIN)/GardenVM host/macos/Garden.entitlements tools/compi
 	@codesign --force --sign - --entitlements host/macos/Garden.entitlements $@.tmp
 	@mv $@.tmp $@
 
-$(SEED)/seed.ok: $(SEED)/image.cpio $(SEED)/vzrun $(SEED)/freeze _build/linux/Image
+$(SEED)/seed.ok: $(SEED)/image.cpio $(SEED)/vzrun _build/linux/Image
 	@touch $@
 endif
