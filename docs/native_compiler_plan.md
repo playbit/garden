@@ -249,15 +249,17 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 236 check reports,
-147 accepted build inputs and 294 rejections, including diagnostic
+directory trees in a G cell. The pinned fixtures match 238 check reports,
+149 accepted build inputs and 295 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in
 [`program.c`](../lang/program.c). C alone still checks the layouts of
 `std.mailbox.Packet`, `std.replica.Boot` and `std.replica.Control`, the
 schema limit of a persistent type and the size of a spawned program's
-boot type. The project comparison also checks Home,
-the frontend driver and the full source tree. This test stops before
+boot type. A cell's stores are found by [definition](../src/sys/compiler/validate.g)
+in G and by call in C. So G counts a block handed to a function that never
+calls it, and may name another of several missing stores. The project
+comparison also checks Home, the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)

@@ -272,6 +272,7 @@ type Catalog = rec
   count int,
   needed bool,
   records bool,
+  initial_records bool,
   order arr layout.TYPES u32,
   ids buffer u16
 
@@ -1729,8 +1730,11 @@ fn address_use tree ref types.Source, t ref types.Table, inferred slice u32, tar
 
 -- The replica calls that consume a grant borrow a name and give it up after
 -- the call. Any other argument, such as a try, gives up its own.
-fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32 -> str = {
-  if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then catalog.records = true
+fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, stack ref buffer int, depth ref int, op int, first u32, initializing bool -> str = {
+  if op >= input.RECORD_MOUNT && op <= input.RECORD_MAP then {
+    catalog.records = true
+    if initializing then catalog.initial_records = true
+  }
   if op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
   if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
     let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
@@ -2271,7 +2275,7 @@ fn discover catalog ref Catalog, fields slice u32, tree ref types.Source, t ref 
           }
           let op = intrinsic tree tree.nodes[int n.a]
           if op != 0 then {
-            let why = discover_intrinsic catalog tree t inferred targets writes stack depth op n.b
+            let why = discover_intrinsic catalog tree t inferred targets writes stack depth op n.b initializing
             if why.len != 0 then return why
             continue
           }
