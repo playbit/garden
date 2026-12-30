@@ -65,8 +65,9 @@ class Port:
 
     async def from_guest(self, reader, writer):
         # A Bedrock that starts itself again connects again. A client of its
-        # last life must not go on with the new one.
-        if self.client:
+        # last life must not go on with the new one. One that came before the
+        # guest's first is waiting for this.
+        if self.guest and self.client:
             self.client.close()
             self.client = None
         self.guest = writer
