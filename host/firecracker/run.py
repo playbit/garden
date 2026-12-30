@@ -120,14 +120,6 @@ class PeerPort:
                         pass
                 self.done.set()
 
-    async def drain(self):
-        """What the guest sent last is still on its way to a slow client."""
-        if self.client:
-            try:
-                await asyncio.wait_for(self.done.wait(), DRAIN_SECONDS)
-            except asyncio.TimeoutError:
-                pass
-
     async def from_client(self, reader, writer):
         if self.client:
             writer.close()
@@ -151,6 +143,16 @@ class PeerPort:
             writer.close()
             if self.client is writer:
                 self.client = None
+
+
+async def drain(port):
+    """What the guest sent last is still on its way to a slow client."""
+    if isinstance(port, PeerPort) and not port.client:
+        return  # what nobody has read, nobody will
+    try:
+        await asyncio.wait_for(port.done.wait(), DRAIN_SECONDS)
+    except asyncio.TimeoutError:
+        pass
 
 
 def open_store(path):
@@ -328,7 +330,7 @@ class Boot:
                 loop.call_later(self.args.timeout, self.stop, "timeout")
             # A console that cannot be kept ends the boot too.
             _, status = await asyncio.gather(self.console(self.vm.stdout), self.vm.wait())
-            await self.peer.drain()
+            await asyncio.gather(drain(self.agent), drain(self.peer))
             self.stage("ended")
             outcome, code = self.judge(status)
             self.state.update(outcome=outcome, vmm_status=status)
