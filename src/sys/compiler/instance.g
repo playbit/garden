@@ -4089,7 +4089,7 @@ fn local_call t ref types.Table, tree ref types.Source, frame ref Frame, n parse
   frame.call.signature = unnamed t scope[index].ty
   if t.recording_body then {
     let borrowed, _ = result_loans t tree frame.call.signature
-    if borrowed then frame.block_loan = loan t { local = u16 (index + 1) }
+    if borrowed then frame.block_loan = loan t { root_name = tree.nodes[int n.a].token, local = u16 (index + 1) }
   }
   frame.arg = n.b
   frame.param = t.items[int frame.call.signature].a
