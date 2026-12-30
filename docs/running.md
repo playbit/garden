@@ -2389,8 +2389,8 @@ python3 -Bu tests/source-runtime.py
    Exercise the isolated Source build protocol with the native compiler,
    then compare the installed compiler on the same runtime edit.
    `replacement.py` [replaces the compiler and recovers](#replacing-the-installed-compiler).
-   `jobs.py` has compiler jobs succeed, fail, hang and answer wrongly and checks
-   that no cell, Space or result stays. It also boots images whose compiler is missing or
+   `jobs.py` has compiler jobs succeed, fail, hang, answer wrongly and lose
+   their client and checks that no cell, Space or result stays. It also boots images whose compiler is missing or
    altered. Its case `stuck` waits for the two-minute deadline.
    The tests use disposable profiles.
 

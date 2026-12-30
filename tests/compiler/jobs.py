@@ -1,8 +1,9 @@
-"""The cells and Spaces that a compiler job leaves behind, however it ends.
+"""The cells, Spaces and Memory that a compiler job leaves behind, however it ends.
 
 Run after gmake. Every case boots its own copy of the image. Name cases to run those alone.
 """
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import re
 import runpy
@@ -27,9 +28,12 @@ def spaces(garden):
 
 
 def handles(garden):
-    """How many capabilities Source holds: a result it kept would be one more."""
-    cell = re.search(r"^cell (\d+): source\b", garden("cells"), re.M)[1]
-    return int(re.search(r"garden: (\d+) capabilities", garden("caps", cell))[1])
+    """How many capabilities Source and init hold: a result one of them kept would be one more.
+    Init's Spaces are not counted, as it opens some to look."""
+    cells = garden("cells")
+    held = [garden("caps", re.search(rf"^cell (\d+): \S*{name}\b", cells, re.M)[1])
+            for name in ("source", "init.bin")]
+    return held[0].count("\nslot "), held[1].count(": Memory ")
 
 
 def settled(garden, before):
@@ -55,12 +59,12 @@ def begin(garden, tree):
 
 def started(garden, ok):
     """Start two programs by identity, so that init asks Source for each build."""
-    held = handles(garden)
+    held = handles(garden)[0]
     for n in (1, 2):
         code = re.findall(RUNTIME["HASH"], garden("src", "hash", "main", f"started{n}.main"))[1]
         garden("start", code, f"started{n}", ok=ok)
-        # Source lets go just after it has answered init.
-        RUNTIME["wait"](lambda: handles(garden) == held, "Source to drop the result")
+        # Source lets go just after it has answered init, which keeps the program that runs.
+        RUNTIME["wait"](lambda: handles(garden)[0] == held, "Source to drop the result")
 
 
 def repeated(garden, console, build, tree):
@@ -99,6 +103,7 @@ ANSWERS = {
     "past": "invalid native result",  # Larger than a program can be.
     "long": "invalid native result",  # Larger than its Memory.
     "writer": "invalid native result",  # Something can still write it.
+    "shared": "invalid native result",  # Source cannot pass it on to init.
     "junk": "compiler returned the wrong program trailer",
 }
 
@@ -130,6 +135,26 @@ def stuck(garden, console, build, tree):
     took = time.monotonic() - at
     assert "deadline expired" in why and 115 < took < 140, (took, why)
     assert handles(garden) == held
+    settled(garden, before)
+
+
+def abandoned(garden, console, build, tree):
+    """A build whose client has gone is finished, and nothing keeps its result."""
+    begin(garden, tree)
+    before, held = spaces(garden), handles(garden)
+    for n in range(3):
+        jobs = console.read_bytes().count(b"native: build ")
+        garden("src", "put", "trial", "probe", stdin=PROBE.format(n + 1))
+        client = subprocess.Popen(
+            [build / "garden", "src", "-n", console.stem, "build", "probe.main", "trial"],
+            cwd=build.parent, env=dict(os.environ, GARDEN_PROFILE=str(tree.parent)),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        RUNTIME["wait"](lambda: console.read_bytes().count(b"native: build ") > jobs, "the compiler")
+        client.kill()
+        client.wait()
+    assert Path(probe(garden, 9)).stat().st_size
+    assert handles(garden) == held
+    garden("collect")
     settled(garden, before)
 
 
@@ -165,7 +190,7 @@ def missing(garden, console, build, tree):
 
 # The compiler each case boots. "normal" differs from the installed one, so
 # its image is packed from a list the last two can edit.
-CASES = {repeated: "frozen", answers: "answers", stuck: "answers", altered: "normal", missing: "normal"}
+CASES = {repeated: "frozen", abandoned: "frozen", answers: "answers", stuck: "answers", altered: "normal", missing: "normal"}
 
 
 def run(case):
