@@ -746,6 +746,14 @@ proceed independently.
    what the experiment verifies across real boots and what a test harness
    remembers on the owner's behalf.
 
+   **Result.** [Keep the dedicated key](measurements/approval-study.md) and
+   let it vouch for the approved selection instead of three compiler rows.
+   One tag, committed with the slot at stage, kept every service through a
+   restart, fallback, return and power cut with all rows deleted. It
+   withheld them after a changed child or edge, which the rows allow.
+   A digest outside the store needs a second durable record and an update
+   order on each target. The Pi and hosted installation were simulated.
+
 **Decision.** Require all three results before removing the dedicated
 key. Show the cost of rebuilding is acceptable, offline and recovery
 promises hold, and service admission is at least as strict with an empty
@@ -756,7 +764,7 @@ complexity elsewhere. Track separately what can disappear sooner.
 |---|---|
 | Exact selections own all retained dependencies | Traversal by historical T and retention of compiler rows for their edges |
 | Approved recipients reopen independently of cache hits | Cache lookup solely to qualify gateway, vault or clipboard access |
-| No durable consumer relies on an authenticated compiler row | Persistent build tags, dedicated key provisioning and delivery on each target, key-specific boot modes and tests |
+| No durable consumer relies on an authenticated compiler row | Persistent build tags. Key provisioning and delivery stay while approvals use the key |
 
 Keep verification of foundation inputs, executable bytes, checked
 requirements and grants. Retire superseded paths with their callers
