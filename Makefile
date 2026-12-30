@@ -193,7 +193,7 @@ format-g: _build/lang
 
 clean:
 ifneq ($(MACOS),)
-	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src _build/linux-pi5/src; do \
+	@set -eu; for dir in _build/linux/src _build/linux-build/src _build/linux-virt/src _build/linux-firecracker/src _build/linux-pi5/src; do \
 	  [ -d "$$dir" ] || continue; \
 	  device=$$(/usr/bin/stat -f %d "$$dir"); \
 	  parent_device=$$(/usr/bin/stat -f %d "$${dir%/*}"); \
@@ -1064,6 +1064,12 @@ virt-efi: all
 
 virt-disk test-disk-boot: virt-efi
 	@python3 -u tests/disk-boot.py $(if $(filter test-disk-boot,$@),--test)
+
+# Boot media for a Firecracker microVM or Nitro Sandbox on a Linux arm64 host.
+.PHONY: firecracker
+firecracker: native-seed $(B)/apps/init.bin
+	@sh linux/build.sh firecracker
+	@sh host/firecracker/package.sh
 
 quic-vectors: $(B)/initramfs.cpio $(B)/vzrun $(B)/store.img
 test: quic-vectors $(B)/tests/hello.bin $(B)/app.env native-seed
