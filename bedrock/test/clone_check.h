@@ -17,7 +17,7 @@ static bool valid(const struct sys_slot* s) {
     return s->flags == 0 && s->b != 0 && (s->c | s->d | s->e | s->f) == 0;
 }
 
-static int64_t c_check(struct cap_table* t, const struct sys_slot* s, struct grant* out) {
+static inline int64_t c_check(struct cap_table* t, const struct sys_slot* s, struct grant* out) {
     if (!valid(s))
         return SYS_E_INVALID;
     struct cap* k = cap_lookup(t, s->a, 0);

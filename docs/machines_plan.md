@@ -576,7 +576,16 @@ own private key outside images, shared blobs and CLI records. A clone
 needs its own approval. Detecting stale volumes requires independent
 trusted state.
 
-**Next.** From inside Garden obtain a worker, build the misses from
+**Next.** Start with [one change in a local Garden](system.md#d0-one-change-through-garden-alone).
+Share a compatible development instance across branches with a bounded
+budget. Keep project state across idle shutdown. A quiet editor or open
+MCP connection alone need not reserve compute. Apply the
+[empty check](#stopping-an-empty-instance) only where the supervisor
+accounts for all work. Measure the local grace period separately.
+
+Use the same G supervisor on another owned machine or a hosted worker.
+Keep placement, account and payment decisions outside it. Obtain a worker,
+build the misses from
 [checked inputs](native_compiler_plan.md#shortening-the-development-cycle)
 and run tests. Return diagnostics, required output and the
 [exact cell completion](m6.md#targeted-completion-and-live-inspection).
@@ -585,6 +594,14 @@ about an individual test. Compare moving binaries back to the caller
 and uploading them again with building and running in one Garden.
 In the latter case only inputs, diagnostics and requested results need
 to cross the link. Preserve a local offline path.
+
+For the pilot try one watched supervisor launch per disposable allocation.
+Bind access to the allocation and actual Garden boot before forwarding
+requests. A restart can reuse a cell index and incarnation. Keep the watch
+on the worker side of an AP disconnect and retain the bounded batch result
+for authorized retrieval. Deduplicating allocation alone cannot prevent
+a second launch. If the watch itself is lost and the outcome cannot be
+recovered, report it as unknown. Drain accepted work before an idle halt.
 
 ### Sharing large public inputs
 
