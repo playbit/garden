@@ -183,7 +183,7 @@ def install(profile, origin):
     with (profile / "disk.img").open("xb") as disk:
         disk.truncate(1 << 30)
     tree = profile / "src"
-    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns("tests", "c", ".base"))
     d = Desktop(profile, BUILD)
     try:
         d.garden("boot", *OPTIONS, "gateway=0", "source=1", "fs=2", *SERVICES[2:], origin)
@@ -263,6 +263,9 @@ def offline(d, facts, out):
     d.build = d.bare
     d.relink()
     result["boot_s"] = round(d.boot(), 2)
+    # Without the compiler the list names a program by its bytes, not its code.
+    kept = d.programs()
+    assert len(kept) >= len(facts["sketch"]) and "offline/" + facts["pin"] in d.garden("binaries")
     result["says"] = d.available("Cove")
     d.shot(out, "offline")
     assert result["says"] == d.available("Reed") == "Available offline"  # one hold for both
@@ -283,7 +286,7 @@ def offline(d, facts, out):
     d.open("Shortcut")
     assert d.page("again") == edited
     assert d.jobs() == []
-    assert set(facts["sketch"]) <= d.programs()
+    assert kept <= d.programs()
     d.halt()
     return result
 
@@ -291,10 +294,13 @@ def offline(d, facts, out):
 def released(d, facts, out):
     """Drop the installed revision. Its programs go with the next collection, and Home says so."""
     d.garden("boot", *OPTIONS, *SERVICES)
+    before = d.programs()
+    assert "offline/" + facts["pin"] in d.garden("binaries")
     d.garden("src", "drop", facts["pin"])
     d.garden("src", "drop", facts["pin"])
+    assert "offline/" not in d.garden("binaries")
     result = {"collected": d.garden("collect")}
-    assert not set(facts["sketch"]) & d.programs()
+    assert len(before - d.programs()) >= len(facts["sketch"])
     d.halt()
     d.boot()
     result["says"] = d.available("Cove")
