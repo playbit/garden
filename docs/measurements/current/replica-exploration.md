@@ -1,7 +1,7 @@
 # Replica exploration in the build, M4 Pro mini and M5 Max
 
-The build explores 16,350 scenarios of three replicas. On a shared M4 Pro mini
-the 15,350 kept ones took 106 s beside other work, and the 1,000 seeds take 5 to 10 s. It reaches 73 to
+The build explores 22,860 scenarios of three replicas. On a shared M4 Pro mini
+the 21,860 kept ones took 122 s beside other work, and the 1,000 seeds take 5 to 10 s. It reaches 73 to
 92 % of the lines that publish, retain, project, collect and send branches, and
 finds 51 of 55 planted bugs. Records that no device wrote reach 36 of the 75
 places that refuse one, up from 3, and find 13 of 38 planted bugs in what a
