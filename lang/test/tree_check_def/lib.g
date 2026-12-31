@@ -27,3 +27,18 @@ fn starts = {
   once 1 { _ => forget () }
   let _ = spawn prog worker "w"
 }
+
+fn step = { }
+
+fn stepper = {
+  let t = spawn coro step ()
+  let _ = await t
+}
+
+-- The coroutines of a program it starts run in a cell of their own, so
+-- they do not end a reference held here.
+fn apart = {
+  let v = kept[0..1]
+  let _ = try spawn prog stepper ()
+  assert v.len == 1
+}

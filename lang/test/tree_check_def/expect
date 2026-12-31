@@ -9,5 +9,9 @@ E022 lib.holds:2 Shrunk kept under v, by forget
 $ check lib.starts
 = 1
 E022 lib.starts:2 Shrunk kept in a block, which the function it is given to does not see
+$ check lib.apart
+= 0
+fn lib.apart none
+suspends fn lib.apart
 $ fmt
 = 0
