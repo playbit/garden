@@ -222,9 +222,11 @@ success, and nothing sends it again.
 
 `OUTPUT` is `struct sys_log_header` and up to 32 of `struct sys_log_chunk`: the
 last lines, 8 KiB at most. It is kept for `retain` seconds after the end. **A
-completed launch without `OUTPUT` lost it:** Bedrock gives the slot of a program
-that ended to the next cell, and the output with it. With one program at a time
-that does not happen. With several, only the exit code is certain. A
+completed launch without `OUTPUT` lost it**, or it was dropped after `retain`. A
+program that printed nothing has one without text. Bedrock gives the slot of a
+program that ended to the next cell, and the output goes with it. That can happen
+when several programs run, or when one leaves a child that starts another. The exit
+code is certain all the same. A
 program with more to say hands it over on a stream of its own.
 
 ## When something dies
