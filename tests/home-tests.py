@@ -360,6 +360,25 @@ def moved(d, agent, thread):
     d.click("Review This...")
     d.see('"These tests ran in Morning[\\s\\S]*was not tested."[\\s\\S]*"other.main"[\\s\\S]*"[^"]*, in Morning"', 60)
     d.shot("moved")
+    # Main gets the revision that was asked for with a later one, while the
+    # branch has a save after both. Opening its review shows that.
+    agent = Agent(d)
+    save(agent, thread, "other.g", QUIET + "\n")
+    r = test(agent, thread, "other.main")
+    agent("thread_review", thread=thread, revision=r["revision"], message="The second.")
+    save(agent, thread, "other.g", QUIET + "\n\n")
+    page(d, "Morning")
+    d.click("Review...")
+    d.see('"Nothing here needs an answer', 60)
+    save(agent, thread, "other.g", QUIET + "\n\n\n")
+    d.click("Finish Review")
+    d.see('"Main has this result', 60)
+    page(d, "Morning")
+    d.click("Review This...")
+    d.see("There is nothing to review", 30)
+    wait(lambda: "An agent asks" not in d("tree"), "the end of the request")
+    agent.refused("Main has that revision", "thread_review", thread=thread, revision=r["revision"], message="again")
+    agent.end()
     print("A review says that its result was not tested once Main has other changes", flush=True)
 
 

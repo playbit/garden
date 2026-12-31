@@ -716,7 +716,8 @@ fn of v int, filesystem arr 16 byte, branch int, revision std.fs.Digest -> bool 
 
 fn current v int, revision std.fs.Digest -> bool = std.ap.equal views.all[v].revision revision
 
--- Apart from what Home says itself.
+-- The agent's words are apart from what Home says itself, and clipped,
+-- since accents can be stacked higher than a line.
 fn asking pane ref files.Browser, v int, w ref Review = {
   use std.ui
   ui.box (apart.card true) {
@@ -729,7 +730,7 @@ fn asking pane ref files.Browser, v int, w ref Review = {
       data.addtext (ref text) (verdict (ref results[i]))
       ui.para text look.colors.quiet
     }
-    ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well } {
+    ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
       ui.para w.message look.colors.text
     }
     if review.wanted v && files.button 1 "Review This..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
@@ -778,7 +779,7 @@ fn row pane ref files.Browser, v int, r ref Result = {
     if !open then return
     ui.box { w = ui.FILL, padx = 8, gap = 6 } {
       if r.state == Exited then ui.para (if r.passed && r.checked then "It ended with code 0 and printed what its source says." else if r.passed then "Its source does not say what it should print." else if r.code == 0 && r.checked then "It ended with code 0, but its source says that it prints something else." else "This is not a pass.") look.colors.quiet
-      if r.text.len > 0 then ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well } {
+      if r.text.len > 0 then ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
         ui.para r.text look.colors.text
       }
       if r.text.len == 0 && !r.cut && ended r then ui.para "It printed nothing." look.colors.quiet

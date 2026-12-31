@@ -87,9 +87,10 @@ fn pages size int -> int = (size + 4095) / 4096 * 4096
 
 -- ---- In Home ----
 
--- open is while the cell can ask. busy is from a question until its answer. part says that more pieces of
--- one set of files are to come. cell and incarnation are of the program
--- that the last answer started, and since is when it came.
+-- open is while the cell can ask. busy is from a question until its answer.
+-- part says that more pieces of one set of files are to come. cell and
+-- incarnation are of the program that the last answer started, and since is
+-- when it came.
 type Slot = rec
   asks opt rchan Asked,
   answers opt wchan int,
