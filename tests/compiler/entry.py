@@ -2530,6 +2530,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("followed_channels", Path("tests/compiler/followed_channels.g").read_text()),
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
@@ -2846,7 +2847,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
-                          "kept_channels": b"kept: true true 42\nawaited: 1 2 3\n",
+                          "kept_channels": b"kept: true true 42\nawaited: 1 2 3\nselected: 5 6 7 true\n",
+                          "followed_channels": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/followed_channels.g"), "run")).encode(),
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "one_stack": b"one stack\n", "source_stacks": b"source stacks\n", "all_stacks": b"012",
