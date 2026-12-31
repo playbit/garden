@@ -3426,9 +3426,10 @@ static int import_fixture(struct unit* u, void* original) {
     need(n && bytes && room == EDIT_BYTES_MAX, "fresh import fixture");
     size_t len = (size_t)snprintf(bytes, room, "fn token -> int = 1\n");
     if (original == NULL) {
-        for (unsigned i = 0; i < 480; i++) {
+        const unsigned calls = 250;
+        for (unsigned i = 0; i <= SRC_MAX / (calls * 64); i++) {
             len += (size_t)snprintf(bytes + len, room - len, "fn f%u -> int = {\n var n = 0\n", i);
-            for (unsigned j = 0; j < 250; j++) {
+            for (unsigned j = 0; j < calls; j++) {
                 const char call[] = " n = n + token ()\n";
                 memcpy(bytes + len, call, sizeof call - 1);
                 len += sizeof call - 1;

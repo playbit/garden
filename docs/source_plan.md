@@ -257,6 +257,27 @@ the caller and reviewing again. Changed binary leaves require a file-level
 decision first. Show [changes saved together](file_system_plan.md#what-must-stay-together)
 as context. A storage transaction alone cannot decide which edits to take.
 
+### Develop Garden as a project
+
+For [D0](system.md#d0-one-change-through-garden-alone), seed the Garden
+project once. Include the tracked source, documentation, assets, fixtures
+and build definitions. Exclude credentials, host build products and
+personal state. Bind the G source root, language, dependencies and asset
+paths to one directory revision. Keep the distinction between the review
+revision, the [selected inputs](source.md#a-directory-selection) and
+the program's source hash. A test result stays with the revision it ran
+even if an agent saves again. Run the reviewed revision before accepting
+it if the merge changed the inputs.
+
+Use a single integration checkout while GitHub holds upstream. Import
+a known commit as the project base. Edit only the Garden branch. Export
+the reviewed changes against that base as a patch or commit for a PR.
+Verify exact paths, bytes, file modes, additions and deletions. Refuse
+unrepresentable entries before losing information. If upstream moved,
+preserve the proposal, review the merge and test the result. No live
+two-way mirror or Git credentials in a test. Prove the round trip in a
+temporary repository, including an untouched binary and a conflicting edit.
+
 ### Acceptance and retirement
 
 - Review Weather on two installed Gardens. Interrupt the review, resume
@@ -604,6 +625,13 @@ through the CLI or on the [Pi's local review screen](running.md#edit-and-restart
 First installation uses management.
 
 #### The installed development Garden
+
+Use the installed compiler and target inputs for the
+[daily development loop](system.md#d0-one-change-through-garden-alone).
+First exercise an isolated source draft through [MCP](m6.md#developing-through-garden).
+Then run the same edit on an [assigned project branch](#develop-garden-as-a-project).
+Restart offline with the checkout unavailable. Reopen both the unfinished
+change and the working system. Trying a revision must never choose a boot.
 
 1. **Ship a real root.** [`sys.garden.main`](../src/sys/garden.g) is editable
    source in the distributed graph. The build supplies [two native
