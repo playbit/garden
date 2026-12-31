@@ -227,6 +227,6 @@ a build, a copy of each program on this Mac, its upload, two requests a test or 
 a test. Images still need programs exported. Nothing is deleted yet.
 
 Keeping the compiler VM between builds may give part of the same gain with less. That
-was not measured. The supervisor is about 1,900 lines with its client and checks, and it
+was not measured. The supervisor is about 2,000 lines with its client and checks, and it
 stands on a first cell that only a test worker has. So main gets the numbers and not
 the code.
