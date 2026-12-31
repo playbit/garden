@@ -1,5 +1,6 @@
 -- What sys.text_editor.rewrite offers for a passage and a model's whole answer,
--- with no window and no model.
+-- with no window and no model: whose space goes around it, what a fence
+-- is, a character cut in half, and a text as long as a file may be.
 fn check passage str, answer str, want str = {
   use sys.text_editor.rewrite
   trim rewrite.passage
@@ -16,23 +17,17 @@ fn check passage str, answer str, want str = {
   }
 }
 
--- Left out or added by the model.
--- Asked for.
--- A fence.
--- A character cut in half.
--- A text as long as a file may be fits with its fence, and no longer one.
 fn main = {
   check "a\n" "b" "b\n"
   check "a" "\nb\n" "b"
-  check "\n\n  a\n  b\n\n" "c\n  d" "\n\n  c\n  d\n\n"
-  check "    a\n    b\n" "a b" "    a b\n"
-  check "a " "b\n" "b "
+  check "a\n\n" "b\n" "b\n\n"
+  check "\n\n  a\n  b\n\n" "  c\n  d" "\n\n  c\n  d\n\n"
   check "a\nb\n" "  a\n  b\n" "  a\n  b\n"
-  check "    a\n\n    b\n" "a\n\nb\n" "a\n\nb\n"
-  check "a\n" "a\n\n" "a\n\n"
-  check "  a" "    a" "    a"
+  check "    a\n    b\n" "a\nb" "a\nb\n"
+  check "    if a {\n        b\n    }\n" "    b\n" "    b\n"
+  check " a" " b" " b"
   check "a\n" "```g\nb\n```" "b\n"
-  check "a\nb\n" "```\n  a\n  b\n```\n" "  a\n  b\n"
+  check "  a\n" "  ```\n  b\n  ```\n" "  b\n"
   check "```\na\n```\n" "```\nb\n```" "```\nb\n```\n"
   check "a\n" "```\nb\n```\nThat is b." "```\nb\n```\nThat is b.\n"
   check "a" "```\n```" "The model gave no text."

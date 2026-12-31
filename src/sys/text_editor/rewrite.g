@@ -181,17 +181,18 @@ fn close = {
 }
 
 -- The window's loop calls this after an event of the conversation. One that
--- ended without its whole text leaves the person at what they asked for.
--- The person may be typing in the file by now.
+-- ended without its whole text leaves the person at what they asked for,
+-- unless they are in the file by now.
 fn advance = {
+  use std.ui
   if phase != Working then return
-  let shown = answer[0..std.ui.min answer.len document.LIMIT]
-  let _ = std.ui.set (ref field) text shown[0..whole shown]
+  let shown = answer[0..ui.min answer.len document.LIMIT]
+  let _ = ui.set (ref field) text shown[0..whole shown]
   if !over then return
   job.task = None
   if note.len == 0 then fit ()
   phase = if note.len == 0 then Ready else Asking
-  if phase == Asking then grab = std.ui.focus == 0
+  if phase == Asking then grab = ui.focus == 0 || ui.focus == field.id
 }
 
 fn blank b byte -> bool = b == 32 || b == 9 || b == 10
@@ -208,25 +209,11 @@ fn last b str -> int = {
   i
 }
 
--- Whether b has a line feed.
-fn broken b str -> bool = {
-  for c in b { if c == 10 then return true }
-  false
-}
-
 -- Where the line of place i begins.
 fn margin b str, i int -> int = {
   var m = i
   while m > 0 && b[m - 1] != 10 { m = m - 1 }
   m
-}
-
--- How far the second line that has something on it is indented, or -1.
-fn second b str -> int = {
-  var i = first b
-  while i < b.len && b[i] != 10 { i = i + 1 }
-  let k = i + first b[i..b.len]
-  if k == b.len then -1 else k - margin b k
 }
 
 -- Three backticks at place i.
@@ -243,32 +230,25 @@ fn unfenced b str -> str = {
   while i < hi && b[i] != 10 { i = i + 1 }
   let body = std.ui.min (i + 1) hi
   while i < hi && !fence b i { i = i + 1 }
-  if i + 3 != hi then return b
-  if i > body && b[i - 1] == 10 then b[body..i - 1] else b[body..i]
+  if i + 3 == hi then b[body..i] else b
 }
 
--- The new text, with the space around it that a model leaves out or adds
--- unasked. Blank lines before it are the passage's, and so is what follows
--- its last line, unless both have a line feed there. The first line keeps the
--- indentation it was given. With none it gets the passage's, unless the
--- lines after it have moved too.
+-- The new text: the answer from the indentation of its first line to the end
+-- of its last, as the model wrote it, and the passage's own blank lines around
+-- it. A model leaves out the line feed of a selected line.
 fn fit = {
   let body = unfenced answer[0..whole answer]
   let lo = first body
-  let hi = std.ui.max lo (last body)
-  if lo == hi then return say "The model gave no text."
-  let before = first passage
+  let hi = last body
+  if lo == body.len then return say "The model gave no text."
+  let before = margin passage (first passage)
   let after = last passage
-  let edge = margin passage before
-  let moved = second passage >= 0 && second body >= 0 && second passage != second body
-  let lead = if margin body lo < lo || moved then body[margin body lo..lo] else passage[edge..before]
-  let tail = if broken passage[after..passage.len] && broken body[hi..body.len] then body[hi..body.len] else passage[after..passage.len]
-  if edge + lead.len + hi - lo + tail.len > document.LIMIT then return say "The new text would exceed 4096 bytes."
+  let edge = margin body lo
+  if before + hi - edge + passage.len - after > document.LIMIT then return say "The new text would exceed 4096 bytes."
   var full = buffer document.LIMIT byte
-  for b in passage[0..edge] { push full b }
-  for b in lead { push full b }
-  for b in body[lo..hi] { push full b }
-  for b in tail { push full b }
+  for b in passage[0..before] { push full b }
+  for b in body[edge..hi] { push full b }
+  for b in passage[after..passage.len] { push full b }
   let _ = std.ui.set (ref field) text full
 }
 

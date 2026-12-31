@@ -62,6 +62,9 @@ def refused(what, why):
     wait(f'"{why}"')
     tree = garden("tree")
     assert f'"{what}"' in tree and '"Replace"' not in tree
+    # The instruction has the keys again.
+    type_("er")
+    wait(f'"{what}er"')
     click("Cancel")
     wait('"Rewrite[.]{3}"')
 
@@ -123,6 +126,8 @@ def beside_a_thread(shot):
     wait('"Stop"')
     click("offset_minutes = 60", first=True)
     type_("7")
+    wait('"[a-z_]*7[a-z_]* = 60"')
+    assert '"Stop"' in garden("tree"), "the answer failed before the person typed"
     wait('"The model could not answer: asked to fail late"')
     type_("8")
     wait('"[a-z_]*78[a-z_]* = 60"')
