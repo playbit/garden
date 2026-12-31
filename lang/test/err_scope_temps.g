@@ -8,6 +8,8 @@
 -- expect: E021 resliced:1 RootEscapes a temporary -> the branch's value
 -- expect: E021 callpart:1 RootEscapes a temporary -> the result
 -- expect: E021 callpartlet:1 RootEscapes a temporary -> v
+-- expect: E021 somepart:2 RootEscapes a temporary -> v
+-- expect: E021 somerest:2 RootEscapes a temporary -> v
 -- expect: E021 readout:1 RootEscapes hb -> the block's value
 -- expect: E021 deeper:1 RootEscapes a -> the block's value
 -- expect: E021 selcopy:1 RootEscapes a temporary -> the result
@@ -23,7 +25,9 @@
 -- local, and refused (either), and so is one a join with a deeper
 -- temporary dropped (deeper). A reference read out of a value bound in
 -- the scope points where its references do, which is not known
--- (readout). A choice of fixed-size values is a copy in a temporary, so
+-- (readout). What Some wraps is a copy, so a slice out of it is the
+-- temporary's (somepart, somerest), and a number or a view that it holds
+-- is not (somecount, someview). A choice of fixed-size values is a copy in a temporary, so
 -- a slice of it is the temporary's and not its first branch's (ifcopy,
 -- armcopy, blockcopy, selcopy); a slice of a match or a select of
 -- references is rooted in every branch's root (views, selviews); and a
@@ -62,6 +66,11 @@ fn elsecopy c bool -> int = usev (if c then gfb[0..1] else { var a = arr 4 Item;
 fn resliced c bool -> int = usev (if c then Hold { v = (mkarr ())[0..1], b = mkbuf 1 }.v[0..1] else gfb[0..1])
 fn callpart -> view Item = (mkh gfa[0..1] 7).xs[0..2]
 fn callpartlet -> int = { let v = (mkhb gfa[0..1] 7).b[0..1]; usev v; }
+type HS = rec n int, s str
+fn somepart -> int = { let x = HS { 1, "abc" }; let v = { (try (Some x)).s; }; v.len; }
+fn somerest -> int = { let x = HS { 1, "abc" }; let v = (try (Some x)).s[0..1]; v.len; }
+fn somecount -> int = { let x = HS { 1, "abc" }; let n = (try (Some x)).n; n + (try (Some x)).s.len; }
+fn someview a view Item -> int = { let h = HV { a, 1 }; let w = (try (Some h)).r; usev w; }
 fn readout c bool -> int = usev (if c then {
   var t = mkbuf 5
   var hb = HB { t[0..1], mkbuf 1 }

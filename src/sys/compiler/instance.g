@@ -889,7 +889,8 @@ fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
 type Origin = enum#byte Whole#0 | BoundValue#1 | Component#2
 
 -- A temporary owns its slices. A ref or view carried in it
--- can still borrow the caller's storage.
+-- can still borrow the caller's storage. What Some wraps is a copy,
+-- which owns its slices as a temporary does.
 type Access = rec
   token u32,
   parameter bool,
@@ -915,6 +916,7 @@ type Access = rec
   origin Origin,
   part bool,
   unwrapped_place bool,
+  wrapped bool,
   root u16,
   storage u16,
   pins u32,
@@ -1502,6 +1504,10 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
         if access.temporary && (payload == types.Ref || payload == types.View) then {
           access.expires = access.borrowed_local
           access.temporary = false
+        }
+        if access.wrapped && payload == types.Slice then {
+          access.expires = true
+          access.temporary = true
         }
         access.root = part_root t tree field (copy access)
         let given = access.loan != 0 && t.loans[int access.loan - 1].given && !borrows t base
@@ -2387,7 +2393,6 @@ type Local = rec
   node u32,
   effect moves.Effect,
   pending_move u32,
-  moved_with_owner u32,
   kept u32,
   offered u32,
   declaration u32,
@@ -2595,10 +2600,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
     if reference t item then {
       let slot = int (access.root & PARTIAL - 1)
       let closed = slot > start && slot <= resolve.LOCALS
-      let base = if init.kind == parse.Field then tree.nodes[int init.a] else parse.Node { }
-      let operand = if base.kind == parse.Prefix then tree.nodes[int base.a] else parse.Node { }
-      let from_copy = init.kind == parse.Field && base.kind == parse.Prefix && operand.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int operand.a]) "Some"
-      if t.recording_body && (closed || access.temporary && access.expires || from_copy && (outer t item).kind == types.Slice) then {
+      if t.recording_body && (closed || access.temporary && access.expires) then {
         push t.uses Use { t.statement, u16 item, EscapingResult, false, 0, locals[count].token, 0 }
       }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
@@ -2811,7 +2813,7 @@ fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Or
 -- Some preserves the payload's storage. A block or choice copies
 -- a fixed-size part to a temporary, except for results kept by address.
 fn temporary_value access Access -> Access = {
-  Access { link_field = access.link_field, capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local }
+  Access { link_field = access.link_field, capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local, wrapped = access.wrapped }
 }
 
 -- A choice or a block that gives a fixed array gives a copy, unless its
@@ -4635,10 +4637,6 @@ fn place_output t ref types.Table, tree ref types.Source, stack slice Frame, fra
   }
 }
 
--- Inside a literal, its own callback parameter has no bound
--- vertex. Its declared pattern determines argument storage.
--- A load or store evaluates the offset and values before
--- the bytes. A raw send evaluates the channel, gift, then bytes.
 -- The field or element that an argument refers to, or 0. A message
 -- names it as it is written.
 fn part_of tree ref types.Source, argument u32 -> u32 = {
@@ -4650,6 +4648,10 @@ fn part_of tree ref types.Source, argument u32 -> u32 = {
   if kind == parse.Field || kind == parse.Index then id else 0
 }
 
+-- Inside a literal, its own callback parameter has no bound
+-- vertex. Its declared pattern determines argument storage.
+-- A load or store evaluates the offset and values before
+-- the bytes. A raw send evaluates the channel, gift, then bytes.
 -- A call with no borrowing arguments can still return static data.
 -- Joining the returned arguments happens at the call, even
 -- when a following projection throws away the borrow.
@@ -5443,10 +5445,6 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   if slot < 0 then {
     types.detail t 7 "expected a local" n.token 0 0
     return 0, Temporary
-  }
-  if locals[slot].moved_with_owner != 0 then {
-    types.detail t 27 "handle already moved or dropped" locals[slot].token 0 locals[slot].moved_with_owner
-    if !types.collect t then return 0, Temporary
   }
   let gone = locals[slot].effect.moved
   if !gone then moves.rebuilding t tree stack locals slot
@@ -6850,7 +6848,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if tree.nodes[int n.a].kind != parse.Name then moves.apply tracking t frame locals[0..count]
           order_assignment t tree frame n.a
           let _ = join_use t value t.uses.len
-          if frame.mark != 0 then moves.overwrite t tree stack[0..depth] locals[frame.mark - 1]
+          if frame.mark != 0 then {
+            moves.rebuilding t tree stack[0..depth] locals[0..count] (frame.mark - 1)
+            moves.overwrite t tree stack[0..depth] locals[frame.mark - 1]
+          }
           assign t tree locals[0..count] frame.mark frame.param value access frame.access frame.prior_hold n.b frame.before_scope
           dropped = rebind tree n.a locals[0..count] frame.mark peer dropped
           access = Access { }
@@ -6921,6 +6922,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
           lend t frame.param value access
           access = temporary_value access
+          access.wrapped = !reference t value
           if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
           place_output t tree stack[0..depth] frame value global_init body_result

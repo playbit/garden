@@ -23,10 +23,11 @@ fn owner t ref types.Table, ty u32 -> bool = {
   }
 }
 
+-- A view moves too, with the owner that it was mapped from.
 fn begin q ref Trace, t ref types.Table, frame ref instance.Frame, locals slice instance.Local = {
   frame.paths = q.paths
   for i in 0..locals.len {
-    if !owner t locals[i].ty then continue
+    if !owner t locals[i].ty && !instance.borrows t locals[i].ty then continue
     q.paths = instance.save q.owners q.paths Path { i, locals[i].effect, Effect { replaced = true } }
   }
 }
@@ -93,9 +94,7 @@ fn uses_bound tree ref types.Source, node u32, name str -> bool = {
 
 -- Whether a value of this type is built where it stays. A slice is
 -- copied there.
-fn built_there t ref types.Table, tree ref types.Source, ty u32 -> bool = {
-  instance.contains t tree ty instance.VariableSize || (instance.outer t ty).kind != types.Slice && instance.contains t tree ty instance.InlineSlice
-}
+fn built_there t ref types.Table, tree ref types.Source, ty u32 -> bool = instance.contains t tree ty instance.VariableSize || instance.contains t tree ty instance.InlineSlice
 
 -- An assignment to such a place closes the old handles first. The new
 -- value cannot use the binding that holds the place then, except in a
@@ -111,7 +110,7 @@ fn rebuilding t ref types.Table, tree ref types.Source, stack slice instance.Fra
     if i + 1 < stack.len && stack[i + 1].node == n.b && tree.nodes[int n.b].kind == parse.Construct then {
       let made = stack[i + 1]
       let held = instance.outer t ty
-      if held.kind == types.Named && tree.nodes[int tree.nodes[int held.a].a].a == made.fields then {
+      if held.kind == types.Named && t.items[int made.call.signature].a == held.a then {
         var field = made.fields
         while field != 0 && tree.nodes[int field].token != made.subject {
           field = tree.nodes[int field].next
@@ -144,7 +143,8 @@ fn check_held t ref types.Table, tree ref types.Source, stack slice instance.Fra
 -- A failed expression may have consumed a handle before its argument
 -- type was checked. Leave subsequent ownership checks to a clean pass.
 fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Frame, local ref instance.Local, slot int, id u32 = {
-  if !owner t local.ty || stack.len == 0 then return
+  let view_only = !owner t local.ty
+  if view_only && !instance.borrows t local.ty || stack.len == 0 then return
   if let issues = t.issues then {
     if issues.len > 0 && issues[issues.len - 1].member == t.member && issues[issues.len - 1].code == 8 then return
   }
@@ -158,6 +158,7 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
     return
   }
   if !local.effect.replaced then local.effect.read = true
+  if view_only then return
   let _, usage = instance.destination t tree stack id local.ty false (types.intern t types.Unit 0 0)
   let drop_call = parent.kind == parse.Call && tree.refs[int tree.nodes[int parent.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int parent.a]) "drop"
   let item = instance.outer t local.ty

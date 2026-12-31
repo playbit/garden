@@ -157,6 +157,9 @@ fn transfer t ref types.Table, tree ref types.Source, frame ref instance.Frame, 
   }
   for i in 0..locals.len {
     let local = ref locals[i]
-    if local.loan != 0 && instance.borrows t local.ty && root t local.loan == slot then local.moved_with_owner = t.statement
+    if local.loan != 0 && instance.borrows t local.ty && root t local.loan == slot then {
+      local.effect.moved = true
+      local.effect.consumed = t.statement
+    }
   }
 }

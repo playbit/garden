@@ -336,6 +336,15 @@ fn choices = {
   print "\n"
 }
 
+-- A view goes with its owner in one branch and stays in the other.
+type Bytes = rec mem cap Memory, bytes view byte in mem
+fn whole b Bytes -> int = b.bytes.len
+fn branches n int -> int = {
+  let mem = try memcreate (4096 * n)
+  let v = try map mem
+  if n > 1 then whole (Bytes { mem, v }) else v.len + 1
+}
+
 fn main = {
   replace ()
   leave ()
@@ -345,4 +354,5 @@ fn main = {
   assigned ()
   print "mapped by a later operand " (region 0) " " (region 1) ", received into a field " (received ()) "\n"
   choices ()
+  print "a view that goes in one branch " (branches 1) " " (branches 2) "\n"
 }
