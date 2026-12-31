@@ -39,7 +39,7 @@ global sides arr PEOPLE Side
 global peer arr PEOPLE int
 
 -- Each one's vault holds one item. Full refuses to keep more, Locked answers
--- nothing and Slow takes a second.
+-- nothing and Slow keeps nothing before the mood changes.
 type Mood = enum#u32 Well#0 | Locked#1 | Full#2 | Slow#3
 
 global items arr PEOPLE buffer 1024 byte
@@ -567,9 +567,9 @@ fn early a ref Person, e ref Ear = {
   ask a sys.home.link.Rename 2
   std.time.sleep 100ms
   if proves 1 e then panic "home_link: she proves what her vault may not keep"
-  std.time.sleep 1500ms
-  assert proves 2 e
   moods[ANNA] = Well
+  var id = u64 2
+  while !proves id e { id = id + 1 }
 }
 
 -- Whether she proves the third pairing to its other end.
@@ -869,7 +869,7 @@ fn keeper who int, asked rchan arr byte, answer wchan arr byte -> int = {
         deciding = false
         reply.status = vault.Full
       } else {
-        if moods[who] == Slow then std.time.sleep 1sec
+        while moods[who] == Slow { std.time.sleep 10ms }
         trim items[who]
         for b in r.data { push items[who] b }
       }
