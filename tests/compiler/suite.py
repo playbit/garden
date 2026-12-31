@@ -141,7 +141,7 @@ def tasks():
 
 
 def memory():
-    for name in ("memory", "releases", "moves", "records", "held_references"):
+    for name in ("memory", "releases", "moves", "records", "held_references", "followed_links"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("memory." + name, (path,), markers(path, "run"))
     for name, code, error in [
