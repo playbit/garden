@@ -3271,13 +3271,15 @@ directory. The tool has these rules:
   from another commit is refused, since its difference would take back what
   upstream did in between.
 - A path keeps its mode from the base. A new one is `100644`. State another
-  with `--mode 100755 PATH`. This is required for new paths when an
+  with `--mode 100755:PATH`. This is required for new paths when an
   executable or symlink is gone, as after a rename, and for a new file that
   starts with `#!`.
 - Links, pipes, empty folders, `.git`, names that are not UTF-8 and
-  submodules are refused by name. So is a new symlink whose target is not a
-  path in the tree or goes through another symlink, and a seed that the
-  disk cannot hold, such as two names that differ in case on a Mac.
+  submodules are refused by name. So is a seed that the disk cannot hold,
+  such as two names that differ in case on a Mac.
+- A new symlink target is the plain relative path of a file or folder in
+  the tree, such as `../src/a.g`. A target that is itself a symlink is
+  refused.
 - The new branch appears last, with the whole commit. After an interruption
   run the same command again. It returns the commit it already made and
   never replaces another. The checkout, its index and other branches stay
@@ -3294,10 +3296,13 @@ tools/garden-git.py merge fix origin/main candidate
 When the merged tree is the one that was reviewed, it says so. Otherwise it
 writes the merged files to `candidate` and commits nothing. Then:
 
-1. Seed `origin/main` and bring it into the project as the new base.
-2. Import `candidate` on a Garden branch. Review and run that revision.
-3. `propose` it with `--base origin/main`, the new base as `before`, and the
-   `--mode` options that `merge` printed.
+1. Note the commit that `merge` prints as `base`. Use it below, since
+   `origin/main` moves with the next fetch and a candidate proposed on a
+   later commit would take back what came between.
+2. Seed that commit and bring it into the project as the new base.
+3. Import `candidate` on a Garden branch. Review and run that revision.
+4. `propose` it on that commit, with the new base as `before`, a new
+   `--branch` and the `--mode` options that `merge` printed.
 
 Git does this merge, with the merge attributes and settings of the checkout.
 When it finds a conflict the tool names the files. Seed the newer commit and

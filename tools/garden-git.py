@@ -53,9 +53,9 @@ def commit_id(name):
 
 
 def show(path):
-    """A path on one line. Its name comes from an agent and may hold a newline or ESC."""
+    """A path on one line, unambiguous. An agent's name may hold a newline or ESC."""
     text = path.decode(errors="backslashreplace")
-    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
+    return "".join(c if c.isprintable() and c != "\\" else c.encode("unicode_escape").decode() for c in text)
 
 
 def listing(tree):
@@ -165,14 +165,14 @@ def same(entries, files, what):
 
 def modes(old, files, stated):
     """{path: mode}. Refuse when a mode would be lost without anybody saying so."""
-    unknown = stated.keys() - files.keys()
+    unknown = stated.keys() - {show(path) for path in files}
     if unknown:
-        raise Refused(f"--mode names {show(min(unknown))}, which the revision does not have")
+        raise Refused(f"--mode names {min(unknown)}, which the revision does not have")
     # A move is a removal and an addition here. Its mode is not to be guessed.
     gone = [path for path in old.keys() - files.keys() if old[path][0] != FILE]
     result = {}
     for path, (data, executable) in files.items():
-        mode = stated.get(path) or old.get(path, (None,))[0]
+        mode = stated.get(show(path)) or old.get(path, (None,))[0]
         if not mode and gone:
             raise Refused(f"{show(path)} is new and {show(min(gone))}, of mode {old[min(gone)][0]}, is gone: "
                           "state the new path's --mode")
@@ -185,19 +185,15 @@ def modes(old, files, stated):
 
 
 def check_link(path, target, entries):
-    """A new target is a path of the tree, through no other symlink. Nothing here follows it."""
-    at = path.split(b"/")[:-1]
-    inside = target and not target.startswith(b"/")
-    for part in target.split(b"/"):
-        if part == b"..":
-            inside = inside and at
-            at = at[:-1]
-        elif part not in (b"", b"."):
-            at.append(part)
-        inside = inside and entries.get(b"/".join(at), (None,))[0] != SYMLINK
-    end = b"/".join(at)
-    if not inside or not any(other == end or other.startswith(end + b"/") for other in entries):
-        raise Refused(f"{show(path)}: the symlink target {show(target)} is not a path in the tree")
+    """After its leading .. a new target spells a path of the tree. A tree has
+    nothing below a symlink and no name . or .. or empty, so it stays inside."""
+    folder, parts = path.split(b"/")[:-1], target.split(b"/")
+    while folder and parts[0] == b".." and len(parts) > 1:
+        folder.pop()
+        parts.pop(0)
+    end = b"/".join(folder + parts)
+    if entries.get(end, (None,))[0] == SYMLINK or not any((other + b"/").startswith(end + b"/") for other in entries):
+        raise Refused(f"{show(path)}: the symlink target {show(target)} is not the plain path of a file or folder")
 
 
 def tree_of(entries, files, known):
@@ -234,9 +230,9 @@ def propose(args):
     old = listing(base)
     same(old, read(args.before), args.before)
 
-    stated = {os.fsencode(path): mode for mode, path in args.mode}
+    stated = {path: mode for mode, _, path in (word.partition(":") for word in args.mode)}
     if not set(stated.values()) <= {FILE, EXECUTABLE, SYMLINK}:
-        raise Refused(f"--mode takes {FILE}, {EXECUTABLE} or {SYMLINK}")
+        raise Refused(f"--mode takes {FILE}, {EXECUTABLE} or {SYMLINK}, a colon and a path")
     files = read(args.after)
     new = {path: (mode, blob_id(files[path][0])) for path, mode in modes(old, files, stated).items()}
     for path, entry in new.items():
@@ -253,13 +249,15 @@ def propose(args):
             letter = "A" if path not in old else "D" if path not in new else "M"
             mode = (new.get(path) or old[path])[0]
             note = f" was {old[path][0]}" if letter == "M" and mode != old[path][0] else ""
-            print(f"{letter} {mode} {show(path)}{note}")
+            target = f" -> {show(files[path][0])}" if letter != "D" and mode == SYMLINK else ""
+            print(f"{letter} {mode} {show(path)}{target}{note}")
 
-    message = Path(args.message).read_bytes().strip() + b"\n"
+    # A message used before names the revision it was for.
+    message = re.sub(rb"(?im)^garden-revision:.*$", b"", Path(args.message).read_bytes()).strip() + b"\n"
     if message == b"\n":
         raise Refused(f"{args.message}: no message")
-    message = git("interpret-trailers", "--no-divider", "--if-exists", "replace",
-                  "--trailer", f"Garden-Revision: {args.revision}", data=message)
+    message = git("interpret-trailers", "--no-divider", "--where", "end", "--if-exists", "add",
+                  "--if-missing", "add", "--trailer", f"Garden-Revision: {args.revision}", data=message)
     # The branch is the only thing published, once, and never moved.
     # The pattern also matches the branches under fix/ when asked for fix.
     refs = dict(row.split() for row in line("for-each-ref", "--format=%(refname) %(objectname)", branch).splitlines())
@@ -301,7 +299,7 @@ def merge(args):
         print("review and run this candidate, then propose it on the new base")
         for path in sorted(merged):
             if merged[path][0] != upstream.get(path, (None,))[0]:
-                print(f"--mode {merged[path][0]} {shlex.quote(show(path))}")
+                print("--mode " + shlex.quote(f"{merged[path][0]}:{show(path)}"))
 
 
 def main():
@@ -316,7 +314,7 @@ def main():
     p.add_argument("--revision", required=True, help="the base58 digest of the reviewed Garden revision")
     p.add_argument("--message", required=True, help="a file with the commit message")
     p.add_argument("--branch", required=True, help="a new local branch")
-    p.add_argument("--mode", nargs=2, action="append", default=[], metavar=("MODE", "PATH"))
+    p.add_argument("--mode", action="append", default=[], metavar="MODE:PATH")
     p.add_argument("before", help="the base revision, exported")
     p.add_argument("after", help="the reviewed revision, exported")
     p.set_defaults(run=propose)
