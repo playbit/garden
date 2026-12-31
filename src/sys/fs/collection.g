@@ -261,6 +261,14 @@ fn crowded selected ref views.Selection -> bool = {
   births > tree.FILES
 }
 
+-- Does a view have room for the files of these saves when no other is open?
+fn fits selected ref views.Selection -> bool = {
+  if !crowded selected then return true
+  var rows = buffer resolver.Row
+  var heads = buffer resolver.Head
+  views.project publication.groups.len selected rows heads && rows.len <= tree.FILES
+}
+
 -- Project the accepted events, write the record and install every open view
 -- that they change. Every projection and limit is settled before the record
 -- is written, and nothing suspends. A local author saw all that its view

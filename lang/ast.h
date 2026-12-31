@@ -148,7 +148,7 @@ struct node {
  * which include the qualifiers a directory's short forms can omit.
  * Size the arena for the limits here (lang/run.c). The source cell backs
  * it on first use (apps/source.c). */
-#define SRC_MAX        (10u << 20)
+#define SRC_MAX        (12u << 20)
 #define EDIT_BYTES_MAX (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX  LEX_TOKENS_MAX
 /* The rendering holds one file or one definition at a time, or a listing

@@ -1404,7 +1404,8 @@ declare up to 31 such names of up to 64 bytes each. The child's entry,
 its calls and its global initializers determine which names it needs.
 A missing binding gives `chess needs shared`. A reachable `commit` of a
 bound root gives `chess writes shared` even on a conditional path. Both
-are build errors (`E030`). A direct start supplies no bindings.
+are build errors (`E030`), which name the first store in alphabetical
+order. A direct start supplies no bindings.
 
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are
@@ -2530,7 +2531,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 2,621,440 tokens and 10 MiB of text, excluding
+A source unit holds up to 3,145,728 tokens and 12 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables

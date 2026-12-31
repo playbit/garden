@@ -158,7 +158,8 @@ fn close port ref Output = {
 -- that program's source and start it already, and the bytes give it no
 -- other way to run them here. Linking is part of a checked START.
 -- A draft and a selection of files are the only STARTs without
--- management. source.link checks the client options and supplies the label
+-- management, and the test that such a START began is all that Home may
+-- stop then. source.link checks the options and supplies the label
 -- before it calls Source. Home can send the earlier pieces of a selection,
 -- which source.serve keeps from being one that Source derives.
 fn allowed kind u32, p str -> bool = {
@@ -167,7 +168,8 @@ fn allowed kind u32, p str -> bool = {
   match op {
     gateway.MsgPing | gateway.MsgCells | gateway.MsgCaps | gateway.MsgTree | gateway.MsgSpaces | gateway.MsgLog => true
     gateway.MsgStart => management || p.len == 272 + source.HEADER && load u32 p 272 == source.BUILD && load u32 p 276 == source.DRAFT || source.selection p
-    gateway.MsgStop | gateway.MsgBinaries | gateway.MsgPause | gateway.MsgResume => management
+    gateway.MsgStop => management || service.bounded.names p
+    gateway.MsgBinaries | gateway.MsgPause | gateway.MsgResume => management
     gateway.MsgPropose => !management
     gateway.MsgSource => {
       if p.len < 4 then return true
@@ -186,11 +188,12 @@ fn allowed kind u32, p str -> bool = {
 fn port out ref Output, kind u32, payload str -> bool = {
   use std.gateway
   let n = u32 payload.len
-  if (kind < 23 || kind > 26) && kind != 40 then return false
+  if (kind < 23 || kind > 26) && kind != 40 && kind != 41 then return false
   let valid = match kind {
     23 => payload.len == 0
     24 => payload.len == 16
     40 => payload.len >= 88 && payload.len <= 88 + gateway.THREAD_PATH_MAX + gateway.THREAD_PIECE_MAX
+    41 => payload.len >= 48 && payload.len <= 48 + gateway.TEST_NAME_MAX + gateway.TEST_MESSAGE_MAX
     25 => payload.len > 40 && payload.len <= 40 + gateway.THREAD_TEXT_MAX
     _ => payload.len >= 8 && payload.len <= 8 + gateway.THREAD_TEXT_MAX
   }
@@ -204,13 +207,13 @@ fn port out ref Output, kind u32, payload str -> bool = {
   true
 }
 
--- Only these five types can answer a thread request. Rewrite the request
+-- Only these six types can answer a thread request. Rewrite the request
 -- identity on terminal records so a Home cannot choose what it completes.
 fn answer out ref Output, msg str -> bool = {
   use std.gateway
   if msg.len < 8 then return false
   let k = load u32 msg 0
-  if k != u32 gateway.MsgDone && k != u32 gateway.MsgError && k != u32 gateway.MsgThread && k != u32 gateway.MsgThreadMessage && k != u32 gateway.MsgThreadFile then return false
+  if k != u32 gateway.MsgDone && k != u32 gateway.MsgError && k != u32 gateway.MsgThread && k != u32 gateway.MsgThreadMessage && k != u32 gateway.MsgThreadFile && k != u32 gateway.MsgThreadTest then return false
   let size = load u32 msg 4
   let whole = int size == msg.len - 8
   let end = whole && size == 16 && (k == u32 gateway.MsgDone || k == u32 gateway.MsgError)
@@ -239,7 +242,7 @@ fn answer out ref Output, msg str -> bool = {
     return true
   }
   left = left - 1
-  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX || k == u32 gateway.MsgThreadFile && relaykind == u32 gateway.MsgThreadFiles && size >= 40 && size <= 40 + u32 gateway.THREAD_PIECE_MAX) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
+  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX || k == u32 gateway.MsgThreadFile && relaykind == u32 gateway.MsgThreadFiles && size >= 40 && size <= 40 + u32 gateway.THREAD_PIECE_MAX || k == u32 gateway.MsgThreadTest && relaykind == u32 gateway.MsgThreadTests && size >= 120 && size <= 120 + u32 (gateway.TEST_NAME_MAX + gateway.TEST_OUTPUT_MAX)) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
   true
 }
 

@@ -29,6 +29,9 @@
 --                 of its conversation says; either empty for none; DONE 0
 --   THREAD_FILES  the files of a project's branch, listed, read and saved by
 --                 the project's cell while a person allows it (sys.home.agents)
+--   THREAD_TESTS  tests of that branch, run at one revision while a person
+--                 allows that too, their results, and the request that a
+--                 person reviews a tested revision (sys.home.tests)
 --
 -- The agent and the activities are what the agents' side says, from the
 -- moment it says it until it says otherwise, and not kept: Home started
@@ -38,12 +41,14 @@
 fn serve g ref std.gateway.Gateway, a std.gateway.Asked = {
   use std.gateway
   agents.abandon g
+  tests.abandon g
   match a {
     gateway.Threads => threads g
     gateway.Read q => read g q
     gateway.Say q text => say g q text
     gateway.Set q text => set g q text
     gateway.Files q text => agents.serve g q text
+    gateway.Tests q text => tests.serve g q text
   }
 }
 

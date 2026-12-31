@@ -181,8 +181,8 @@ fn drop view int = {
   for i in 0..tree.nodes.len {
     let node = tree.nodes.len - 1 - i
     if tree.nodes[node].id == 0 || tree.nodes[node].view != view then continue
-    backlinks.set (ref backlinks.bodies) node None
-    backlinks.set (ref backlinks.inverse) node None
+    backlinks.set backlinks.BODIES node None
+    backlinks.set backlinks.ALIASES node None
     projection.dropversions node
     tree.dropnode node
   }

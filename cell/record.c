@@ -26,9 +26,10 @@ static struct {
 
 /* Mount a granted archive before its first use. Other users of private
  * records use their one-writer default store. The mount owns its handle. */
-static int64_t   mounted;
-static struct kv mounted_index;
-static int       used;
+static int64_t    mounted;
+static struct kv  mounted_index;
+static struct kv* index_mapping; /* the archive's or the default store's, once known to be there */
+static int        used;
 
 int64_t record_owner(void) {
     used = 1;
@@ -50,6 +51,7 @@ int64_t cell_record_mount(int64_t handle) {
         return r < 0 ? r : SYS_E_RIGHTS;
     }
     mounted = handle;
+    index_mapping = &mounted_index;
     return 0;
 }
 
@@ -64,15 +66,20 @@ struct directory_entry {
 };
 _Static_assert(sizeof(struct directory_entry) == 40, "extended index entry");
 
-/* A mounted archive has one writer, this cell, and put_index leaves its
- * mapping at the last committed index. A read of an unmounted archive must
- * not open the default store, which formats an empty one. */
+/* This cell is its archive's one writer, and put_index leaves its mapping at
+ * the last committed index, so a read uses that mapping. A read must not open
+ * a default store that has no index, which would format it. The first record
+ * that a snapshot finds there shows that it has one. */
 static int64_t lookup(const uint8_t key[32], void* value, uint32_t size) {
     uint8_t index[33] = { 0 };
     memcpy(index + 1, key, 32);
-    if (mounted)
-        return cell_kv_get_inline(&mounted_index, index, sizeof index, value, size);
-    return cell_kv_get_inline_snapshot(record_owner(), index, sizeof index, value, size);
+    if (index_mapping)
+        return cell_kv_get_inline(index_mapping, index, sizeof index, value, size);
+    int64_t    r = cell_kv_get_inline_snapshot(record_owner(), index, sizeof index, value, size);
+    struct kv* s;
+    if (r >= 0 && cell_store_checked(&s) == 0 && s->writable)
+        index_mapping = s;
+    return r;
 }
 
 /* Old archives can hold an ordinary 24-byte record at this exact key. */
@@ -537,6 +544,7 @@ static int64_t put_index(
     int64_t    r = mounted ? 0 : cell_store_prepared(&s);
     if (r < 0)
         return r;
+    index_mapping = s;
     int64_t w = kv_begin_write(s, 0);
     if (w < 0)
         return w;
