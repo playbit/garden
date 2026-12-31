@@ -106,7 +106,7 @@ fn held -> views.Groups = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || !written i && revision.assigned f.id then continue
-      if let tips = revision.named f.fields.body then if written i || revision.latein f.id i tips then hold tips kept
+      if let tips = revision.named f.fields.body then hold (if written i then tips else revision.latein f.id i tips) kept
     }
   }
   for i in 0..views.VIEWS {

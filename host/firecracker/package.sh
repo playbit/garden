@@ -7,8 +7,9 @@
 #   service.cpio   Bedrock, the launcher, init and the gateway a CLI talks to
 #   root.cpio      Bedrock and the launcher. The store has the system to boot.
 #   compiler.cpio  the compiler image tools/native-build.py feeds
-#   run.py         the runner, and agentport.py, its agent stream
+#   run.py         the runner, and agentport.py, its agent stream, and boots.py
 #   garden         what the Mac's garden runs here over ssh
+#   service.py     playbit.host/1, with hosting.py and ledger.py
 #   SHA256SUMS     of all the above
 #
 # No key, store, desktop, test corpus or path of this checkout goes in.
@@ -19,7 +20,7 @@ OUT=$B/bundle
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-python3 tools/native-build.py --tree src --out "$B/programs" tests.hello.main sys.gateway.main
+python3 tools/native-build.py --tree src --out "$B/programs" tests.hello.main tests.ping.main tests.cell_stop.main sys.gateway.main
 
 cat > "$B/root.list" <<END
 dir /dev 0755 0 0
@@ -39,5 +40,5 @@ for name in root hello service; do
 done
 cp _build/linux-firecracker/Image "$OUT/Image"
 cp _build/native/seed/image.cpio "$OUT/compiler.cpio"
-cp host/firecracker/run.py host/firecracker/agentport.py host/firecracker/garden "$OUT/"
-(cd "$OUT" && shasum -a 256 Image agentport.py compiler.cpio garden hello.cpio root.cpio run.py service.cpio > SHA256SUMS && cat SHA256SUMS)
+(cd host/firecracker && cp run.py agentport.py boots.py garden hosting.py ledger.py service.py "../../$OUT/")
+(cd "$OUT" && shasum -a 256 Image *.cpio *.py garden > SHA256SUMS && cat SHA256SUMS)
