@@ -1,20 +1,22 @@
 -- The connection owner serializes OPEN and account admission. Its only
 -- externally issued capabilities are streams. The control reader has its
 -- own stream and never borrows the connection endpoint.
-type Op = enum#u32 Open#0 | Prove#1 | Keep#2 | Discard#3 | Closed#4
+type Op = enum#u32 Open#0 | Prove#1 | Keep#2 | Discard#3 | Closed#4 | OpenService#5
 
 type Grant = rec
   admission std.ap.Admission,
   account arr 16 byte,
   display buffer 254 byte,
   token arr 32 byte,
-  scope arr 32 byte
+  scope arr 32 byte,
+  services bool
 
 type Reply = rec
   tx opt wchan arr byte,
   rx opt rchan arr byte,
   grant Grant,
   again bool,
+  baseline bool,
   serial int
 
 type Request = rec
@@ -30,7 +32,8 @@ type State = rec
   connection opt std.quic.Connection,
   reader opt task int,
   slot byte,
-  account arr 16 byte
+  account arr 16 byte,
+  services bool
 
 type Route = rec
   out opt wchan Request,
@@ -89,13 +92,19 @@ fn request op Op, slot byte, email str -> Reply = {
 -- Dropping a topic can precede the peer's stream-credit update. Retry
 -- zero-effect OPEN outside the owner so another stream can report loss.
 -- On failure return a generation only for a sustained lack of credit.
-fn borrow -> opt std.quic.Stream, int = {
+fn borrow -> opt std.quic.Stream, int = take Open
+
+-- The relay on this connection did not enable named services.
+const BASELINE int = -2
+
+fn take op Op -> opt std.quic.Stream, int = {
   let version = epoch
   if !account.settled account.attempts || epoch != version then return None, -1
   let slot = active.slot
   let deadline = monotime () + 10sec
   while epoch == version {
-    var result = request Open slot ""
+    var result = request op slot ""
+    if result.baseline then return None, BASELINE
     if let tx = result.tx then if let rx = result.rx then return Some std.quic.Stream { tx, rx }, result.serial
     if !result.again then break
     if monotime () >= deadline then return None, result.serial
@@ -146,6 +155,7 @@ fn stop state ref State = {
   }
   state.slot = 0
   state.account = arr 16 byte
+  state.services = false
 }
 
 -- Only TOKEN appears after admission. The server closes the whole
@@ -182,8 +192,8 @@ fn authenticate p ref Profile, v ref std.vault.Link, r ref std.ap.Reader, s ref 
     if n == 1 && op == ap.DENIED then return Grant { admission = ap.Refused }
     let f = ap.control r s n op
     if f.len == 5 && op == ap.INCOMPATIBLE && !ap.equal f[1..5] (arr 4 byte) then return Grant { admission = ap.Incompatible }
-    if f.len != 5 || op != ap.RESUMED || !ap.equal f[1..5] (arr 4 byte) then return Grant { }
-    return Grant { admission = ap.Admitted, account = p.account, token = p.token, scope = p.scope, display = p.display }
+    if f.len != 5 || op != ap.RESUMED || !ap.enabled f[1..5] state.services then return Grant { }
+    return Grant { admission = ap.Admitted, account = p.account, token = p.token, scope = p.scope, display = p.display, services = state.services }
   }
   let admission, nonce = ap.emailchallenge r s p.email
   if admission != ap.Admitted then return Grant { admission = admission }
@@ -197,7 +207,7 @@ fn authenticate p ref Profile, v ref std.vault.Link, r ref std.ap.Reader, s ref 
   if version != epoch then return Grant { }
   let scoped, scope = std.vault.derive v (std.account.keyname p.slot) state.token
   if !scoped then return Grant { }
-  Grant { admission = ap.Admitted, account = state.account, display = state.display, token = state.token, scope = scope }
+  Grant { admission = ap.Admitted, account = state.account, display = state.display, token = state.token, scope = scope, services = state.services }
 }
 
 -- Proof and TLS frames need more data stacks than OPEN. Hold those
@@ -250,6 +260,7 @@ fn dial state ref State, q ref std.quic.Service, v ref std.vault.Link, p ref Pro
     if let c = checked.connection then if let s = checked.control then {
       state.slot = p.slot
       state.account = checked.grant.account
+      state.services = checked.grant.services
       state.connection = Some c
       state.reader = Some (spawn coro watch s checked.reader generation p.slot checked.grant.account)
     }
@@ -303,6 +314,7 @@ fn handle state ref State, q ref std.quic.Service, v ref std.vault.Link, req ref
     active.token = answer.token
     active.scope = answer.scope
   }
+  if req.op == OpenService && !state.services then return Reply { baseline = true }
   if let conn = state.connection then {
     use std.quic
     var c = conn

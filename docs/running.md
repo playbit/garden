@@ -1527,6 +1527,8 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 `gmake firecracker` builds the media for a Linux arm64 host and
 `python3 tests/firecracker/test.py` checks the runner on the Mac.
 See [Garden on Firecracker](firecracker.md).
+`python3 tests/firecracker/service.py` checks the
+[service that hands out workers](hosting.md#run-it).
 
 ### Boot an arm64 virt disk
 
@@ -3168,28 +3170,77 @@ Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
 
+### A G change through garden mcp graph alone
+
+After `gmake` and `host/macos/package.sh`, run
+`python3 tests/garden-alone.py`. It installs the packaged Garden outside
+the checkout and boots it with no share, network or window. The rest goes
+through one `garden mcp graph`. Its sandbox lets it start no other program,
+use no network and read nothing of the checkout or the home folder.
+
+It plants a bug in `std.text.wordy` on a ref of its own, and
+`tests.ui_edit.main` must fault at that revision. A type error must be
+reported, and a run with it must start nothing. With the definition restored, that test and
+`tests.ui_fields.main` must exit with 0. Then it restarts Garden and runs both
+revisions again, with the same source hashes and the same ends. No model
+takes part.
+
+This is the graph's part of [D0](system.md#d0-one-change-through-garden-alone).
+A person or a script outside Garden still does these:
+
+| Step | Why it is outside |
+|---|---|
+| Install Garden, and start it when it is halted | An agent can halt the Garden it is served from, but not start it. The test starts the packaged runner itself, since Garden.app always has a network and a window. |
+| Hand the agent the design and the G primer | The graph holds `src/` and no docs. |
+| Change a shader, font or other file under `src/` | The graph holds G alone, and a blob is loaded from the Mac's files. |
+| Hand the change over for review | `export` writes to the Mac's files. The packaged graph also holds [generated G](source.md#c-content-leaves), which Git ignores. |
+
+These an agent does in a roundabout way:
+
+| Step | How |
+|---|---|
+| Read a change as text | `diff` names the definitions that differ, and `show` prints each side. |
+| Read what a test printed | `garden_run` returns the end and the exit code. The text is in `garden_console`, among every other cell's. |
+| Edit the comment of a namespace | `put` edits definitions. `replace-all` takes the comment with the text of the whole namespace. |
+
+The agent also has the whole graph. A project conversation with one
+branch, a grant to run it, edits on a second branch and a review request
+are not in this test.
+
 ### Projects shared between two Gardens
 
-After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
-have an installed Garden each, and `garden link` joins the two. Anna shares
-Weather and Ben opens it, and the other way round with Clock. Diary, which
-she does not share, must not be named at his end. Each edits a branch of the
-other's project and runs what the other wrote. Both lose power after working
-apart, and must have each other's work when they meet again. Nothing may
-pass either way while she has stopped sharing. At last Ben's disk is replaced by an
-empty one. He opens Weather again and finds his own old saves. The options
-are those of the scenario above.
+After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna, Ben and Carol
+have an installed Garden each, and `garden link` joins two at a time. Anna and Ben
+pair, once with a **They Don't** first. Anna shares Weather and Ben opens it, and the
+other way round with Clock. Diary, which she does not share, must not be named at his
+end. Each edits a branch of the other's project and runs what the other wrote. Then
+Carol is linked in Ben's place, and what Anna's Garden sends her may hold no name or
+text. Both lose power after working apart, and must have each other's work when they
+meet again. Nothing may pass either way while Anna has stopped sharing. At last Ben's
+disk is replaced by an empty one. They pair again, and he finds his own old saves.
 
-Home must ignore Share when the test presses it as an agent. As in the next
-scenario the person's press comes from an `input=` script, for which the
-Garden starts again.
+Home must ignore a press on Share or on the pairing page when the test makes it as an
+agent. The person's presses come from an `input=` script. With one, the desktop on the
+disk gets no vault, so Garden starts again with Home from the Mac and the same data.
+The script is written before the page is there, so `WHERE` in the test has the places of
+the buttons. If the page changes, the test says where they are now. The test unlocks
+each vault as Garden.app does, which takes Node.
+
+[`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
+a port of its own. It loses the last message of a pairing, changes bytes on the way,
+makes many calls at once, ends a meeting to put another in its place, and has a vault
+that is slow, keeps nothing or cannot forget.
+
+```sh
+./run.sh incognito=1 _build/tests/home_link.g.bin
+```
 
 ### Projects shared between two Macs
 
 [`tests/home-two-macs.py`](../tests/home-two-macs.py) runs that scenario with
 Anna's Garden on one Mac and Ben's on another, which a cable joins. **Use a
-trusted cable only.** Nothing on it is encrypted, and neither end proves who it
-is. [Pairing](pairing_plan.md) is to change that.
+trusted cable only.** What goes over it is [sealed](pairing.md), but no human
+cryptographer has reviewed that yet.
 
 Put the same built checkout in one folder on both Macs. Run the test on a
 Mac that can log in to both without a password. Give each login and its
@@ -3238,12 +3289,43 @@ holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
-an open Text Editor, and moves files of one piece and of 256 KiB. The
+an open Text Editor, and moves files of one piece and of 4 MiB. It
+reads a long file in parts and changes pieces of it, and an edit whose old
+text is not there exactly once must save nothing. The
 grant must outlive a rename and a restart, and end with Stop Agents and
 with the branch.
 
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
+
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
+
+### Garden's own tree as a project
+
+After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
+about three minutes and 1 GB of disk. It installs Garden as above and
+[imports](home.md#agents-in-a-projects-branch) the tracked files of `HEAD`
+with `garden project import`. Before that a link, an empty folder and `.git`
+must each be refused by name, with no project made. Two branches then change
+the same source and document in different ways, and one also an asset. Garden
+is powered off and starts with no network. Each branch is exported and
+compared with the Mac's files byte for byte. A revision from before a later
+save must still come back exactly, and one of another branch must be refused.
+The test prints [how long each step took](measurements/project-import.md).
+
+Two small projects are then built. One has the shape of Garden's tree
+([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
+beside its program. A project of notes alone goes through a review. At the end
+two imports into one project start together, and Main must show the files of
+one of them alone.
 
 ### Editing a supplied text file
 
@@ -3705,7 +3787,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)

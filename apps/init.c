@@ -1132,6 +1132,9 @@ static int64_t cell_start(
         policy = NO_OWNER;
     }
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT | INIT_START_PREVIEW);
+    /* A test has a bound on its time, which holds for all that it starts. */
+    if ((flags & (INIT_START_PREVIEW | SYS_CELL_CLIENT)) == INIT_START_PREVIEW)
+        a.flags |= SYS_CELL_GROUP;
     a.slot = slot;
     if (start_share == 0)
         fail("bug: a start before init knew its own share (self_look)");
@@ -2581,9 +2584,12 @@ static void start_clipboard(void) {
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
- * the vault's control channel, the llm cell's writer and the peer port.
+ * the vault's control channel, the llm cell's writer, the peer port and a
+ * vault compartment for what the port needs.
  * A packaged Home gets the reader at start. A source Home holds the
  * checked private reader and waits for Input after these grants. */
+static int64_t home_pairs(void);
+
 static void send_home_boot(int64_t mine, int64_t end, int direct) {
     if (direct) {
         struct init_home_control grant = { .control.tag = 1, .ready.tag = 1 };
@@ -2633,6 +2639,9 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
         int64_t port = cell_cap_clone(
             home_peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         tell_or_fail(mine, SYS_BOOT_CLIENT, NONE, SYS_BOOT_CLIENT_PEER, NULL, port);
+        int64_t pairs = home_pairs();
+        if (pairs)
+            tell_or_fail(mine, SYS_BOOT_CLIENT, vault, SYS_BOOT_CLIENT_PAIRS, NULL, pairs);
     }
     drop(mine);
 }
@@ -2757,6 +2766,34 @@ static int64_t wire_vault_client(int64_t cell, uint64_t incarnation) {
         }
     }
     return SYS_E_CLOSED;
+}
+
+/* The secrets this Garden shares with other Gardens, for the Home that holds
+ * the peer port (docs/vault.md). It is one of the vault's program slots, under
+ * a label that no operator can start or retire (it has a '#'), so every Home
+ * finds the same items. A trial Home gets none. Neither does one without an
+ * open slot or a vault, and it then pairs with nobody. */
+#define PAIRS_LABEL "#pairs"
+static int64_t home_pairs(void) {
+    if (!to_vault || root_slot == SYS_BOOT_SLOT_TRIAL)
+        return 0;
+    int place = vault_place(PAIRS_LABEL);
+    if (place < 0)
+        return 0;
+    struct vault_client* v = &vault_clients[place];
+    /* The Home before this one had the slot. Its reader is over. */
+    if (v->label[0] && vault_grant(VAULT_GRANT_END, 0, NULL, place) < 0)
+        return 0;
+    memcpy(v->label, PAIRS_LABEL, sizeof PAIRS_LABEL);
+    v->cell = NONE; /* no cell's exit frees it */
+    int64_t client, server;
+    if (pair(&client, &server) < 0)
+        return 0;
+    if (vault_grant(VAULT_GRANT_PROGRAM, server, PAIRS_LABEL, place) < 0) {
+        drop(client);
+        return 0;
+    }
+    return client;
 }
 
 static int64_t program_link(
@@ -2937,8 +2974,8 @@ static void start_llm(void) {
  * Channel's two directions, the optional setup Channel, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
  * two and the optional selected-store control and notification handles in
- * a second message. Each message uses the same nine option slots. */
-#define AP_BOOT_SLOTS    9
+ * a second message. Each message uses the same ten option slots. */
+#define AP_BOOT_SLOTS    10
 #define AP_FIRST_GRANTS  7
 #define AP_SECOND_GRANTS 5
 _Static_assert(
@@ -7015,8 +7052,10 @@ static int64_t start_prepare(
                           | INIT_START_VAULT | INIT_START_PREVIEW))
                != 0
         || ((q->flags & INIT_START_PREVIEW)
-            && (q->flags != (SYS_CELL_CLIENT | INIT_START_PREVIEW) || q->size
-                || live_label(q->name)))
+            /* A preview is a client in init's usual share, or a test without
+             * a window in the share that the gateway names. */
+            && ((q->flags & ~(uint32_t)SYS_CELL_CLIENT) != INIT_START_PREVIEW
+                || !(q->flags & SYS_CELL_CLIENT) != (q->size != 0) || live_label(q->name)))
         || hash_sign || system_label(q->name))
     {
         return SYS_E_INVALID;

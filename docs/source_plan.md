@@ -269,6 +269,9 @@ the program's source hash. A test result stays with the revision it ran
 even if an agent saves again. Run the reviewed revision before accepting
 it if the merge changed the inputs.
 
+[`garden project import`](home.md#agents-in-a-projects-branch) does this from
+a directory, and `garden thread export` writes an exact revision back.
+
 Use a single integration checkout while GitHub holds upstream. Import
 a known commit as the project base. Edit only the Garden branch. Export
 the reviewed changes against that base as a patch or commit for a PR.

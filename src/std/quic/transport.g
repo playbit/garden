@@ -102,7 +102,7 @@ fn stageprefix s ref State -> bool = {
   assert s.prefixsize > 0 && s.prefixid < 0
   let id = streams.open s.stream
   if id < 0 then return false
-  assert id == 0 && s.stream.slots[id].id == 0
+  assert streams.table[s.stream.bank][id].id == 0
   assert streams.write s.stream id s.prefix[0..s.prefixsize] == Ok
   s.prefixid = id
   true
@@ -127,12 +127,12 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   param b p 1 IDLE_MS
   param b p 3 1452
   param b p 4 streams.RXDATA
-  param b p 5 streams.RXWINDOW
-  param b p 6 streams.RXWINDOW
+  param b p 5 streams.INITIAL
+  param b p 6 streams.INITIAL
   if same alpn "h3" then {
-    param b p 7 streams.RXWINDOW
-    param b p 9 4
-  } else param b p 8 4
+    param b p 7 streams.INITIAL
+    param b p 9 streams.PEERS
+  } else param b p 8 streams.PEERS
   packet.put b p 12
   packet.put b p 0
   packet.put b p 15
@@ -141,17 +141,18 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
   s.initialread = crypto.initial s.original true
   s.initialwrite = crypto.initial s.original false
   recovery.init s.loss 1200
-  streams.limits s.stream
+  if !streams.limits s.stream then return Again
   if same alpn "h3" then {
     s.stream.remotemax = 0
     s.stream.remotecredit = 0
-    s.stream.uniremotemax = 4
-    s.stream.unicredit = 4
+    s.stream.uniremotemax = streams.PEERS
+    s.stream.unicredit = streams.PEERS
   }
   let limits = ref cached.params
   let early = prefix.len > 0 && cached.early && limits.data >= prefix.len && limits.bidiremote >= prefix.len && limits.streams > 0
   let hello = handshake.begin s.hs entropy[0..32] entropy[32..64] entropy[88..entropy.len] name alpn ca b[0..p] s.original cached wall now early
   if s.hs.failed || !initialflight s hello 940 then {
+    streams.clear s.stream
     s.result = Invalid
     return s.result
   }
@@ -161,7 +162,10 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
     s.idle = idletimeout limits.idlems
     streams.configure s.stream limits.data limits.bidilocal limits.bidiremote limits.streams
     s.earlyactive = stageprefix s
-    assert s.earlyactive
+    if !s.earlyactive then {
+      streams.clear s.stream
+      return Again
+    }
   }
   Ok
 }
@@ -410,7 +414,7 @@ fn installed s ref State -> bool = {
       s.rejectedbefore = s.loss.spaces[2].next
       if s.earlyactive then abandonprefix s
     }
-    if s.earlyactive then s.stream.slots[s.prefixid].txlimit = p.bidiremote
+    if s.earlyactive then streams.table[s.stream.bank][s.prefixid].txlimit = p.bidiremote
     s.earlyactive = false
     s.hs.earlywrite = crypto.Keys { }
     streams.configure s.stream p.data p.bidilocal p.bidiremote p.streams

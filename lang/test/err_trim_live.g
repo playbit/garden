@@ -40,6 +40,9 @@
 -- expect: E022 inplace:2 Shrunk q.w under c
 -- expect: E022 fixed:4 Shrunk xs under c
 -- expect: E022 owned:3 Shrunk b under argument 1
+-- expect: E022 lasting:3 Shrunk kept under v, by forget
+-- expect: E022 withheld:1 Shrunk kept in a block, which the function it is given to does not see
+-- expect: E022 bounded:4 Shrunk few under v
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -399,4 +402,21 @@ fn owned rows ref buffer C = {
   var b = buffer 4 C
   push b C { rows.len }
   read (seen b) b
+}
+persist kept buffer C
+fn forget = clear kept
+fn lasting rows ref buffer C = {
+  push kept rows[0]
+  let v = kept[0..1]
+  forget ()
+  assert v[0].a == 1
+}
+fn withheld rows ref buffer C = once rows.len { _ => forget () }
+global few buffer 4 C
+fn bounded rows ref buffer C = {
+  push few rows[0]
+  let v = few[0..1]
+  let w = few[0..1]
+  once rows.len { _ => trim few }
+  assert v.len == w.len
 }

@@ -42,6 +42,7 @@ const logicalID=createHash("sha256").update(buf("garden.store.v1\0",a,"vault.acc
 const transport=createHmac("sha256",seed).update(buf("garden.store.transport.v1\0",logicalID)).digest();
 const storeTopic=createHash("sha256").update(buf("garden.store.topic.v1\0",transport)).digest();
 const storeKey=key(transport,"garden.store.envelope.v1",alice);
+const service=Buffer.from([0,0,0,1]); // the feature bit for named services
 const bye=Buffer.from("0800000006000000","hex");
 console.log(JSON.stringify({account:hex(a),other_account:hex(b),seed:hex(seed),other_seed:hex(bytes(16,32)),public_key:publicKey(seed),
   other_public_key:publicKey(bytes(16,32)),root:hex(root),topic:hex(topic),message_key:hex(msgKey),
@@ -51,6 +52,9 @@ console.log(JSON.stringify({account:hex(a),other_account:hex(b),seed:hex(seed),o
   present:frame(0x12,topic,alice,a,[1]),absent:frame(0x12,topic,alice,a,[0]),leave:frame(0x14,topic),left:frame(0x15,topic),
   store:{logicalID:hex(logicalID),transportSecret:hex(transport),topic:hex(storeTopic),
     messageKey:hex(storeKey),direct:message(bob,2,bye,storeTopic,storeKey)},
+  service:{signIn:frame(1,service,email),signedIn:frame(4,service,a,token,email),resume:frame(5,service,token),resumed:frame(6,service),
+    open:frame(0x40,"playbit.host/1"),opened:frame(0x41),unavailable:frame(0x42),denied:frame(0x43),busy:frame(0x44),
+    provider:hex(buf([1],a))},
   large:{size,send_sha256:digest(largeSend),plaintext_sha256:digest(largePlain)},
   emptyJoined:frame(0x11,topic,alice),unavailable:frame(0x23,[0,0,0,0,0,0,0,3]),
   broadcast:message(Buffer.alloc(16),1,"any holder?"),direct:message(bob,2,"sample pack")},null,2));
