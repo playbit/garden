@@ -56,7 +56,7 @@ fn demand grant std.compute.Grant, report wchan int = {
   let _ = send report ran
 }
 
-type Moment = enum#u32 Listed#0 | Over#1 | Sent#2 | Stale#3 | Stopped#4 | Away#5 | First#6 | Placed#7 | Second#8 | Answered#9
+type Moment = enum#u32 Listed#0 | Over#1 | Sent#2 | Stale#3 | Stopped#4 | Away#5 | First#6 | Placed#7 | Second#8 | Answered#9 | Held#10
 
 -- The account's next generation, as after a sign-in.
 global number u64
@@ -92,6 +92,7 @@ fn holds what Moment -> bool = {
     Second => workers.jobs.len == 2 && workers.finished (ref workers.jobs[1])
     Placed => hosting.workers.len > 0
     Answered => !workers.doomed.some
+    Held => hosting.held
     Away => !workers.connected && workers.serving == workers.generation
   }
 }
@@ -507,7 +508,7 @@ fn apart = {
   hosting.hasty = true
   hosting.holds = sys.hosting.OUTCOME
   workers.start number (arr 16 byte)
-  while !hosting.held { std.time.sleep 5ms }
+  settle Held
   hosting.ends = false
   hosting.holds = 0
   hosting.account = first

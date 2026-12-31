@@ -1885,9 +1885,10 @@ service, raw administration and the choice to spend.
 The list of workers is the service's, separate from the instances that
 signed in to the account. It includes those of the person's other Homes,
 and a row is an allocation and its boot, not a name. **Stop** names both,
-so it does nothing to a later boot. Looking wakes no machine and keeps
-none running. Home talks to the service only while a page shows workers
-or a job is unfinished.
+so it does nothing to a later boot. A worker that is still starting shows
+no boot, and **Stop** then ends whichever boot it has. Looking wakes no
+machine and keeps none running. Home talks to the service only while a
+page shows workers or a job is unfinished.
 
 **Instances → This instance → Running Cells** lists the local cells.
 Select one to inspect it in the right pane, or open Running Cells in

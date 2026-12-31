@@ -561,7 +561,8 @@ fn inspect i int -> bool = {
 
 -- Only what was on screen. A worker that started again since is another
 -- boot, which nobody chose to end. One that was still starting had no boot
--- to show. The press stays until it is answered.
+-- to show, and any that it has now will do. The press stays until it is
+-- answered.
 fn end -> bool = {
   let chosen = doomed
   if exchange hosting.INSPECT (hosting.inspect chosen.worker) != Whole then return false
