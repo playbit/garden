@@ -190,6 +190,9 @@ Limits:
 - A test is judged by its own cell. 17 of the 48 start others, and the log of a cell
   is gone when another takes its slot. The result gives their number. A child that
   faults unnoticed does not fail its test, and the console driver would show it.
+- A cell that a test started and that holds its own handle outlives the test. One kept
+  running into the next batch, and shared its CPU and memory. None of the 48 leaves one.
+  The supervisor would have to stop every cell charged to the test's budget.
 - Tests take turns with the same few stores, so only programs that commit nothing run.
 
 ## Which tests can move
