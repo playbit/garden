@@ -642,6 +642,7 @@ def record(build):
         g.boot()
         seed(g)
         saved = g.save("trip")
+        code = re.findall(HASH, g.garden("src", "hash", "trip", "album.main"))[1]
         cache = g.spaces().most_common(1)[0][0]
         for repair in ("save", "unpin"):
             g.halt()
@@ -652,6 +653,12 @@ def record(build):
             assert g.listing()[0] == before, "a refused collection deleted something"
             _, said = g.said(lambda: g.refused(saved), r"(has a damaged record)[^\r\n]*")
             assert said
+            g.halt()
+            g.offline()  # Nothing can build its code here, and the record says why.
+            _, said = g.said(lambda: g.refused(code), r"(has a damaged record)[^\r\n]*")
+            assert said
+            g.halt()
+            g.boot()
             if repair == "save":
                 assert g.save("trip", "60") == saved
                 g.garden("collect")

@@ -1381,8 +1381,8 @@ and exit processing.
    before waiting for exit. Reopen committed data after the writer closes.
    Even the same hash gets a new incarnation and the requested wiring.
 3. Only after successful wiring, pin `app/<label>` to the
-   [saved program](store.md#saved-programs). A start by bytes that no build
-   describes pins those bytes. A program that could not be saved whole is
+   [saved program](store.md#saved-programs). A start by the hash of a binary
+   that this label did not save pins those bytes alone. A program that could not be saved whole is
    pinned by the requested hash, and the reply says so.
    If final allocation or wiring fails after retirement, the label stays
    idle and the previous pin stands. Exit and orderly reboot preserve the
