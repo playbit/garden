@@ -1,0 +1,12 @@
+# With Main open in a session there is just room to open Anna, and none for a
+# new file there, so that save is refused. It's done once the session is closed.
+0 save Main d/a 0
+0 save Main d/b 1
+0 look Main r0
+0 fork Anna r0
+0 save Main a 2
+0 hold s0 Main
+0 save Anna b 3
+0 release s0
+0 save Anna b 4
+1 sync 0 0
