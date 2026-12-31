@@ -5714,7 +5714,8 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       return ""
     }
     let taken = takes_result tree t inferred step.node
-    let base, length = if taken then take_present f s else test_value f s imports t item true
+    -- A handle that is taken out of a borrowed option leaves the option itself.
+    let base, length = if taken then take_present f s else test_value f s imports t item (flags != BORROW_HANDLE)
     if base < 0 then return "unsupported option"
     let call = tree.nodes[int n.a]
     let op = if call.kind == parse.Call && tree.refs[int tree.nodes[int call.a].token] == 0 then service (types.spelling tree tree.nodes[int call.a]) else 0

@@ -13,6 +13,7 @@
 -- run: two, past fifteen bytes/none/one
 -- run: held by its name, held by its name true
 -- run: only read 9 9 closed
+-- run: taken 6 9 closed
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
 -- array to a view of it, and a value to Some. The view is the caller's own
@@ -131,6 +132,19 @@ fn looked tx wchan int = {
   print (try port).text " " (try count).n " "
   if (try count).n == 9 then print (try count).n
 }
+-- A handle that is taken out through try leaves the option itself.
+fn taken tx wchan int = {
+  var count = Some (Count { Some tx, 9 })
+  let port = (try count).tx
+  if let p = port then try send p 6
+  assert (try count).n == 9
+}
+fn takes = {
+  let tx, rx = channel int 1
+  taken tx
+  if let v = recv rx then print "taken " v " 9 "
+  if let _ = recv rx then print "open\n" else print "closed\n"
+}
 fn read_only = {
   let tx, rx = channel int 1
   looked tx
@@ -163,6 +177,7 @@ fn main = {
   slices 1
   named ()
   read_only ()
+  takes ()
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }
