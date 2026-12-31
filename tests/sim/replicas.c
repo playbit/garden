@@ -2854,12 +2854,24 @@ static bool missed(const struct replica* r, int64_t id, int save) {
         size_t               size = 0;
         const char*          s = section(r->shown, b->id, &size);
         struct set           now = covers_of(s, size);
-        if (b->id == id ? set_has(&b->let_go, save)
-                        : set_has(&now, save)
-                              || (b->id != saves[save].branch && set_has(&b->covers, save)))
+        if (b->id == id
+                ? set_has(&b->let_go, save)
+                : set_has(&now, save) || (b->id != saves[save].branch && set_has(&b->covers, save)))
             return false;
     }
     return true;
+}
+
+/* Did this save come to the branch from another one, with a save made there
+ * that the device can't open? That one still hides it. */
+static bool carried(struct replica* r, int64_t id, int save, const struct set* covers) {
+    if (saves[save].branch == id)
+        return false;
+    for (int i = 0; i < save_count; i++)
+        if (i != save && saves[i].branch == saves[save].branch && set_has(covers, i)
+            && !look_at(r, i))
+            return true;
+    return false;
 }
 
 /* Does nobody miss this save, by what the device has heard? The closers saw it
@@ -2916,7 +2928,8 @@ static void keep_late(struct replica* r) {
                 (long long)id,
                 save_name(bad));
         for (int i = 0; bad >= 0 && i < save_count; i++)
-            if ((set_has(&covers, i) || saves[i].branch == id) && missed(r, id, i) && look_at(r, i))
+            if ((set_has(&covers, i) || saves[i].branch == id) && missed(r, id, i)
+                && !carried(r, id, i, &covers) && look_at(r, i))
                 fail(
                     "hidden late work: device %d can open %s, which is late on branch %lld, and "
                     "offers %s, which it can't",

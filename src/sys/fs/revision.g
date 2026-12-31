@@ -191,7 +191,8 @@ fn closedin id int, group int -> bool = {
 -- seen it selects the save again. Each counts by itself, since a revision that
 -- goes on from late work can have some of an assignment's saves. A save on the
 -- same branch that lacks contents here goes on from nothing, since nobody can
--- open it here to get at what it follows.
+-- open it here to get at what it follows. One that a publication brought from
+-- another closed branch still hides what it follows there.
 fn latein id int, group int, tips Tips, lacks ref views.Groups -> Tips = {
   var rest = buffer TIPS std.fs.Token
   var closed = false
@@ -238,10 +239,14 @@ fn assigned id int -> bool = {
   false
 }
 
--- The late saves that this fact gave a branch that was closed without it.
+-- The late saves that this fact gave a branch that was closed without it. Not
+-- looked for if all of them lack contents.
 fn lateat group int, f ref resolver.Fact, lacks ref views.Groups -> opt Tips = {
   if f.op == resolver.Delete || !resolver.same f.fields.body.stamp publication.groups[group].edit.stamp || assigned f.id then return None
   if let tips = named f.fields.body then {
+    var some = false
+    for t in tips { if !retention.has lacks (slotof t) then some = true }
+    if !some then return None
     let rest = latein f.id group tips lacks
     if rest.len != 0 then return Some rest
   }
@@ -308,7 +313,9 @@ fn late after int -> int, Tips = {
   var lacks = retention.lacking all
   let good = lateon id lacks
   for t in compact.parents (collection.contextof good) { if !grow part t then break }
-  if part.len == 0 then for t in compact.parents (collection.contextof ready) { if !grow part t then break }
+  if part.len == 0 then for t in compact.parents (collection.contextof ready) {
+    if !grow part t then break
+  }
   return id, part
 }
 

@@ -1547,8 +1547,10 @@ sequenceDiagram
   and so do saves that have more files together than a branch can.
   `exact` returns `Missing` where a full disk has given back files that the
   save follows. Its author's device still has them. What can be opened here comes
-  first, also a save that such a late one follows, so two devices can offer
-  different parts. To give late work up, close that entry too.
+  first, also a save on that branch that such a late one follows, so two devices can
+  offer different parts. One exception: where a publication brought both from another
+  closed branch, only a device that has the files offers them. To give late work up,
+  close that entry too.
   A device that has yet to hear of the close can get the branch without files
   that were given back. A save there returns `Missing`, or `Unavailable` over a file
   that was given back. After the close it returns the same.
