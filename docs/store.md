@@ -2550,6 +2550,7 @@ Root 1, a plain map:
 | `p` and a 32-byte function, constant or namespace root | one flags byte, bit 0 installed, bit 1 published |
 | `q` and a 32-byte program root | on-demand run pin, version byte 1, at most 1,024 objects, 4 MiB and 1,024 members per source group |
 | `r` and a 32-byte program root | on-demand run pin over any of those limits, version byte 2 |
+| `R` | optional run checks for one KV transaction, below |
 | `E` and a 32-byte v2 range ID | complete local v1 blob ID (32 bytes) for the author's explicit range export |
 | `f` | the single pending inventory, version 1 or 2 below |
 
@@ -2581,6 +2582,24 @@ Run can fetch those revisions again. An on-demand pin requires verified v2
 descriptors and complete v1 blobs. An installed pin also requires every
 v2 chunk. At most 16 distinct roots are pinned. Removing
 a root drops all its flags and its pending inventory.
+
+Source can save the blob IDs it just verified in the same transaction
+as an on-demand pin. The local `R` value starts with that transaction
+number (8 bytes, little-endian), followed by up to 16 records. Each
+record contains the program source hash (32 bytes), a one-byte count
+from 0 through 60 and that many 32-byte Blob IDs. A trailing SHA-256
+covers the transaction and records to detect corruption. A new run can carry
+forward records valid immediately before its pin transaction. A full
+map can omit the check. Opening a store never writes one.
+
+Only a check matching the newest commit of the two live KV roots
+applies. Compaction moves pages without changing those transactions.
+Any intervening write to either root, including a sweep by an older
+system, invalidates the set. Source checks pin records and slot priority
+on every open. For a matching run-only pin it can skip the dependency
+walk and use the recorded IDs to renew filesystem holds. An absent,
+stale or malformed set requires the full walk. Launch, argument checks
+and collection still resolve the program independently.
 
 A [namespace pin](source-pack.md#namespace-roots) uses the same `p`
 record with the hash of an existing kind-2 object. Its members carry

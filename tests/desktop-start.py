@@ -143,7 +143,7 @@ fn writer out wchan int = {
             time.sleep(.02)
 
     def stage():
-        garden("boot", "offscreen=1", "mem=4096", "service=0", "network=0", "gateway=0", "source=1",
+        garden("boot", "offscreen=1", "service=0", "network=0", "gateway=0", "source=1",
                "_build/apps/gateway.g.bin", "_build/apps/source.bin")
         garden("src", "import", tree)
         root = garden("src", "hash", "main", "system.main").split()[0]
@@ -210,12 +210,14 @@ fn writer out wchan int = {
         assert log().count("test: replace Home") > count
         assert log().count("its client is gone") > retired, log()[-2500:]
         conversation()
+        # Home starts its link cell after its first frame.
+        eventually(lambda: before.keys() - {"closing"} <= cell_records(name).keys(), "cells after replacement")
         after = cell_records(name)
         assert loans(after) == lent
         for label, identity in before.items():
             if label == "closing":
                 assert label not in after
-            elif label == "notes" or label.partition(".")[0] == "#display":
+            elif label == "notes" or label.startswith("#display"):
                 assert after[label] != identity, (label, before, after)
             else:
                 assert after[label] == identity, (label, before, after)
