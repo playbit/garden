@@ -3005,12 +3005,12 @@ fn replaces t ref types.Table, tree ref types.Source, locals view Local, slot in
   let whole = (through t target).kind
   let binding_index = if slot != 0 then slot else int (destination.storage & PARTIAL - 1)
   let parameter = binding_index > 0 && binding_index <= locals.len && locals[binding_index - 1].parameter
-  let resized = !kept && (whole == types.Buffer || whole == types.Array || types.recovering t && (contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable))
+  let resized = !kept && (whole == types.Buffer || whole == types.Array || contains t tree (referent t target) Mapping || contains t tree (referent t target) Resizable)
   var read_out = false
   if types.recovering t && !reference t value && destination.loan != 0 && (contains t tree value Mapping || whole == types.Buffer || taking) then {
     read_out = t.loans[int destination.loan - 1].far || slot != 0 && reference t target && !reference t locals[slot - 1].ty && !locals[slot - 1].parameter
   }
-  if (stack_sequence whole || types.recovering t && contains t tree (referent t target) Handles) && !reference t value && destination.loan != 0 && (resized || !taking) then {
+  if (resized || (stack_sequence whole || contains t tree (referent t target) Handles) && !taking) && !reference t value && destination.loan != 0 then {
     let through = if slot != 0 then u16 slot else reference_base t tree locals tree.nodes[int destination.token]
     if resized && !read_out && through != 0 then {
       let site = loan t { source = destination.loan, checked_place = destination.token, statement = t.statement }
@@ -5258,10 +5258,8 @@ fn active_loans t ref types.Table, tree ref types.Source, locals view Local -> u
 -- own effects instead of those through one parameter.
 fn suspension q ref Queue, t ref types.Table, tree ref types.Source, locals view Local, vertex_id u32, held u32, own u32 = {
   if !q.has_globals || !t.recording_body then return
-  if let _ = t.issues then {
-    let active = active_loans t tree locals
-    if active != 0 || held != 0 then push t.uses Use { t.statement, u16 vertex_id, Suspension, false, active, held, u64 own }
-  }
+  let active = active_loans t tree locals
+  if active != 0 || held != 0 then push t.uses Use { t.statement, u16 vertex_id, Suspension, false, active, held, u64 own }
 }
 
 fn global_shrink t ref types.Table, tree ref types.Source, locals view Local, root u32, callee u16, argument byte, held u32, own u32, receiver u16, global_only bool = {
@@ -7760,16 +7758,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
   }
   if let errors = t.output then { if errors.len != 0 then return }
   if t.excess_store || q.declarations || t.error.len != 0 then return
-  if let _ = t.issues then {
-    for i in 0..t.uses.len {
-      let item = t.uses[i]
-      if item.kind != Suspension then continue
-      if item.ty != 0 && graph[int item.ty - 1].effects & SUSPENDS == 0 then {
-        t.uses[i].token = 0
-        t.uses[i].ordinal = 0
-      }
-      t.uses[i].ty = 0
+  for i in 0..t.uses.len {
+    let item = t.uses[i]
+    if item.kind != Suspension then continue
+    if item.ty != 0 && graph[int item.ty - 1].effects & SUSPENDS == 0 then {
+      t.uses[i].token = 0
+      t.uses[i].ordinal = 0
     }
+    t.uses[i].ty = 0
   }
   let values = t.layouts
   if t.error.len != 0 then return

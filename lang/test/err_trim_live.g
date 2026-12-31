@@ -43,6 +43,10 @@
 -- expect: E022 lasting:3 Shrunk kept under v, by forget
 -- expect: E022 withheld:1 Shrunk kept in a block, which the function it is given to does not see
 -- expect: E022 bounded:4 Shrunk few under v
+-- expect: E022 rebuilt:3 Shrunk store under v
+-- expect: E022 recalled:3 Shrunk store under v, by renew
+-- expect: E022 unmapped:2 Shrunk plain under v, by remap
+-- expect: E022 resumed:5 Shrunk kept under v across a suspension point
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -418,5 +422,36 @@ fn bounded rows ref buffer C = {
   let v = few[0..1]
   let w = few[0..1]
   once rows.len { _ => trim few }
+  assert v.len == w.len
+}
+type Store = rec n int, rows buffer C
+persist store Store
+fn renew = { store = Store { n = 1 } }
+fn rebuilt rows ref buffer C = {
+  push store.rows rows[0]
+  let v = store.rows[0..1]
+  store = Store { }
+  assert v.len == 1
+}
+fn recalled rows ref buffer C = {
+  push store.rows rows[0]
+  let v = store.rows[0..1]
+  renew ()
+  assert v.len == 1
+}
+global plain cap Memory = try memcreate 4096
+fn remap = { plain = try memcreate 4096 }
+fn unmapped rows ref buffer C = {
+  let v = try map plain
+  remap ()
+  assert v.len > rows.len
+}
+fn step = { }
+fn resumed rows ref buffer C = {
+  push kept rows[0]
+  let v = kept[0..1]
+  let w = kept[0..1]
+  let t = spawn coro step ()
+  let _ = await t
   assert v.len == w.len
 }
