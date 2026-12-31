@@ -223,6 +223,10 @@ static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem gr
  * Channel to the GPU's cell until its grant carries it (start_gpu,
  * start_llm). */
 static int64_t llm_cell = NONE, llm_models, home_llm, llm_gpu;
+/* Home's way to the hosting service through the AP client (std.service): the
+ * writer kept for the next Home, the reader until the AP client has it and
+ * the clone that Home's boot carries. */
+static int64_t service_opens, service_reader, home_service;
 static int64_t home_peer; /* the peer port, which every Home gets a clone of */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Only that launch owns it. */
@@ -431,7 +435,7 @@ static int64_t tell(
     int64_t  caps[2] = { cap, 0 };
     uint32_t n = cap == 0 ? 0 : 1;
     int      split = (kind == SYS_BOOT_CLIENT || kind == SYS_BOOT_GPU_CELL) && cap != 0
-                  && flags != SYS_BOOT_CLIENT_LLM;
+                  && flags != SYS_BOOT_CLIENT_LLM && flags != SYS_BOOT_CLIENT_SERVICE;
     if (split) {
         caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
@@ -2581,7 +2585,8 @@ static void start_clipboard(void) {
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
- * the vault's control channel, the llm cell's writer and the peer port.
+ * the vault's control channel, the llm cell's writer, the hosting service's
+ * and the peer port.
  * A packaged Home gets the reader at start. A source Home holds the
  * checked private reader and waits for Input after these grants. */
 static void send_home_boot(int64_t mine, int64_t end, int direct) {
@@ -2627,6 +2632,11 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
     if (home_llm != 0) {
         tell_or_fail(mine, SYS_BOOT_CLIENT, llm_cell, SYS_BOOT_CLIENT_LLM, NULL, home_llm);
         home_llm = 0;
+    }
+    if (home_service != 0) {
+        tell_or_fail(
+            mine, SYS_BOOT_CLIENT, quic_client, SYS_BOOT_CLIENT_SERVICE, NULL, home_service);
+        home_service = 0;
     }
     if (home_peer != 0) {
         /* Home links the projects it mounts itself. A clone, for the next Home. */
@@ -2891,6 +2901,16 @@ static void llm_client(void) {
         fail("Home's clone of the llm cell's Channel");
 }
 
+/* Home's right to ask the AP client for the hosting service. The AP client
+ * names the account and the service. Home can name neither. */
+static void service_client(void) {
+    if (service_opens == 0)
+        return;
+    home_service = cell_cap_clone(service_opens, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    if (home_service < 0)
+        fail("Home's clone of the service Channel");
+}
+
 /* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
  * (start_gpu) and the reader of the conversations opened with it, in one
  * struct llm_grant, before Home starts. Its model is a blob constant, which
@@ -2936,11 +2956,12 @@ static void start_llm(void) {
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
  * Channel's two directions, the optional setup Channel, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
- * two and the optional selected-store control and notification handles in
- * a second message. Each message uses the same nine option slots. */
-#define AP_BOOT_SLOTS    9
+ * two, the optional selected-store control and notification handles and the
+ * reader of Home's requests for the hosting service in
+ * a second message. Each message uses the same ten option slots. */
+#define AP_BOOT_SLOTS    10
 #define AP_FIRST_GRANTS  7
-#define AP_SECOND_GRANTS 5
+#define AP_SECOND_GRANTS 6
 _Static_assert(
     AP_FIRST_GRANTS <= SYS_MSG_CAPS && AP_SECOND_GRANTS <= SYS_MSG_CAPS,
     "the AP client's boot message moves its grants");
@@ -2969,6 +2990,12 @@ static void ap_compartment(int64_t boot) {
         fail("the AP client's vault grant");
     grants[n++] = (struct sys_attachment){ (uint64_t)tx, SYS_RIGHT_SAME, SYS_CAP_MOVE };
     grants[n++] = (struct sys_attachment){ (uint64_t)rx, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    if (service_reader) {
+        slots[9].tag = 1;
+        grants[n++] =
+            (struct sys_attachment){ (uint64_t)service_reader, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+        service_reader = 0;
+    }
     if (cell_msg_send_attached(boot, slots, sizeof slots, grants, n, 0) < 0)
         fail("the AP client's compartment and store Channels");
     ap_control = ap_selection = 0;
@@ -3027,6 +3054,15 @@ static void start_quic(void) {
         grants[count++] = cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         grants[count++] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         drop(account);
+        /* One conversation at a time, so one request waits at most. */
+        service_opens = cell_channel_create(
+            1,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &service_reader);
+        if (service_opens < 0)
+            fail("the hosting service's Channel");
+        service_client();
     }
     if (blob_requests) {
         slots[6].tag = 1;
@@ -6740,6 +6776,7 @@ static void prepare_restart(struct restart* r) {
             fail("new Home gateway Channel");
         rebind_account();
         llm_client();
+        service_client();
         if (!system_root.replies)
             restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
     }
@@ -7988,9 +8025,9 @@ static const uint8_t mount_type[32] = {
 static int64_t data_program(uint32_t role, const uint8_t code[32], const char* label) {
     /* Structural digest of rchan sys.home.Attempt. */
     static const uint8_t attempt[32] = {
-        0x1e, 0xf2, 0x92, 0xdf, 0xcf, 0x77, 0x34, 0x15, 0x90, 0x8b, 0x16,
-        0x62, 0x3b, 0x75, 0xbd, 0xdf, 0xe8, 0x79, 0xec, 0x9b, 0x13, 0xa9,
-        0x2d, 0x1f, 0x27, 0xc7, 0xc9, 0x7c, 0x69, 0x8c, 0x1a, 0x9a
+        0x19, 0x6f, 0xbb, 0xa9, 0xac, 0x25, 0x83, 0x42, 0xdd, 0x3e, 0xde,
+        0xa7, 0xfb, 0xde, 0x9e, 0x53, 0x68, 0x1a, 0x64, 0x8d, 0x68, 0x2b,
+        0xb5, 0xc2, 0x9f, 0xde, 0x91, 0x96, 0x14, 0xac, 0x77, 0x97
     };
     int64_t                    slot = source_role(role, code, label);
     const struct boot_program* program = binaries[slot].program;

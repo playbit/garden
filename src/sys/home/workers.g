@@ -73,21 +73,10 @@ fn pending -> bool = {
 -- ---- The conversation ----
 
 -- What the access point's client answers to a request for the service. The
--- account is the one that the access point admitted.
-type Door = enum#u32 Opened#0 | Unavailable#1 | Denied#2 | Busy#3 | Unsupported#4 | Offline#5 | Changed#6
-
-type Conversation = rec
-  door Door,
-  account hosting.Id,
-  tx opt wchan arr byte,
-  rx opt rchan arr byte
-
-type Open = rec generation u64, reply wchan Conversation
-
 -- The keeper alone uses the ends in here and in line. Everybody else
 -- changes what it goes by and wakes it.
 type Shared = rec
-  door opt wchan Open,
+  door opt wchan std.service.Open,
   wake opt wchan bool,
   woken opt rchan bool,
   asks opt rchan std.compute.Ask,
@@ -119,7 +108,7 @@ fn redraw = {
   }
 }
 
-global line Conversation
+global line std.service.Conversation
 global reply hosting.Reply
 
 -- The account's generation in this boot, as Home last heard it, and the
@@ -204,7 +193,7 @@ fn forget = {
 }
 
 fn hangup = {
-  line = Conversation { door = Offline }
+  line = std.service.Conversation { }
   connected = false
   listed = false
 }
@@ -220,9 +209,9 @@ fn revoke = {
 
 -- A conversation for the account of this moment, or why there is none.
 fn connect = {
-  let answer, opened = channel Conversation 1
+  let answer, opened = channel std.service.Conversation 1
   let asked = select {
-    send shared.door Open { serving, answer } ok => ok
+    send shared.door std.service.Open { serving, answer } ok => ok
     default => false
   }
   let deadline = monotime () + PATIENCE
@@ -238,10 +227,10 @@ fn connect = {
     }
   }
   let zero = arr 16 byte
-  if line.door != Opened then return
+  if line.door != std.service.Opened then return
   if serving != generation || same line.account zero || !same who zero && !same who line.account then {
     hangup ()
-    line.door = Changed
+    line.door = std.service.Changed
     return
   }
   who = line.account
@@ -676,7 +665,7 @@ fn wanted -> bool = {
 }
 
 -- What init gave Home, before the keeper runs.
-fn offer door wchan Open = {
+fn offer door wchan std.service.Open = {
   shared.door = Some door
   offered = true
 }

@@ -28,7 +28,7 @@ global second bool
 fn main startup cap Mailbox = {
   use sys.home.workers
   let link = sys.fs.transport.open startup
-  let doors, asked = channel workers.Open 1
+  let doors, asked = channel std.service.Open 1
   workers.offer doors
   workers.open ()
   let hearing = spawn coro hear Ear { clone link.rx }
@@ -105,7 +105,7 @@ fn tell port Port, kind u32, bytes str = {
   if bytes.len > 0 then { let _ = send port.tx (copy bytes) }
 }
 
-fn serve doors rchan sys.home.workers.Open, port Port = {
+fn serve doors rchan std.service.Open, port Port = {
   loop {
     let open = if let o = recv doors then o else return
     line = line + 1
@@ -117,7 +117,7 @@ fn serve doors rchan sys.home.workers.Open, port Port = {
     tell Port { clone port.tx } OPEN who
     var id = arr 16 byte
     for i in 0..16 { id[i] = byte (16 * int account + i) }
-    let _ = send open.reply sys.home.workers.Conversation { sys.home.workers.Opened, id, Some tx, Some rx }
+    let _ = send open.reply std.service.Conversation { std.service.Opened, id, Some tx, Some rx }
     for bytes in requests { tell Port { clone port.tx } DATA bytes }
     tell Port { clone port.tx } CLOSE ""
     mouth.to = None

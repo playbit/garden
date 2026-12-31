@@ -78,7 +78,7 @@ fn story = {
 }
 
 fn main boot rchan std.gateway.Boot = {
-  let doors, asked = channel sys.home.workers.Open 1
+  let doors, asked = channel std.service.Open 1
   sys.home.workers.offer doors
   let _ = spawn coro hosting.serve asked
   let _ = spawn coro story
@@ -94,7 +94,7 @@ fn main boot rchan std.gateway.Boot = {
 -- Home without a project, on a boot that can build. The fixture stands for
 -- the person, since an input script would turn the build port off.
 fn built boot rchan std.gateway.Boot = {
-  let doors, asked = channel sys.home.workers.Open 1
+  let doors, asked = channel std.service.Open 1
   sys.home.workers.offer doors
   let _ = spawn coro hosting.serve asked
   let _ = spawn coro fresh

@@ -108,7 +108,7 @@ fn asked kind u32 -> int = hosting.asked[int kind]
 fn main = {
   use sys.home.workers
   workers.pace = 40ms
-  let doors, opened = channel workers.Open 1
+  let doors, opened = channel std.service.Open 1
   workers.offer doors
   workers.open ()
   var binary = buffer 100000 byte

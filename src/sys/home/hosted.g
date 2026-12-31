@@ -61,11 +61,11 @@ fn offer pane ref files.Browser = {
 
 -- Why there is no conversation with the service.
 fn absent -> str = match workers.line.door {
-  workers.Opened | workers.Offline | workers.Changed => "Connecting to Playbit..."
-  workers.Unsupported => "This access point does not offer Playbit's machines."
-  workers.Unavailable => "Playbit's machines are not available now."
-  workers.Denied => "This account cannot use Playbit's machines yet."
-  workers.Busy => "Playbit is busy. Home tries again by itself."
+  std.service.Opened | std.service.Offline | std.service.Changed => "Connecting to Playbit..."
+  std.service.Unsupported => "This access point does not offer Playbit's machines."
+  std.service.Unavailable => "Playbit's machines are not available now."
+  std.service.Denied => "This account cannot use Playbit's machines yet."
+  std.service.Busy => "Playbit is busy. Home tries again by itself."
 }
 
 -- The project that a result goes to.

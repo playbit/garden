@@ -58,14 +58,14 @@ fn stamp n int -> sys.hosting.Id = {
 }
 
 -- One conversation after another, as the access point's client has them.
-fn serve doors rchan sys.home.workers.Open = {
+fn serve doors rchan std.service.Open = {
   loop {
     let open = if let o = recv doors then o else return
     opened = opened + 1
     let tx, requests = channel arr byte 4
     let answers, rx = channel arr byte 4
     let mine = account
-    let _ = send open.reply sys.home.workers.Conversation { sys.home.workers.Opened, mine, Some tx, Some rx }
+    let _ = send open.reply std.service.Conversation { std.service.Opened, mine, Some tx, Some rx }
     var wire = Wire { answers }
     converse mine requests (ref wire)
   }
