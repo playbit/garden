@@ -8,6 +8,8 @@
 // after another VM's end. What shows on the Mac is the interface's own end, a
 // vmenet that is down and has never carried a packet, and stays so: one that
 // appears with this VM's start is replaced by attaching the interface anew.
+// An attach that fails outright leaves no vmenet and no attachment, and is
+// made again.
 import Foundation
 import Virtualization
 
@@ -39,43 +41,54 @@ func silentVmenets() -> Set<SilentVmenet> {
     return found
 }
 
-/// An interface still coming up is silent and down as well, for under two
-/// seconds on a loaded Mac: one is lost when two looks this far apart see it.
-let networkLookSeconds = 2.0
+/// One look a second for this long after the start, and after a replacement:
+/// an interface asked for behind the network's stop shows only once that stop
+/// is done, a few seconds in.
+let networkLooks = 20
+/// An interface coming up is silent and down too, for up to three seconds seen
+/// on a loaded Mac: it is lost at this many looks in a row, four seconds apart
+/// from first to last.
+let networkLooksLost = 5
 
-/// `look` on the VM's queue after that long, of a VM that runs: a paused one
+/// `body` on the VM's queue a second from now, of a VM that runs: a paused one
 /// is waited for, and one that ended is left.
-private func look(at vm: VZVirtualMachine, queue: DispatchQueue, _ body: @escaping () -> Void) {
-    queue.asyncAfter(deadline: .now() + networkLookSeconds) {
+private func inASecond(_ vm: VZVirtualMachine, queue: DispatchQueue, _ body: @escaping () -> Void) {
+    queue.asyncAfter(deadline: .now() + 1) {
         switch vm.state {
         case .running: body()
-        case .pausing, .paused, .resuming: look(at: vm, queue: queue, body)
+        case .pausing, .paused, .resuming: inASecond(vm, queue: queue, body)
         default: return
         }
     }
 }
 
 /// Called on the VM's queue once the VM has started. `before` is what was
-/// silent before the start, another VM's or a leftover, and is left alone. A
-/// replacement can meet the same stop, so there is another look after it, and
-/// `tries` replacements at most. The dropped ones stay, and are left alone
-/// from then on.
-func watchNetwork(_ vm: VZVirtualMachine, queue: DispatchQueue, before: Set<SilentVmenet>, tries: Int) {
-    look(at: vm, queue: queue) {
-        let seen = silentVmenets().subtracting(before)
-        if seen.isEmpty { return }
-        look(at: vm, queue: queue) {
-            let lost = seen.intersection(silentVmenets())
-            guard !lost.isEmpty, let nic = vm.networkDevices.first else { return }
-            let names = lost.map(\.name).sorted().joined(separator: " ")
-            let said = "vzrun: network: macOS left \(names) down"
-            if tries == 0 {
-                FileHandle.standardError.write("\(said): the guest may have no network\n".data(using: .utf8)!)
-                return
-            }
-            FileHandle.standardError.write("\(said): attaching the interface again\n".data(using: .utf8)!)
-            nic.attachment = VZNATNetworkDeviceAttachment()
-            watchNetwork(vm, queue: queue, before: before.union(lost), tries: tries - 1)
+/// silent before the start, another VM's or a leftover, and is left alone, as
+/// are the dropped ones once replaced: they stay. A replacement can meet the
+/// same stop, so it is looked for in turn, `tries` replacements at most.
+/// `down` counts the looks in a row each silent interface has been seen in.
+func watchNetwork(_ vm: VZVirtualMachine, queue: DispatchQueue, before: Set<SilentVmenet>, tries: Int,
+                  looks: Int = networkLooks, down: [SilentVmenet: Int] = [:]) {
+    if looks == 0 { return }
+    inASecond(vm, queue: queue) {
+        guard let nic = vm.networkDevices.first else { return }
+        var now: [SilentVmenet: Int] = [:]
+        for silent in silentVmenets().subtracting(before) { now[silent] = (down[silent] ?? 0) + 1 }
+        let lost = Set(now.filter { $0.value >= networkLooksLost }.keys)
+        let failed = nic.attachment == nil
+        if lost.isEmpty && !failed {
+            watchNetwork(vm, queue: queue, before: before, tries: tries, looks: looks - 1, down: now)
+            return
         }
+        let said = failed
+            ? "vzrun: network: no interface is attached"
+            : "vzrun: network: macOS left \(lost.map(\.name).sorted().joined(separator: " ")) down"
+        if tries == 0 {
+            FileHandle.standardError.write("\(said): the guest may have no network\n".data(using: .utf8)!)
+            return
+        }
+        FileHandle.standardError.write("\(said): attaching the interface again\n".data(using: .utf8)!)
+        nic.attachment = VZNATNetworkDeviceAttachment()
+        watchNetwork(vm, queue: queue, before: before.union(lost), tries: tries - 1)
     }
 }

@@ -373,8 +373,8 @@ or for USB.
   docs/m7.md 6.
 
 **The network.** A run with `network=1`, which `garden boot` passes unless
-it is given `network=0` and `run.sh` passes with `quic=`, gives the guest
-one NAT interface. macOS runs one NAT network for every VM on the Mac: it
+it is given `network=0` or `console=1`, and `run.sh` passes with `quic=`,
+gives the guest one NAT interface. macOS runs one NAT network for every VM on the Mac: it
 makes it with the first interface and stops it when the last one goes. An
 interface asked for while macOS is about to stop the network is dropped
 with it. The framework reports nothing, the VM runs on, and the guest's
@@ -391,24 +391,26 @@ sequenceDiagram
     M->>M: no interface left, stops the network
     M--xB: the new interface is dropped, nothing said
     Note over B: its vmenet stays down
-    B->>M: 4 s after the start, attaches anew
+    B->>M: down and silent for 4 s, attaches anew
     M->>B: the vmenet comes up, the guest gets its lease
 ```
 
 The dropped interface's end on the Mac, a `vmenet`, is down, has never
 carried a packet and stays so, after the VM ends too. `vzrun` looks for that
-(`host/macos/network.swift`): two seconds after the start, and again two
-seconds after that. A `vmenet` that is so both times, and was not before the
-start, makes it attach the guest's interface again, saying
+(`host/macos/network.swift`) once a second for 20 s after the start. A
+`vmenet` that is so for 4 s, and was not before the start, makes it attach
+the guest's interface again, saying
 `vzrun: network: macOS left vmenet2 down: attaching the interface again`.
 Both marks are needed: an ending VM's `vmenet` is down for some seconds with
-its packets counted, and one that is coming up is silent for under two.
-macOS uses the names again, so which `vmenet` it was is its name and the
-time it last changed. A replacement can be dropped as well, when this is the
-only VM and letting go of the old interface stops the network, so the looks
-follow each replacement, three at most. Another VM's interface that is lost
-the same way during those seconds costs this guest one replacement it did
-not need.
+its packets counted, and one that is coming up is silent, for up to 3 s seen
+on a loaded Mac. macOS uses the names again, so which `vmenet` it was is its
+name and the time it last changed. A replacement can be dropped as well, when
+this is the only VM and letting go of the old interface stops the network, so
+another 20 s of looks follow each replacement, three at most. Another VM's
+interface that is lost the same way during those looks costs this guest one
+replacement it did not need. An attach can also fail outright, the first one
+or a replacement: the framework says why, `vzrun` prints it, and the same
+looks make it again.
 
 ## 3) Acceptance
 
