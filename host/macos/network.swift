@@ -3,13 +3,13 @@
 //
 // The Mac runs one NAT network for every VM, made with the first interface
 // and stopped when the last one goes. An interface asked for while macOS is
-// about to stop it is dropped with the network: nothing reports it, the VM
-// runs on, and the guest's DHCP is never answered. It happens to a boot right
-// after another VM's end. What shows on the Mac is the interface's own end, a
-// vmenet that is down and has never carried a packet, and stays so: one that
-// appears with this VM's start is replaced by attaching the interface anew.
-// An attach that fails outright leaves no vmenet and no attachment, and is
-// made again.
+// about to stop it is dropped with the network: the VM runs on, and the guest's
+// DHCP is never answered. It happens to a boot right after another VM's end.
+// Some drops the framework reports, and leaves no attachment: it is made
+// again. Others it says nothing of, and what shows on the Mac is the
+// interface's own end, a vmenet that is down and has never carried a packet,
+// and stays so: one that appears with this VM's start is replaced by attaching
+// the interface anew.
 import Foundation
 import Virtualization
 
@@ -63,9 +63,10 @@ private func inASecond(_ vm: VZVirtualMachine, queue: DispatchQueue, _ body: @es
 }
 
 /// Called on the VM's queue once the VM has started. `before` is what was
-/// silent before the start, another VM's or a leftover, and is left alone, as
-/// are the dropped ones once replaced: they stay. A replacement can meet the
-/// same stop, so it is looked for in turn, `tries` replacements at most.
+/// silent before the start, another VM's or a leftover, and is left alone. So
+/// is all that is silent at a replacement, which came before it: a dropped
+/// vmenet stays. A replacement can meet the same stop, so it is looked for in
+/// turn, `tries` replacements at most.
 /// `down` counts the looks in a row each silent interface has been seen in.
 func watchNetwork(_ vm: VZVirtualMachine, queue: DispatchQueue, before: Set<SilentVmenet>, tries: Int,
                   looks: Int = networkLooks, down: [SilentVmenet: Int] = [:]) {
@@ -89,6 +90,6 @@ func watchNetwork(_ vm: VZVirtualMachine, queue: DispatchQueue, before: Set<Sile
         }
         FileHandle.standardError.write("\(said): attaching the interface again\n".data(using: .utf8)!)
         nic.attachment = VZNATNetworkDeviceAttachment()
-        watchNetwork(vm, queue: queue, before: before.union(lost), tries: tries - 1)
+        watchNetwork(vm, queue: queue, before: before.union(now.keys), tries: tries - 1)
     }
 }
