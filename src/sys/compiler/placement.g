@@ -855,13 +855,14 @@ fn global_bit t ref types.Table, definition u32 -> u64 = {
 }
 
 -- The first root a callee shrinks, which a message about the call names.
+-- Only a live root has a bit number in its mark.
 fn first_shrunk t ref types.Table, tree ref types.Source, mask u64 -> u32 = {
   var first = u32 0
   for i in 0..tree.definitions.len {
-    let kind = tree.nodes[int tree.definitions[i].node].kind
-    if (kind == parse.Global || kind == parse.Persist) && mask & global_bit t (u32 i + 1) != 0 then {
-      if first == 0 || t.values[i].mark < t.values[int first - 1].mark then first = u32 i + 1
-    }
+    let d = tree.definitions[i]
+    let kind = tree.nodes[int d.node].kind
+    if d.roles & resolve.LIVE == 0 || kind != parse.Global && kind != parse.Persist then continue
+    if mask & global_bit t (u32 i + 1) != 0 && (first == 0 || t.values[i].mark < t.values[int first - 1].mark) then first = u32 i + 1
   }
   first
 }
@@ -1243,8 +1244,8 @@ fn late_root q ref instance.Queue, t ref types.Table, effects ref buffer u64, it
 -- binding, bits 1 through 63 denote top-level record fields.
 -- A shrinkable root takes precedence. Among fixed roots,
 -- keep the first persistent one until a global replaces it.
--- Trimming an inline global checks live references in this
--- function. Only a resizable global propagates a stack bit.
+-- Trimming an inline root checks live references in this
+-- function. Only a resizable root propagates a bit.
 -- Distinct return statements join the same way as expression arms.
 -- Whether a trim goes through a reference that was read out of a
 -- record is known only here. The frontend reports it at the
