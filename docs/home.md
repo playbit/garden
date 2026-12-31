@@ -1832,19 +1832,60 @@ meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once.
 
-**Hosted instances (design).** In Garden, choose **Run tests → Playbit**.
-Show the acting account, resources and hard time limit before requesting
-a worker. Show its boot state, elapsed usage and Release in Instances.
-A second authorized Home can inspect the same allocation without
-signing the worker into a personal Space. Keep test results after release.
-Show recorded usage without taking payment.
+#### Hosted workers
 
-A named machine can [stop when empty](machines_plan.md#stopping-an-empty-instance).
-Show it as stopped in the provider inventory with zero compute usage.
-Another authorized start can wake it. Browsing its record cannot.
-Keep retained storage visible separately. Refresh by allocation and
-boot identity on reconnect. Never merge rows on a display name or
-send an old action to a new machine.
+With an access point that offers [Playbit's machines](machines_plan.md#26-playbits-cloud),
+**Instances → Playbit Workers** shows the acting account, the worker's
+size, the ten-minute limit, the test and the project that gets the
+result. **Run Test** counts only when a person presses it. Without such
+an access point the page has no link and everything else in Home is as
+before.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant K as Home's keeper
+    participant T as Tool cell
+    participant S as Hosting service
+    P->>K: Run Test
+    K->>K: Build the test at main's root
+    K->>K: Commit the job with its request IDs
+    K->>T: Start with one compute grant
+    T->>K: Acquire
+    K->>S: ACQUIRE through the AP client
+    S-->>K: Allocation, ready boot
+    K->>S: CONNECT, push the binary
+    T->>K: Run
+    K->>S: LAUNCH by the binary's hash, once
+    K->>S: OUTCOME until it is final
+    K-->>T: Result
+    T->>K: Release
+    K->>S: RELEASE, then the final usage
+    K->>K: Save the result in the project
+```
+
+`sys.home.workers`, the keeper, alone talks to the
+[service](hosting.md) and changes jobs. It commits a job before each
+request that could start something. A job keeps its account, request IDs,
+allocation, boot, the root it was built at and the binary's hash. After a
+lost answer the keeper asks for the outcome with the same IDs under the
+same account. It never sends a launch twice. An outcome that nobody knows
+reads differently from a refusal, which says that nothing was started.
+Another account sees neither the job nor its worker, and the first one
+picks its job up again when it signs in.
+
+The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded
+Channel that is good for one worker and one run. It names no account,
+size, program or duration, and a second or concurrent request gets a
+refusal. Closing it releases the worker. Home keeps the account, the
+service, raw administration and the choice to spend.
+
+The list of workers is the service's, separate from the instances that
+signed in to the account. It includes those of the person's other Homes,
+and a row is an allocation and its boot, not a name. **Stop** names both,
+so it does nothing to a later boot. Looking wakes no machine and keeps
+none running. Home talks to the service only while a page shows workers
+or a job is unfinished.
 
 **Instances → This instance → Running Cells** lists the local cells.
 Select one to inspect it in the right pane, or open Running Cells in
