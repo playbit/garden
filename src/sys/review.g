@@ -206,24 +206,23 @@ fn add out ref buffer byte, path str, bytes str = {
 -- Source reads G by definition and bindings by name.
 fn text path str -> bool = same path "bindings" || path.len > 2 && same path[path.len - 2..path.len] ".g"
 
--- What a blob constant can say: each text after a quote that is a path or as
--- long as a Blob ID. The language decides what a constant is, so this finds
--- too much and never too little. A file more is only read and not used.
+-- What stands in quotes after each word blob, with any space between. A
+-- comment can add a file that no program uses.
 fn quoted source str -> buffer Span = {
   var found = buffer Span
   for i in 1..source.len {
     if source[i - 1] != 34 then continue
-    var end = i
-    while end < source.len && end - i <= PATHS && source[end] != 34 && source[end] != 10 {
-      end = end + 1
+    var word = i - 1
+    while word > 0 && (source[word - 1] == 32 || source[word - 1] >= 9 && source[word - 1] <= 13) {
+      word = word - 1
     }
-    let id = end - i >= 32 && end - i <= 44
-    if end < source.len && source[end] == 34 && (id || end - i > 2 && same source[i..i + 2] "./") then push found Span { true, i, end }
+    if word < 4 || !same source[word - 4..word] "blob" then continue
+    var end = i
+    while end < source.len && source[end] != 34 && source[end] != 10 { end = end + 1 }
+    push found Span { true, i, end }
   }
   found
 }
-
-const PATHS int = 1024
 
 fn mentioned source str, texts view Span, path str -> bool = {
   for t in texts {
@@ -448,17 +447,27 @@ fn others every bool, planning bool = {
 
 const UNLIKE int = 6
 
--- Whether a side was given without a file in it. Source would plan in the
--- place of such a candidate, and refuses any other side like it.
+-- Whether a side was given without a file that Source reads. Source would
+-- plan in the place of such a candidate, and refuses any other side like it.
 fn bare -> bool = {
-  for s in sets { if s.present && s.start == s.end then return true }
+  for s in sets { if s.present && !read revisions[s.start..s.end] then return true }
+  false
+}
+
+fn read set str -> bool = {
+  var pos = 0
+  while pos < set.len {
+    let f = try file set pos
+    if text set[f.path.start..f.path.end] then return true
+    pos = f.next
+  }
   false
 }
 
 -- What Source answered to the request with this digest, with the files it
 -- does not read. An answer about earlier inputs is dropped. Without a
 -- candidate, planned receives one. The plan is no candidate until it is a
--- revision of its own. A side without files is compared file by file.
+-- revision of its own. A side without G is compared file by file.
 fn compared digest Hash, status int = {
   let current = if let a = asked then same a digest else false
   if !current then return

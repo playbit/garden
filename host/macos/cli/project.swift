@@ -124,15 +124,18 @@ func projectImport(_ c: Connection, name: String, dir: String) throws -> (files:
 // Every file of the branch at one revision, or at what it shows now. The
 // directory appears whole or not at all.
 func threadExport(_ c: Connection, thread: UInt32, dir: String, revision: String?) throws -> (files: Int, revision: String) {
+    func branch(_ op: UInt32, _ path: String, _ digest: [UInt8]) throws -> [[UInt8]] {
+        let r = try threadFilesResult(c, thread, op, path: path, digest: digest)
+        if r.result >= 0 { return r.files }
+        let why = r.result == -306 ? "devices saved this branch while they were apart, and no revision holds it all yet. It has one after the next save" : filesRefusals[r.result] ?? "refused (\(r.result))"
+        throw Failure(path.isEmpty ? "thread \(thread): \(why)" : "\(oneLine(path)): \(why)")
+    }
     let at: [UInt8]
     if let revision {
         guard let digest = bootSourceHash(revision).flatMap({ try? parseHash($0) }) else { throw Failure("\(oneLine(revision)): not a revision's hash") }
         at = digest
     } else {
-        let r = try threadFilesResult(c, thread, FILES_REVISION, path: "")
-        if r.result == -306 { throw Failure("thread \(thread): devices saved this branch while they were apart, so no revision holds it all yet. It has one after the next save") }
-        if r.result < 0 { throw Failure("thread \(thread): \(filesRefusals[r.result] ?? "refused (\(r.result))")") }
-        guard let said = r.files.first, said.count == 72 else { throw Failure("Home did not say the revision") }
+        guard let said = try branch(FILES_REVISION, "", [UInt8](repeating: 0, count: 32)).first, said.count == 72 else { throw Failure("Home did not say the revision") }
         at = Array(said[40...])
     }
     if FileManager.default.fileExists(atPath: dir) { throw Failure("\(dir) exists") }
@@ -141,7 +144,7 @@ func threadExport(_ c: Connection, thread: UInt32, dir: String, revision: String
     var done = false, count = 0
     defer { if !done { try? FileManager.default.removeItem(atPath: stage) } }
     func folder(_ under: String) throws {
-        for f in try threadFilesRequest(c, thread, FILES_LIST, path: under, digest: at).files {
+        for f in try branch(FILES_LIST, under, at) {
             let name = String(decoding: f[40...], as: UTF8.self), path = under.isEmpty ? name : under + "/" + name
             if name.isEmpty || name == "." || name == ".." || name.contains("/") || Array(name.utf8) != Array(f[40...]) { throw Failure("\(oneLine(path)): a name that a directory cannot have") }
             if u32(f[32..<36]) == 2 { throw Failure("\(oneLine(path)): a file with files under it, which a directory cannot have") }

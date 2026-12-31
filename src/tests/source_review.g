@@ -388,6 +388,31 @@ fn deleted state ref sys.gateway.State = {
   print "review: a plan without its icon is not ready\n"
 }
 
+-- Notes alone are nothing that Source reads. Nobody may lose them, or the G
+-- that a candidate no longer has, without a question.
+fn notes state ref sys.gateway.State = {
+  use sys.review
+  for bare in 0..5 {
+    review.reset ()
+    trim review.decisions
+    for side in 0..4 {
+      var set = buffer byte
+      if bare != 4 && bare != side then {
+        review.add (ref set) "app.g" (if side == 2 then "fn main = exit 2\n" else "fn main = exit 1\n")
+        review.add (ref set) "bindings" "G1\n"
+      }
+      review.add (ref set) "note.txt" (if side == 0 then "old" else if side == 1 then "Anna" else "Ben")
+      review.give side set
+    }
+    let _ = ask state (none ())
+    assert review.outcome == review.Files && !review.ready ()
+    let _ = item review.Whole "note.txt"
+    if bare == 3 then { let _ = item review.FromSource "app.g" }
+  }
+  trim review.decisions
+  print "review: files without G are compared as files\n"
+}
+
 fn destination side int, path str, body str = {
   var set = buffer byte
   sys.review.add (ref set) "bindings" "G1\n"
@@ -560,6 +585,7 @@ fn main boots rchan sys.gateway.Boot = {
       unasked (ref state)
       libraries (ref state)
       deleted (ref state)
+      notes (ref state)
       print "review: passed\n"
       let tx, rx = std.mailbox.split arr byte (try portgrant)
       var port = sys.gateway.Output { channel = Some tx }

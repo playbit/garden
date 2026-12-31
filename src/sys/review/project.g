@@ -26,6 +26,7 @@ global above buffer PATHS byte
 const FILES int = 1085
 
 const MOST int = 16384
+const PATHS int = 1024
 const BYTES int = 16777216
 
 fn say path str = { for c in path { if stopped.len < PATHS then push stopped c } }

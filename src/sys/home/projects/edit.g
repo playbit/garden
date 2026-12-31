@@ -44,6 +44,7 @@ fn perform root ref std.fs.Root, exact ref Exact, order Order, project int, even
     let access = if order.ask.op == u32 gateway.FilesSave then fs.Ordinary else fs.ReadOnly
     let status, grant = if named then past root order.branch order.ask.digest else fs.connect root access (fs.branchview order.branch) 1
     if status == fs.Missing && !named then return gateway.FILES_CLOSED
+    if named && status == fs.Conflict then return gateway.FILES_APART
     if status != fs.Ok then return answer (crowded status)
     exact.session = grant
   }
@@ -64,6 +65,7 @@ fn perform root ref std.fs.Root, exact ref Exact, order Order, project int, even
 
 -- A revision that the branch shows or has grown from. A name can be guessed,
 -- and one of another branch, or of what this one never had, is Missing.
+-- Conflict says that more saves were made apart there than one revision joins.
 fn past root ref std.fs.Root, branch int, digest std.fs.Digest -> std.fs.Status, opt std.fs.Session = {
   use std.fs std.ap
   let status, grant = fs.exact root digest
@@ -76,7 +78,7 @@ fn past root ref std.fs.Root, branch int, digest std.fs.Digest -> std.fs.Status,
   if opened != fs.Ok then return opened, None
   var c = try whole
   let shown, now = fs.selected (ref c) branch
-  if shown != fs.Ok then return shown, None
+  if shown != fs.Ok then return (if shown == fs.Full then fs.Conflict else shown), None
   let known, both = fs.common (ref c) now bytes
   if known != fs.Ok then return known, None
   if !ap.equal both bytes then return fs.Missing, None
@@ -108,8 +110,8 @@ fn answer status std.fs.Status -> int = {
 -- such name until a later save on the branch holds it all.
 fn revision s ref std.fs.Session, project int, events wchan Event -> int = {
   let status, bytes = std.fs.revision s
+  if status == std.fs.Full || bytes.len > 32 then return std.gateway.FILES_APART
   if status != std.fs.Ok then return answer status
-  if bytes.len > 32 then return std.gateway.FILES_APART
   var e = Event { project = project, kind = Piece }
   for b in sha256 bytes { push e.text b }
   if send events e then 0 else std.gateway.FILES_OFFLINE
