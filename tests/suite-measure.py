@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import suite  # noqa: E402
 
 ROOT = suite.ROOT
+KEEP = ROOT / "tests/suite-keep.py"
 BUNDLE = ROOT / "_build/firecracker/bundle"
 TESTS = "actors await_results grow live_tails math memory names result_stacks tree".split()
 HOME = "${GARDEN_INSTANCES:-$HOME/garden-instances}"
@@ -87,7 +88,9 @@ class Bench:
         suite.image(tmp / "bundle/suite.cpio")
         os.environ |= {"PATH": f"{tmp}/bin:{tmp}/bundle:{os.environ['PATH']}", "GARDEN_INSTANCES": f"{tmp}/i",
                        "GARDEN_RUN": f"--firecracker {build_standin()}"}
-        self.vms, self.boots = {}, []
+        self.vms, self.boots, self.kept = {}, [], None
+        if args.keep:
+            subprocess.run([sys.executable, KEEP, "image", tmp / "keep.cpio"], check=True)
 
     def shell(self, host, command, ok=True):
         r = subprocess.run(["ssh", "-o", "BatchMode=yes", "--", host, command], capture_output=True, text=True, timeout=120)
@@ -109,6 +112,28 @@ class Bench:
         self.boots.append(["halt", host, name[:1], round(time.monotonic() - began, 3)])
         self.shell(host, f"rm -r {HOME}/{name}")
         self.vms.pop(name, None)
+
+    def keep(self, turn):
+        """The compiler's VM, as large as a worker, for the builds of a round."""
+        self.door, disk = self.tmp / f"k{turn}", self.tmp / f"k{turn}.disk"
+        began = time.monotonic()
+        self.kept = subprocess.Popen([sys.executable, KEEP, "serve", "--image", self.tmp / "keep.cpio", "--socket", self.door, "--disk", disk,
+                                      "--memory", str(self.args.memory)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        said = b""
+        while b"keep: ready" not in said:
+            line = self.kept.stdout.readline()
+            assert line, said
+            said += line
+        threading.Thread(target=self.kept.stdout.read, daemon=True).start()
+        self.boots.append(["boot", "here", "keep.cpio", round(time.monotonic() - began, 3)])
+        self.vms["k"] = holder(disk)
+
+    def drop(self):
+        if self.kept:
+            self.kept.terminate()
+            self.kept.wait()
+            self.kept = None
+            self.vms.pop("k", None)
 
     def timed(self, words, vm=None, compiler=False, env=None):
         """Seconds, CPU of the client and its children, CPU of a VM here."""
@@ -133,11 +158,12 @@ class Bench:
     def note(self, turn, arm, case, **values):
         self.rows.append({"round": turn, "arm": arm, "case": case, "load": os.getloadavg()[0], **values})
 
-    def build(self, turn, case, tree, out, roots):
+    def build(self, turn, case, tree, out, roots, kept=False):
         pairs = [f"{root}={root.replace('.', '/')}.bin" for root in roots]
-        cost = self.timed([sys.executable, ROOT / "tools/programs.py", "--build", out, "--tree", tree, "--inputs", ROOT / "_build/native", *pairs],
-                          compiler=True, env={"GARDEN_PROGRAM_CACHE": f"{out}.cache"})
-        self.note(turn, "build here", case, **cost)
+        tool = [KEEP, "build", "--socket", self.door, "--"] if kept else [ROOT / "tools/programs.py"]
+        cost = self.timed([sys.executable, *tool, "--build", out, "--tree", tree, "--inputs", ROOT / "_build/native", *pairs],
+                          self.vms["k"] if kept else None, compiler=not kept, env={"GARDEN_PROGRAM_CACHE": f"{out}.cache"})
+        self.note(turn, "build kept" if kept else "build here", case, **cost)
         return [pair.replace("=", f"={out}/") for pair in pairs]
 
     def ran(self, turn, case, where, instance, tree, pairs, name=None):
@@ -173,6 +199,8 @@ def rounds(bench, args, tree, roots):
         ident = uuid.uuid4().hex[:4]
         kinds = [("r", 512, 1, "service.cpio", SERVICE), ("s", args.memory, 1, "suite.cpio", suite.LINE)]
         wide = [("w", 2048, 4, "suite.cpio", suite.LINE), ("q", 2048, 4, "service.cpio", SERVICE)] if args.wide else []
+        if args.keep:
+            wide.append(("v", 512, 1, "service.cpio", SERVICE))
         plan = [(host, kind) for host, _ in hosts for kind in kinds] + [("here", kind) for kind in wide]
         instances = []
         out = bench.tmp / f"b{turn}"
@@ -180,6 +208,8 @@ def rounds(bench, args, tree, roots):
             for host, (kind, *how) in plan:
                 instances.append((host, kind + ident))
                 bench.boot(host, kind + ident, *how)
+            if args.keep:
+                bench.keep(turn)
             for case in ("cold", "unchanged", "edited"):
                 at = tree if case != "edited" else bench.edited(tree, bench.tmp / f"e{turn}")
 
@@ -194,12 +224,17 @@ def rounds(bench, args, tree, roots):
                     name = "s" + ident
                     bench.both(turn, case, where, name if host == "here" else f"{host}/{name}", at, roots, args.memory - 128, 1, name if host == "here" else None)
 
-                arms = [present] + [lambda h=h: supervised(*h) for h in hosts]
+                def reused():
+                    pairs = bench.build(turn, case, at, f"{out}k", roots, True)
+                    bench.ran(turn, case, "after the kept VM", f"here/v{ident}", at, pairs, "v" + ident)
+
+                arms = [present] + ([reused] if args.keep else []) + [lambda h=h: supervised(*h) for h in hosts]
                 if args.wide:
                     arms.append(lambda: bench.both(turn, case, "this Mac, 4 vCPUs", "w" + ident, at, roots, 1024, 4, "w" + ident))
                 for i in range(len(arms)):  # another one first each round
                     arms[(turn + i) % len(arms)]()
         finally:
+            bench.drop()
             for host, name in instances:
                 bench.halt(host, name)
         print(f"round {turn + 1}, load {os.getloadavg()[0]:.0f}", flush=True)
@@ -212,6 +247,7 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--memory", type=int, default=1024, help="MiB of a worker that compiles as well")
     parser.add_argument("--wide", action="store_true", help="also workers with four vCPUs")
+    parser.add_argument("--keep", action="store_true", help="also a compiler VM that stays up between builds")
     parser.add_argument("--tests", type=Path, help="a JSON list of roots, nine tests if not given")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
