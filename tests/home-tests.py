@@ -256,9 +256,9 @@ def results(d, agent, thread):
     print("A pass, wrong output, a crash, too much output and errors in the source are each told apart", flush=True)
     layout(d, agent, thread)
     for left in range(4, -1, -1):
-        test(agent, thread, "tests.quiet.main")
+        last = test(agent, thread, "tests.quiet.main")
         assert agent("thread_tests", thread=thread)["runs_left"] == left
-    agent.refused("no runs are left", "thread_test", thread=thread, program="tests.quiet.main", revision=broken["revision"])
+    agent.refused("no runs are left", "thread_test", thread=thread, program="tests.quiet.main", revision=last["revision"])
     d.click("Allow 20 More")
     wait(lambda: "home: only a person can press Allow 20 More" in d.log(), "the ignored press")
     assert agent("thread_tests", thread=thread)["runs_left"] == 0
