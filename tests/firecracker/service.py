@@ -697,7 +697,8 @@ def hangup(bench):
 
     def lives(i, n):  # the program may start a child meanwhile, so not the whole list
         return cells(agent).get(i, (0,))[0] == n
-    check("a client that stays can stop a program", not lives(*mine["one"]) and lives(*target), mine)
+    until("a client that stays can stop a program", lambda: not lives(*mine["one"]))  # one that runs ends a bit later
+    check("and that one alone", lives(*target), mine)
     late = bench.give(a)
     os.kill(bench.service.pid, signal.SIGSTOP)
     late.s.sendall(hosting.record(4, struct.pack("<IIQ", target[0], 0, target[1])))
