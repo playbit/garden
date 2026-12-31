@@ -550,7 +550,7 @@ static int64_t hold_status(const struct build_choice* choice) {
     struct saved_name    name = hold_name(choice);
     int64_t              r = hold_find(&name, &h);
     if (r == 0)
-        r = saved_whole(&h, false);
+        r = saved_whole(&h);
     return r == 0 ? 1 : r == KV_E_NOTFOUND ? 0 : r;
 }
 
@@ -563,9 +563,7 @@ static int64_t hold_open(const struct build_choice* choice) {
     int64_t              r = hold_find(&name, &h);
     if (r < 0)
         return r;
-    r = incomplete(saved_open(&h, &program));
-    if (r == INIT_E_INCOMPLETE)
-        saved_report(&name, &h);
+    r = saved_run(&name, &h, &program);
     return r < 0 ? r : program.handle;
 }
 
