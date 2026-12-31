@@ -2123,10 +2123,19 @@ fn choice_ends tree ref types.Source, node u32 -> buffer u32 = {
   ends
 }
 
--- Each owner that a choice can name keeps its handles.
+-- Each owner that a choice can name keeps its handles. So does a named
+-- option that try only looks into.
 fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
-  for id in choice_ends tree node {
-    if tree.nodes[int id].kind == parse.Name then push writes Write { id, BORROW_HANDLE }
+  for end in choice_ends tree node {
+    var id = end
+    if instance.named_part tree id then {
+      while tree.nodes[int id].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int id].token].kind == lex.Try {
+        push writes Write { id, BORROW_HANDLE }
+        id = tree.nodes[int id].a
+      }
+    }
+    let kind = tree.nodes[int id].kind
+    if kind == parse.Name || id != end && kind == parse.Field then push writes Write { id, BORROW_HANDLE }
   }
 }
 

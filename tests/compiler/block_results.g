@@ -12,6 +12,7 @@
 -- run: two, past fifteen bytes/two/past
 -- run: two, past fifteen bytes/none/one
 -- run: held by its name, held by its name true
+-- run: only read 9 9 closed
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
 -- array to a view of it, and a value to Some. The view is the caller's own
@@ -122,6 +123,20 @@ fn named = {
   print ((try recv rx) == 4) "\n"
 }
 
+-- An option that is only read closes its handle with its name.
+type Count = rec tx opt wchan int, n int
+fn looked tx wchan int = {
+  let port = Some (Port { Some (clone tx), "only read" })
+  let count = Some (Count { Some tx, 9 })
+  print (try port).text " " (try count).n " "
+  if (try count).n == 9 then print (try count).n
+}
+fn read_only = {
+  let tx, rx = channel int 1
+  looked tx
+  if let _ = recv rx then print " open\n" else print " closed\n"
+}
+
 fn main = {
   var a = arr 24 byte
   a[0] = 7
@@ -147,6 +162,7 @@ fn main = {
   print "slices "
   slices 1
   named ()
+  read_only ()
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }

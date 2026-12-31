@@ -3684,6 +3684,13 @@ fn matched_place tree ref types.Source, node u32 -> parse.Node = {
   subject
 }
 
+-- Whether a node is a name or a part of one, which holds the value already.
+fn named_part tree ref types.Source, node u32 -> bool = {
+  var n = matched_place tree node
+  while n.kind == parse.Field || n.kind == parse.Index { n = matched_place tree n.a }
+  n.kind == parse.Name
+}
+
 -- Check the heads in source order, even when a leading literal
 -- needs the type of a later arm. A deferred literal cannot use its
 -- binder. Only a blank name can survive that scope check.
@@ -4585,8 +4592,9 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
           implied = operand.a
           if (outer t implied).kind == types.Named && contains t tree implied InlineSlice then {
             let arg = tree.nodes[int parent.a]
-            let place = arg.kind == parse.Name || arg.kind == parse.Field || arg.kind == parse.Index
-            if !place && arg.kind != parse.Await && !(arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int arg.a]) "recv") then return wrapped, Move
+            let part = depth != 0 && tree.nodes[int stack[depth - 1].node].kind == parse.Field
+            if part && named_part tree parent.a then return wrapped, Read
+            if arg.kind != parse.Await && !(arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int arg.a]) "recv") then return wrapped, Move
           }
         }
       }
