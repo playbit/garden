@@ -49,7 +49,7 @@ AGENT, PEER = 7001, 7002  # PORT_VSOCK + the port's number, bedrock/port.c
 STORE_MIN = 65536 * 4096  # OSTORE_DEVICE_MIN pages, lib/ostore.h
 HALT_SECONDS = 10
 CONSOLE_MAX = 64 << 20  # a guest that prints forever cannot fill the parent's disk
-CELLS_MAX = 8192  # as many cell numbers are noted, more than 8 GiB of guest has: any cell can print such lines
+CELLS_MAX = 8192  # cell numbers noted, about 3.5 GiB of live cells: any cell can print such lines
 KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
 # A sandbox goes away when its guest powers off. Its reset, which also follows
 # a panic, left the VM hanging on Firecracker 1.19, so the runner ends that one.
