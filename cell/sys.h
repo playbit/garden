@@ -1976,7 +1976,11 @@ struct sys_boot_slot {
      * stored value is of another form as its zero value and says so in the
      * log; damage still ends the cell (docs/lang.md 3, "A type that
      * changed"); Bedrock's discard=<cell> for a cell of the line; a child has
-     * its spawner's. 8 and 16 are init's own
+     * its spawner's. GROUP: when this root ends, for whatever reason, every
+     * live cell charged to its share is stopped in the same step. A child
+     * normally lives as long as its Cell capability, which it may hold
+     * itself. A start with a bound on its time needs all of them to end.
+     * 256 is past the bits that init's own requests use. 8 and 16 are init's own
      * (cell/init.h). CHECK: a dry run that checks the root's arguments, the
      * direct-entry image on this CPU, its blobs and its RAM share and
      * returns 0. It moves no handle, claims no slot, reserves no machine
@@ -1987,6 +1991,7 @@ struct sys_boot_slot {
     #define SYS_CELL_REPLICATOR 2
     #define SYS_CELL_DISCARD    4
     #define SYS_CELL_CHECK      64
+    #define SYS_CELL_GROUP      256
 struct sys_cell_spawn {                /* 480 bytes */
     uint64_t payload, bytes;           /* IPA in cell RAM, or zero for no argument */
     uint64_t caps, ncaps;              /* sys_attachment array IPA and count */

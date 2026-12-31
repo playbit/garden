@@ -1,0 +1,202 @@
+# Workers for accounts: playbit.host/1
+
+An account asks for a Garden worker of a named size, uses it for a limited
+time and gives it back. This is the service behind that, on one parent whose
+machine is there already. It counts use and takes no payment. Nothing runs it
+in production.
+
+The [AP](../ap/protocol.md) signs the account in and carries
+its streams. The service owns the workers. What runs in a worker is an ordinary
+Garden program, sent over the [agent stream](../cell/agent.h) or the compiler's
+[peer stream](firecracker.md#a-batch-of-programs). The service knows neither builds nor tests.
+
+```mermaid
+flowchart LR
+    G["Garden client"] <-->|"service stream"| A["AP: signs in, names the account"]
+    A <-->|"Unix socket, one connection a stream"| S
+    subgraph P["Parent"]
+        S["service.py"] --- L[("ledger: owner, quota, status, usage, launches")]
+        S -->|"systemd-run, deadline"| U
+        S <-->|"LIFE.sock"| R
+        subgraph U["one systemd unit a worker"]
+            R["run.py"] --> F["Firecracker: Garden"]
+        end
+    end
+```
+
+## The boundary with the AP
+
+The AP connects to the service's Unix socket once for each stream it admits and
+sends `01` and the 16 bytes of the acting account. The service answers one byte
+within five seconds:
+
+| Byte | Meaning |
+|---|---|
+| `41` | opened |
+| `43` | this account has no use of the service |
+| `44` | the account has 8 streams open, the most at once |
+
+`42` is the AP's own, for a service that is not there. After `41` both
+directions are the client's bytes. No record below names an account, so a client
+cannot choose who pays. Whoever can connect to the socket can name any
+account. Its mode is 0600, and nothing but the AP may run as its owner.
+
+An open connection is the account's admission. The AP closes it when the
+account signs out or is revoked, and the service looks for that right before
+each effect. The end of what a client sends means that the client is gone, so
+**a client keeps its sending side open while it wants answers**. What it sent
+just before it left may be dropped. Closing a
+stream ends that stream and nothing else.
+
+The service reads up to 16 MiB ahead of what the guest takes, so a batch for the
+compiler can be sent at once. A client with more waits, and the AP ends a
+stream that waits for 5 seconds. A peer stream is one batch: after a client left
+in the middle of its own, the next one may get 0 and then the end.
+
+## Records
+
+Every record is `u32 type, u32 size` and `size` bytes, little endian, as in
+`cell/agent.h`. The [fields](../host/firecracker/hosting.py) and a
+[whole exchange as bytes](../tests/firecracker/hosting.json) are beside the
+code. The client sends a request and reads up to its `DONE` before the next one.
+
+| Request | Fields | Answer before `DONE` |
+|---|---|---|
+| `ACQUIRE` 1 | request, size, system, seconds | `ALLOCATION` at each state, until ready or over |
+| `LIST` 2 | | an `ALLOCATION` for each of the account's, at most 64, held ones first |
+| `INSPECT` 3 | allocation | its `ALLOCATION`, and `LAUNCHED` if there was one |
+| `RELEASE` 4 | allocation | `ALLOCATION` at each state, until its capacity is back |
+| `LAUNCH` 5 | allocation, boot, request, `struct agent_start` | `LAUNCHED` at each state, then `OUTPUT` |
+| `OUTCOME` 6 | allocation, request | the same as `LAUNCH`, for one that exists |
+| `CONNECT` 7 | allocation, boot, port | none. After a `DONE` of 0 the stream is the guest's. |
+
+`DONE` 104 has the request's type and a result. Any result but 0 means that this
+request had no effect.
+
+| Result | | Result | |
+|---|---|---|---|
+| 0 | done | 6 | refused: no such size, system or port, too long, or a flag it may not set |
+| 1 | malformed, and the stream ends | 7 | stale: the guest has another boot by now |
+| 2 | no such allocation or launch of this account | 8 | the worker is over |
+| 3 | the request ID was used with other values | 9 | the worker had its one launch |
+| 4 | the parent is full, or the peer stream has its one client | 10 | the worker is not ready |
+| 5 | the account has all its workers | | |
+
+Another account's allocation gets 2, like one that never was.
+
+## An allocation
+
+The client makes a random 16-byte request ID and keeps it before it sends
+`ACQUIRE`. The same account and request ID always give the same allocation,
+whatever became of it, so a client that lost the answer asks again.
+
+```mermaid
+stateDiagram-v2
+    [*] --> booting: capacity reserved
+    booting --> ready: gateway answers PING, or the peer port opens
+    booting --> stopping: failed, released, expired
+    ready --> stopping: released, expired, guest ended, runner lost
+    stopping --> ended: unit, runner, VM and store lock are gone
+    ended --> [*]
+```
+
+The deadline is `seconds` after the request was accepted, boot included. The
+reason says why it stopped: 1 released, 2 expired, 3 failed to boot or was not
+ready in 60 seconds, 4 the guest ended by itself, 5 the runner was lost. The first reason stays, so a second
+`RELEASE` changes nothing and answers the same.
+
+**Capacity** is reserved with the record and comes back when the runner's lock,
+the unit, the VM and the lock the VM has on its store are all gone. A
+worker that does not end keeps its capacity.
+
+**Usage** is the reservation from ready to the end of service: vCPU-milliseconds
+and memory byte-seconds. The time a worker takes to start and to stop is not
+counted, nor is any after the deadline. A worker that never was ready used nothing.
+
+**A boot** is one life of the guest. A guest can start itself again inside its
+VM, and the cells of the new life have the same slots and incarnations as the
+old ones. So [run.py](../host/firecracker/run.py) makes a random ID and a socket
+of its own for each life, and that socket reaches this life or nobody. Every
+`CONNECT` and `LAUNCH` names the boot it means.
+
+The agent stream of `CONNECT` takes what inspects the worker, puts binaries in
+it and stops, pauses and resumes its cells. The service answers any other record
+with the gateway's own refusal. A start is a `LAUNCH` and an end is a `RELEASE`.
+
+## A launch
+
+A lost answer to a start leaves a client unable to say whether the program ran.
+So the service sends the start, watches it and keeps the result. A disposable
+worker takes one launch. The binary goes in first, by `PUSH` on an agent stream.
+
+| State | |
+|---|---|
+| 1 waiting | recorded, and not sent to the guest |
+| 2 pending | may have been sent. `cell` and `incarnation` are set once the guest named them. |
+| 3 completed | with the exit code. `evidence` is 1 when the watch saw the end and 2 when it was read from the guest later. |
+| 4 refused | the guest did not start it |
+| 5 unknown | sent, and nobody can say how it ended |
+| 6 never sent | the worker was over first |
+
+The state goes from waiting to pending in the ledger before a byte goes to the
+guest, and only while the worker is ready with that boot. The service sends it
+once. The same request ID with the same bytes observes the launch, `OUTCOME`
+does so without them, and other bytes get 3.
+
+The watch is the service's. When a client's stream ends, the watch goes on. When
+the watch is lost, because the service ended or its connection broke, the guest
+can still tell how that very cell ended until another cell takes its slot. If it
+cannot, the launch is unknown. A worker that ended well does not make it a
+success, and nothing sends it again.
+
+`OUTPUT` is `struct sys_log_header` and up to 32 of `struct sys_log_chunk`: the
+last lines, 8 KiB at most. It is kept for `retain` seconds after the end. A
+program with more to say hands it over on a stream of its own.
+
+## When something dies
+
+| What ends | What happens |
+|---|---|
+| A client or the AP | The worker and its launch go on. The client asks again with the same IDs. |
+| The service | The workers go on to their deadline. A new service reads the ledger, finds the units and goes on. |
+| The runner | Systemd kills what is left of the unit. The allocation is lost and its capacity comes back. |
+| Runner and service | The same, when a service is back. |
+| The parent | Its workers are lost. A new service counts their use up to when the last one saw them, at most 10 seconds before the end if it was running. |
+| Nothing, at the deadline | The runner halts the guest. If it does not, systemd stops the unit, and what is left after 15 seconds is killed. |
+
+The deadline needs neither the service nor the runner. The runner has it as a
+time of day and starts nothing after it. The unit's `RuntimeMaxSec` is for a
+runner that hangs. It counts from when systemd started the unit, so only a start
+that was late and then hangs lasts longer, by as much as it was late. A service that comes back to a record without a unit gives that
+allocation up as failed, and the client asks for another under a new ID. A unit
+that starts late cannot win: the service took the boot's directory, which run.py
+must make itself.
+
+An account that is revoked loses its streams within a minute, and at once when the
+AP hears of it. Its workers stay until their deadline.
+
+## Run it
+
+```sh
+gmake && gmake firecracker
+python3 tests/firecracker/service.py          # every case, with real guests
+python3 tests/firecracker/service.py --serve  # stay up for another client, and print the socket
+```
+
+On a Mac the VMs run on Virtualization.framework through the same
+[stand-in](../tests/firecracker/standin.swift) as the runner's own tests, and
+[systemd.py](../tests/firecracker/systemd.py) takes the place of systemd. On Linux
+the suite uses the real ones, as root, with `--vmm firecracker`, and `--kvm`
+where there is no Nitro.
+
+On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
+[bundle](firecracker.md#build-and-test). HOME is 30 bytes or shorter. CONFIG is JSON:
+
+| Key | |
+|---|---|
+| `vcpus`, `memory` | what all workers together may hold, in vCPUs and bytes |
+| `sizes` | name: `vcpus` and `memory` |
+| `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer` |
+| `accounts` | account in hex: `workers` at once and `seconds` at most |
+| `retain` | seconds to keep outputs, and the last 64 KiB of a console |
+| `run` | more words for run.py |
