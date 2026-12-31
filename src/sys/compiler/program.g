@@ -1309,6 +1309,7 @@ fn select_symbols obj ref arm64.object.File, builtin view int = {
   builtin[input.SELECT_ARRAY] = object.symbol obj "app_select_array"
   builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
+  builtin[input.SELECT_EXPECT] = object.symbol obj "app_select_expect"
   builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
   builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"
   builtin[input.SELECT_UNTIL] = object.symbol obj "app_select_until"

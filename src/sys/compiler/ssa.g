@@ -137,6 +137,10 @@ type Frame = rec
   exit int,
   filled u64
 
+-- An operand that is still to be evaluated and will own a value of this
+-- type. It is ready when the source's steps are down to depth.
+type Mark = rec depth int, ty u32
+
 type Builder = rec
   globals int,
   places int,
@@ -151,6 +155,9 @@ type Builder = rec
   ordinals arr 256 int,
   pending arr 256 int,
   origin arr 256 int,
+  owner arr 256 u32,
+  marks arr 256 Mark,
+  marked int,
   top int,
   frames buffer Frame
 
@@ -198,6 +205,7 @@ fn put s ref Builder, id int = {
     return
   }
   s.origin[s.count] = 0
+  s.owner[s.count] = 0
   s.stack[s.count] = id
   s.extra[s.count] = 0
   s.count = s.count + 1
@@ -318,6 +326,8 @@ fn join f ref Func, s ref Builder, frame ref Frame = {
 -- A binding cannot vary around the back edge if its final assignment
 -- preceded the loop. Skip those phis while reserving the header. Memory
 -- and a counted loop's induction variable always have a back edge.
+-- A negative position means that only the live flag varies: an owner in a
+-- fixed place, whose address stays the same.
 fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref arr input.BINDINGS int, start int = {
   let h = reserve f s s.path.current 0
   finish f s JUMP 0 h 0
@@ -329,7 +339,8 @@ fn loophead f ref Func, s ref Builder, frame ref Frame, index int, lastset ref a
   for i in 0..s.path.slots.len {
     if s.path.slots[i] == 0 then continue
     let local = if i > input.LOCALS then i - input.LOCALS else i
-    if i == 0 || i == index || lastset[local] > start then s.path.slots[i] = phi f s s.path.slots[i] 0
+    let last = if i > input.LOCALS && lastset[local] < 0 then -lastset[local] else lastset[local]
+    if i == 0 || i == index || last > start then s.path.slots[i] = phi f s s.path.slots[i] 0
   }
   frame.saved = s.path
 }
@@ -655,7 +666,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if id == input.SELECT_SIZED || id == input.SEND_SIZED || id == input.RECV_SIZED then return tasks.sized f s p op
   if id >= input.SEND_BYTES && id <= input.SEND_RAW then return tasks.wire_bytes f s p op
   if id == input.POST_RECORD || id == input.SELECT_RECORD || id == input.SEND_RECORD || id == input.RECV_RECORD || id >= input.RECV_FLAT && id <= input.SEND_PACKED then return tasks.message f s p op
-  if id >= input.SELECT_CELL && id <= input.SELECT_CAP || id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_TYPED then return tasks.lower f s p op
+  if id >= input.SELECT_CELL && id <= input.SELECT_CAP || id == input.SELECT_EXPECT || id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_TYPED then return tasks.lower f s p op
   if p.unpack != 0 then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false

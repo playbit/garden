@@ -25,6 +25,7 @@ POINTERS = {
     "open_view": ["cell_space_map_at", "cell_space_snapshot_at"],
     "startup": ["cell_space_map_at", "cell_space_snapshot_at"],
     "sync_take": ["replica.admit"],
+    "app_select_wait": ["admissible"],
     "cell_selection_open": ["retained_binding"],
     "valid_value": [],  # persist.c describes objects without a check
     "app_call_child": [],

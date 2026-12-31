@@ -6,6 +6,12 @@ the 12,674 kept ones take about 75 s and the 1,000 seeds 6 to 7 s. It reaches 73
 finds 51 of 55 planted bugs. Records that no device wrote reach 36 of the 75
 places that refuse one, up from 3, and find 13 of 38 planted bugs in what a
 device takes from another.
+
+A second build with room for 9 files, 48 saves and 28 file changes explores
+2,584 more in 33 s on the mini. It reaches 8 of the 12 places that answer `Full`
+for a limit of a project, where the full size reaches none, and finds 19 of 21
+planted bugs in them.
+[2026-12-30, projects at their limits](../replica-limits.md) ·
 [2026-12-29, made-up records](../replica-made-up-records.md) ·
 [2026-12-27, saves and copies refused, planted bugs and time](../replica-refusals.md) ·
 [2026-12-27, scenarios a second and coverage](../replica-exploration.md)
