@@ -344,6 +344,7 @@ def copies(d, program):
 
 
 def flip(d, places):
+    """Change the program's first byte in places, or change it back."""
     with (d.profile / "disk.img").open("r+b") as disk:
         for at in places:
             disk.seek(at)
@@ -367,7 +368,8 @@ def damaged(d, facts, out):
         assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
         d.halt()
         mended += list(copies(d, program).values()).count(good) > sound
-        flip(d, [at])
+        if copies(d, program).get(at) == good ^ 1:  # not used again since
+            flip(d, [at])
     assert len(found) == 2 and mended == 1, (found, mended)  # the hold's, not the build's
     flip(d, copies(d, program))
     d.boot()
@@ -400,20 +402,22 @@ def crowded(d, facts, out):
     d.open("Cove")  # Both programs are built, so that only the hold's copies are new.
     d.home.close_drawing()
 
-    def used():
-        return sum(map(int, re.findall(r"^binary [a-f0-9]{64}: (\d+) bytes", d.garden("binaries"), re.M)))
+    def sizes():
+        return {h: int(n) for h, n in re.findall(r"^binary ([a-f0-9]{64}): (\d+) bytes", d.garden("binaries"), re.M)}
 
     filler = d.profile / "filler"
-    room = (1 << 30) - used() - 700_000  # for one of the two, 467,012 and 400,436 bytes
+    programs = sizes()
+    first, second = (programs[h] for h in facts["sketch"])
+    room = (1 << 30) - sum(programs.values()) - max(first, second) - min(first, second) // 2  # for one of the two
     while room > 0:
         filler.write_bytes(os.urandom(min(room, 4 << 20)))
         assert "stored" in d.garden("push", filler)
         room -= filler.stat().st_size
-    result = {"used_mib": used() >> 20}
+    result = {"used_mib": sum(sizes().values()) >> 20}
     assert d.available("Cove") == "On demand"
     d.home.click("Keep Offline")
     d.home.wait('"Available offline"', 60)
-    result["left_mib"] = used() >> 20
+    result["left_mib"] = sum(sizes().values()) >> 20
     assert result["used_mib"] == 1023 and result["left_mib"] < 64 and d.jobs() == [], result  # the hold collected
     d.halt()
     d.manage("collect")

@@ -3066,7 +3066,7 @@ screenshots.
 | `warm`, `uncollected`, `collected` | the same with less taken away, for its first frame |
 | `unkept` | the same as `offline` without choosing **Keep Offline**. The drawing stays closed |
 | `keyless` | collection, then `buildport=0`, which removes the compiler and the installation's key, so that only the hold can open the drawing. A drop there, and again on a managed boot |
-| `released` | `garden src drop`, twice, and a collection |
+| `released` | `garden src drop` and a collection |
 | `damaged` | one byte of the view's program changed on the disk: in either of its two copies, which still opens and mends the hold's, then in every copy, then repaired |
 | `crowded` | the binary cache at its limit, so that making the hold has to collect between its two programs |
 | `full` | a full device while drawing and keeping. The hold is refused, then made after a collection |
