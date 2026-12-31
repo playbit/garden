@@ -1016,13 +1016,7 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- so an owner keeps the value it had.
 -- The slices of a held array point into its own stack. A copy of
 -- its slots alone would lose them, so it goes by address, as a record.
--- A ref waits above its place and takes the place itself. What is
--- written through a copy would be lost.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
-  if stack.len != 0 && stack[stack.len - 1].phase == 2 && tree.input.tokens[int tree.nodes[int stack[stack.len - 1].node].token].kind == lex.Ref then {
-    put s source
-    return ""
-  }
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
       let data, length = aggregate.counted f s source
@@ -5635,6 +5629,9 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 
 -- A try leaves a received record in its data stack, where the record's
 -- slices are relative to it. Other owners move to this function's frame.
+-- The step of a ref parts its place from the operands that wait, or
+-- inline_result would copy the place and lose what is written to it.
+-- An array is not copied, and its reader has to see who uses it.
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, writes slice u32 -> str = {
   let flags = writes[int step.node]
   let token = tree.input.tokens[int n.token]
@@ -5653,7 +5650,8 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       putwide s data length
     }
     if phase != 0 then return ""
-    depth = instance.save stack (copy depth) Step { step.node, (if flags == SEQUENCE_DATA then 1 else 2) }
+    let target = instance.outer t inferred[int n.a]
+    if flags == SEQUENCE_DATA then depth = instance.save stack (copy depth) Step { step.node, 1 } else if inline_value t target && !inline_array target.kind then depth = instance.save stack (copy depth) Step { step.node, 2 }
     depth = instance.save stack (copy depth) Step { n.a, 0 }
     return ""
   }
