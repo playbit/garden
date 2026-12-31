@@ -259,7 +259,7 @@ def outcome(text, code, count, source, nonce):
         return None
     words = found[6].split()
     times = {key: int(value) for key, value in zip(words[::2], words[1::2])}
-    return [{"state": STATES[r[1]], "code": int(r[2]), "cell": r[3], "us": int(r[4]), "binary": r[5], "sha256": r[6]} for r in rows], times, dict(zip(("source", "support", "compiler"), found.groups()))
+    return [{"state": STATES[r[1]], "code": int(r[2]), "cell": r[3], "us": int(r[4]), "binary": r[5], "sha256": r[6], "others": int(r[7])} for r in rows], times, dict(zip(("source", "support", "compiler"), found.groups()))
 
 
 def make_job(args, held, tree, roots, wants, whole):
@@ -341,7 +341,8 @@ def run(args, connect=Link):
 
 def show(report):
     for test in report["tests"]:
-        print(f"{test['state']:8} {test['root']}")
+        others = test.get("others")
+        print(f"{test['state']:8} {test['root']}" + (f", and {others} cells it started, which nobody judged" if others else ""))
     if report["status"] and report.get("said"):
         print("\n".join("  | " + line for line in report["said"].split("suite: source ")[0].splitlines()))
     counts = {}

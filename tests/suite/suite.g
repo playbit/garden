@@ -68,7 +68,8 @@ const LOST int = 3
 -- supervisor and says how that exact cell ended, with its log. An index below
 -- zero refused the start.
 type Ask = rec image cap Memory, size int, place int, budget int, ms int, reply wchan Ran
-type Ran = rec index int, incarnation u64, code int, expired bool, us int, logged int, log opt cap Memory
+type Ran = rec index int, incarnation u64, code int, expired bool, us int, logged int, log opt cap Memory, others int -- others is how many cells the test started
+
 
 type Test = rec
   state int,
@@ -78,7 +79,8 @@ type Test = rec
   code int,
   index int,
   incarnation u64,
-  us int
+  us int,
+  others int
 
 type Run = rec
   tests arr 64 Test,
@@ -434,6 +436,7 @@ fn execute runner wchan Ask, test ref Test, place int, disk str, ms int, budget 
   test.incarnation = ran.incarnation
   test.code = ran.code
   test.us = ran.us
+  test.others = ran.others
   judge test ran want name notes
 }
 
@@ -520,6 +523,8 @@ fn summary run ref Run, compiler str, nonce str, disk str, notes str, status int
     say out (if test.built then " built " else " kept ")
     let digest = if test.size > 0 then sha256 disk[test.offset..test.offset + test.size] else arr 32 byte
     hex out digest[0..8]
+    push out 32
+    number out test.others
     push out 10
   }
   say out times
@@ -664,7 +669,8 @@ type State = rec
   hash arr 32 byte,
   live bool,
   watched bool,
-  target Target
+  target Target,
+  starts arr 128 u64 -- a slot's incarnation when last looked at
 
 fn emit out wchan arr byte, kind u32, payload str = {
   var chunk = arr 4000 byte
@@ -852,6 +858,7 @@ fn begin s ref State, given Ask = {
   number label ask.place
   let opened, heap, data = std.instance.spaces s.authority label[0..label.len]
   var grants = Grants { None, heap, data }
+  let _ = others s
   s.began = monotime ()
   let index, incarnation, child = std.instance.start0 s.authority label[0..label.len] ask.image ask.size grants.assets ask.budget grants.heap grants.data
   if index < 0 then {
@@ -870,6 +877,25 @@ fn end s ref State, expired bool = {
   let _ = std.instance.stop s.authority s.tested.index s.tested.incarnation
 }
 
+-- How many cells started since the last look. A test is judged by its own cell
+-- alone. A slot keeps the words and the end of its last cell only, so what the
+-- others did cannot be told for sure, and the result says how many there were.
+-- Bedrock gives the lowest free slot, so the first one never used is the end.
+fn others s ref State -> int = {
+  var page = arr 8720 byte
+  var count = 0
+  for i in 1..s.starts.len {
+    let was = s.starts[i]
+    if was != 0 && std.instance.inspect s.authority std.instance.LOG (u64 i) was page >= 0 then continue
+    var now = was + 1
+    while now <= was + 4096 && std.instance.inspect s.authority std.instance.LOG (u64 i) now page < 0 { now = now + 1 }
+    if now > was + 4096 then return count
+    s.starts[i] = now
+    count = count + int (now - was)
+  }
+  return count
+}
+
 fn tell s ref State, code int = {
   var ran = Ran { index = s.tested.index, incarnation = s.tested.incarnation, expired = s.tested.expired }
   ran.code = code
@@ -879,6 +905,8 @@ fn tell s ref State, code int = {
   let memory = try memcreate 12288
   assert memwrite memory 0 page
   ran.log = Some memory
+  s.starts[ran.index] = ran.incarnation
+  ran.others = others s
   s.deadline = None
   let reply = s.test
   s.test = None

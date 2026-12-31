@@ -36,6 +36,22 @@ STOP = 4
 LOUD = """-- batch.loud: more output than a cell's log holds.
 fn main = { for i in 0..40 { print "loud: " i "\\n" } }
 """
+CHILD = """-- batch.child: ok, by its own words, and a cell it started has faulted.
+-- run: child: ok
+fn bad = { assert false }
+fn main = {
+  if let c = spawn cell bad () then { let _ = await c }
+  print "child: ok\\n"
+}
+"""
+REUSED = """-- batch.reused: two cells after each other in one slot.
+-- run: reused: ok
+fn quiet = {}
+fn main = {
+  for _ in 0..2 { if let c = spawn cell quiet () then { let _ = await c } }
+  print "reused: ok\\n"
+}
+"""
 BROKEN = """-- batch.broken: a program with an error.
 fn main = print (1 + "two") "\\n"
 """
@@ -126,6 +142,9 @@ def failures(trial, tree):
     # What is incomplete comes before what failed.
     said = trial.batch("more output than the log holds", tree, [loud, code], 2, ["unknown", "failed"], range(2))["said"]
     assert "loud.main unknown: its output is not all there" in said, said
+    # A test is judged by its own cell. The result counts those it does not judge.
+    report = trial.batch("tests that start cells", tree, ["batch.child.main", "batch.reused.main", good], 0, ["passed"] * 3, range(3))
+    assert [t["others"] for t in report["tests"]] == [1, 2, 0], report
     said = trial.batch("a refused start", tree, [good, code], 2, ["not run"] * 2, [], "--test-memory", "1")["said"]
     assert "its start was refused with -1" in said, said
     file = tree / "tests/tree.g"
@@ -242,6 +261,8 @@ def main():
         tree = suite.programs.freeze(ROOT / "src", tmp / "src")
         shutil.copytree(ROOT / "tests/fixtures/batch", tree / "batch")
         (tree / "batch/loud.g").write_text(LOUD)
+        (tree / "batch/child.g").write_text(CHILD)
+        (tree / "batch/reused.g").write_text(REUSED)
         (tree / "batch/broken.g").write_text(BROKEN)
         suite.image(tmp / "suite.cpio")
         roots = [f"tests.{name}.main" for name in TESTS]
