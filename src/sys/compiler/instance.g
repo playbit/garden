@@ -2602,7 +2602,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Reached#12
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Reached#12 | Grants#13
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
@@ -2619,6 +2619,8 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
   }
 }
 
+fn grant kind types.Kind -> bool = kind == types.Cap || kind == types.Cell || kind == types.Program
+
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
@@ -2634,12 +2636,13 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
 -- specialized. A fixed array or option can still declare a
 -- link even when the type it reaches is a variable.
 -- Reached finds a handle behind references, views and links too,
--- and takes a type deeper than 64 to have one.
+-- and takes a type deeper than 64 to have one. Grants finds the
+-- handles whose rights only Bedrock can check.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-      if part != Mapping then return part == Handles || part == Reached
+      if part != Mapping then return part == Handles || part == Reached || part == Grants && grant (outer t root).kind
     }
     types.Object => return part == Objects
     types.Ref | types.View => if part != Reached then return part == Roots || part == StackResult || part == TupleRoots
@@ -2671,7 +2674,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     let x = outer t (u32 id)
     match x.kind {
       types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-        if part == Handles || part == Reached then return true
+        if part == Handles || part == Reached || part == Grants && grant x.kind then return true
         if part == Mapping then {
           if x.kind == types.Opened then return true
           if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display" || x.a == types.capability "Any") then return true

@@ -175,21 +175,12 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
 -- A pair records its payload type in place of a field token.
 -- Unbuffered messages can keep endpoints private, but an opaque
 -- grant in the same record requires Bedrock for every attachment.
-fn finish g ref types.Table, tree ref types.Source, fields slice u32 = {
+fn finish g ref types.Table, tree ref types.Source = {
   var message = buffer bool
   for _ in 0..g.parents.len { push message false }
   for f in g.projections {
-    if f.part != 0 then continue
-    let item = instance.outer g f.token
-    if item.kind == types.Named then {
-      for j in 0..int item.count {
-        let field = instance.outer g fields[int item.first + j]
-        let part = if field.kind == types.Optional then instance.outer g field.a else field
-        if part.kind == types.Cap || part.kind == types.Cell || part.kind == types.Program then {
-          let _ = join g f.base 0
-          break
-        }
-      }
+    if f.part == 0 && instance.contains g tree f.token instance.Grants then {
+      let _ = join g f.base 0
     }
   }
   var changed = true

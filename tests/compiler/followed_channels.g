@@ -1,5 +1,6 @@
 -- run: returned: 4 5 6
 -- run: borrowed: 1 2 3 4
+-- run: granted: false false
 -- Bedrock carries a record on, so it has to know the channel inside. Each case
 -- has a channel of its own, since any other path that takes the channel to
 -- Bedrock would hide a lost one.
@@ -13,6 +14,7 @@ fn sent p Port -> int = {
 fn main = {
   print "returned: " (early 0) " " (inner 0) " " (nested 0) "\n"
   print "borrowed: " (option ()) " " (record ()) " " (optional ()) " " (pair ()) "\n"
+  print "granted: " (granted ()) " " (offered ()) "\n"
 }
 -- A plain return in a trailing block gives the value to the block, not to the
 -- function around it.
@@ -74,4 +76,27 @@ fn pair -> int = {
   var p = Port { 4, a }
   let x, n = split (ref p)
   sent Port { n, clone x.out }
+}
+-- Only Bedrock can check a capability, however deep in the message it is. It
+-- refuses one with an end that has to stay in the cell, like that of a channel
+-- deeper than 16.
+type Held = rec n int, m cap Memory
+type Grant = rec held Held, out wchan int
+fn grant to wchan Grant, out wchan int, m cap Memory -> bool = send to Grant { Held { 1, m }, out }
+fn granted -> bool = {
+  let tx, rx = channel Grant
+  let out, _ = channel int 17
+  let run = spawn coro grant tx out (try memcreate 4096)
+  if let g = recv rx then drop g
+  try await run
+}
+type Loose = rec n int, m opt cap Memory
+type Offer = rec loose Loose, out wchan int
+fn offer to wchan Offer, out wchan int, m cap Memory -> bool = send to Offer { Loose { 1, Some m }, out }
+fn offered -> bool = {
+  let tx, rx = channel Offer
+  let out, _ = channel int 17
+  let run = spawn coro offer tx out (try memcreate 4096)
+  if let g = recv rx then drop g
+  try await run
 }
