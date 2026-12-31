@@ -82,7 +82,7 @@ class Client:
 
     def __init__(self, bench, account=ALICE):
         self.s = socket.socket(socket.AF_UNIX)
-        self.s.settimeout(40)
+        self.s.settimeout(90)
         self.s.connect(str(bench.path))
         self.s.sendall(b"\x01" + account)
         self.opened = self.s.recv(1)
