@@ -3227,12 +3227,28 @@ holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
-an open Text Editor, and moves files of one piece and of 256 KiB. The
+an open Text Editor, and moves files of one piece and of 4 MiB. The
 grant must outlive a rename and a restart, and end with Stop Agents and
 with the branch.
 
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
+
+### Garden's own tree as a project
+
+After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
+about two minutes and 1 GB of disk. It installs Garden as above and
+[imports](home.md#agents-in-a-projects-branch) the tracked files of `HEAD`
+with `garden project import`. Before that a link, an empty folder and `.git`
+must each be refused by name, with no project made. Two branches then change
+the same source and document in different ways, and one also an asset. Garden
+is powered off and starts with no network. Each branch is exported and
+compared with the Mac's files byte for byte. A revision from before a later
+save must still come back exactly. The test prints
+[how long each step took](measurements/project-import.md).
+
+[tests/fixtures/garden_project](../tests/fixtures/garden_project) is a small
+directory of the same shape, for tests that need a project to run.
 
 ### Editing a supplied text file
 

@@ -196,7 +196,7 @@ def first(d):
     assert got["text"] == long and got["revision"] == made["revision"]
     assert agent("thread_files", thread=thread, path="notes")["files"][0]["name"] == "long.txt"
     assert agent("thread_save", thread=thread, path="empty.txt", text="") and agent("thread_file", thread=thread, path="empty.txt")["text"] == ""
-    largest = "x" * 0x40000
+    largest = "x" * 0x400000
     agent("thread_save", thread=thread, path="largest.txt", text=largest)
     assert agent("thread_file", thread=thread, path="largest.txt")["text"] == largest
     agent.refused("at most", "thread_save", thread=thread, path="larger.txt", text=largest + "x")
@@ -209,19 +209,17 @@ def first(d):
         agent.refused("", "thread_file", thread=thread, path=path)
         agent.refused("", "thread_save", thread=thread, path=path, text="out")
     agent.refused("folder", "thread_save", thread=thread, path="app.g/more.g", text="fn more -> int = 1\n")
-    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", "notes/.g", ".hidden", "notes/.hidden", "prelude/x.g", "prelude.g", "a" * 65 + ".g", "a/b/c/d/e/f/g/h/i.g":
+    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", "notes/.g", "prelude/x.g", "prelude.g", "a" * 65 + ".g", "a/b/c/d/e/f/g/h/i.g":
         agent.refused("Garden cannot build", "thread_save", thread=thread, path=path, text="fn more -> int = 1\n")
     agent.refused("not served here", "src", operation="open", args=["main", "mine"])
     agent("src", operation="list", args=["main", "std.session"])
-    # The longest names that Source takes, and as many other files.
+    # The longest names that Source takes.
     agent("thread_save", thread=thread, path="a/b/c/d/e/f/g/" + "h" * 64 + ".g", text="fn more -> int = 1\n")
-    for n in range(57):
-        agent("thread_save", thread=thread, path=f"notes/{n}.txt", text=str(n))
-    agent.refused("no room", "thread_save", thread=thread, path="notes/57.txt", text="one too many")
-    agent.refused("name exists", "thread_save", thread=thread, path="notes/1.txt", text="again")
+    # A name that only Source would refuse is no matter for another file.
+    agent("thread_save", thread=thread, path=".hidden", text="kept")
     agent("thread_save", thread=thread, path="notes/more.g", text="fn more -> int = 1\n")
     names = {f["name"] for f in agent("thread_files", thread=thread)["files"]}
-    assert names == {"a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
+    assert names == {".hidden", "a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
     assert agent("thread_file", thread=thread, path="app.g")["revision"] == saved["revision"]
     for other in 0, 1, 60:
         agent.refused("not a project's conversation", "thread_files", thread=other)

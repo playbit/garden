@@ -18,16 +18,20 @@ global order buffer int
 -- The path at which the last call stopped, empty when it did not.
 global stopped buffer PATHS byte
 
+-- The folder that the last walk began at, with a slash, or nothing.
+global above buffer PATHS byte
+
 const FILES int = 1085
 const PATHS int = 1024
 const BYTES int = 16777216
 
-fn say path str = { for i in 0..path.len { if i < PATHS then push stopped path[i] } }
+fn say path str = { for c in path { if stopped.len < PATHS then push stopped c } }
 
 fn stop at_ int, status std.fs.Status -> std.fs.Status = {
   trim stopped
   if at_ >= 0 then {
     let e = entries[at_]
+    say above
     say names[e.start..e.end]
   }
   status
@@ -85,8 +89,14 @@ fn folder s ref std.fs.Session, parent int, token std.fs.Token -> std.fs.Status 
 
 -- G copies a function that waits into each place that calls it. Each one
 -- here has a single caller in each program, which keeps them small in Home.
-fn walk s ref std.fs.Session -> std.fs.Status = {
+-- Paths begin under top, a folder, or nothing for the whole project.
+fn walk s ref std.fs.Session, top str -> std.fs.Status = {
   use std.fs
+  trim above
+  if top.len > 0 then {
+    for c in top { push above c }
+    push above 47
+  }
   trim entries
   trim names
   trim order
@@ -94,10 +104,10 @@ fn walk s ref std.fs.Session -> std.fs.Status = {
   for i in -1..FILES * 64 {
     if i >= entries.len then return fs.Ok
     var held = fs.Result { file = fs.any () }
-    if i >= 0 then held = fs.lookup s entries[i].file
+    if i >= 0 then held = fs.lookup s entries[i].file else if top.len > 0 then held = fs.open s top fs.READ (fs.any ())
     if held.status != fs.Ok then return stop i held.status
     let status = folder s i held.file
-    if i >= 0 then { let _ = fs.close s held.file 0 { } }
+    if !fs.same held.file (fs.any ()) then { let _ = fs.close s held.file 0 { } }
     if status != fs.Ok then return status
   }
   stop (-1) fs.Full
@@ -147,14 +157,15 @@ fn copied s ref std.fs.Session, file std.fs.Token, path str, size int, out ref b
   word out path.len
   word out size
   put out path
-  var bytes = arr fs.CHUNK byte
+  let start = out.len
   var pos = 0
   while pos < size {
-    let status, n = fs.read s file pos bytes
-    if status != fs.Ok then return status
-    if n <= 0 || n > size - pos then return fs.Damaged
-    put out bytes[0..n]
-    pos = pos + n
+    var window = fs.maprange s file pos fs.WINDOW
+    if window.status != fs.Ok then return window.status
+    if window.count <= 0 || window.count > size - pos then return fs.Damaged
+    if let memory = window.memory then if let bytes = map memory then put out bytes[0..window.count]
+    pos = pos + window.count
+    if out.len != start + pos then return fs.Full
   }
   pad out
   fs.Ok
@@ -163,12 +174,86 @@ fn copied s ref std.fs.Session, file std.fs.Token, path str, size int, out ref b
 -- Append a project's files to a set. A review needs the identity of an
 -- icon. Whole gives the bytes, as a build does.
 fn read s ref std.fs.Session, whole bool, out ref buffer byte -> std.fs.Status = {
-  var status = walk s
+  var status = walk s ""
   for n in 0..order.len {
     if status != std.fs.Ok then break
     status = body s order[n] whole out
   }
   status
+}
+
+-- Where a project keeps its G source. Its bindings are there, in src or
+-- else beside everything else.
+fn root s ref std.fs.Session -> buffer 8 byte = {
+  use std.fs
+  var top = buffer 8 byte
+  let held = fs.open s "src/bindings" fs.READ (fs.any ())
+  if held.status == fs.Ok then {
+    if fs.hasblob held.info then for c in "src" { push top c }
+    let _ = fs.close s held.file 0 { }
+  }
+  top
+}
+
+-- Append what a build of the project's programs needs: its G files, and each
+-- other file that a constant in one of them names. The paths begin under the
+-- G source. Nothing else in the project can stop a build.
+fn inputs s ref std.fs.Session, whole bool, out ref buffer byte -> std.fs.Status = {
+  use std.fs
+  let top = root s
+  var status = walk s top
+  var source = buffer byte
+  for n in order {
+    if status != fs.Ok then break
+    if text (path n) then status = body s n true (ref source)
+  }
+  let named = constants source
+  var pos = 0
+  for n in order {
+    if status != fs.Ok then break
+    if text (path n) then {
+      let f = try file source pos
+      put out source[pos..f.next]
+      pos = f.next
+    } else {
+      let held = fs.lookup s entries[n].file
+      if held.status != fs.Ok then return stop n held.status
+      let _ = fs.close s held.file 0 { }
+      if uses source named (path n) held.info then status = body s n whole out
+    }
+  }
+  status
+}
+
+fn path n int -> view byte = names[entries[n].start..entries[n].end]
+
+-- What stands in quotes after each word blob. A comment can add a file that
+-- no program uses.
+fn constants source str -> buffer Span = {
+  var found = buffer Span
+  let word = "blob \""
+  var i = 0
+  while i + word.len < source.len {
+    if source[i] != 98 || !same source[i..i + word.len] word then {
+      i = i + 1
+      continue
+    }
+    let start = i + word.len
+    i = start
+    while i < source.len && source[i] != 34 && source[i] != 10 { i = i + 1 }
+    push found Span { true, start, i }
+  }
+  found
+}
+
+-- A constant names a file by its path under the G source or by its Blob ID.
+fn uses source str, constants view Span, path str, info std.fs.FileInfo -> bool = {
+  let id = std.base58.encode (sha256 (std.fs.blobinfo (load int info.descriptor 8) 0 0 (identity info)))
+  for c in constants {
+    let word = source[c.start..c.end]
+    if same word id || word.len == path.len + 2 && same word[0..2] "./" && same word[2..word.len] path then return true
+  }
+  false
 }
 
 -- ---- writing a plan --------------------------------------------------------
@@ -283,7 +368,7 @@ fn named s ref std.fs.Session, path str -> int = {
 -- file that someone saves or renames during this stops it with Conflict.
 fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   use std.fs
-  let status = walk s
+  let status = walk s ""
   if status != fs.Ok then return status
   var pos = 0
   var n = 0
