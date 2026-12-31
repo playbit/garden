@@ -72,8 +72,8 @@ New seeds with the checks as they are now, all of which passed:
 | Ended with a device short of room for files | | 5,957 |
 | Of those, agreed after files were deleted | | 4,257 |
 
-Before the review's last two rounds changed how the checks count files, 50,000
-seeds at full size and 100,000 at the small size had passed too.
+Before the last change to how the checks count files, 50,000 seeds at full size and
+100,000 at the small size had passed too.
 
 An earlier wide run found three errors, all of the explorer's. It gave
 two made-up records one name, called a late save lost that had no room beside an
