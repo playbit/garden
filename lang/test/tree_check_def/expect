@@ -3,5 +3,8 @@ $ check main
 $ check
 = 1
 E008 spare:1 Type expected int, got bool
+$ check lib.holds
+= 1
+E022 lib.holds:2 Shrunk kept under v, by forget
 $ fmt
 = 0
