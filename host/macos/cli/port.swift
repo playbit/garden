@@ -51,7 +51,7 @@ let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): what a 
 let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
-let INIT_E_NOGBOOT: Int64 = -41
+let INIT_E_NOGBOOT: Int64 = -41, INIT_E_UNTAGGED: Int64 = -43, INIT_E_BUILDS: Int64 = -44
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
 let INIT_E_ASSETS: Int64 = -35
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
@@ -833,19 +833,21 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
         var selected = root == nil, started = binaries, succeeded = binaries, missing = false
+        var source = root // system= can also name a build, whose root Bedrock then says
         var initCell: Substring?
         if binaries {
             try proc.run()
         } else {
             try runWithBootReport(proc) { line in
                 if let root, line == "bedrock: boot: system=\(root): no slot holds that root" { missing = true }
+                if let root, line.hasPrefix("bedrock: boot: system=\(root) is a build of ") { source = String(line.suffix(64)) }
                 if line.hasPrefix("bedrock: boot: the root ") {
                     // A return starts the owner in good. Only the following
                     // attempt of current counts, never a fallback to good.
                     if root == "previous" {
                         selected = line.contains(" in slot current, attempt ")
                     } else {
-                        selected = root.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
+                        selected = source.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
                     }
                     started = false
                     succeeded = false
@@ -1544,7 +1546,7 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
     let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
     let slotMagic: UInt64 = 0x544F4C534E445247, slotVersion: UInt32 = 2 // GRDNSLOT, SYS_BOOT_SLOT_VERSION
     let lineLen = min(Int(u32(h[28..<32])), BOOT_LINE_MAX - 1)
-    let sourceRoot = version == 3 || version == 4
+    let sourceRoot = (3...5).contains(version) // SYS_BOOT_SLOT_SOURCE to _APPROVED
     return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
                     isRoot: magic == slotMagic && (version == slotVersion || sourceRoot) && state == 1,
                     otherVersion: magic == slotMagic && version != slotVersion && !sourceRoot ? version : nil,
@@ -1672,7 +1674,7 @@ func activate(_ c: Connection, root: String) throws -> Activation {
     let digest = hashHex(hash[...])
     do {
         let slots = try roots(c)
-        if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
+        if slots.contains(where: { $0.isRoot && $0.sourceRoot && ($0.root == digest || hashHex($0.binding) == digest) }) {
             let outcome = try activateSource(c, hash: hash, digest: digest)
             close(c.fd)
             return outcome
@@ -1706,6 +1708,8 @@ private func activateSource(_ c: Connection, hash: [UInt8], digest: String) thro
         return .sent(digest)
     }
     guard let result else { throw unanswered(c, "the activation of \(digest)", 30) }
+    if result == INIT_E_UNTAGGED { throw Failure("this build was not prepared on this installation. Stage it again") }
+    if result == INIT_E_BUILDS { throw Failure("two builds of \(digest) are staged. Activate one by the build hash that garden roots shows") }
     if result != 0 { throw Failure("source root activation refused (\(result))") }
     do { try sendRecord(c, AGENT_ACTIVATE, []) }
     catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }

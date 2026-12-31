@@ -1772,9 +1772,10 @@ use `garden src` for this instance in place of `devsrc`.
 
 For a one-off trial, check `garden roots` before halting. Only use
 `garden boot offscreen=1 service=0 network=0 system="$desktop"` for this
-purpose when **trial** holds that exact root. The hash selects the first
-match in trial, good, current order. A match in good or current opens
-personal data. A foreground `garden boot background=1
+purpose when **trial** holds that exact root. A source hash that names
+two different builds in the slots is refused. Use the **build** hash from
+`garden roots` then. Equal builds start from trial, then good, then
+current. A match in good or current opens personal data. A foreground `garden boot background=1
 network=0 "$desktop"` stages a missing hash and streams the console.
 Add `buildport=0` to require the stored build. A bare hash runs headless.
 
@@ -1829,6 +1830,8 @@ use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
 Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
+It also edits stopped copies of the disk without the key, refuses a source hash that
+names two builds, fails a choice's commit and starts a disk that lost its key.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with
