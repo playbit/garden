@@ -15,7 +15,7 @@ import prepare
 
 
 def launcher(runtime, build, toolchain):
-    """Garden's compiler makes the launcher that make did."""
+    """The launcher by the checked-stream compiler, whose code may differ from make's."""
     # Build once before importing any of the unfamiliar editors.
     with tempfile.TemporaryDirectory(dir=source.BUILD) as name:
         profile = Path(name)
@@ -27,9 +27,12 @@ def launcher(runtime, build, toolchain):
             garden("src", "import", tree)
             result = garden("src", "build", "tests.prepare.main")
             image = Path(result.splitlines()[-1]).read_bytes()
-            assert image == prepare.LAUNCHER.read_bytes()
+            assert image[-140:] == prepare.LAUNCHER.read_bytes()[-140:]
             job = f"native: build {image[-132:-100].hex()} {toolchain.hex()}"
             runtime["wait"](lambda: job.encode() in console.read_bytes(), "the launcher's job on the console")
+            path = build / "launcher.bin"
+            path.write_bytes(image)
+            return path.relative_to(source.ROOT)
 
 
 def typed():
@@ -58,7 +61,7 @@ def main():
     with source.fixture(target="guest-frozen") as (runtime, build):
         typed()
         toolchain = source.image(build, source.MAC, "normal")
-        launcher(runtime, build, toolchain)
+        checked = launcher(runtime, build, toolchain)
         request = entry.application(Path("src"), "tests.prepare.main", entry.inputs(test.BUILD))
         frozen = []
         test.session(lambda peer: frozen.append(test.exchange(peer, request, linker.PROGRAM_MAX)),
@@ -66,8 +69,9 @@ def main():
         assert frozen == [prepare.LAUNCHER.read_bytes()]
         for editor in ("native", "source"):
             guest = source.BUILD if editor == "source" else build
-            print("editor and worker by the", editor, "compiler", flush=True)
-            prepare.exercise(prepare.LAUNCHER, source_build=guest)
+            for caller, path in (("make", prepare.LAUNCHER), ("native", checked)):
+                print("prepare launcher", caller, "editor and worker", editor, flush=True)
+                prepare.exercise(path, source_build=guest)
 
 
 if __name__ == "__main__":

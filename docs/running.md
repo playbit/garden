@@ -2631,12 +2631,12 @@ disposable store after the exercise.
 #### Compiler preparation and bootstrap
 
 After `gmake full`, run `python3 -Bu tests/compiler/preparation.py`. The
-checked-stream and frozen-source compilers have to build the bytes that make
-did for the [typed starts](../tests/start/typed.g) and the launcher of
-[explicit preparation](system.md#preparing-and-starting-software). The typed
-starts run, and the launcher prepares editors from each compiler. Source
-builds each editor and its worker together. Each compiler gets a fresh store
-and checks cold builds, warm reuse, collection and a change of profile key.
+frozen-source compiler has to build the bytes that make did for the
+[typed starts](../tests/start/typed.g) and the launcher of
+[explicit preparation](system.md#preparing-and-starting-software). That
+launcher and one by the checked-stream compiler, whose code may differ, each
+prepare editors from both compilers. Source builds each editor and its worker
+together. Each pairing gets a fresh store and checks cold builds, warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake full` for N8.0.
 The host checks the standalone compiler and workloads once. Each boot

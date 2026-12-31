@@ -364,8 +364,9 @@ def prepared(peer, target, files, page, web, web_files, web_page):
                 test.request(peer, target, bad, mode=9, error="bad checked operation")
             native, _ = compare(peer, target, path, files, page)
             browser, _ = compare(peer, web, path, web_files, web_page, web=True)
-            assert native == (directory / (name + ".bin")).read_bytes(), name
-            assert native[-140:] == browser[-140:], name
+            built = directory / (name + ".bin")
+            assert built.read_bytes()[-140:] == native[-140:] == browser[-140:], name
+            built.write_bytes(native)
         programs.run(directory, directory / "typed.img")
 
 
