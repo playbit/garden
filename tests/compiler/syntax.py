@@ -6,7 +6,9 @@ import subprocess
 import lex
 import test
 
-NODES = 3072 << 10  # AST_NODES_MAX, lang/ast.h
+# lang/ast.h: AST_NODES_MAX, OUT_MAX
+NODES = 3072 << 10
+TEXT = 18 << 20
 
 
 def rendered(data):
@@ -63,7 +65,7 @@ def corpus(peer):
                     assert test.exchange(peer, payload, 0, expected, diagnostic_limit=len(expected)) == expected
                     errors += 1
                 else:
-                    limit = 12 + 28 * NODES + (18 << 20)
+                    limit = 12 + 28 * NODES + TEXT
                     result = test.exchange(peer, payload, limit)
                     nodes += compare(control.stdout, result)
                     canonical, _ = rendered(result)
@@ -165,7 +167,7 @@ def check(peer):
 
     failures = [
         "type X = point " + "view " * 64 + "int",
-        "fn f = " + "{ " * 31 + "x;" * 230000 + " }" * 31,
+        "fn f = " + "{ " * 31 + "x;" * (TEXT // 64 + 1) + " }" * 31,
         "fn f = 0x" + "g" * 5000,
         b"fn f = \xff", "fn f = \u2028",
         "fn f x " + "a" * 5000 + " = 0",
