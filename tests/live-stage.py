@@ -482,7 +482,7 @@ def exercise(profile):
             assert "edited selection" in out, out
 
         def boot_edited(why, *words):
-            garden("boot", *opts, *compiler_memory, *words)
+            garden("boot", *opts, *words)
             wait(lambda: "init: G root ready" in log(), why)
 
         refusal = "current was not chosen on this installation: good is unchanged"
@@ -661,7 +661,7 @@ def exercise(profile):
         assert headers() == [current, good, trial]
         garden("halt")
         # Both returns ran without the key. Each kept the choice it returned to.
-        garden("boot", *opts, *compiler_memory)
+        garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B with its key")
         condition(c)
         print("confirmation rotated previous to B, with its services")
