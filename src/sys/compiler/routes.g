@@ -132,7 +132,11 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     }
     parse.Call => if !frame.local_call || frame.call.vertex == 0 then argument g tree frame.node id ty
     parse.Construct => push g.projections Field { frame.node, frame.subject, id }
-    parse.Return => { let _ = join g id def }
+    parse.Return => {
+      var i = if p.b == 0 then stack.len else 0
+      while i != 0 && !stack[i - 1].callbacks { i = i - 1 }
+      let _ = join g id (if i == 0 then def else stack[i - 1].arg)
+    }
     parse.Block => if n.next == 0 then { let _ = join g id frame.node }
     parse.IfLet | parse.For => if p.a == id then {
       let _ = join g id (u32 tree.nodes.len + p.token)
