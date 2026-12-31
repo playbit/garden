@@ -32,6 +32,8 @@
 -- expect: E027 selected:1 Moved r moved at selected:1
 -- expect: E027 skippedrestore:5 Moved tx dropped at skippedrestore:3
 -- expect: E027 split:2 Moved port moved at split:1
+-- expect: E022 droptext:3 Shrunk x under s
+-- expect: E022 dropoption:3 Shrunk x under s
 -- Handles are single-owner (lang.md 4): a handle bound to another name,
 -- passed to a function, sent, stored in a construction or given to spawn coro
 -- moves, and the name it came from is dead; so is a dropped one. A handle
@@ -57,9 +59,10 @@
 -- a new value (rebuildloop). A variant of an enum is such a construction
 -- (rebuildenum, rebuildtail). The value may not replace the binding either
 -- (rebuildnest). A view goes with its owner, in the branch that takes it
--- (viewarm), and after the branches it is gone (viewgone). A handle taken into a
--- binding first, or out of a fixed-size record, goes on too
--- (rebuildok, rebuildfix). A match on a choice of two
+-- (viewarm), and after the branches it is gone (viewgone). What was read out
+-- of a dropped record may not be used after (droptext, dropoption), but
+-- before the drop it may (dropread). A handle taken into a binding first, or
+-- out of a fixed-size record, goes on too (rebuildok, rebuildfix). A match on a choice of two
 -- bindings takes the one that ran, and both are moved after (matched);
 -- one on Some of a binding or of such a choice takes what it wraps (somed,
 -- somechoice).
@@ -169,4 +172,22 @@ fn skippedrestore out opt wchan int = {
 fn split port cap Mailbox = {
   let _, _ = std.mailbox.split int port
   drop port
+}
+type Titled = rec c opt wchan int, s str
+fn droptext c wchan int = {
+  let x = Titled { Some c, "text" }
+  let s = x.s
+  drop x
+  print s "\n"
+}
+fn dropoption c wchan int -> int = {
+  let x = Some (Titled { Some c, "text" })
+  let s = (try x).s
+  drop x
+  s.len
+}
+fn dropread c wchan int = {
+  let x = Titled { Some c, "text" }
+  print x.s "\n"
+  drop x
 }

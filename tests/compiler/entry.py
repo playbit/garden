@@ -2362,6 +2362,7 @@ fn main = { assert (view { TAIL }) == 5 }"""
         ("borrow_roots", "let _ = inpair true", "E021 probe.inpair:1 "), ("holders", 'wrapped (User { "abc", 1 })', "E021 probe.wrapped:1 "),
         ("scope_temps", "let _ = elsecopy true", "E021 probe.elsecopy:1 "), ("moved", "indexed ()", "E027 probe.indexed:3 "),
         ("moved", "rebuildall ()", "E027 probe.rebuildall:2 "), ("moved", "rebuildif true", "E027 probe.rebuildif:2 "),
+        ("moved", "let c, _ = channel int 1; droptext c", "E022 probe.droptext:3 "),
         ("inplace", "triedsome ()", "E013 probe.triedsome:1 "), ("inplace", "triedpick true", "E013 probe.triedpick:1 "),
     ):
         with tempfile.TemporaryDirectory() as tmp:

@@ -5469,8 +5469,9 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   if !gone then moves.rebuilding t tree stack locals slot
   moves.use_handle t tree stack locals[slot] slot frame.node
   let taken = locals[slot].effect.moved && !gone
-  if taken && ((outer t locals[slot].ty).kind == types.Opened || contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
-  if taken && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
+  let dropping = taken && locals[slot].effect.consumed & 0x80000000 != 0
+  if taken && (dropping || (outer t locals[slot].ty).kind == types.Opened || contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
+  if taken && !dropping && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
     reads[int index] = reads[int index] + 1
