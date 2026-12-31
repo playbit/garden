@@ -2324,7 +2324,16 @@ settles it on its page. An agent cannot build or run these files, delete
 one, or make, close or review a branch. The person presses **Run** and
 **Review...** for that.
 
-An agent that the service starts for such a conversation has these three
+A harness takes only so much text in one answer, 25,000 tokens in Claude
+Code, and `src/tests/ui_edit.g` with its 64 KB is more. So an agent can
+read some lines of a file and replace one piece of it. `garden mcp`
+does both on the Mac, over the requests above. It reads the whole file,
+finds the old text, which must be there exactly once, and saves the file
+over the revision it just read. What somebody saved before that read
+stays, and a save after it makes a conflict. A part comes without a
+revision, so it cannot be saved over the whole file by mistake.
+
+An agent that the service starts for such a conversation has these four
 tools, the conversation's own and `garden_src`, which only reads
 Garden's own source there (`garden mcp project`). It cannot press
 buttons or start programs. Without the grant the agent port says only
