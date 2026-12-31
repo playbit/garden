@@ -7,6 +7,7 @@
 -- run: records assigned in a loop closed
 -- run: mapped by a later operand 1 4103, received into a field 8192
 -- run: options through a choice and back 1 closed, by a select 1 closed, kept from its name 1 3 closed
+-- run: a view that goes in one branch 4097 8192
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int

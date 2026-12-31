@@ -8,6 +8,8 @@
 -- run: early 3 1606
 -- run: choices 57 802 809 807 809 502
 -- run: ports true 4 true 4 false
+-- run: slices one/two, past fifteen bytes/three
+-- run: two, past fifteen bytes/two/past
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
 -- array to a view of it, and a value to Some. The view is the caller's own
@@ -89,6 +91,17 @@ fn early n int -> int = {
   r + (try recv rx)
 }
 
+-- A slice out of a new record leaves the branch that made it. The record
+-- stays until the statement ends, so the next one lies elsewhere.
+type Tag = rec n int, text str
+fn tag n int -> Tag = Tag { n, if n == 1 then "one" else "two, past fifteen bytes" }
+fn both a str, b str, c str = print a "/" b "/" c "\n"
+fn slices n int = {
+  let kept = tag 2
+  both (if n == 1 then (tag 1).text else "none") (match n { 1 => (tag 2).text; _ => "none" }) { let m = n + 2; (Tag { m, if m == 3 then "three" else "none" }).text }
+  both (if n == 1 then (try (Some kept)).text else "none") (if n == 1 then (tag 2).text[0..3] else "none") (if n == 2 then "none" else Tag { 4, kept.text[5..9] }.text)
+}
+
 fn main = {
   var a = arr 24 byte
   a[0] = 7
@@ -111,6 +124,8 @@ fn main = {
   print "choices " (chosen 1) " " (chosen 2) " " (chosen 4) " " (view { { let own = encode 5; if own.len == 0 then panic "ended" }; { let m = n; if m == 1 then b else d } }) " " (cased 1) " " (cased 2) "\n"
   let tx, rx = channel int 1
   print "ports " (port { clone tx }) " " (try recv rx) " " (port { let own = clone tx; own }) " " (try recv rx) " " (port { None }) "\n"
+  print "slices "
+  slices 1
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }

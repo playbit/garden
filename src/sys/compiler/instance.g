@@ -889,8 +889,7 @@ fn fits t ref types.Table, target u32, value u32, wanted bool -> bool = {
 type Origin = enum#byte Whole#0 | BoundValue#1 | Component#2
 
 -- A temporary owns its slices. A ref or view carried in it
--- can still borrow the caller's storage. What Some wraps is a copy,
--- which owns its slices as a temporary does.
+-- can still borrow the caller's storage.
 type Access = rec
   token u32,
   parameter bool,
@@ -916,7 +915,6 @@ type Access = rec
   origin Origin,
   part bool,
   unwrapped_place bool,
-  wrapped bool,
   root u16,
   storage u16,
   pins u32,
@@ -1505,11 +1503,14 @@ fn field t ref types.Table, tree ref types.Source, base u32, name str, access re
           access.expires = access.borrowed_local
           access.temporary = false
         }
-        if access.wrapped && payload == types.Slice then {
-          access.expires = true
-          access.temporary = true
-        }
         access.root = part_root t tree field (copy access)
+        if access.temporary then {
+          if access.owner == 0 then access.owner = base
+          if payload == types.Slice then {
+            access.root = 0
+            access.loan = 0
+          }
+        }
         let given = access.loan != 0 && t.loans[int access.loan - 1].given && !borrows t base
         if given && contains t tree field Roots then access.loan = 0
         if t.recording_body && borrows t declared then {
@@ -2813,8 +2814,12 @@ fn owner t ref types.Table, tree ref types.Source, base u32, origin Origin -> Or
 -- Some preserves the payload's storage. A block or choice copies
 -- a fixed-size part to a temporary, except for results kept by address.
 fn temporary_value access Access -> Access = {
-  Access { link_field = access.link_field, capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local, wrapped = access.wrapped }
+  Access { link_field = access.link_field, capture = access.capture, local_array = access.local_array, linked = access.linked, token = access.token, loan = access.loan, scope = access.scope, owner = access.owner, origin = access.origin, part = access.part, root = access.root, storage = access.storage, pins = access.pins, parts = access.parts, expires = access.expires, temporary = access.temporary, borrowed_local = access.borrowed_local }
 }
+
+-- An option of a value that owns slices is built anew, so a slice read
+-- out of it is the temporary's.
+fn wraps_copy t ref types.Table, tree ref types.Source, value u32 -> bool = !reference t value && contains t tree value InlineSlice
 
 -- A choice or a block that gives a fixed array gives a copy, unless its
 -- elements contain mappings. A mapped handle keeps its original place.
@@ -4936,7 +4941,11 @@ fn named_value q ref Queue, t ref types.Table, tree ref types.Source, frame ref 
     let word = types.spelling tree n
     if lex.same word "None" then {
       access.root = ABSENT
-      if (outer t context).kind != types.Optional then types.reject t 10 "None needs an optional context"
+      let option = outer t context
+      if option.kind != types.Optional then types.reject t 10 "None needs an optional context" else if wraps_copy t tree option.a then {
+        access.expires = true
+        access.temporary = true
+      }
       return context
     }
     if resolve.builtin word then types.detail t 15 "a function is not a value" n.token 0 0 else types.detail t 7 "unresolved name" n.token 0 0
@@ -6922,7 +6931,11 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if frame.call.signature == 0 && lex.same (types.spelling tree tree.nodes[int n.a]) "Some" then {
           lend t frame.param value access
           access = temporary_value access
-          access.wrapped = !reference t value
+          if wraps_copy t tree value then {
+            if !access.temporary && access.expires && contains t tree value Roots then access.borrowed_local = true
+            access.expires = true
+            access.temporary = true
+          }
           if t.items[int value].kind == types.Unit then types.reject t 8 "Some needs a value"
           value = types.intern t types.Optional value 0
           place_output t tree stack[0..depth] frame value global_init body_result
