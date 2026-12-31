@@ -157,8 +157,8 @@ made up, the person's name for the other Garden, the secret, and which side this
 was. Nobody else ever hears the number. While the vault is absent, or locked since the
 start, or its item cannot be read, this Garden pairs with nobody and connects to
 nobody. If the vault refuses a change, the link cell reads the item again. What the
-vault has counts, and the page says that the new pairing was not kept or that the
-Garden was not forgotten.
+vault has counts, and the page says that the new pairing was not kept, that the
+Garden was not forgotten or that all is as it was.
 
 ### Retiring a program’s stored data
 

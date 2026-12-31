@@ -196,7 +196,8 @@ these, and the chance above depends on the first four.
    length before setting memory aside for it.
 6. **Pairing again adds.** Otherwise one lost APPROVE leaves two Gardens with different secrets.
    - Store the new secret beside the old one, later in the list, and only then send DATA. Each
-     end sends some as soon as it can.
+     end sends some as soon as it can. Until it is stored prove nothing, whatever the call
+     says it is for.
    - Delete the old one when DATA arrives under the new one, or a later call proves the new one.
      A call that proves the old one deletes nothing. Whoever stole it could undo the pairing.
    - Keep one unproven new secret for a Garden. The next pairing replaces it, and Forget

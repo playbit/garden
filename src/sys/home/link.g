@@ -336,7 +336,6 @@ fn keeper changes rchan int = {
       saving = false
     }
     confirm ()
-    ring CLOCK
   }
 }
 
@@ -392,10 +391,6 @@ fn keep reason Why = {
   ring KEEP
 }
 
--- Until the vault has everything, nobody begins to prove a pairing here. The other end
--- would forget the secret before a new one, which this end may have to go back to.
-fn unsaved -> bool = dirty || saving
-
 fn write -> bool = {
   if safe != Kept then return false
   saved.version = FORMAT
@@ -423,7 +418,7 @@ fn undo lost Why = {
 -- Once the vault has everything, live may hear from this Garden. The other end
 -- takes the first message as a sign that the secret is kept here.
 fn confirm = {
-  if live.id == 0 || live.kept || unsaved () then return
+  if live.id == 0 || live.kept || dirty || saving then return
   live.kept = true
   wait = 1sec
   owelist = true
@@ -670,7 +665,7 @@ fn called = {
   let id = asked
   let meet = askedmeet
   asked = 0
-  if held () || (if meet then !willing () else unsaved () || saved.entries.len == 0) then return
+  if held () || (if meet then !willing () else saved.entries.len == 0) then return
   if fresh.id != 0 && fresh.meet && !meet || fresh.p.stage == pair.CALLING && fresh.meet == meet && fresh.id < id then {
     owecall = true
     ring SPEAK
@@ -692,10 +687,15 @@ fn call meet bool = {
   ring SPEAK
 }
 
+-- What this end may prove. Until the vault has everything that is nothing. The
+-- other end would forget the secret before a new one, which this end may have to
+-- go back to. A meeting needs none of them.
+fn proven -> slice std.pair.Pairing = keys[0..(if dirty || saving then 0 else saved.entries.len)]
+
 -- The other end can know the symbols from here on.
 fn said = {
   use std.pair
-  let ok = pair.take (ref fresh.p) keys[0..saved.entries.len] (willing ()) note[HEAD..note.len] reply
+  let ok = pair.take (ref fresh.p) (proven ()) (willing ()) note[HEAD..note.len] reply
   if fresh.called && ok then fresh.meet = fresh.p.shown
   if !fresh.counted && (fresh.p.shown || fresh.meet && fresh.p.stage == pair.ANSWERED) then {
     fresh.counted = true
@@ -972,7 +972,7 @@ fn due now MonoTime -> MonoTime = {
       } else next = sooner next thereuntil
     }
   }
-  if safe == Kept && !unsaved () && live.id == 0 && fresh.id == 0 && saved.entries.len > 0 then {
+  if safe == Kept && live.id == 0 && fresh.id == 0 && saved.entries.len > 0 then {
     if now >= callat then {
       call false
       callat = now + wait
@@ -1004,6 +1004,7 @@ fn obey orders rchan Order = {
           if saved.entries[i].id == o.friend then saved.entries[i].name = o.name
         }
         if page == Met && met == o.friend then page = Closed
+        why = Fine
         keep Unchanged
       }
       Forget => if find o.friend >= 0 then {

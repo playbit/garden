@@ -529,7 +529,7 @@ fn full = {
 -- The page that she opened with room for one more must not outlive the room.
 -- The vault takes the first change and refuses the second.
 fn crowded a ref Person = {
-  use sys.home.link std.pair
+  use sys.home.link std.pair std.time
   see a Ready
   assert a.news.friends.len == pair.LIMIT
   moods[ANNA] = Full
@@ -541,51 +541,62 @@ fn crowded a ref Person = {
   ask a link.Rename 2
   told a link.Unchanged
   assert a.news.friends[1].name.len == 1
+  moods[ANNA] = Well
+  ask a link.Rename 2
+  told a link.Fine
+  while (kept ANNA).entries[1].name.len > 0 { time.sleep 10ms }
   moods[ANNA] = Slow
   ask a link.Forget 1
   told a link.Fine
-  std.time.sleep 300ms
+  time.sleep 300ms
   ask a link.Rename 2
-  std.time.sleep 100ms
+  time.sleep 100ms
   moods[ANNA] = Full
   told a link.Unchanged
   assert a.news.friends.len == pair.LIMIT - 1 && (kept ANNA).entries.len == pair.LIMIT - 1
   moods[ANNA] = Well
 }
 
--- She has just called, and would again after a second. She neither calls nor
--- answers while her vault has not kept two changes, and does then.
+-- She proves no pairing while her vault has not kept a change, and does then.
+-- He says that he calls to meet, which nobody can check before he is known.
 fn early a ref Person, e ref Ear = {
-  use sys.home.link
-  heard e link.CALL
+  see a Ready
+  ask a sys.home.link.Enter 0
+  see a Looks
   moods[ANNA] = Slow
-  ask a link.Rename 2
-  std.time.sleep 200ms
-  ask a link.Rename 3
-  var out = buffer 4000 byte
-  let meet = arr 1 byte
-  framed (ref out) link.CALL 1 meet
-  say out
-  let quiet = monotime () + 1500ms
-  loop {
-    select {
-      recv e.rx _ => panic "home_link: she speaks before her vault has it"
-      until quiet => break
-    }
-  }
-  heard e link.CALL
-  say out
-  heard e link.SAY
+  ask a sys.home.link.Rename 2
+  std.time.sleep 100ms
+  if proves 1 e then panic "home_link: she proves what her vault may not keep"
+  std.time.sleep 1500ms
+  assert proves 2 e
   moods[ANNA] = Well
 }
 
-fn heard e ref Ear, wanted byte = {
-  let late = monotime () + 10sec
+-- Whether she proves the third pairing to its other end.
+fn proves id u64, e ref Ear -> bool = {
+  use sys.home.link std.pair
+  var c = Call { id = id }
+  var known = arr 1 pair.Pairing
+  known[0].secret[0] = 3
+  known[0].side = 2
+  assert pair.call (ref c.p) false
+  var out = buffer 4000 byte
+  var meet = arr 1 byte
+  meet[0] = 1
+  framed (ref out) link.CALL id meet
+  say out
+  let late = monotime () + 5sec
   loop {
     select {
       recv e.rx bytes => {
-        let kind, _, _ = opened (try bytes)
-        if kind == wanted then return
+        let kind, about, body = opened (try bytes)
+        if about != id then continue
+        if kind == link.BYE then return false
+        if kind != link.SAY then continue
+        var message = body
+        assert pair.take (ref c.p) known false message[0..message.len] c.out
+        if c.p.stage == pair.READY then return true
+        say (letter id c.out[0..c.p.reply])
       }
       until late => panic "home_link: she says nothing"
     }
