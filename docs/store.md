@@ -2184,12 +2184,14 @@ the first collection after that. The count a collection answers has each
 copy in it, as has the cache's limit of 1 GiB. A listing shows a binary
 once. When the header of a copy cannot be read, the other copy's is read
 and both stay, so that a start or a push can mend the damage. When
-neither can be read, the collection is refused. During a request both
-entries of what it names stay. Pins that name a P or a B are not
-converted, since a hash does not say which build was meant. They keep
-the rows of every toolchain that has one, and what those rows reach. A
-row of the current toolchain whose binary is saved stays too, so that
-the next start from source is still a cache hit. Its edges keep nothing.
+neither can be read, the collection is refused. It reads only the first
+2 MiB of each, so it does not notice damage further in and can delete
+the spare that would have mended it. During a request both entries of
+what it names stay. Pins that name a P or a B are not converted, since a
+hash does not say which build was meant. They keep the rows of every
+toolchain that has one, and what those rows reach. A row of the current
+toolchain whose binary is saved stays too, so that the next start from
+source is still a cache hit. Its edges keep nothing.
 
 A program is pinned by hash as before, with a line on the console, when
 it reaches over 16 programs and blob catalogs or has a blob that cannot
