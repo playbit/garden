@@ -161,7 +161,8 @@ def run(out, tree):
 
     garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
            "_build/apps/gateway.g.bin", "_build/apps/source.bin")
-    shutil.copytree(home.ROOT / "src", tree, ignore=shutil.ignore_patterns("c", ".base"))
+    # Home compiles the editor from this tree, which needs none of the tests.
+    shutil.copytree(home.ROOT / "src", tree, ignore=shutil.ignore_patterns("c", ".base", "tests"))
     garden("src", "import", tree)
     garden("halt")
     beside_a_thread(shot)

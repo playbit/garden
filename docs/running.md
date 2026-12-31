@@ -3279,14 +3279,14 @@ The supplier checks the bytes before and after closing.
 
 ### Rewriting a passage with the model
 
-After `gmake`, `python3 -B tests/editor-rewrite.py` opens Home's Clock
-document in the text editor while a thread of Home's waits for the same
-model. A [script](../src/tests/text_editor/model.g) plays the model behind
-the llm cell's own queue, so it takes no weights. The editor says that one
-answer is ahead, then shows the new text. The test replaces, undoes and
-saves it, has answers fail, stops one, and closes the editor while it
-queues. The thread must have its whole answer both times. `--out` keeps
-screenshots.
+After `gmake` and `tools/build-app.sh tests.text_editor.model.main`,
+`python3 -B tests/editor-rewrite.py` opens Home's Clock document in the text
+editor while a thread of Home's waits for the same model. That
+[script](../src/tests/text_editor/model.g) plays the model behind the llm
+cell's own queue, so it takes no weights. The editor says that one answer is
+ahead, then shows the new text. The test replaces, undoes and saves it, has
+answers fail, stops one, and closes the editor while it queues. The thread
+must have its whole answer both times. `--out` keeps screenshots.
 
 With the [weights](llm_plan.md#trying-it) and `src/` in the store
 `llmstore`, this boots the desktop's Home with the G model. Choose
