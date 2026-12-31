@@ -96,7 +96,7 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
 fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, locals slice instance.Local, id u32, value u32 = {
   if value == 0 then return
   let ty = instance.outer g value
-  if !instance.contains g tree (if ty.kind == types.Ref then ty.a else value) instance.Handles then return
+  if !instance.contains g tree value instance.Reached then return
   let n = types.operand tree id
   if n.kind == parse.Name then {
     if ty.kind == types.Optional && lex.same (types.spelling tree n) "None" then return
@@ -132,7 +132,11 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     }
     parse.Call => if !frame.local_call || frame.call.vertex == 0 then argument g tree frame.node id ty
     parse.Construct => push g.projections Field { frame.node, frame.subject, id }
-    parse.Return => { let _ = join g id def }
+    parse.Return => {
+      var i = if p.b == 0 then stack.len else 0
+      while i != 0 && !stack[i - 1].callbacks { i = i - 1 }
+      let _ = join g id (if i == 0 then def else stack[i - 1].arg)
+    }
     parse.Block => if n.next == 0 then { let _ = join g id frame.node }
     parse.IfLet | parse.For => if p.a == id then {
       let _ = join g id (u32 tree.nodes.len + p.token)
@@ -159,6 +163,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
+    parse.Select => if id == tree.nodes[int frame.arg].c then { let _ = join g id frame.node }
     parse.Multi | parse.Index | parse.If | parse.Await => { let _ = join g id frame.node }
     _ => { }
   }
@@ -170,21 +175,12 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
 -- A pair records its payload type in place of a field token.
 -- Unbuffered messages can keep endpoints private, but an opaque
 -- grant in the same record requires Bedrock for every attachment.
-fn finish g ref types.Table, tree ref types.Source, fields slice u32 = {
+fn finish g ref types.Table, tree ref types.Source = {
   var message = buffer bool
   for _ in 0..g.parents.len { push message false }
   for f in g.projections {
-    if f.part != 0 then continue
-    let item = instance.outer g f.token
-    if item.kind == types.Named then {
-      for j in 0..int item.count {
-        let field = instance.outer g fields[int item.first + j]
-        let part = if field.kind == types.Optional then instance.outer g field.a else field
-        if part.kind == types.Cap || part.kind == types.Cell || part.kind == types.Program then {
-          let _ = join g f.base 0
-          break
-        }
-      }
+    if f.part == 0 && instance.contains g tree f.token instance.Grants then {
+      let _ = join g f.base 0
     }
   }
   var changed = true

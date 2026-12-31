@@ -1514,6 +1514,8 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 `gmake firecracker` builds the media for a Linux arm64 host and
 `python3 tests/firecracker/test.py` checks the runner on the Mac.
 See [Garden on Firecracker](firecracker.md).
+`python3 tests/firecracker/service.py` checks the
+[service that hands out workers](hosting.md#run-it).
 
 ### Boot an arm64 virt disk
 
@@ -3246,6 +3248,16 @@ with the branch.
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
 
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
@@ -3706,7 +3718,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)
@@ -3949,7 +3964,7 @@ grant returns `Denied`. Publishing close returns `Conflict` if the file or
 the parent of a staged creation has disappeared.
 
 The service supports ten concurrent sessions, sixteen live handles including
-list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
+list iterators, 16,384 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
@@ -4174,6 +4189,18 @@ after its helper appears, and submit a new request from main. The fixture
 reports the dropped conversation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
+### A project as large as Garden
+
+```sh
+gmake _build/storeverify _build/tests/fs_pack.g.bin
+python3 -B tests/fs-pack.py
+```
+
+One cell saves ten packs of 393 entries, 34 MB of random bytes in all, on
+a fresh disk. It first sends five wrong packs, and none leaves anything
+behind. A second boot finds every file, compares 280 of them and saves
+one more. The test prints how long each step took and what the store holds.
+
 ### Waiting for a file to change
 
 ```sh
@@ -4205,9 +4232,11 @@ python3 -B tests/record-lookup.py
 ```
 
 A small program owns an archive as the filesystem does and
-[times lookups](measurements/record-lookup.md) as its index grows. After a
-cold start the test counts the blocks Bedrock loaded. It fails if a lookup
-loads the index again. A second disk times opening a project with 500 saves.
+[times lookups](measurements/record-lookup.md) as its index grows. The same
+program does it with [its default store](measurements/default-store-lookup.md),
+where a project in Home keeps its records. After a cold start the test counts
+the blocks Bedrock loaded. It fails if a lookup loads the index again. A third
+disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 

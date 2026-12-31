@@ -86,7 +86,7 @@ fn snapshot owner int, scope int, q ref std.fs.Request, gate ref membership.jour
 -- provider waits and rebuild the snapshot before serializing any rows.
 fn hydrate owner int, scope int, generation int, gate ref membership.journal.Gate -> std.fs.Status = {
   use std.fs
-  var missing = buffer tree.FILES int
+  var missing = buffer int
   for i in 0..copies.rows.len {
     if !firstblob i then continue
     let row = ref copies.rows[i].info
@@ -110,7 +110,8 @@ fn hydrate owner int, scope int, generation int, gate ref membership.journal.Gat
 }
 
 -- The packet has already been checked in private memory. Bind the staged
--- record to the same expected Blob ID before publishing it.
+-- record to the same expected Blob ID before publishing it. The copy's own
+-- synchronous record makes all the bodies before it durable at once.
 fn retain info ref std.fs.FileInfo, payload str -> std.fs.Status = {
   let existing = blobs.pin info.blob
   if existing.status == blobs.Ok then return std.fs.Ok
@@ -127,7 +128,7 @@ fn retain info ref std.fs.FileInfo, payload str -> std.fs.Status = {
     }
     pos = end
   }
-  status (blobs.finishchecked (load int info.descriptor 16) (load int info.descriptor 24) true info.blob).status
+  status (blobs.finishchecked (load int info.descriptor 16) (load int info.descriptor 24) false info.blob).status
 }
 
 -- Offsets refer to the receiver's private packet. Inspect every distinct
@@ -203,7 +204,8 @@ fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.jour
     if (entry.born > f.generation || entry.retired > f.generation) && blobs.same entry.name name then return fs.Reply { status = fs.Conflict }
     b = entry.sibling
   }
-  if blobs.same domain (arr 32 byte) then return fs.Reply { status = fs.Denied }
+  let plain = q.mode == fs.COPY_PLAIN
+  if !plain && blobs.same domain (arr 32 byte) then return fs.Reply { status = fs.Denied }
   if q.count < HEADER + TAG || q.count > LIMIT then return fs.Reply { status = fs.Invalid }
   if let mem = q.memory then {
     let size = memsize mem
@@ -211,15 +213,20 @@ fn imported owner int, scope int, q ref std.fs.Request, gate ref membership.jour
     if let bytes = map mem then {
       if let localmem = memcreate ((q.count + 4095) / 4096 * 4096) then if let packet = map localmem then {
         std.blit packet[0..q.count] bytes[0..q.count]
-        let end = q.count - TAG
-        let tag = std.quic.crypto.hmac domain (sha256 packet[0..end])
+        let end = if plain then q.count else q.count - TAG
         var different = byte 0
-        for j in 0..TAG { different = different | tag[j] ^ packet[end + j] }
+        if !plain then {
+          let tag = std.quic.crypto.hmac domain (sha256 packet[0..end])
+          for j in 0..TAG { different = different | tag[j] ^ packet[end + j] }
+        }
         if different != 0 || load int packet 56 != f.reservation.mode || !fs.same f.token (try decode fs.Token packet[32..56]) then return fs.Reply { status = fs.Denied }
         if epoch_archive.active () && (!membership.journal.current.pinned || !blobs.same f.membership epoch_archive.selected.head) then return fs.Reply { status = fs.Denied }
         if epoch_archive.active () && load int packet 24 > epoch_wire.MEMBER_FACTS then return fs.Reply { status = fs.Full }
         let loaded = unpack tree.nodes[scope].view packet[0..end] f.reservation.mode
         if loaded != fs.Ok then return fs.Reply { status = loaded }
+        if plain then for j in 0..copies.rows.len {
+          if let _ = copies.rows[j].info.alias then return fs.Reply { status = fs.Denied }
+        }
         if epoch_archive.active () then return copy_import.publish gate scope i name packet[0..end]
         if !collection.active && copies.onto occupied then return fs.Reply { status = fs.Occupied }
         for j in 0..copies.rows.len {

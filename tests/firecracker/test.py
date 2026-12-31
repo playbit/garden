@@ -8,6 +8,7 @@ guest's vsock ports and the store, not Firecracker. On a Linux parent pass
 --vmm firecracker, and --kvm where there is no Nitro.
 """
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -185,6 +186,26 @@ def outcomes(bench):
         done = subprocess.run(words, capture_output=True, text=True, timeout=40)
         state = json.loads((run / "state.json").read_text())
         check(f"{what}: {outcome}, {code}", (state.get("outcome"), done.returncode) == (outcome, code), done)
+
+    sys.path.insert(0, str(ROOT / "host/firecracker"))
+    from run import CELLS_MAX, Boot
+    boot = Boot(argparse.Namespace(dir=bench.tmp / "many"))
+    boot.run.mkdir()
+    boot.began = 0
+    for cell in range(3 * CELLS_MAX):
+        boot.read_line(b"bedrock: cell %d: exit 0: exits=1" % cell)
+    boot.read_line(b"bedrock: all cells exited")
+    check("a guest that names cells forever fills no memory and does not complete",
+          len(boot.state["cells"]) == CELLS_MAX + 1 and boot.judge(0) == ("a cell failed", 1), len(boot.state["cells"]))
+
+    async def lives():
+        for _ in range(40):
+            boot.opened("agent", boot)
+            await asyncio.sleep(.01)
+        return len(os.listdir("/dev/fd"))
+    boot.guest, before = None, len(os.listdir("/dev/fd"))
+    check("a guest that starts itself again and again uses up no sockets", asyncio.run(lives()) < before + 10
+          and len(list(boot.run.glob("*.sock"))) == 1, "")
 
     # More than a socket holds and less than the runner does, so that the VM is
     # gone while its last bytes are still in the runner.

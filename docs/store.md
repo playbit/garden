@@ -709,11 +709,11 @@ space ID and a signed little-endian 64-bit length. All other KV keys remain
 available to the owner. The length selects the local placement.
 
 The KV writes changed pages at its frontier, so the pages that one lookup
-visits end up in several 2 MiB blocks. A mounted archive is looked up through
-the mapping its writer keeps, whose blocks stay resident until Bedrock
-evicts them. A program on its default store takes a snapshot of each block
-for each lookup, since opening the store would format an empty one.
-[What each costs](measurements/record-lookup.md)
+visits end up in several 2 MiB blocks. A lookup reads the mapping that the
+archive's one writer keeps, whose blocks stay resident until Bedrock evicts
+them. Opening a default store would format an empty one, so a program on its
+default store looks in a snapshot until it finds or saves its first record.
+[What a lookup costs](measurements/default-store-lookup.md)
 
 | Length | Child |
 | --- | --- |
@@ -1281,7 +1281,7 @@ unchanged. Replay gives it the same events as its arrival did. So a disk from be
 and another replica's older saves still join. New saves are always
 `GRDNFIL9`, which an earlier reader refuses. The journal key, the generation
 limit and the File ID interval are shared by all branches. A record after
-which a branch would show more than 4,096 files and folders, its root
+which a branch would show more than 16,384 files and folders, its root
 included, is `Full` and is not stored, whether or not that branch is open.
 So is one after which the catalogue would have had more than 1,024 entries
 besides Main, closed ones included.

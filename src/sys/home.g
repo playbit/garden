@@ -246,6 +246,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     sharing.advance ()
     devices.advance ()
     llm.pump ()
+    tests.advance g
     real.pump g
     if ui.due () then {
       draw w
@@ -276,6 +277,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv review.reports report => review.take report
         recv relay.slots[0].asks question => relay.take 0 question
         recv relay.slots[1].asks question => relay.take 1 question
+        recv relay.slots[2].asks question => relay.take 2 question
+        recv tests.reports report => tests.take report
         recv versions.reports report => versions.take report
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result

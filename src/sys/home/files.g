@@ -32,6 +32,7 @@ global tick opt MonoTime
 
 fn deadline -> opt MonoTime = {
   var log = cell.deadline ()
+  if let poll = tests.due () then log = Some (if let t = log then if t < poll then t else poll else poll)
   if let look = projects.due then log = Some (if let t = log then if t < look then t else look else look)
   if let t = tick then {
     if let other = log then { if other < t then return Some other }

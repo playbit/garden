@@ -18,10 +18,10 @@ concurrent client-initiated bidirectional streams per connection, including
 stream 0. Only stream 0 has a fixed assignment. A client must respect the
 stream credit advertised by its peer. An older relay may grant fewer streams.
 
-The native guest reserves five local slots. With at least five streams of
-credit it can keep discovery, its selected store and Source joined while a
-retained upload waits for bytes. Extra stream credit does not increase the
-connection receive window.
+With at least five streams of credit the native guest can keep discovery,
+its selected store and Source joined while a retained upload waits for
+bytes. It opens more within the relay's credit and [its own
+limits](../docs/quic.md#stream-capacity).
 
 ### Frames
 
