@@ -2357,6 +2357,19 @@ fn main = { assert (view { TAIL }) == 5 }"""
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E022 probe.{site} "))
 
+    # These rules once ran on raw source alone.
+    for name, call, why in (
+        ("borrow_roots", "let _ = inpair true", "E021 probe.inpair:1 "), ("holders", 'wrapped (User { "abc", 1 })', "E021 probe.wrapped:1 "),
+        ("scope_temps", "let _ = elsecopy true", "E021 probe.elsecopy:1 "), ("moved", "indexed ()", "E027 probe.indexed:3 "),
+        ("moved", "rebuildall ()", "E027 probe.rebuildall:2 "), ("moved", "rebuildif true", "E027 probe.rebuildif:2 "),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            text = re.sub(r"^-- .*\n", "", Path(f"lang/test/err_{name}.g").read_text(), flags=re.M)
+            (tree / "probe.g").write_text(f"{text}\nfn main = {{ {call} }}\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
+
     # The loan forces a cross-cell layout check. A valid first field
     # must not hide the local-only type of the second.
     with tempfile.TemporaryDirectory() as tmp:

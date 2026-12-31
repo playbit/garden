@@ -91,24 +91,22 @@ fn uses_bound tree ref types.Source, node u32, name str -> bool = {
   false
 }
 
--- A build also refuses to read an option in the value that replaces it.
--- The option is dropped before the value is built. The rest is for the
--- checker.
+-- An assignment closes what it replaces before it builds the new value,
+-- so that value cannot read the old one.
 fn check_held t ref types.Table, tree ref types.Source, stack slice instance.Frame, local ref instance.Local, slot int, moving bool = {
   if !instance.contains t tree local.ty instance.Handles then return
-  let checking = types.recovering t
   for i in 0..stack.len {
     let frame = stack[i]
     let n = tree.nodes[int frame.node]
-    if checking && n.kind == parse.Prefix && n.flags == 3 && frame.param != 0 && frame.access.token == local.token && moving then {
+    if n.kind == parse.Prefix && n.flags == 3 && frame.param != 0 && frame.access.token == local.token && moving then {
       types.detail t 27 "form needs handle" local.token 0 0
       return
     }
-    if checking && n.kind == parse.Index && moving && (frame.access.token == local.token || tree.nodes[int n.a].kind == parse.Index && uses_bound tree tree.nodes[int n.a].b (instance.local_name tree local.token)) then {
+    if n.kind == parse.Index && moving && (frame.access.token == local.token || tree.nodes[int n.a].kind == parse.Index && uses_bound tree tree.nodes[int n.a].b (instance.local_name tree local.token)) then {
       types.detail t 27 "handle already moved or dropped" local.token 0 t.statement
       return
     }
-    if (checking || (instance.outer t local.ty).kind == types.Optional) && n.kind == parse.Assign && frame.mark == slot && frame.param != 0 && (instance.contains t tree local.ty instance.VariableSize || instance.contains t tree local.ty instance.InlineSlice) then {
+    if n.kind == parse.Assign && frame.mark == slot && frame.param != 0 && (instance.contains t tree local.ty instance.VariableSize || instance.contains t tree local.ty instance.InlineSlice) then {
       let rhs = tree.nodes[int n.b]
       if rhs.kind == parse.Construct && i + 2 == stack.len && tree.nodes[int stack[i + 1].node].kind == parse.Construct then continue
       if rhs.kind == parse.Construct && i + 3 == stack.len && tree.nodes[int stack[i + 2].node].kind == parse.Field then continue
