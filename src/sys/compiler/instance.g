@@ -61,6 +61,19 @@ type Operand = rec node u32, ty u32
 
 type LocalSlot = rec token u32, position u32
 
+-- What a function or a block does to persistent storage, or what a
+-- global's initializer calls. The vertex is 0 in an initializer. The target
+-- of a read or a write is a root's definition plus one, or 0 for the private
+-- records of the default store. That of a started program is the spawn, and
+-- that of an initializer the vertex that it calls.
+type StoreKind = enum#byte Reads#0 | Writes#1 | Programs#2 | Initializes#3
+
+type Store = rec
+  vertex u32,
+  owner u32,
+  target u32,
+  kind StoreKind
+
 type Queue = rec
   check_only bool,
   declarations bool,
@@ -440,9 +453,11 @@ fn connect q ref Queue, t ref types.Table, edges ref buffer Call, node u32, targ
       return
     }
     q.edge_count = q.edge_count + 1
-  }
+  } else if target != 0 then store q t destination Initializes
   push edges Call { node, target, u16 destination, u16 q.active, t.read_cursor }
 }
+
+fn store q ref Queue, t ref types.Table, target u32, kind StoreKind = push t.stores Store { q.active, t.member, target, kind }
 
 fn call q ref Queue, t ref types.Table, edges ref buffer Call, node u32, f Function -> u32 = {
   let id = require q t f
@@ -2602,7 +2617,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Reached#12 | Grants#13
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
@@ -2619,6 +2634,8 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
   }
 }
 
+fn grant kind types.Kind -> bool = kind == types.Cap || kind == types.Cell || kind == types.Program
+
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
@@ -2633,16 +2650,19 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
 -- Generic records and enums have no declared layout until
 -- specialized. A fixed array or option can still declare a
 -- link even when the type it reaches is a variable.
+-- Reached finds a handle behind references, views and links too,
+-- and takes a type deeper than 64 to have one. Grants finds the
+-- handles whose rights only Bedrock can check.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-      if part != Mapping then return part == Handles
+      if part != Mapping then return part == Handles || part == Reached || part == Grants && grant (outer t root).kind
     }
     types.Object => return part == Objects
-    types.Ref | types.View => return part == Roots || part == StackResult || part == TupleRoots
-    types.Slice => return part == StackResult
-    types.Link => return links
+    types.Ref | types.View => if part != Reached then return part == Roots || part == StackResult || part == TupleRoots
+    types.Slice => if part != Reached then return part == StackResult
+    types.Link => if part != Reached then return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
@@ -2669,7 +2689,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     let x = outer t (u32 id)
     match x.kind {
       types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-        if part == Handles then return true
+        if part == Handles || part == Reached || part == Grants && grant x.kind then return true
         if part == Mapping then {
           if x.kind == types.Opened then return true
           if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display" || x.a == types.capability "Any") then return true
@@ -2689,11 +2709,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       }
       _ => { }
     }
+    if depth == 64 && part == Reached then return true
     if depth == 64 && (part == Objects || part == Handles) then continue
     if part == InlineSlice && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Packed || x.kind == types.Tuple) then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Named && x.variable) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
+      types.Ref | types.View | types.Slice | types.Link => if part == Reached then types.append_field t work lex.MAX x.a
       types.Tuple => if !sized_part && part != Roots then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
@@ -2848,6 +2870,13 @@ fn object_field t ref types.Table, arg parse.Node, value u32, access Access, exp
   if access.deprecated != 0 then types.detail t 37 "deprecated field" access.deprecated 0 0
   if access.made then types.detail t 14 "field only set at construction" access.made_field 0 access.made_type
   ty.a
+}
+
+-- The definition whose field or element an operand is, or -1.
+fn place_root tree ref types.Source, node u32 -> int = {
+  var n = types.operand tree node
+  while n.kind == parse.Field || n.kind == parse.Index { n = types.operand tree n.a }
+  fold.declaration tree n
 }
 
 -- Advance through the roots or slots in source order. Only the
@@ -5391,6 +5420,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     let value = named_value q t tree frame n context calls access
     read_data t tree n false
     if !access.place then return value, Temporary
+    if access.persistent then store q t (u32 (fold.declaration tree n) + 1) Reads
     let _ = join_use t value t.uses.len
     return value, Rooted
   }
@@ -6013,20 +6043,11 @@ fn construction_step q ref Queue, t ref types.Table, tree ref types.Source, fram
   return 0, result, Access { capture = frame.access.capture, linked = frame.access.linked, loan = frame.access.loan, root = frame.access.root, expires = true, temporary = true, borrowed_local = frame.access.borrowed_local }
 }
 
-fn check_program_argument q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, frame ref Frame, n parse.Node, value u32, access Access, inferred opt view u32, calls ref buffer u32 -> u32 = {
+fn check_program_argument q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, n parse.Node, value u32, access Access, calls ref buffer u32 -> u32 = {
   if frame.param == 0 then {
     frame.access.token = access.token
     frame.param = program_argument t tree value frame.arg
     if t.error.len != 0 then return 0
-    if let _ = inferred then {
-      let target = resolve.invocation tree.nodes n
-      if !q.check_only && program_head tree target == target.a then {
-        if let out = t.output then {
-          let _ = validate.spawn_site out tree b n tree.definitions[int t.member]
-        }
-      }
-      if t.error.len != 0 then return 0
-    }
     selection q t tree calls frame.node frame.param
     return frame.arg
   } else {
@@ -6096,6 +6117,10 @@ fn builtin_result q ref Queue, t ref types.Table, tree ref types.Source, stack s
     return result, 0, 0, 0
   }
   if persistent_call word then {
+    if lex.same word "commit" || lex.same word "openobj" || lex.same word "newobj" && frame.param == 0 || lex.same word "moveobj" then {
+      let root = place_root tree frame.arg
+      if root >= 0 && tree.nodes[int tree.definitions[root].node].kind == parse.Persist then store q t (u32 root + 1) Writes
+    }
     let result, expected = persistent_argument t tree word frame value access
     return result, frame.arg, expected, 0
   }
@@ -6505,7 +6530,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       }
       parse.Prefix => {
         if n.flags == 3 then {
-          id = check_program_argument q t tree b frame n value access inferred calls
+          id = check_program_argument q t tree frame n value access calls
           if id != 0 then {
             depth = save stack depth frame
             context = frame.param
@@ -7874,6 +7899,7 @@ fn begin_prefix q ref Queue, graph ref buffer Vertex, t ref types.Table, tree re
     let target = start_call t tree n
     if t.error.len != 0 then return 0, false
     if n.flags == 3 then {
+      store q t frame.node Programs
       frame.arg = target.b
       return program_head tree target, false
     }
@@ -7888,6 +7914,7 @@ fn begin_prefix q ref Queue, graph ref buffer Vertex, t ref types.Table, tree re
 -- fall through to ordinary call and argument checking.
 fn begin_builtin q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, fnc Function, frame ref Frame, n parse.Node, edges ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, context u32, access ref Access, ordinals slice u32 -> u32, u32 = {
   let word = types.spelling tree tree.nodes[int n.a]
+  if bind.record_call word then store q t 0 Writes
   if lex.same word "yield" || lex.same word "send" || lex.same word "recv" then suspend q graph t s
   if lex.same word "binary" || lex.same word "bedrock" then {
     let decl = tree.nodes[int tree.definitions[int fnc.member].node]

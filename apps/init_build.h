@@ -13,8 +13,15 @@ static void compiled_key(
     memcpy(key + BINARY_KEY, toolchain, 32);
 }
 
-static void binding_tag(
-    const uint8_t key[COMPILED_KEY], const uint8_t* metadata, uint32_t len, uint8_t tag[32]) {
+/* HMAC-SHA-256 under the installation key. Domains have one length, and
+ * a's length is fixed within a domain, so no two uses share a message. */
+static void keyed_tag(
+    const char     domain[18],
+    const uint8_t* a,
+    uint32_t       a_len,
+    const uint8_t* b,
+    uint32_t       b_len,
+    uint8_t        tag[32]) {
     struct sha256 h;
     uint8_t       pad[64], inner[32];
     memset(pad, 0x36, sizeof pad);
@@ -22,10 +29,9 @@ static void binding_tag(
         pad[i] ^= cache_secret[i];
     sha256_init(&h);
     sha256_update(&h, pad, sizeof pad);
-    static const char domain[] = "garden-g2-cache-v2";
-    sha256_update(&h, domain, sizeof domain - 1);
-    sha256_update(&h, key, COMPILED_KEY);
-    sha256_update(&h, metadata, len);
+    sha256_update(&h, domain, 18);
+    sha256_update(&h, a, a_len);
+    sha256_update(&h, b, b_len);
     sha256_final(&h, inner);
     for (uint32_t i = 0; i < sizeof pad; i++)
         pad[i] ^= 0x36 ^ 0x5c;
@@ -33,6 +39,43 @@ static void binding_tag(
     sha256_update(&h, pad, sizeof pad);
     sha256_update(&h, inner, sizeof inner);
     sha256_final(&h, tag);
+}
+
+static bool same_tag(const uint8_t a[32], const uint8_t b[32]) {
+    uint8_t diff = 0;
+    for (uint32_t i = 0; i < 32; i++)
+        diff |= a[i] ^ b[i];
+    return diff == 0;
+}
+
+static void binding_tag(
+    const uint8_t key[COMPILED_KEY], const uint8_t* metadata, uint32_t len, uint8_t tag[32]) {
+    keyed_tag("garden-g2-cache-v2", key, COMPILED_KEY, metadata, len, tag);
+}
+
+/* What init says of a version 5 selection, in its slot. PREPARED: this
+ * installation's init built it from the source its header names. CHOSEN:
+ * the owner then asked for it by CHOOSE or ACTIVATE. The binding covers
+ * the foundation, every program's P and B, their order and their edges. */
+enum approval { PREPARED = 'p', CHOSEN = 'c' };
+
+static void approval_tag(enum approval kind, const uint8_t binding[32], uint8_t tag[32]) {
+    uint8_t who[1 + sizeof installation] = { (uint8_t)kind };
+    memcpy(who + 1, installation, sizeof installation);
+    keyed_tag("garden-selection-1", who, sizeof who, binding, 32, tag);
+}
+
+/* False too when this boot has no key to check with. */
+static bool tagged(const struct sys_boot_slot* s, enum approval kind) {
+    if (!installation_granted || s->version != SYS_BOOT_SLOT_APPROVED)
+        return false;
+    uint8_t tag[32];
+    approval_tag(kind, s->binding, tag);
+    return same_tag(tag, s->approval);
+}
+
+static bool vouched(const struct sys_boot_slot* s) {
+    return tagged(s, PREPARED) || tagged(s, CHOSEN);
 }
 
 static uint32_t metadata_size(const struct build_metadata* m) {
@@ -49,11 +92,9 @@ static int authenticated(
     uint32_t n = metadata_size(m);
     if (!n || (uint64_t)len != BUILD_TAG_SIZE + n)
         return 0;
-    uint8_t tag[32], diff = 0;
+    uint8_t tag[32];
     binding_tag(key, row + BUILD_TAG_SIZE, n, tag);
-    for (uint32_t i = 0; i < sizeof tag; i++)
-        diff |= tag[i] ^ row[i];
-    return diff == 0;
+    return same_tag(tag, row);
 }
 
 static void selection_begin(struct prepared_selection* s, const uint8_t code[32]) {

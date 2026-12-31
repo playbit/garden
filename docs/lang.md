@@ -1041,7 +1041,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.open_boot instance header target` | `int` | Open the v4 selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
+| `std.instance.open_boot instance header target` | `int` | Open the selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
 | `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
@@ -1404,7 +1404,8 @@ declare up to 31 such names of up to 64 bytes each. The child's entry,
 its calls and its global initializers determine which names it needs.
 A missing binding gives `chess needs shared`. A reachable `commit` of a
 bound root gives `chess writes shared` even on a conditional path. Both
-are build errors (`E030`). A direct start supplies no bindings.
+are build errors (`E030`), which name the first store in alphabetical
+order. A direct start supplies no bindings.
 
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are

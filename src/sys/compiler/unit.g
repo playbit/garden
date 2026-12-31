@@ -2145,6 +2145,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var layouts = buffer placement.Value
   var reads = buffer u32
   var pending = buffer u32
+  var stores = buffer instance.Store
   let storage = try memcreate (((s.definitions.len + 1) * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
   var operands = buffer instance.Operand
@@ -2153,7 +2154,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var diagnostics = buffer types.Issue
   var cycles = buffer u32
   var waits = buffer u32
-  var t = types.Table { check_only = mode == Whole || mode == Named, cycles = Some (ref cycles), waits = Some (ref waits), issues = Some (ref diagnostics), parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var t = types.Table { check_only = mode == Whole || mode == Named, cycles = Some (ref cycles), waits = Some (ref waits), issues = Some (ref diagnostics), parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending, stores = ref stores }
   push t.items types.Type { }
   var order = buffer u32
   var executable = buffer u32
@@ -2297,7 +2298,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder messages (if typed then Some inferred[0..inferred.len] else None)
   if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
   if t.error.len == 0 && diagnostics.len == 0 && out.len == 0 && entry then {
-    validate.spawned_programs out tree b q
+    validate.spawned_programs out t tree b s q edges[0..edges.len]
     if out.len != 0 then return 1
     if executable.len != 0 then tree.program = executable[0..executable.len]
     let refused = late.whole out t tree
