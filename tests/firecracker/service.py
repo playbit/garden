@@ -258,8 +258,6 @@ class Bench:
         """Start a program behind the service's back. What it gets tells how
         many cells this life of the guest made before."""
         guest = self.agent(a)
-        while any(label[0] != "/" for _, label in cells(guest).values()):
-            time.sleep(.05)  # one that still runs has its slot, and the next gets another
         said = guest.guest(START, start(self.program(name)))
         guest.close()
         target = next(data for kind, data in said if kind == STARTED)
@@ -568,8 +566,10 @@ def crashes(bench, *names):
                 launch, runs = c.outcome(a, ask), 1
             else:
                 with open(os.devnull, "w") as null, contextlib.redirect_stdout(null):
-                    bench.give(a, "ping.main").close()
+                    guest = bench.give(a, "ping.main")
                 launch = c.launch(a, ask, program)
+                # One that still runs has its slot, and the one to count by would get another.
+                until("  its program is over", lambda: all(name[0] == "/" for _, name in cells(guest).values()), 60)
                 runs = bench.incarnation(a)[1] - base
             want = known.get((name, when), (COMPLETED, WATCHED, 1))
             check(f"  its launch is {want}", (launch.state, launch.evidence, runs) == want, (launch, runs))
@@ -802,7 +802,7 @@ def compiler(bench):
         near, _ = listener.accept()
         far = Client(bench)
         check("its peer stream opens", far.ask(CONNECT, a.id, a.boot, PEER, 0)[0] == OK, "")
-        check("to one client", c.ask(CONNECT, a.id, a.boot, PEER, 0)[0] == E_BUSY, "")
+        check("to one client", c.ask(CONNECT, a.id, a.boot, PEER, 0)[0] == 4, "")
         far.s.settimeout(None)
 
         def pump(source, sink):

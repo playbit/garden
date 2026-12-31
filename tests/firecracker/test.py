@@ -186,6 +186,17 @@ def outcomes(bench):
         state = json.loads((run / "state.json").read_text())
         check(f"{what}: {outcome}, {code}", (state.get("outcome"), done.returncode) == (outcome, code), done)
 
+    sys.path.insert(0, str(ROOT / "host/firecracker"))
+    from run import CELLS_MAX, Boot
+    boot = Boot(argparse.Namespace(dir=bench.tmp / "many"))
+    boot.run.mkdir()
+    boot.began = 0
+    for cell in range(3 * CELLS_MAX):
+        boot.read_line(b"bedrock: cell %d: exit 0: exits=1" % cell)
+    boot.read_line(b"bedrock: all cells exited")
+    check("a guest that names cells forever fills no memory and does not complete",
+          len(boot.state["cells"]) == CELLS_MAX + 1 and boot.judge(0) == ("a cell failed", 1), len(boot.state["cells"]))
+
     # More than a socket holds and less than the runner does, so that the VM is
     # gone while its last bytes are still in the runner.
     run, words = command(up + good + second + everyone, stays=2, last=150_000)

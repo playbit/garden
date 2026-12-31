@@ -49,6 +49,7 @@ AGENT, PEER = 7001, 7002  # PORT_VSOCK + the port's number, bedrock/port.c
 STORE_MIN = 65536 * 4096  # OSTORE_DEVICE_MIN pages, lib/ostore.h
 HALT_SECONDS = 10
 CONSOLE_MAX = 64 << 20  # a guest that prints forever cannot fill the parent's disk
+CELLS_MAX = 8192  # as many cell numbers are noted, more than 8 GiB of guest has: any cell can print such lines
 KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
 # A sandbox goes away when its guest powers off. Its reset, which also follows
 # a panic, left the VM hanging on Firecracker 1.19, so the runner ends that one.
@@ -278,15 +279,22 @@ class Boot:
             self.end = None
         cells = self.state["cells"]
         if start := CELL_START.search(text):
-            cells[start[1].decode()] = "started"
+            self.note(start[1].decode(), "started")
         elif ended := CELL_EXIT.search(text):
-            cells[ended[1].decode()] = int(ended[2])
+            self.note(ended[1].decode(), int(ended[2]))
         elif init := CELL_INIT.search(text):
             self.init = init[1].decode()
         elif end := BEDROCK_END.search(text):
             self.end = end[1].decode()
         elif BEDROCK_AGAIN.search(text):
             cells.clear()
+
+    def note(self, cell, what):
+        cells = self.state["cells"]
+        if cell in cells or len(cells) < CELLS_MAX:
+            cells[cell] = what
+        else:
+            cells["more"] = "started"  # nobody knows how those ended, so this run does not complete
 
     def stop(self, why):
         if not self.stopping or why == "cut":  # which does not wait for a halt
