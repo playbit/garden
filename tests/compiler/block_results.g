@@ -115,7 +115,10 @@ fn named = {
   let port = Some (Port { Some (clone tx), "held by its name" })
   print (try port).text ", " (try port).text " "
   drop tx
-  if let w = port then if let p = w.tx then try send p 4
+  if let w = port then {
+    var own = w
+    if let p = own.tx then try send p 4
+  }
   print ((try recv rx) == 4) "\n"
 }
 
