@@ -1427,7 +1427,7 @@ static int stops; /* cuts and refusals that struck in this scenario */
 static struct {
     _Atomic uint64_t scenarios, ops, deliveries, shows, boots, cuts, answers[KINDS][20];
     _Atomic uint64_t short_of[3], made_room; /* scenarios that ended so */
-    _Atomic uint64_t taken_up; /* late revisions that got a branch at the end */
+    _Atomic uint64_t taken_up;               /* late revisions that got a branch at the end */
     _Atomic uint64_t digest;                 /* of every answer, so that two runs can be compared */
 }* totals;
 
@@ -3021,7 +3021,7 @@ struct maker {
     int      count;
     uint32_t weight[KINDS], sum, branch_max, path_max;
     /* What a person does next, one after another, with other things in between. */
-    struct op plan[8];
+    struct op plan[12];
     int       planned;
 };
 
@@ -3109,8 +3109,8 @@ static void plan(struct maker* m, const struct replica* r, struct op o) {
  * so it seems. */
 static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
     int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES,
-            kept = (int32_t)roll(REGISTERS);
-    bool    late = roll(3);
+            third = DEVICES - dev - other, kept = (int32_t)roll(REGISTERS);
+    bool    late = roll(3), both = late && roll(3) == 0;
     if (!late && roll(2)) {
         /* Or it gets a save whose contents are gone before it hears of the close. */
         struct op last[] = {
@@ -3127,6 +3127,8 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
     }
     if (late)
         m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
+    if (both)
+        m->plan[m->planned++] = (struct op){ SYNC, third, { dev, (int32_t)roll(900) } };
     if (roll(3) == 0) /* it stays open here meanwhile */
         m->plan[m->planned++] = (struct op){ HOLD, dev, { (int32_t)roll(SLOTS), branch } };
     m->plan[m->planned++] = (struct op){ CLOSE, dev, { branch } };
@@ -3134,10 +3136,16 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
         m->plan[m->planned++] = (struct op){
             SAVE, other, { branch, (int32_t)roll(m->path_max), 2 * step + 60 + (int32_t)roll(2) }
         };
+    if (both)
+        m->plan[m->planned++] = (struct op){
+            SAVE, third, { branch, (int32_t)roll(m->path_max), 2 * step + 60 + (int32_t)roll(2) }
+        };
     if (roll(2))
         m->plan[m->planned++] = (struct op){ COLLECT, dev, { 0 } };
     if (late && roll(4)) {
         m->plan[m->planned++] = (struct op){ SYNC, dev, { other, (int32_t)roll(900) } };
+        if (both)
+            m->plan[m->planned++] = (struct op){ SYNC, dev, { third, (int32_t)roll(900) } };
         m->plan[m->planned++] = (struct op){ LATE, dev, { kept } };
         m->plan[m->planned++] = (struct op){ FORK, dev, { pick_name(m, &replica[dev]), kept } };
     }
