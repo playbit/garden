@@ -787,6 +787,7 @@ fn schedule_field tree ref types.Source, t ref types.Table, inferred slice u32, 
   schedule_value t inferred stack depth node want
 }
 
+-- The last value of an expanded call's body, as its declared result.
 -- A slice of a borrowed sequence is made from its header (discover_args).
 fn schedule_tail tree ref types.Source, t ref types.Table, inferred slice u32, stack ref buffer Step, depth int, node u32, want u32 -> int = {
   let kind = (storage_type t want).kind
