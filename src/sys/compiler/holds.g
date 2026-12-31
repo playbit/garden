@@ -87,7 +87,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
 -- Check the original place after resolving calls, projections and
 -- choices. An assignment can be checked before its held source.
 fn event t ref types.Table, node u32, source u32, slot u16, held u32, writing bool = {
-  if !t.recording_body || !types.recovering t then return
+  if !t.recording_body then return
   let site = instance.loan t { operation = node, handle_event = true, writing = writing, source = source, local = slot, held = held, statement = t.statement }
   push t.uses (instance.use_site site 0 instance.LoanCheck)
 }

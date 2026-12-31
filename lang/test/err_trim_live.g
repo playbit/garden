@@ -54,6 +54,9 @@
 -- expect: E027 gone:6 Moved w moved at gone:5
 -- expect: E027 twice:2 Moved c moved at twice:2
 -- expect: E022 resumed:5 Shrunk kept under v across a suspension point
+-- expect: E022 refilled:3 Shrunk s.a under r
+-- expect: E022 operand:2 Shrunk s.a under a reference into it held elsewhere
+-- expect: E022 given_to:2 Shrunk p.rest under v
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -500,4 +503,39 @@ fn resumed rows ref buffer C = {
   let t = spawn coro step ()
   let _ = await t
   assert v.len == w.len
+}
+type Slot = rec tx opt wchan int, n int
+type Slots = rec a Slot, b Slot
+fn refill s ref Slot, n int -> int = {
+  s = Slot { None, n }
+  n
+}
+fn refilled rows ref buffer C = {
+  var s = Slots { Slot { None, 1 }, Slot { None, 2 } }
+  let r = ref s.a
+  let n = refill (ref s.a) 3
+  assert r.n + n > rows.len
+}
+fn operand rows ref buffer C = {
+  var s = Slots { Slot { None, 1 }, Slot { None, 2 } }
+  let r, n = { ref s.a, refill (ref s.a) 3 }
+  assert r.n + n > rows.len
+}
+fn spared rows ref buffer C = {
+  var s = Slots { Slot { None, 1 }, Slot { None, 2 } }
+  let r = ref s.a
+  let n = refill (ref s.b) 3
+  assert r.n + n > rows.len
+}
+type Rest = rec n int, items buffer int
+type Load = rec n int, rest Rest
+fn given_to p ref Load, f (fn ref Rest) = {
+  let v = p.rest.items[0..1]
+  f (ref p.rest)
+  assert v.len == 1
+}
+fn given rows ref buffer C = {
+  var p = Load { 1, Rest { 2, buffer int } }
+  push p.rest.items rows.len
+  given_to (ref p) { r => trim r.items }
 }
