@@ -270,13 +270,15 @@ even if an agent saves again. Run the reviewed revision before accepting
 it if the merge changed the inputs.
 
 Use a single integration checkout while GitHub holds upstream. Import
-a known commit as the project base. Edit only the Garden branch. Export
-the reviewed changes against that base as a patch or commit for a PR.
-Verify exact paths, bytes, file modes, additions and deletions. Refuse
-unrepresentable entries before losing information. If upstream moved,
-preserve the proposal, review the merge and test the result. No live
-two-way mirror or Git credentials in a test. Prove the round trip in a
-temporary repository, including an untouched binary and a conflicting edit.
+a known commit as the project base. Edit only the Garden branch. [Carry the
+reviewed revision to Git](running.md#send-a-garden-revision-to-git) with
+[garden-git.py](../tools/garden-git.py), which commits exactly the tree
+that was reviewed, on the commit it started from. If upstream moved, keep
+the proposal, take the merged candidate back into Garden, and review and
+run it there. No live two-way mirror or Git credentials in a test.
+
+Still open: exporting a revision from the project and submitting the
+review through `garden`, then one change carried from an agent to a PR.
 
 ### Acceptance and retirement
 

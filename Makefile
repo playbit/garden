@@ -911,6 +911,10 @@ $(B)/fetch-blob.ok: tests/fetch-blob.py tools/fetch-blob.py
 	@mkdir -p $(@D)
 	@python3 tests/fetch-blob.py
 	@touch $@
+$(B)/garden-git.ok: tests/garden-git.py tools/garden-git.py
+	@mkdir -p $(@D)
+	@python3 tests/garden-git.py
+	@touch $@
 
 # Test programs outside src/, which src.ok does not reach.
 FIXTURE_APPS := $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
@@ -923,7 +927,7 @@ $(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): $(QUIC_VECTOR_TREE)/.ready $(wildcard tes
 $(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): private FIXTURE_TREE := $(STORE_FIXTURE_TREE)
 $(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): $(STORE_FIXTURE_TREE)/.ready
 
-test-host: $(B)/fetch-blob.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
+test-host: $(B)/fetch-blob.ok $(B)/garden-git.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok \
     $(FIXTURE_APPS:%=$(B)/check/%.ok)
