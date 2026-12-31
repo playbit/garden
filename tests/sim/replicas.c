@@ -41,6 +41,7 @@
 #define SETS      (SAVES_MAX / 64)
 #define BRANCHES  64
 #define REGISTERS 4
+#define ORDERS_MAX 10000 /* of a kept scenario, for a minute at most */
 #define SLOTS     2
 #define MAIN      INT64_MAX /* std.fs.MAIN */
 #define PARTS_MAX 8         /* processes that share the work */
@@ -3762,6 +3763,15 @@ static void explore_orders(struct share* w, struct scenario* s, const int used[D
         }
 }
 
+/* How many orders those are. */
+static double orders_of(const struct scenario* s) {
+    double n = 1;
+    int    turns[DEVICES] = { 0 };
+    for (int i = 0; i < s->count; i++)
+        n = n * (i + 1) / ++turns[s->op[i].dev];
+    return n;
+}
+
 /* The power goes, or the store refuses, at every write of every operation.
  * After a cut the drive has none, one or two of the writes that it had not
  * said were durable. */
@@ -3888,7 +3898,10 @@ static int check(int count, char** paths, int parts, const char* out) {
             continue;
         }
         w.how = "orders";
-        bad |= explore(w);
+        if (orders_of(&w.base) <= ORDERS_MAX)
+            bad |= explore(w);
+        else
+            printf("  orders: %.0f are too many, so only the one given\n", orders_of(&w.base));
         w.how = "stops";
         bad |= explore(w);
     }

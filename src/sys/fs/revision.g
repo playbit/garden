@@ -186,10 +186,12 @@ fn closedin id int, group int -> bool = {
   false
 }
 
--- Is this group's assignment to a branch late? Somebody closed the branch,
--- no close had seen the assignment, and no event that has seen it selects
--- its saves again.
-fn latein id int, group int, tips Tips -> bool = {
+-- The saves of this group's assignment to a branch that are late. Somebody
+-- closed the branch, no close had seen the assignment, and no event that has
+-- seen it selects the save again. Each counts by itself, since a revision that
+-- goes on from late work can have some of an assignment's saves.
+fn latein id int, group int, tips Tips -> Tips = {
+  var rest = buffer TIPS std.fs.Token
   var closed = false
   let own = publication.groups[group].edit.stamp
   for i in 0..publication.groups.len {
@@ -197,27 +199,23 @@ fn latein id int, group int, tips Tips -> bool = {
     if i == group || !collection.catalogued g.edit.stamp then continue
     for f in publication.facts[g.start..g.start + g.count] {
       if f.op != resolver.Delete || f.id != id then continue
-      if resolver.sees g group own then return false
+      if resolver.sees g group own then return rest
       closed = true
     }
   }
-  if !closed then return false
+  if !closed then return rest
+  var ready = views.pending publication.groups.len
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
     if i == group || !collection.catalogued g.edit.stamp || !resolver.sees g group own then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
-      if let next = named f.fields.body then {
-        var ready = views.pending publication.groups.len
-        for t in next { mark (slotof t) ready }
-        var all = true
-        for t in tips { if ready[slotof t] != resolver.Ready then all = false }
-        if all then return false
-      }
+      if let next = named f.fields.body then for t in next { mark (slotof t) ready }
     }
   }
-  true
+  for t in tips { if ready[slotof t] != resolver.Ready then push rest t }
+  rest
 }
 
 -- Does the entry have a body? A closed branch has none, also when it is still
@@ -227,32 +225,38 @@ fn assigned id int -> bool = {
   false
 }
 
--- The revision that this fact gave a branch that was closed without it.
+-- The late saves that this fact gave a branch that was closed without it.
 fn lateat group int, f ref resolver.Fact -> opt Tips = {
   if f.op == resolver.Delete || !resolver.same f.fields.body.stamp publication.groups[group].edit.stamp || assigned f.id then return None
-  if let tips = named f.fields.body then if latein f.id group tips then return Some tips
+  if let tips = named f.fields.body then {
+    let rest = latein f.id group tips
+    if rest.len != 0 then return Some rest
+  }
   None
 }
 
 -- Add a token unless the revision has as many members as one can hold, or
--- no view could show all their files. One save always fits, since its author
--- had it open.
-fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token = {
+-- no view could show all their files. The first needs no check, since its
+-- author had it open.
+fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token -> bool = {
   var more = buffer std.fs.Token
   for p in part { push more p }
   push more t
   let status, tips = reduce more
-  if status != std.fs.Ok then return
+  if status != std.fs.Ok then return false
   var ready = views.pending publication.groups.len
   for tip in tips { mark (slotof tip) ready }
-  if part.len == 0 || collection.fits (ref ready) then part = tips
+  if part.len != 0 && !collection.fits (ref ready) then return false
+  part = tips
+  true
 }
 
 -- The first closed branch after this File ID that has late saves, and the
 -- revision they make up. One that needs more members than a revision holds,
 -- or more files than a view can show, comes in parts: once the first part has
 -- a branch, the rest is next. A save that another one follows is no member.
--- The newest comes first, so every replica makes the same parts.
+-- The newest comes first and the first that has no room ends the part, so
+-- every replica makes the same parts.
 fn late after int -> int, Tips = {
   var id = 0
   for i in 0..publication.groups.len {
@@ -276,7 +280,7 @@ fn late after int -> int, Tips = {
       if let tips = lateat i f then for t in tips { mark (slotof t) ready }
     }
   }
-  for t in compact.parents (collection.contextof ready) { grow part t }
+  for t in compact.parents (collection.contextof ready) { if !grow part t then break }
   return id, part
 }
 

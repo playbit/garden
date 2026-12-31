@@ -359,7 +359,7 @@ answer and what it may change.
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
 | **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
-| **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device. What is offered as one fits in a branch, and one that fits is not split. At the end a device goes on from all of it, and then no save is missing |
+| **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device. What is offered as one fits in a branch, and two saves that fit together are not split. At the end a device goes on from all of it, and then no save is missing |
 | **a name** | a new branch never has the File ID of an earlier one, whatever its name |
 | **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it. Devices use the same request IDs, and none takes another's save for its own |
 | **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
@@ -412,7 +412,7 @@ one instead: 0 is a full disk, 1 an error and 2 a full table.
 A scenario that fails is made smaller while it fails the same check, and is
 written to `_build/sim/`. Each process stops after five. A scenario worth keeping goes into
 [tests/sim/replicas/](../tests/sim/replicas), where `check` runs it as it is, in
-each order and with each stop. A first line `# fails: <check>` marks a known
+each order if those are at most 10,000, and with each stop. A first line `# fails: <check>` marks a known
 fault. That one is only run as it is, and `check` fails once it passes, so the
 mark goes with the fault. Those in `small/` are for `replicas-small`.
 
