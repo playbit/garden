@@ -280,8 +280,9 @@ as they are, on the commit they started from. If upstream moved, keep
 the proposal, take the merged candidate back into Garden, and review and
 run it there. No live two-way mirror or Git credentials in a test.
 
-Still open: exporting a revision from the project and submitting the
-review through `garden`, then one change carried from an agent to a PR.
+An agent [submits the review](home.md#agents-in-a-projects-branch) through
+`garden`. Still open: finishing that review in Home for a project as large
+as Garden, then one change carried from an agent to a PR.
 
 ### Acceptance and retirement
 

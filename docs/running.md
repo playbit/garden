@@ -3322,17 +3322,32 @@ flowchart LR
   P --> F["Branch fix, one commit on 4b275fb"]
 ```
 
+Seed the base and import it once. The import prints Main's revision, `$R0`:
+
 ```sh
 tools/garden-git.py seed 4b275fb /tmp/garden-4b275fb
+garden project import Garden /tmp/garden-4b275fb
+```
+
+When an agent has [asked for a review](home.md#agents-in-a-projects-branch),
+read the request with the `garden_thread_tests` tool of `garden mcp`. **Stop
+Agents** and a finished review both end it, so read it before either. Its
+`review` has the `revision` that was tested, `$R1`, the `base`, which must be
+`$R0`, and the `message`. With the branch's thread, here 2:
+
+```sh
+garden thread export 2 before $R0
+garden thread export 2 after $R1
 tools/garden-git.py propose --base 4b275fb --revision $R1 \
   --message message.txt --branch fix before after
+git show fix
 git push origin fix
 ```
 
-`$R1` is the base58 digest in the reviewed revision's link. `before` and
-`after` are the base and the reviewed revision, each exported whole into a
-directory. Until a project can be exported, use a copy of the seeded
-directory. The tool has these rules:
+`message.txt` has the request's message. Home [cannot finish a
+review](home.md#agents-in-a-projects-branch) of a project as large as Garden
+yet. Until it can, a person reviews `fix` before the push. The tool has these
+rules:
 
 - A directory holds each path's exact Git bytes as an ordinary file, and a
   symlink as a file with its target. No filter converts them. The tool
