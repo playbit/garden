@@ -2516,12 +2516,13 @@ cases named on the command line can run beside each other.
 | `full` | A full device refuses a new save, keeps the old one and takes a repair after a collection. |
 | `rollback` | An older Garden starts its own pins and collects twice between runs of a newer one. |
 | `slots` | An older Garden boots its own root, which starts the same encoder, after Album was saved and after it was released. |
-| `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime. |
+| `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime, and a damaged runtime is named and mended by a push or a new save. |
 
 The last three need another built checkout. `GARDEN_OLDER` is one with
 the init to go back to and the same compiler, or the two would share no
-bytes and prove nothing. For `GARDEN_RUNTIME` change the code of
-`cell/runtime/mem.c` in a copy and build that.
+bytes and prove nothing. For `GARDEN_RUNTIME` add
+`__asm__ volatile("mov x9, x9");` to a function of `cell/runtime/mem.c` in
+a copy and build that. The linker refuses a runtime with a `nop` in it.
 [What is stored](store.md#saved-programs)
 
 #### Measuring what a restart forgets

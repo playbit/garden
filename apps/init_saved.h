@@ -99,6 +99,18 @@ static int64_t incomplete(int64_t r) {
              : r;
 }
 
+/* The runtime that the binary with the entry key names into id, read in
+ * transaction t: 0, INIT_E_INCOMPLETE without one, or the store's error. */
+static int64_t entry_runtime(int64_t t, const uint8_t key[BINARY_KEY], uint8_t id[32]) {
+    uint8_t        prefix[CACHE_PREFIX];
+    int64_t        size = cache_prefix(cache, t, key, prefix);
+    const uint8_t* at = size > 0 ? runtime_digest(prefix, (uint64_t)size) : NULL;
+    if (!at)
+        return size < 0 ? size : INIT_E_INCOMPLETE;
+    memcpy(id, at, 32);
+    return 0;
+}
+
 /* Whether the cache has an entry for every part of h: 0, INIT_E_INCOMPLETE,
  * or the store's error. With own, for every part an entry that no older
  * init can delete. Reads the index and the binaries' headers. */
@@ -106,7 +118,7 @@ static int64_t saved_whole(const struct sys_boot_slot* h, bool own) {
     uint32_t count = h->program_count - h->has_catalog;
     for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
         const struct sys_boot_program* p = &h->programs[i];
-        uint8_t                        key[BINARY_KEY], prefix[CACHE_PREFIX];
+        uint8_t                        key[BINARY_KEY], id[32];
         struct binary_entry            e;
         int64_t                        r = entry_find(p->binary, key, &e);
         if (r < 0 || (own && key[0] != SAVED_ENTRY))
@@ -116,11 +128,10 @@ static int64_t saved_whole(const struct sys_boot_slot* h, bool own) {
         int64_t t = cache_read();
         if (t < 0)
             return t;
-        int64_t size = cache_prefix(cache, t, key, prefix);
+        r = entry_runtime(t, key, id);
         (void)kv_end_read(cache, t);
-        const uint8_t* id = size > 0 ? runtime_digest(prefix, (uint64_t)size) : NULL;
-        if (size < 0 || !id)
-            return size < 0 ? size : INIT_E_INCOMPLETE;
+        if (r < 0)
+            return r;
         r = entry_find(id, key, &e);
         if (r < 0 || (own && key[0] != SAVED_ENTRY))
             return r < 0 ? incomplete(r) : INIT_E_INCOMPLETE;
@@ -371,24 +382,47 @@ static void put_hash(const uint8_t hash[32]) {
     put_str(hex);
 }
 
+/* Whether the cache can read the part of name's program that hash names.
+ * One that is gone is named, and one that is damaged is dropped too. */
+static bool saved_reads(const struct saved_name* name, const char* part, const uint8_t hash[32]) {
+    struct binary_entry e;
+    int64_t             r = entry_get(hash, &e);
+    if (r == 0)
+        r = cell_binary_read(&e, hash, 0, NULL);
+    if (r == KV_E_CORRUPT)
+        (void)entry_drop(hash);
+    if (r == 0)
+        return true;
+    SAY("init: ");
+    put_str(name->at);
+    SAY(" is saved without its ");
+    put_str(part);
+    put_hash(hash);
+    SAY("\n");
+    return false;
+}
+
 /* Name the parts of h that are gone and drop those that are damaged, so
- * that a push of the same bytes puts them back. */
+ * that a push of the same bytes or a new save puts them back. */
 static void saved_report(const struct saved_name* name, const struct sys_boot_slot* h) {
+    uint32_t count = h->program_count - h->has_catalog;
+    uint8_t  last[32] = { 0 };
     for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
-        const uint8_t*      hash = h->programs[i].binary;
-        struct binary_entry e;
-        int64_t             r = entry_get(hash, &e);
-        if (r == 0)
-            r = cell_binary_read(&e, hash, 0, NULL);
-        if (r == KV_E_CORRUPT)
-            (void)entry_drop(hash);
-        if (r == 0)
+        const struct sys_boot_program* p = &h->programs[i];
+        uint8_t                        key[BINARY_KEY], id[32];
+        struct binary_entry            e;
+        if (!saved_reads(name, "binary ", p->binary) || i >= count
+            || !memcmp(p->code, p->binary, 32) || entry_find(p->binary, key, &e) < 0)
             continue;
-        SAY("init: ");
-        put_str(name->at);
-        SAY(" is saved without its binary ");
-        put_hash(hash);
-        SAY("\n");
+        int64_t t = cache_read();
+        if (t < 0)
+            return;
+        int64_t r = entry_runtime(t, key, id);
+        (void)kv_end_read(cache, t);
+        if (r < 0 || !memcmp(id, last, 32))
+            continue; /* the programs share one, as a rule */
+        memcpy(last, id, 32);
+        (void)saved_reads(name, "runtime ", id);
     }
 }
 
@@ -453,9 +487,24 @@ static int64_t saved_start(
     return r;
 }
 
-/* The key for bytes that the cache lacks. A saved program's part goes back
- * out of an older init's reach, unless that init also looks it up. */
-static uint8_t repair_kind(const uint8_t hash[32]) {
+/* Whether hash is a binary of the saved program h or, for bytes no larger
+ * than a runtime, the runtime of one. */
+static bool saved_part(
+    int64_t t, const struct sys_boot_slot* h, const uint8_t hash[32], uint64_t size) {
+    for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
+        uint8_t key[BINARY_KEY], id[32];
+        if (!memcmp(h->programs[i].binary, hash, 32))
+            return true;
+        cache_key(key, SAVED_ENTRY, h->programs[i].binary);
+        if (size <= SYS_RUNTIME_MAX && entry_runtime(t, key, id) == 0 && !memcmp(id, hash, 32))
+            return true;
+    }
+    return false;
+}
+
+/* The key for size bytes that the cache lacks. A saved program's part goes
+ * back out of an older init's reach, unless that init also looks it up. */
+static uint8_t repair_kind(const uint8_t hash[32], uint64_t size) {
     if (pins_read() < 0 || pins_naming(hash) || slot_hashes_load() < 0 || slot_named(hash))
         return BINARY_ENTRY;
     int64_t t = cache_read();
@@ -467,9 +516,8 @@ static uint8_t repair_kind(const uint8_t hash[32]) {
     int64_t          r = kv_seek(cache, t, &c, &prefix, 1);
     for (uint64_t turn = 0; r == 0 && !found && turn < ENTRIES_MAX && c.key[0] == prefix; turn++) {
         struct sys_boot_slot h;
-        if (c.key_len == BINARY_KEY && saved_header(c.value, c.value_len, c.key + 1, &h))
-            for (uint32_t i = 0; i < h.program_count; i++) /* Bound: BOOT_PROGRAMS_MAX */
-                found |= !memcmp(h.programs[i].binary, hash, 32);
+        found = c.key_len == BINARY_KEY && saved_header(c.value, c.value_len, c.key + 1, &h)
+             && saved_part(t, &h, hash, size);
         r = kv_next(cache, &c);
     }
     (void)kv_end_read(cache, t);

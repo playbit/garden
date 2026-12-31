@@ -164,7 +164,7 @@ class Garden:
 
     def damage(self, wanted, others=()):
         """Flip a byte of every copy on disk of a page only wanted has. The Garden is halted."""
-        pages = [wanted[i:i + 4096] for i in range(0, len(wanted) - 4095, 4096)]
+        pages = [wanted[i:i + 4096].ljust(4096, b"\0") for i in range(0, len(wanted), 4096)]
         page = next(p for p in pages if any(p) and not any(p in o for o in others))
         count = at = 0
         with self.disk.open("r+b") as f, mmap.mmap(f.fileno(), 0) as m:
@@ -196,6 +196,10 @@ def seed(g, more={}):
     for name, text in more.items():
         (tree / (name + ".g")).write_text(text)
     g.garden("src", "import", tree)
+    draft(g)
+
+
+def draft(g):
     g.garden("src", "open", "main", "trip")
     g.garden("src", "put", "trip", "encoder", stdin=encoder(3))
 
@@ -469,6 +473,31 @@ def runtime(build):
         g.use(build)
         g.offline()
         assert g.start(saved) == "60"
+        g.halt()
+        # Damage to the runtime shows on the Garden that has to read it.
+        artifact = (MAC.parent / "linker/runtime.bin").read_bytes()
+        push = g.profile / "runtime.bin"
+        push.write_bytes(artifact)
+        for mend in ("push", "run"):
+            g.damage(artifact)
+            g.use(later)
+            g.offline()
+            g.refused(saved)
+            said = f"is saved without its runtime {source.digest(artifact).hex()}"
+            wait(lambda: said in g.console.read_text(errors="replace"), said)
+            if mend == "push":
+                assert "stored" in g.garden("push", push)
+            else:
+                g.halt()
+                g.use(build)  # Its own program again, from the source.
+                g.boot()
+                draft(g)
+                assert g.save("trip", "60") == saved
+                g.halt()
+                g.use(later)
+                g.offline()
+            assert g.start(saved) == "60", mend
+            g.halt()
 
 
 CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, slots, runtime)}
