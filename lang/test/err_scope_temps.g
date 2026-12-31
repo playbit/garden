@@ -29,7 +29,7 @@
 -- (readout). What Some wraps is a copy, so a slice out of it is the
 -- temporary's (somepart, somerest, somechoice), and a number or a view
 -- that it holds is not (somecount, someview), nor what lies behind a
--- reference in it (somefar). A slice out of a call's result or out of a
+-- reference in it (somefar, pickfar). A slice out of a call's result or out of a
 -- construction lies in a data stack, so it leaves a branch and is read in
 -- the statement (armslice). A choice of fixed-size values is a copy in a temporary, so
 -- a slice of it is the temporary's and not its first branch's (ifcopy,
@@ -75,8 +75,9 @@ fn somepart -> int = { let x = HS { 1, "abc" }; let v = { (try (Some x)).s; }; v
 fn somerest -> int = { let x = HS { 1, "abc" }; let v = (try (Some x)).s[0..1]; v.len; }
 fn somecount -> int = { let x = HS { 1, "abc" }; let n = (try (Some x)).n; n + (try (Some x)).s.len; }
 fn somechoice c bool -> int = { let x = HS { 1, "abc" }; let v = (try (if c then Some x else None)).s; v.len; }
-type FS = rec r ref HS, n int
-fn somefar -> int = { var x = HS { 1, "abc" }; let v = (try (Some (FS { ref x, 1 }))).r.s; v.len; }
+type FS = rec r ref HS, s str
+fn somefar -> int = { var x = HS { 1, "abc" }; let v = (try (Some (FS { ref x, "b" }))).r.s; v.len; }
+fn pickfar c bool -> int = { var x = HS { 1, "abc" }; let v = (try (if c then Some (FS { ref x, "b" }) else None)).r.s; v.len; }
 fn mkhs n int -> HS = HS { n, "abc" }
 fn lens s str -> int = s.len
 fn armslice c bool -> int = lens (if c then (mkhs 1).s else HS { 2, "ab" }.s)

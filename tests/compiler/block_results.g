@@ -10,6 +10,8 @@
 -- run: ports true 4 true 4 false
 -- run: slices one/two, past fifteen bytes/three
 -- run: two, past fifteen bytes/two/past
+-- run: two, past fifteen bytes/none/one
+-- run: held by its name, held by its name true
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
 -- array to a view of it, and a value to Some. The view is the caller's own
@@ -97,9 +99,24 @@ type Tag = rec n int, text str
 fn tag n int -> Tag = Tag { n, if n == 1 then "one" else "two, past fifteen bytes" }
 fn both a str, b str, c str = print a "/" b "/" c "\n"
 fn slices n int = {
-  let kept = tag 2
+  var kept = tag 2
   both (if n == 1 then (tag 1).text else "none") (match n { 1 => (tag 2).text; _ => "none" }) (if n == 1 then { let m = n + 2; Tag { m, if m == 3 then "three" else "none" }.text } else "none")
   both (if n == 1 then (try (Some kept)).text else "none") (if n == 1 then (tag 2).text[0..3] else "none") (if n == 2 then "none" else Tag { 4, kept.text[5..9] }.text)
+  -- What lies behind a reference in an option is not the option's.
+  let far = (try (if n == 1 then Some (Lens { ref kept, "near" }) else None)).tag.text
+  both far (match n { 2 => (try (Some kept)).text; _ => "none" }) (if n == 1 then (try (if n == 1 then Some (tag 1) else None)).text else "none")
+}
+
+type Lens = rec tag ref Tag, text str
+type Port = rec tx opt wchan int, text str
+-- Reading a part through try leaves the handle with the name.
+fn named = {
+  let tx, rx = channel int 1
+  let port = Some (Port { Some (clone tx), "held by its name" })
+  print (try port).text ", " (try port).text " "
+  drop tx
+  if let w = port then if let p = w.tx then try send p 4
+  print ((try recv rx) == 4) "\n"
 }
 
 fn main = {
@@ -126,6 +143,7 @@ fn main = {
   print "ports " (port { clone tx }) " " (try recv rx) " " (port { let own = clone tx; own }) " " (try recv rx) " " (port { None }) "\n"
   print "slices "
   slices 1
+  named ()
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }

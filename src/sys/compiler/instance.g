@@ -3452,7 +3452,8 @@ fn join_arm t ref types.Table, tree ref types.Source, frame ref Frame, value u32
   let prior = frame.fields
   if t.items[int value].kind != types.Never && access.linked != 0 then frame.access.linked = join_link t value frame.access.linked access.linked
   if t.items[int value].kind != types.Never then {
-    let by_address = access.expires && (contains t tree value VariableSize || contains t tree value Mapping)
+    let unrooted = access.temporary && access.loan == 0 && contains t tree value Roots
+    let by_address = access.expires && !unrooted && (contains t tree value VariableSize || contains t tree value Mapping)
     let source = if reference t value || sized (outer t value).kind || by_address then stored_loan t tree value access else access.loan
     if contains t tree value Roots then frame.arm_contents = join_loan t frame.arm_contents (held_loan t tree value value access)
     if source != 0 then {
@@ -4584,7 +4585,8 @@ fn destination t ref types.Table, tree ref types.Source, stack slice Frame, node
           implied = operand.a
           if (outer t implied).kind == types.Named && contains t tree implied InlineSlice then {
             let arg = tree.nodes[int parent.a]
-            if arg.kind != parse.Await && !(arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int arg.a]) "recv") then return wrapped, Move
+            let place = arg.kind == parse.Name || arg.kind == parse.Field || arg.kind == parse.Index
+            if !place && arg.kind != parse.Await && !(arg.kind == parse.Call && tree.refs[int tree.nodes[int arg.a].token] == 0 && lex.same (types.spelling tree tree.nodes[int arg.a]) "recv") then return wrapped, Move
           }
         }
       }
@@ -5629,14 +5631,25 @@ fn yields_place tree ref types.Source, locals view Local, node u32 -> bool = {
   true
 }
 
+-- What try gives is used where try stands.
 fn inplace t ref types.Table, tree ref types.Source, frames slice Frame, locals view Local, node u32, value u32, access Access, result_type u32 = {
   if !t.recording_body || frames.len == 0 || access.place || !moves.owner t value then return
   let n = tree.nodes[int node]
   if n.kind == parse.Name || n.kind == parse.Field || n.kind == parse.Index || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try then return
-  let parent = tree.nodes[int frames[frames.len - 1].node]
+  var depth = frames.len
+  var child = node
+  var given = value
+  var parent = tree.nodes[int frames[depth - 1].node]
+  while parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try && (outer t given).kind == types.Optional {
+    given = (outer t given).a
+    depth = depth - 1
+    child = frames[depth].node
+    if depth == 0 then break
+    parent = tree.nodes[int frames[depth - 1].node]
+  }
   if parent.kind == parse.Block || parent.kind == parse.If || parent.kind == parse.IfLet || parent.kind == parse.Match || parent.kind == parse.Select then return
   if parent.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int parent.a]) "drop" then return
-  let sink, usage = destination t tree frames node value false result_type
+  let sink, usage = destination t tree frames[0..depth] child given false result_type
   if sink || usage != Read || !contains t tree value Handles then return
   let choice = n.kind == parse.If || n.kind == parse.IfLet || n.kind == parse.Match || n.kind == parse.Select || n.kind == parse.Block
   if choice && (contains t tree value Mapping || contains t tree value VariableSize) && yields_place tree locals node then return
