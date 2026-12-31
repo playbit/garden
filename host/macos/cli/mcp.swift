@@ -413,16 +413,16 @@ let tools: [Tool] = [
                       "path": prop("string", "a folder in the branch, as notes/2026; the branch itself by default")],
          required: ["thread"], readOnly: true),
     Tool(name: "garden_thread_file",
-         description: "Read a text file of a project's branch: its text, at most \(THREAD_FILE_MAX) bytes, its number of lines, and its "
-             + "revision, which garden_thread_save takes. Read a file of more than about 40 KB in parts, with line and count. A part comes "
-             + "without a revision, so that it cannot be saved over the whole file: change that one with garden_thread_edit.",
+         description: "Read a text file of a project's branch: its text, at most \(THREAD_FILE_MAX) bytes, its number of lines, its "
+             + "revision, which garden_thread_save takes, and its Blob ID, by which a blob constant in G names an asset. Read a file of more than about 40 KB in parts, with line and count. A part comes "
+             + "with the whole file's Blob ID but without a revision, so that it cannot be saved over the whole file: change that one with garden_thread_edit.",
          properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
                       "line": prop("integer", "the first line of a part, from 1"),
                       "count": prop("integer", "how many lines the part has; to the end of the file by default")],
          required: ["thread", "path"], readOnly: true),
     Tool(name: "garden_thread_edit",
          description: "Replace one piece of a file of a project's branch, which the person sees at once. The rest of the file stays as it is "
-             + "at that moment, so it takes no revision and gives none. Refused, with nothing saved, when old is not in the file or is there more than "
+             + "at that moment, so it takes no revision and gives none. The result is the file's new Blob ID. Refused, with nothing saved, when old is not in the file or is there more than "
              + "once, and as a conflict when somebody saved the file at the same time: make the same edit again.",
          properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
                       "old": prop("string", "the text to replace, exactly as the file has it, with enough around it to be there once"),
@@ -431,7 +431,7 @@ let tools: [Tool] = [
     Tool(name: "garden_thread_save",
          description: "Save a file of a project's branch, whole, which the person sees at once. With the revision that "
              + "garden_thread_file gave, it replaces the file, and is refused as a conflict when somebody saved it since: read it again. "
-             + "Without one it makes a new file, and is refused when the name exists. The result is the new revision.",
+             + "Without one it makes a new file, and is refused when the name exists. The result is the new revision and Blob ID.",
          properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
                       "text": prop("string", "the whole file, at most \(THREAD_FILE_MAX) bytes"),
                       "revision": prop("string", "the revision that was read; none for a new file")],
@@ -1371,27 +1371,31 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw Failure("\(oneLine(path)): \(r.bytes.count) bytes that are not text")
         }
         let first = try a.int("line"), count = try a.int("count")
+        let blob = blobID(length: r.bytes.count, sha256: Array(SHA256.hash(data: r.bytes)))
         if first == nil && count == nil {
-            return ToolResult(lines: ["revision \(r.revision)", text],
-                              structured: ["path": path, "revision": r.revision, "lines": fileLines(r.bytes).count, "text": text])
+            return ToolResult(lines: ["revision \(r.revision), blob \(blob)", text],
+                              structured: ["path": path, "revision": r.revision, "blob": blob, "lines": fileLines(r.bytes).count, "text": text])
         }
         let part = try filePart(r.bytes, line: first ?? 1, count: count)
-        return ToolResult(lines: ["from line \(first ?? 1) of \(part.lines)", part.text],
-                          structured: ["path": path, "line": first ?? 1, "lines": part.lines, "text": part.text])
+        return ToolResult(lines: ["from line \(first ?? 1) of \(part.lines), blob \(blob) for the whole file", part.text],
+                          structured: ["path": path, "blob": blob, "line": first ?? 1, "lines": part.lines, "text": part.text])
     case "garden_thread_edit":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
         guard let old = try a.string("old") else { throw RPCError(-32602, "old: the text to replace") }
         guard let new = try a.string("new") else { throw RPCError(-32602, "new: the text to put there") }
-        try threadEdit(try connection(try a.instance), thread: UInt32(thread), path: path, old: old, new: new)
-        return ToolResult(lines: ["\(oneLine(path)): saved"], structured: ["path": path])
+        let blob = try threadEdit(try connection(try a.instance), thread: UInt32(thread), path: path, old: old, new: new)
+        return ToolResult(lines: ["\(oneLine(path)): saved, blob \(blob)"], structured: ["path": path, "blob": blob])
     case "garden_thread_save":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
         guard let text = try a.string("text") else { throw RPCError(-32602, "text: the whole file") }
-        let revision = try threadSave(try connection(try a.instance), thread: UInt32(thread), path: path, bytes: Array(text.utf8),
+        let bytes = Array(text.utf8)
+        let revision = try threadSave(try connection(try a.instance), thread: UInt32(thread), path: path, bytes: bytes,
                                       revision: try a.string("revision"))
-        return ToolResult(lines: ["\(oneLine(path)): saved, revision \(revision)"], structured: ["path": path, "revision": revision])
+        let blob = blobID(length: bytes.count, sha256: Array(SHA256.hash(data: bytes)))
+        return ToolResult(lines: ["\(oneLine(path)): saved, revision \(revision), blob \(blob)"],
+                          structured: ["path": path, "revision": revision, "blob": blob])
     case "garden_thread_tests":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         let all = try threadTestsRequest(try connection(try a.instance), UInt32(thread), TESTS_RESULTS).records

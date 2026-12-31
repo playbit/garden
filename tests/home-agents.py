@@ -9,8 +9,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from blobid import base58, blob_id
 from desktop.recovery import wait, window_menu
 
 project = import_module("home-project")
@@ -274,7 +277,8 @@ def parts(agent, thread, long):
     for line in 0, 1501:
         agent.refused("the file has 1500 lines", "thread_file", line=line, **at)
     agent.refused("at least one line", "thread_file", line=1, count=0, **at)
-    before = agent("thread_file", **at)["revision"]
+    first = agent("thread_file", **at)
+    before = first["revision"]
     agent.refused("not in the file", "thread_edit", old="1500 grüße", new="x", **at)
     agent.refused("more than once", "thread_edit", old="99 grüße\n", new="x", **at)
     agent.refused("old is empty", "thread_edit", old="", new="x", **at)
@@ -282,12 +286,14 @@ def parts(agent, thread, long):
     agent.refused("no such file", "thread_edit", thread=thread, path="none.txt", old="a", new="b")
     assert agent("thread_file", **at)["revision"] == before, "a refused edit saved"
     # Three x are two places for xx.
-    agent("thread_save", thread=thread, path="notes/x.txt", text="xxx")
+    assert agent("thread_save", thread=thread, path="notes/x.txt", text="xxx")["blob"] == base58(blob_id(b"xxx"))
     agent.refused("more than once", "thread_edit", thread=thread, path="notes/x.txt", old="xx", new="y")
     agent("thread_edit", thread=thread, path="notes/x.txt", old="xxx", new="")
     assert agent("thread_file", thread=thread, path="notes/x.txt")["text"] == ""
     made = agent("thread_edit", old="\n99 grüße\n", new="\nneun\nund\n", **at)
     assert "revision" not in made, "with it a part could be saved over the whole file"
+    ids = {name: base58(blob_id(text.encode())) for name, text in (("old", long), ("new", long.replace("\n99 grüße\n", "\nneun\nund\n")))}
+    assert first["blob"] == part["blob"] == ids["old"] != ids["new"] == made["blob"], (first["blob"], part, made, ids)
     want = long.replace("\n99 grüße\n", "\nneun\nund\n")
     got = agent("thread_file", **at)
     assert got["text"] == want and got["lines"] == 1501 and got["revision"] != before

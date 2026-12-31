@@ -224,10 +224,11 @@ func filePart(_ bytes: [UInt8], line: Int, count: Int?) throws -> (text: String,
     return (String(decoding: bytes[starts[line - 1]..<end], as: UTF8.self), starts.count)
 }
 
-// Save the file with new in place of old, which it has once. The save is
-// over the revision that old was found in. The new one is not given: an
-// agent that read only a part could save that over the whole file with it.
-func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new: String) throws {
+// Save the file with new in place of old, which it has once: the Blob ID
+// of what was saved. The save is over the revision that old was found in.
+// The new revision is not given: an agent that read only a part could save
+// that over the whole file with it.
+func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new: String) throws -> String {
     if old.isEmpty { throw Failure("old is empty: give the text to replace") }
     if Array(old.utf8) == Array(new.utf8) { throw Failure("old and new are the same: nothing was saved") }
     let read = try threadFile(c, thread: thread, path: path)
@@ -241,6 +242,7 @@ func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new:
     }
     bytes.replaceSubrange(at, with: Data(new.utf8))
     _ = try threadSave(c, thread: thread, path: path, bytes: Array(bytes), revision: read.revision)
+    return blobID(length: bytes.count, sha256: Array(SHA256.hash(data: bytes)))
 }
 
 // The whole file saved over revision, or a new file with none: its new
