@@ -57,9 +57,9 @@ fn main boot rchan sys.fs.Mount = {
       print "." alias.file
     } else print "-"
     print " "
-    digest fs.backlinks.bodies.rows[n].key
+    digest fs.backlinks.rows[n][fs.backlinks.BODIES].key
     print " "
-    digest fs.backlinks.inverse.rows[n].key
+    digest fs.backlinks.rows[n][fs.backlinks.ALIASES].key
     print " " info.revision.epoch[0] " " info.revision.epoch[1] " " info.revision.serial "\n"
   }
   for h in fs.projection.currentheads {

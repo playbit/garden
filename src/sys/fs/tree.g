@@ -2,8 +2,10 @@
 -- its whole lifetime, including after retirement. Sorted sibling chains
 -- contain all versions so a list cursor can finish at its pinned generation.
 
--- The files and folders of a filesystem or of one branch, with its root.
-const FILES int = 4096
+-- The files and folders of a filesystem or of one branch, with its root. All
+-- open branches of a project share as many, so four can show Garden's own tree.
+-- The tables grow with what is there, and a small project pays for no more.
+const FILES int = 16384
 
 -- A project's catalogue holds its root, Main and as many other entries as
 -- there can be records, closed ones included. An open branch takes no node of
@@ -21,7 +23,8 @@ type Node = rec
   head int,
   content int,
   aliasversion int,
-  child int
+  child int,
+  next int
 
 type Binding = rec
   node int,
@@ -34,11 +37,18 @@ type Binding = rec
 
 global nodes buffer NODES Node
 
+-- The first node of each bucket, plus one. Next leads to the others.
+const BUCKETS int = 4096
+
+global first arr BUCKETS int
+
+fn bucket view int, id int -> int = int ((u64 id ^ u64 view << 8) % u64 BUCKETS)
+
 -- One initial binding per non-root node and one more per move. A merge that
 -- moves many files of an open branch can run out until a view closes.
 const BINDINGS int = NODES + GENERATIONS
 
-global bindings buffer BINDINGS Binding
+global bindings buffer Binding
 
 -- A closed view gives its slots back. A free node or binding has ID or
 -- node zero, and its binding or previous field links the next, plus one.
@@ -65,14 +75,16 @@ fn used view int -> int = {
 }
 
 fn addnode view int, id int -> int = {
-  if free.node == 0 then {
-    push nodes Node { view = view, id = id }
-    return nodes.len - 1
+  let b = bucket view id
+  let node = Node { view = view, id = id, next = first[b] }
+  var i = nodes.len
+  if free.node == 0 then push nodes node else {
+    i = free.node - 1
+    free.node = nodes[i].binding
+    free.nodes = free.nodes - 1
+    nodes[i] = node
   }
-  let i = free.node - 1
-  free.node = nodes[i].binding
-  free.nodes = free.nodes - 1
-  nodes[i] = Node { view = view, id = id }
+  first[b] = i + 1
   i
 }
 
@@ -97,6 +109,12 @@ fn dropnode node int = {
     free.bindings = free.bindings + 1
     b = next
   }
+  let slot = bucket nodes[node].view nodes[node].id
+  if first[slot] == node + 1 then first[slot] = nodes[node].next else {
+    var link = first[slot]
+    while nodes[link - 1].next != node + 1 { link = nodes[link - 1].next }
+    nodes[link - 1].next = nodes[node].next
+  }
   nodes[node] = Node { binding = free.node }
   free.node = node + 1
   free.nodes = free.nodes + 1
@@ -106,8 +124,11 @@ fn byid id int -> int = byidin 0 id
 
 fn byidin view int, id int -> int = {
   if id <= 0 then return -1
-  for i in 0..nodes.len { if nodes[i].id == id && nodes[i].view == view then return i }
-  -1
+  var link = first[bucket view id]
+  while link != 0 && (nodes[link - 1].id != id || nodes[link - 1].view != view) {
+    link = nodes[link - 1].next
+  }
+  link - 1
 }
 
 -- Reaching the permanent root proves both the grant and node are live.
