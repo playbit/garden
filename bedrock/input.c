@@ -1076,7 +1076,7 @@ static enum boot_touch boot_touch_wait(struct device* d, uint64_t deadline) {
         if (linux_ppoll(&poll, 1, &wait) != 1 || poll.revents != LINUX_POLLIN)
             break;
         struct input_event e;
-        if (linux_read(d->fd, &e, sizeof e) != sizeof e)
+        if (linux_read(d->fd, &e, sizeof e) != sizeof e || bedrock_now_ns() >= deadline)
             break;
         if (e.type == EV_ABS)
             contact_axis(t, e.code, e.value);
@@ -1123,7 +1123,7 @@ static struct device* boot_panel(uint64_t deadline) {
         struct linux_timespec wait = {
             .nsec = (int64_t)(left < INPUT_SCAN_NS ? left : INPUT_SCAN_NS)
         };
-        if (linux_ppoll(NULL, 0, &wait) != 0)
+        if (linux_ppoll(NULL, 0, &wait) != 0 || bedrock_now_ns() >= deadline)
             break;
         (void)scan();
     }
@@ -1136,6 +1136,8 @@ bool input_boot_previous(bool confirmed, bool menu) {
     if (!d)
         return false;
     contacts_restore(d);
+    if (!menu && bedrock_now_ns() >= deadline)
+        return false;
     if (!menu && boot_target(d) != CORNERS) {
         if (confirmed) {
             boot_until = deadline;
