@@ -51,10 +51,16 @@ fn ask op prepare.Op, request int, hash arr 32 byte -> bool = {
   false
 }
 
+-- Init is busy while it builds something else. Ask again until it answers.
 fn work service wchan arr byte, reply wchan Held, held Held -> bool = {
-  let status, _ = home.drawings.hold service held.hash held.op
-  send reply Held { held.op, held.request, held.hash, status }
+  loop {
+    let status, _ = home.drawings.hold (clone service) held.hash held.op
+    if status != BUSY then return send reply Held { held.op, held.request, held.hash, status }
+    std.time.sleep 500ms
+  }
 }
+
+const BUSY int = -7
 
 fn answered report opt Held = {
   let held = try report
@@ -64,6 +70,7 @@ fn answered report opt Held = {
   }
   waiting = false
   if held.request == generation then settle held.hash (if held.status == 1 then Installed else if held.status == 0 || held.status == BROKEN then Unready else Unknown)
+  std.ui.again ()
 }
 
 -- A part of the hold is gone. Keep Offline replaces it.

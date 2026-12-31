@@ -427,8 +427,9 @@ fn fragmented = {
 
 -- Presence changes cannot create a replica. A completed status read
 -- belongs to the exact program and the catalog it was requested for.
+-- nothing here answers for init
 fn availability = {
-  use sys.home sys.home.devices sys.home.real sys.home.files sys.home.data sys.fs.shared
+  use sys.home.devices sys.home sys.home.real sys.home.files sys.home.data sys.fs.shared
   let a = sha256 "Sketch"
   let b = sha256 "other revision"
   real.nasks = 0
@@ -463,6 +464,13 @@ fn availability = {
   data.addtext (ref reply) (shared.hex (sourceof std.open_file.OpenFile))
   push reply 10
   devices.checked real.asks[2] 0 reply
+  assert devices.state 2 == devices.Unknown
+  let checked = devices.generation
+  devices.answered (Some devices.Held { sys.prepare.Status, checked, b, 0 })
+  assert devices.state 2 == devices.Unready
+  devices.answered (Some devices.Held { sys.prepare.Status, checked, b, 1 })
+  devices.answered (Some devices.Held { sys.prepare.Status, checked + 1, b, 0 })
+  assert devices.state 2 == devices.Installed
   assert data.same (devices.summary ()) "1 of 4 available offline"
   var peers = std.instances.View { online = 1, count = 3 }
   peers.ids[1][0] = 1
