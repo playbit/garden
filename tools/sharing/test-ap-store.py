@@ -34,6 +34,7 @@ def run(host):
                         "-out", private / "tls.crt"], check=True)
         blob_dir = private / "objects"
         blob_dir.mkdir()
+        os.environ["GARDEN_TEST_SERVICES"] = "1"
         relay, port = adapter.start_relay(private, host, "0", cut_size=73 + 24, blob_dir=blob_dir)
 
         def upload_signal():
@@ -147,6 +148,16 @@ def run(host):
             assert not re.search(r"\bfault:", observer) and "assert failed" not in observer
             subprocess.run(["node", Path(__file__).with_name("check-store-capture.mjs"),
                             private / "capture", outsiders[0], aid, bid, fresh], check=True)
+            # The service conversation ran beside all of this on both Gardens.
+            # B's is from its second boot.
+            for guest, lost in ((a, 1), (b, 0)):
+                adapter.wait_log(guest, b"fixture service 0 echoed")
+                log = (pong.BUILD / (guest + ".console")).read_text(errors="replace")
+                ends = re.findall(r"fixture service \d+ ended after (\d+) (.*)", log)
+                assert len(ends) == lost and all("with its account" in end for _, end in ends), ends
+                print(re.findall(r"fixture service 0 echoed.*", log)[-1], flush=True)
+                assert not re.search(r"\bfault:|assert failed|panic:", log)
+            adapter.wait_log(a, b"fixture service 1 opened")
             print("Verified C first, bidirectional exchange, B-only reconnect and account replacement.", flush=True)
         finally:
             for instance in reversed(live):
