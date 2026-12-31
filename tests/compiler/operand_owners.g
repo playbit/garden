@@ -6,6 +6,7 @@
 -- run: assigned after a drop used closed, after a move used closed, in a loop closed closed
 -- run: records assigned in a loop closed
 -- run: mapped by a later operand 1 4103, received into a field 8192
+-- run: options through a choice and back 1 closed, by a select 1 closed, kept from its name 1 3 closed
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
@@ -295,6 +296,46 @@ fn received -> int = {
   if let m = slot.mem then memsize m else slot.n
 }
 
+-- An option that a choice gives by name moves to its new binding, so
+-- the old name can have a new owner, which can be the same option.
+fn made t ref Tap, n int -> opt Held = Some Held { clone t.tx, (name n), n }
+fn shown v opt Held, n int = {
+  if let h = v then { assert h.name.text.len == 25 && h.name.n == h.n; print " " (h.n + n) } else print " none"
+}
+fn returned t ref Tap, n int = {
+  var c = made t 1
+  var e = if n > 4 then made t 2 else c
+  c = if n > 8 then made t 4 else e
+  shown c 0
+}
+fn polled t ref Tap, n int = {
+  let _, idle = channel int
+  var c = made t 1
+  var e = if n > 4 then made t 2 else c
+  c = select { recv idle _ => made t 4; default => e }
+  shown c 0
+}
+fn renamed t ref Tap, n int = {
+  var c = made t 1
+  let e = if n > 4 then made t 2 else c
+  c = made t 3
+  if let h = e then { assert h.name.text.len == 25; print " " h.n }
+  shown c 0
+}
+fn choices = {
+  print "options through a choice and back"
+  for how in 0..3 {
+    let tx, rx = channel int
+    var t = Tap { 1, tx }
+    if how == 0 then returned (ref t) 1
+    else if how == 1 then { print ", by a select"; polled (ref t) 1 }
+    else { print ", kept from its name"; renamed (ref t) 1 }
+    drop t
+    print " " (state rx)
+  }
+  print "\n"
+}
+
 fn main = {
   replace ()
   leave ()
@@ -303,4 +344,5 @@ fn main = {
   renewed ()
   assigned ()
   print "mapped by a later operand " (region 0) " " (region 1) ", received into a field " (received ()) "\n"
+  choices ()
 }

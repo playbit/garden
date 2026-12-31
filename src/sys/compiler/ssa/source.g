@@ -3991,6 +3991,11 @@ fn read_name f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
     }
     if owning_option t item then {
       if targets.len != 0 && targets[int id] & instance.NARROWED != 0 then return "unsupported nested option"
+      if stack_record t item && writes[int id] > 0 && writes[int id] <= u32 input.STACKS then {
+        if !place_record f s imports item (int writes[int id]) s.path.slots[local] then return "choice copy capacity"
+        consume_owner f s tree n
+        return ""
+      }
       if writes[int id] != BORROW_HANDLE && (stack.len == 0 || writes[int id] & SETTLED_VALUE != 0 || stack[stack.len - 1].node == 0 && stack[stack.len - 1].phase >= 0 || tree.nodes[int stack[stack.len - 1].node].kind == parse.Return) then {
         put s s.path.slots[local]
         consume_owner f s tree n
