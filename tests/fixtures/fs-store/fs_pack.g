@@ -63,6 +63,7 @@ fn repeats s ref std.fs.Session = {
   let first = pack.send s (ref p) base "alone" (fs_client.id 92)
   let again = pack.send s (ref p) base "alone" (fs_client.id 92)
   assert first.status == fs.Ok && again.status == fs.Ok && first.info.file == again.info.file
+  assert load int first.info.descriptor 16 == p.time && load int first.info.descriptor 24 == p.time && p.time > 0
   assert (fs.close s base.file 0 { }).status == fs.Ok
   fs_client.body s "alone" "one file"
 }

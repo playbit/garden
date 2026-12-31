@@ -1399,7 +1399,8 @@ before retaining any of them. Recover a completed result through the destination
 sends it to a new path. The packet is the one that a copy uses, without the
 tag. That is safe because every body comes with the packet and is
 checked against its Blob ID, and a pack with an alias is refused. A reader sees all of
-the files or none, and the pack is one of the project's saves. One pack holds up to 16 MiB,
+the files or none, and the pack is one of the project's saves. Its files carry the date that the
+program gives them, which `std.fs.pack` makes the time it was begun. One pack holds up to 16 MiB,
 names included, and 4,096 different bodies. The bodies reach the disk together,
 with the record that shows them.
 

@@ -598,12 +598,12 @@ fn candidate heads ref buffer Head, groups view Group, slot int, id int, body re
   heads[j] = Head { id, copy body, e }
 }
 
--- Use the same projection for the author's selected base and for the merged
--- generation. Admission precedes both; constructing a snapshot never admits
--- a group recursively. False leaves out and revisions as they were.
 -- Whether a row is in the snapshot, and its first edge plus one.
 type Place = rec live bool, first int
 
+-- Use the same projection for the author's selected base and for the merged
+-- generation. Admission precedes both; constructing a snapshot never admits
+-- a group recursively. False leaves out and revisions as they were.
 fn snapshot fs int, groups view Group, facts view Fact, status view Admission, out ref buffer Row, revisions ref buffer Head, work ref Work -> bool = {
   var rows = buffer Row
   var heads = buffer Head
