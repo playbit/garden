@@ -1606,7 +1606,8 @@ python3 tests/boot-source.py
 
 The selection test checks incomplete, conflicting and oversized choices.
 The image test checks the exact 4 MiB limit, one byte over, a bad digest,
-reuse while live and release at the last drop.
+reuse while live, release at the last drop and that a program linked
+against another runtime takes exactly that artifact.
 The boot test stages two programs that start each other and share a
 self-referencing worker, collects the cache and runs them offline.
 It uses a fresh 512 MiB store and an isolated Mac profile. It prints

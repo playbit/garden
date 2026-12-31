@@ -1197,17 +1197,23 @@
 /* Managed preparation, init Instance WRITE only. IMAGE takes a = Instance,
  * b = IPA of sys_image_id, c = READ handle to frozen Memory, d = byte length,
  * e = asset handle as for PUBLISH, f = 1 for non-startable content (code
- * equals binary, no assets), 0 for a G program. c..e zero probes for a
- * live binding, returning zero on a miss. Success gives an Image handle.
+ * equals binary, no assets), 0 for a G program linked against Bedrock's
+ * own runtime. Another program supplies the runtime artifact its header
+ * names: f = READ handle to its frozen Memory, d's high half its bytes.
+ * The Image holds it for every start and child of that program. c..e
+ * zero with f = 0 or 1 probes for a live binding, returning zero on a
+ * miss. Success gives an Image handle.
  * SELECT takes a = Instance, b = IPA of c sys_program_rows, d = IPA of
  * the root sys_program_key, e = f = 0. Row zero is the entry. Each bit
  * names one direct target, including a possible self reference. Return
  * a Program with READ and TRANSFER. An ordinary Channel can carry it
  * with both rights or attenuate it to READ. No DUPLICATE. Neither
  * call consumes input handles. Drop the temporary Images after SELECT. */
-#define SYS_OP_PROGRAM_IMAGE  48
-#define SYS_OP_PROGRAM_SELECT 49
-#define SYS_SELECTION_MAX     64 /* one bit per entry in a direct dependency mask */
+#define SYS_OP_PROGRAM_IMAGE    48
+#define SYS_IMAGE_CONTENT       1
+#define SYS_IMAGE_RUNTIME_SHIFT 32
+#define SYS_OP_PROGRAM_SELECT   49
+#define SYS_SELECTION_MAX       64 /* one bit per entry in a direct dependency mask */
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
