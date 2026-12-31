@@ -110,6 +110,7 @@ fn main = {
   workers.pace = 40ms
   let doors, opened = channel workers.Open 1
   workers.offer doors
+  workers.open ()
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
   vectors ()
@@ -134,8 +135,8 @@ fn main = {
 fn simple = {
   use sys.home.workers
   begin "one run and its usage"
-  assert workers.start number (arr 16 byte)
-  assert !workers.start number (arr 16 byte)
+  workers.start number (arr 16 byte)
+  workers.start number (arr 16 byte)
   settle Over
   let j = ref workers.jobs[0]
   assert j.ran == workers.Finished && std.compute.passed (ref j.result) && !j.result.cut
@@ -286,7 +287,11 @@ fn signedout = {
   assert if let _ = recv answers then false else true
   let opened = hosting.opened
   std.time.sleep 300ms
-  assert !workers.connected && hosting.opened == opened && !workers.start number_before (arr 16 byte)
+  assert !workers.connected && hosting.opened == opened
+  let jobs = workers.jobs.len
+  workers.start number_before (arr 16 byte)
+  std.time.sleep 100ms
+  assert !workers.wish.waits && !workers.failed && workers.jobs.len == jobs
   hosting.boots = true
   again ()
   settle Over

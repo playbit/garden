@@ -92,6 +92,31 @@ type Shared = rec
   tool opt cell
 
 global shared Shared
+
+-- Home's loop sleeps until something comes. The keeper runs beside it and
+-- says here that the page has changed.
+global news opt rchan bool
+
+global telling opt wchan bool
+
+-- Once, before the keeper starts and before the loop first waits.
+fn open = {
+  let wake, woken = channel bool 1
+  shared.wake = Some wake
+  shared.woken = Some woken
+  let changed, seen = channel bool 1
+  telling = Some changed
+  news = Some seen
+}
+
+fn redraw = {
+  std.ui.again ()
+  select {
+    send telling true _ => { }
+    default => { }
+  }
+}
+
 global line Conversation
 global reply hosting.Reply
 
@@ -169,6 +194,7 @@ fn forget = {
   listed = false
   doomed = Doomed { }
   stale = false
+  failed = false
 }
 
 fn hangup = {
@@ -551,9 +577,6 @@ fn recall = {
 }
 
 fn keeper = {
-  let wake, woken = channel bool 1
-  shared.wake = Some wake
-  shared.woken = Some woken
   recall ()
   var delay = pace
   var due = monotime ()
@@ -565,6 +588,11 @@ fn keeper = {
       revoke ()
       delay = pace
       due = monotime ()
+    }
+    if wish.waits then begin ()
+    if unwritten then {
+      unwritten = false
+      commit jobs
     }
     answer ()
     let active = wanted ()
@@ -583,7 +611,7 @@ fn keeper = {
         due = monotime () + (if step == List && current () < 0 then pace * 5 else pace)
         delay = pace
       }
-      std.ui.again ()
+      redraw ()
       continue
     }
     select {
@@ -623,13 +651,37 @@ fn issue seen u64, project arr 16 byte -> opt std.compute.Grant = {
   Some std.compute.Grant { asks }
 }
 
+-- What a press asks for. The keeper takes it, since only it changes jobs. A
+-- page that waited for a commit would also copy all that draws it.
+type Wish = rec waits bool, seen u64, project arr 16 byte
+
+global wish Wish
+
+-- The last press started nothing.
+global failed bool
+
+-- A job changed outside the keeper's own steps.
+global unwritten bool
+
+fn start seen u64, project arr 16 byte = {
+  wish = Wish { true, seen, project }
+  failed = false
+  poke ()
+}
+
 -- One tool with one grant.
-fn start seen u64, project arr 16 byte -> bool = {
-  if let permission = issue seen project then {
-    shared.tool = spawn cell std.compute.once permission
-    return true
-  }
-  false
+fn begin = {
+  let w = wish
+  wish = Wish { }
+  if let permission = issue w.seen w.project then shared.tool = spawn cell std.compute.once permission else failed = w.seen == generation
+  redraw ()
+}
+
+-- The project has the result of job k.
+fn kept k int = {
+  jobs[k].saving = Saved
+  unwritten = true
+  poke ()
 }
 
 -- Where the next job goes: a place of its own, or that of the oldest one

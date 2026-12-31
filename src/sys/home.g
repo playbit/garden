@@ -213,6 +213,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
   }
+  workers.open ()
   let _ = spawn coro workers.keeper
   var frames = 0
   loop {
@@ -292,6 +293,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv activations picked => if let event = picked then frame.activate event else activations = None
         recv g.inbox a => real.take g (try a)
         recv services.poked event => if event then { } else services.poked = None
+        recv workers.news _ => { }
         recv services.account reply => if let packet = reply then accountreply packet else {
           members { count = (if visible.count == 0 then 0 else 1) }
           services.account = None

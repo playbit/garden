@@ -30,7 +30,7 @@ fn offer pane ref files.Browser = {
   use std.ui
   ui.box { w = ui.FILL, pad = 8, gap = 8 } {
     ui.title "Run tests on Playbit" look.colors.text
-    ui.para "One test runs on a worker of its own, and then the worker is released. Playbit records what it used and charges nothing." look.colors.quiet
+    ui.para "One test runs on a worker of its own, and then the worker is released. Playbit records what it used." look.colors.quiet
     ui.box { w = ui.FILL } {
       files.property "Account" sign_in.name
       files.property "Worker" "Small, 1 CPU and 512 MB"
@@ -43,21 +43,19 @@ fn offer pane ref files.Browser = {
       chosen = projects.all[(target () + 1) % projects.count].filesystem
       ui.again ()
     }
-    let busy = workers.current () >= 0
+    let busy = workers.current () >= 0 || workers.wish.waits
     if !workers.offered then ui.para "This Garden has no way to reach Playbit's machines." look.colors.quiet else if !workers.connected && !busy then ui.para (absent ()) look.colors.quiet else if !busy && workers.listed then {
       let p = files.pushed 71 "Run Test" ui.icons.Play true
       if p.clicked then {
         if p.written then print "home: only a person can press Run Test\n" else if !files.locked () then {
           let i = target ()
-          failed = !workers.start workers.generation (if i < 0 then arr 16 byte else projects.all[i].filesystem)
+          workers.start workers.generation (if i < 0 then arr 16 byte else projects.all[i].filesystem)
         }
       }
     }
-    if failed then ui.para "Could not start. Try again." look.colors.text
+    if workers.failed then ui.para "Could not start. Try again." look.colors.text
   }
 }
-
-global failed bool
 
 -- Why there is no conversation with the service.
 fn absent -> str = match workers.line.door {
@@ -95,9 +93,11 @@ fn job j ref workers.Job = {
     if more.len > 0 then ui.para more look.colors.quiet
     if j.ran == workers.Finished then {
       if j.result.cut then ui.label "The end of what it wrote" look.colors.quiet 11 false
-      if j.result.output.len > 0 then ui.box { w = ui.FILL, pad = 8, color = look.colors.well, radius = 4 } { ui.para (clean (ref j.result.output)) look.colors.text }
+      if j.result.output.len > 0 then ui.box { w = ui.FILL, pad = 8, color = look.colors.well, radius = 4 } {
+        ui.para (clean (ref j.result.output)) look.colors.text
+      }
     }
-    if j.worker.ready > 0 && j.worker.state == sys.hosting.Ended then files.property "Used" (usage (ref j.worker))
+    if j.worker.ready > 0 && j.worker.state == hosting.Ended then files.property "Used" (usage (ref j.worker))
     if over && j.have == workers.Over then {
       ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
         ui.para (saved j) look.colors.quiet
@@ -111,20 +111,19 @@ fn job j ref workers.Job = {
 }
 
 fn headline j ref workers.Job -> str = {
-  use sys.home.workers std.compute
   if !workers.finished j then {
     if j.have == workers.Granted || j.have == workers.Wanted || j.have == workers.Asked then return "Asking for a worker..."
     if j.release || j.have == workers.Over || !workers.live (ref j.worker) then return "Releasing the worker..."
-    if j.worker.state == sys.hosting.Booting then return "The worker is starting..."
+    if j.worker.state == hosting.Booting then return "The worker is starting..."
     if j.ran == workers.Sent then return "The test is running..."
     return if j.ran == workers.Unsent then "The worker is ready" else "Releasing the worker..."
   }
   if j.have == workers.Refused then return "No worker"
   match j.ran {
-    workers.Finished => if compute.passed (ref j.result) then "Passed" else match j.result.end {
-      compute.Exited => "Failed"
-      compute.Faulted => "Failed with a fault"
-      compute.Stopped => "Stopped before it ended"
+    workers.Finished => if std.compute.passed (ref j.result) then "Passed" else match j.result.end {
+      std.compute.Exited => "Failed"
+      std.compute.Faulted => "Failed with a fault"
+      std.compute.Stopped => "Stopped before it ended"
     }
     workers.Lost => "Outcome unknown"
     _ => "The test did not run"
@@ -132,7 +131,7 @@ fn headline j ref workers.Job -> str = {
 }
 
 fn explained j ref workers.Job -> buffer 128 byte = {
-  use sys.home.workers std.compute
+  use std.compute
   var text = buffer 128 byte
   if !workers.finished j then return text
   data.add128 (ref text) (if j.have == workers.Refused then match j.why {
@@ -161,7 +160,7 @@ fn shorter text buffer std.compute.OUTPUT byte -> buffer std.compute.OUTPUT byte
 }
 
 -- Reserved, not measured: what the worker had from readiness to its end.
-fn usage w ref sys.hosting.Allocation -> buffer 64 byte = {
+fn usage w ref hosting.Allocation -> buffer 64 byte = {
   var text = tenths (w.cpums / 100)
   data.add (ref text) " CPU-seconds, "
   data.add (ref text) (tenths (w.byteseconds / 107374182))
@@ -210,21 +209,21 @@ fn worker i int = {
   }
 }
 
-fn name w ref sys.hosting.Allocation -> buffer 64 byte = {
+fn name w ref hosting.Allocation -> buffer 64 byte = {
   var text = look.words "Worker "
   let id = std.base58.encode w.id
   data.add (ref text) id[0..6]
   text
 }
 
-fn state w ref sys.hosting.Allocation -> buffer 64 byte = match w.state {
-  sys.hosting.Booting => look.words "Starting"
-  sys.hosting.Ready => look.num2 (look.max 1 ((w.deadline - workers.now () + 59999) / 60000)) " min left"
-  sys.hosting.Stopping => look.words "Stopping"
+fn state w ref hosting.Allocation -> buffer 64 byte = match w.state {
+  hosting.Booting => look.words "Starting"
+  hosting.Ready => look.num2 (look.max 1 ((w.deadline - workers.now () + 59999) / 60000)) " min left"
+  hosting.Stopping => look.words "Stopping"
   _ => look.words (match w.reason {
-    sys.hosting.Expired => "Time was up"
-    sys.hosting.Failed => "Did not start"
-    sys.hosting.Lost => "Lost"
+    hosting.Expired => "Time was up"
+    hosting.Failed => "Did not start"
+    hosting.Lost => "Lost"
     _ => "Stopped"
   })
 }
@@ -257,7 +256,7 @@ fn tend = {
 -- The job whose result a project is saving, and what came of the last try.
 global saving bool
 
-global written sys.hosting.Id
+global written hosting.Id
 global place int
 global problem int
 
@@ -310,10 +309,7 @@ fn take e ref projects.Event = {
   std.ui.again ()
   let k = workers.find written
   if k < 0 then return
-  if e.kind == projects.Files && (e.made >= 0 || e.made == std.gateway.FILES_EXISTS) then {
-    workers.jobs[k].saving = workers.Saved
-    commit workers.jobs
-  } else problem = if e.kind == projects.Ended then std.gateway.FILES_OFFLINE else e.made
+  if e.kind == projects.Files && (e.made >= 0 || e.made == std.gateway.FILES_EXISTS) then workers.kept k else problem = if e.kind == projects.Ended then std.gateway.FILES_OFFLINE else e.made
 }
 
 -- A project can be shared, so this names no account.

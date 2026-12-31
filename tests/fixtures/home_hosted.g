@@ -19,12 +19,7 @@ fn sign name str, number u64 = {
   view.ids[0] = id 50
   if name.len == 0 then view.count = 0
   sys.home.accountreply (account.packet account.MEMBERS 0 (encode view))
-}
-
-fn line up bool, number u64 = {
-  var view = std.instances.View { generation = number, online = (if up then 1 else 0), count = 1 }
-  view.ids[0] = id 50
-  sys.home.accountreply (std.account.packet std.account.MEMBERS 0 (encode view))
+  sys.home.workers.redraw ()
 }
 
 fn over n int = {
@@ -50,8 +45,8 @@ fn story = {
   hosting.ends = false
   hosting.fault.after = sys.hosting.LAUNCH
   sent 1
-  std.time.sleep 3sec
   print "hosted: running\n"
+  std.time.sleep 6sec
   hosting.ends = true
   over 1
   assert hosting.asked[int sys.hosting.LAUNCH] == 1
@@ -79,24 +74,15 @@ fn story = {
   print "hosted: Anna is back\n"
 }
 
-type Served = rec filesystem arr 16 byte, root rchan std.fs.Attach
-
-fn project start Served = {
-  use sys.fs
-  var m = fs.Mount { root = clone start.root, filesystem = start.filesystem, error = fs.MOUNT_COLLECTION, first = 2, last = 999 }
-  m.epoch[0] = 1
-  let mounted = fs.restore m std.fs.Ok
-  assert mounted == std.fs.Ok
-  fs.sessions m mounted
-}
-
 fn main boot rchan std.gateway.Boot = {
   let doors, asked = channel sys.home.workers.Open 1
   sys.home.workers.offer doors
   let _ = spawn coro hosting.serve asked
   let _ = spawn coro story
   let tx, rx = channel std.fs.Attach 1
-  let service = try spawn prog project "project" Served { try decode arr 16 byte "home-hosted-cove", rx }
+  let out, stages = channel int 1
+  let service = try spawn prog home_views.project "project" home_views.Served { try decode arr 16 byte "home-hosted-cove", rx, out }
+  let _ = try recv stages
   assert sys.home.projects.supply "Cove" std.fs.Root { tx }
   sys.home.drawings.main boot
   drop service
