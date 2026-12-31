@@ -56,11 +56,11 @@ fn delivery = {
   let out = std.quic.streams.next st
   assert out[0] == 15 && std.quic.streams.needed st out
   std.quic.streams.release st 0
-  assert st.slots[0].used
+  assert std.quic.streams.table[0][0].used
   std.quic.streams.acknowledge st out
-  assert !st.slots[0].used && !std.quic.streams.needed st out
+  assert !std.quic.streams.table[0][0].used && !std.quic.streams.needed st out
   assert payload 0 0 "hello" false
-  assert std.quic.streams.open st == 0 && st.slots[0].id == 4
+  assert std.quic.streams.open st == 0 && std.quic.streams.table[0][0].id == 4
 }
 
 -- Receiving consumes absolute offsets including holes. Return credit
@@ -75,39 +75,40 @@ fn flow = {
   for _ in 0..4 { assert std.quic.streams.write st 0 data == std.quic.Ok }
   assert std.quic.streams.write st 0 "x" == std.quic.Again
   let first = std.quic.streams.next st
-  assert st.sentbytes == 600 && st.slots[0].offered == 600
+  assert st.sentbytes == 600 && std.quic.streams.table[0][0].offered == 600
   assert (std.quic.streams.next st).len == 0
   assert control 17 0 2000 0
   let second = std.quic.streams.next st
-  assert st.sentbytes == 700 && st.slots[0].offered == 700
+  assert st.sentbytes == 700 && std.quic.streams.table[0][0].offered == 700
   std.quic.streams.acknowledge st second
-  assert !std.quic.streams.needed st second && std.quic.streams.needed st first
+  assert std.quic.streams.needed st first && std.quic.streams.table[0][0].inflight == 1
+  std.quic.streams.acknowledge st first
+  assert std.quic.streams.table[0][0].inflight == 0
+  -- Exactly what left makes room, wherever in a page it ended.
   assert std.quic.streams.write st 0 data[0..700] == std.quic.Ok
-  assert std.quic.streams.write st 0 "x" == std.quic.Again
-  std.quic.streams.acknowledge st first
-  std.quic.streams.acknowledge st first
-  assert st.slots[0].acked == 700
   assert std.quic.streams.write st 0 "x" == std.quic.Again
   assert control 16 2000 0 0 && control 16 1 0 0
   let third = std.quic.streams.next st
   assert third.len <= std.quic.streams.FRAME_MAX && st.sentbytes == 1724
-  let window = std.quic.streams.RXWINDOW
+  let window = std.quic.streams.INITIAL
   let limit = std.quic.streams.RXDATA
-  let advanced = window + 16384
+  let advanced = 3 * window
   assert payload 0 (window - 1) "x" false
   assert !payload 0 window "y" false
   assert payload 0 0 data false
   assert same (std.quic.streams.read st 0).bytes data
+  -- The peer filled its window, so it gets one twice as large at once.
   let more = std.quic.streams.next st
-  assert more[0] == 14 && st.recvlimit == limit && st.slots[0].rxlimit == window
+  assert more[0] == 17 && st.recvlimit == limit && std.quic.streams.table[0][0].rxlimit == 2048 + 2 * window
   for i in 1..8 {
-    assert payload 0 (2048 * i) data false
-    assert same (std.quic.streams.read st 0).bytes data
+    assert payload 0 (2048 * i) data[0..(if i == 7 then 2047 else 2048)] false
+    let got = std.quic.streams.read st 0
+    assert if i == 7 then got.bytes.len == 2048 && got.bytes[2047] == 120 else same got.bytes data
   }
   assert (std.quic.streams.next st)[0] == 16
   let maxstream = std.quic.streams.next st
   assert maxstream[0] == 17
-  assert st.recvlimit == limit + 16384 && st.slots[0].rxlimit == advanced
+  assert st.recvlimit == limit + 16384 && std.quic.streams.table[0][0].rxlimit == advanced
   assert payload 0 (advanced - 1) "z" false
   assert st.recvbytes == advanced
   assert payload 0 (advanced - 1) "z" false && st.recvbytes == advanced
@@ -122,7 +123,7 @@ fn flow = {
   assert r[0] == 4 && std.quic.streams.needed st r
   std.quic.streams.release st 0
   std.quic.streams.acknowledge st r
-  assert !st.slots[0].used && !std.quic.streams.needed st r
+  assert !std.quic.streams.table[0][0].used && !std.quic.streams.needed st r
 }
 
 -- A peer may reset after its FIN while it waits for ACKs. Once every
@@ -155,7 +156,7 @@ fn credit = {
   assert (quic.streams.next st).len == 0
   st.recvcredit = st.recvcredit + 1
   assert (quic.streams.next st)[0] == 16 && st.recvlimit == limit + 16384
-  st.recvbytes = st.recvlimit - quic.streams.RXWINDOW - 1
+  st.recvbytes = st.recvlimit - quic.streams.WINDOW - 1
   st.recvcredit = st.recvcredit + 1
   assert (quic.streams.next st).len == 0
   st.recvbytes = st.recvbytes + 1
@@ -166,14 +167,14 @@ fn credit = {
   assert (quic.streams.next st).len == 0
 }
 
--- Fill the recovery slots while the oldest frame waits for an ACK. The
--- frame owns its data after the small unsent ring wraps. Duplicate ACKs
--- from this lifetime must not acknowledge bytes in a recycled frame slot.
+-- A frame owns its data after the small unsent ring wraps. FIN and every
+-- byte before it need an ACK, in any order, before the sender is done.
 fn sendwindow = {
   use std.quic
   start ()
   quic.streams.configure st 200000 200000 200000 4
   assert quic.streams.open st == 0
+  let p = ref quic.streams.table[0][0]
   var data = arr 1024 byte
   assert quic.streams.write st 0 data == quic.Ok
   let held = quic.streams.next st
@@ -184,28 +185,17 @@ fn sendwindow = {
     assert frame.len > data.len
     quic.streams.acknowledge st frame
   }
-  assert st.slots[0].acked == 0 && st.slots[0].offered == 131072
+  assert p.inflight == 1 && p.offered == 131072
   var pos = 1
   assert quic.packet.number held pos == 0 && quic.packet.number held pos == 0
-  assert quic.packet.number held pos == 1024 && held[pos] == 0 && st.slots[0].tx[0] != 0
-  assert quic.streams.needed st held && quic.streams.write st 0 "abc" == quic.Ok
-  assert (quic.streams.next st).len == 0
-  quic.streams.acknowledge st held
-  assert st.slots[0].acked == 131072 && !quic.streams.needed st held
-  let first = quic.streams.next st
-  assert quic.streams.write st 0 "def" == quic.Ok
-  let second = quic.streams.next st
-  quic.streams.acknowledge st second
-  quic.streams.acknowledge st held
-  assert st.slots[0].acked == 131072 && quic.streams.needed st first && !quic.streams.needed st second
-  quic.streams.acknowledge st first
-  assert st.slots[0].acked == 131078
+  assert quic.packet.number held pos == 1024 && held[pos] == 0
+  assert quic.pool.held == 0 && quic.streams.needed st held
 
   -- Leave three bytes at the end of the ring. Both the write and the
   -- final STREAM frame must split at the same physical boundary.
-  let boundary = 131072 + st.slots[0].tx.len
-  while st.slots[0].written < boundary - 3 {
-    let n = quic.streams.minimum data.len (boundary - 3 - st.slots[0].written)
+  let boundary = 131072 + quic.streams.TXPAGES * quic.pool.PAGE
+  while p.written < boundary - 3 {
+    let n = quic.streams.minimum data.len (boundary - 3 - p.written)
     assert quic.streams.write st 0 data[0..n] == quic.Ok
     let frame = quic.streams.next st
     quic.streams.acknowledge st frame
@@ -214,6 +204,12 @@ fn sendwindow = {
   assert quic.streams.finish st 0 == quic.Ok
   let last = quic.streams.next st
   assert last[0] == 15 && same last[last.len - 6..last.len] "abcdef"
+  assert payload 0 0 "" true
+  quic.streams.release st 0
+  quic.streams.acknowledge st last
+  assert p.used && !quic.streams.senddone p && quic.streams.needed st held
+  quic.streams.acknowledge st held
+  assert !p.used
 }
 
 -- Reject malformed length and byte accounted beyond the connection cap.
@@ -222,19 +218,19 @@ fn concurrency = {
   for i in 0..4 { assert std.quic.streams.open st == i }
   assert std.quic.streams.open st == -1
   assert !payload 16 0 "" true
-  assert control 18 6 0 0
+  assert control 18 5 0 0
   assert std.quic.streams.open st == 4 && std.quic.streams.open st == -1
   assert !payload 17 0 "" true
   assert !payload 3 0 "" true
   assert payload 13 0 "last" false
   for i in 0..4 {
     assert std.quic.streams.accept st == 5 + i
-    assert st.slots[5 + i].id == 4 * i + 1
+    assert std.quic.streams.table[0][5 + i].id == 4 * i + 1
   }
   assert std.quic.streams.accept st == -1
   assert control 5 1 21 0
   let reset = std.quic.streams.next st
-  assert reset[0] == 4 && st.slots[5].error == 21
+  assert reset[0] == 4 && std.quic.streams.table[0][5].error == 21
   std.quic.streams.acknowledge st reset
   assert payload 1 0 "a" true
   assert same (std.quic.streams.read st 5).bytes "a"
@@ -246,8 +242,8 @@ fn concurrency = {
   let r = std.quic.streams.next st
   let stop = std.quic.streams.next st
   assert r[0] == 4 && stop[0] == 5
-  assert !payload 17 std.quic.streams.RXWINDOW "x" false
-  assert control 4 17 0 std.quic.streams.RXWINDOW && !std.quic.streams.needed st stop
+  assert !payload 17 std.quic.streams.INITIAL "x" false
+  assert control 4 17 0 std.quic.streams.INITIAL && !std.quic.streams.needed st stop
   assert !control 18 0x1000000000000001 0 0
   var cursor = 0
   var malformed = arr 4 byte
@@ -273,12 +269,12 @@ fn unidirectional = {
   assert quic.streams.write st 0 "ctrl" == quic.Ok
   assert same (quic.streams.next st)[4..8] "ctrl"
   assert payload 7 0 "hi" true
-  assert quic.streams.acceptfrom st 3 == 5
-  assert quic.streams.acceptfrom st 3 == 6
+  assert quic.streams.acceptfrom st 3 == 1
+  assert quic.streams.acceptfrom st 3 == 2
   assert !control 5 7 0 0 && !control 17 7 100 0
-  assert quic.streams.write st 6 "x" == quic.Invalid
-  assert same (quic.streams.read st 6).bytes "hi"
-  quic.streams.release st 6
+  assert quic.streams.write st 2 "x" == quic.Invalid
+  assert same (quic.streams.read st 2).bytes "hi"
+  quic.streams.release st 2
   assert (quic.streams.next st)[0] == 19
   assert quic.streams.sendstatus st 0 == quic.Ok
   assert control 5 2 0 0
@@ -302,6 +298,144 @@ fn isolation = {
   assert quic.streams.open other == 0
   assert quic.streams.incoming other 0 1 "c" false false == 0
   assert (quic.streams.read other 0).status == quic.Again
+  quic.streams.clear other
+}
+
+-- Take what a stream's window allows, one byte in each page, so every page
+-- of the credit is in use while most of it is gaps.
+fn sparse s ref std.quic.streams.State, index int = {
+  use std.quic
+  let p = ref quic.streams.table[s.bank][index]
+  while p.highest < p.rxlimit {
+    let pos = quic.streams.minimum (p.rxlimit - 1) (p.highest + quic.pool.PAGE - 1)
+    assert quic.streams.incoming s index pos "g" false false == 0
+  }
+}
+
+fn empty = {
+  use std.quic
+  quic.streams.clear st
+  assert quic.pool.held == 0 && quic.pool.reserved == 0
+}
+
+-- Open streams until memory refuses. Every stream then uses all of its
+-- credit at the worst cost in pages, and each still accepts a write.
+-- Closing them returns every page, and the same number opens again.
+fn capacity = {
+  use std.quic
+  for round in 0..2 {
+    empty ()
+    start ()
+    quic.streams.configure st 0 0 0 1000
+    var n = 0
+    while quic.streams.open st >= 0 { n = n + 1 }
+    assert n == quic.streams.LOCAL && st.budget == (n + quic.streams.PEERS) * quic.streams.INITIAL && st.promised == st.budget
+    -- The larger budget reaches the peer as MAX_DATA.
+    assert (quic.streams.next st)[0] == 16 && st.recvlimit == st.budget
+    for i in 0..n { sparse st i }
+    var data = arr 2048 byte
+    for i in 0..n { assert quic.streams.write st i data == quic.Ok }
+    assert quic.pool.held <= quic.pool.reserved && st.recvbytes == n * quic.streams.INITIAL
+    if round == 0 then print "quic_streams: " n " streams, " (quic.pool.reserved * quic.pool.PAGE / 1024) " KiB reserved, " (quic.pool.held * quic.pool.PAGE / 1024) " KiB held\n"
+    for i in 0..n {
+      let id = quic.streams.table[0][i].id
+      assert control 4 id 0 quic.streams.INITIAL
+      quic.streams.release st i
+      loop {
+        let frame = quic.streams.next st
+        assert frame.len > 0
+        if frame[0] == 4 then {
+          quic.streams.acknowledge st frame
+          break
+        }
+      }
+    }
+    assert st.locals == 0 && st.span == 0 && quic.pool.held == 0
+    assert quic.streams.open st == 0
+  }
+  empty ()
+}
+
+-- Streams that fill their windows and are never read again leave the
+-- connection credit that others need, at any number of them.
+fn stalled = {
+  use std.quic
+  start ()
+  quic.streams.configure st 0 0 0 1000
+  for i in 0..40 {
+    assert quic.streams.open st == i
+    -- Read whole windows for a while, so this one grows as far as it can.
+    for _ in 0..8 {
+      let p = ref quic.streams.table[0][i]
+      while p.highest < p.rxlimit {
+        let end = quic.streams.minimum p.rxlimit (p.highest + 1024)
+        assert quic.streams.incoming st i p.highest (arr 1024 byte)[0..end - p.highest] false false == 0
+      }
+      while (quic.streams.read st i).status == quic.Ok { }
+      loop { if (quic.streams.next st).len == 0 then break }
+      assert p.rxlimit - p.base >= quic.streams.INITIAL
+    }
+    sparse st i
+    assert st.recvlimit - st.recvbytes >= quic.streams.INITIAL
+  }
+  assert quic.streams.table[0][0].window == quic.streams.WINDOW && quic.streams.table[0][39].window < 2 * quic.streams.INITIAL
+  empty ()
+}
+
+-- A lost connection's unread bytes stay readable. Its other pages, and
+-- those past the first gap, go back at once, and the rest as it is read.
+fn tails = {
+  use std.quic
+  start ()
+  assert quic.streams.open st == 0 && quic.streams.open st == 1 && quic.streams.open st == 2
+  var data = arr 1000 byte
+  for i in 0..data.len { data[i] = byte (i % 249) }
+  for i in 0..7 { assert payload 0 (i * 1000) data false }
+  assert payload 0 9000 data false && payload 4 0 "end" true && payload 8 5 "gap" false
+  assert same (quic.streams.read st 0).bytes[0..1000] data
+  var tail = quic.streams.detach st 0
+  var ended = quic.streams.detach st 1
+  var gap = quic.streams.detach st 2
+  quic.streams.clear st
+  assert quic.pool.held == 4 && quic.pool.reserved == 4
+  assert (quic.streams.readtail gap).status == quic.Lost
+  let last = quic.streams.readtail ended
+  assert last.status == quic.Ok && same last.bytes "end" && (quic.streams.readtail ended).status == quic.Eof
+  assert quic.pool.reserved == 3
+  -- Another connection opens beside them.
+  start ()
+  var pos = 2048
+  loop {
+    let got = quic.streams.readtail tail
+    if got.status != quic.Ok then {
+      assert got.status == quic.Lost && pos == 7000
+      break
+    }
+    for b in got.bytes {
+      assert b == byte (pos % 1000 % 249)
+      pos = pos + 1
+    }
+  }
+  empty ()
+}
+
+-- With the pool spent, a connection and a stream are refused and an open
+-- stream keeps its two pages for writing. All of it works again after.
+fn exhausted = {
+  use std.quic
+  start ()
+  assert quic.streams.open st == 0
+  let rest = quic.pool.PAGES - quic.pool.reserved
+  assert quic.pool.reserve rest && quic.streams.open st == -1
+  var other = quic.streams.State { bank = 1 }
+  assert !quic.streams.limits other
+  var data = arr 2048 byte
+  assert quic.streams.write st 0 data == quic.Ok && quic.streams.write st 0 data == quic.Ok
+  assert quic.streams.write st 0 "x" == quic.Again
+  quic.pool.unreserve rest
+  assert quic.streams.write st 0 "x" == quic.Ok && quic.streams.open st == 1 && quic.streams.limits other
+  quic.streams.clear other
+  empty ()
 }
 
 fn main = {
@@ -313,5 +447,9 @@ fn main = {
   credit ()
   sendwindow ()
   concurrency ()
+  capacity ()
+  stalled ()
+  tails ()
+  exhausted ()
   print "quic_streams: reorder, duplicate, FIN, reset, implicit open, flow-control bounds, ACK reordering and slot reclamation matched\n"
 }

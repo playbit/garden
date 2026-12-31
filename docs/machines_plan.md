@@ -590,10 +590,10 @@ build the misses from
 and run tests. Return diagnostics, required output and the
 [exact cell completion](m6.md#targeted-completion-and-live-inspection).
 A lost result is incomplete. A clean VM exit alone proves nothing
-about an individual test. Compare moving binaries back to the caller
-and uploading them again with building and running in one Garden.
-In the latter case only inputs, diagnostics and requested results need
-to cross the link. Preserve a local offline path.
+about an individual test. Build where the tests run, so that only
+inputs, diagnostics and requested results cross the link. That
+[gave a result sooner](measurements/combined-test-batch.md) after an edit
+than building here and uploading the programs. Preserve a local offline path.
 
 For the pilot try one watched supervisor launch per disposable allocation.
 Bind access to the allocation and actual Garden boot before forwarding
@@ -694,7 +694,7 @@ parallel, using fixtures at the boundaries.
    from G. Prove account attribution, revocation and isolated failure
    while discovery, Source, replication and upload remain usable.
 2. **Provider.** Exercise [allocation and accounting](#recording-usage)
-   on one parent. Start with disposable workers and a hard deadline.
+   on one parent. [Disposable workers with a hard deadline](hosting.md) are there.
    Test [automatic stop and wake](#stopping-an-empty-instance) on one
    named fixture, including simultaneous starts, a held store, failed
    boot, an idle live cell and zero compute use while stopped.

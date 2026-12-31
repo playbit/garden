@@ -57,7 +57,7 @@ import Virtualization
 fileprivate let AGENT_RECORD_MAX = 0x100000
 fileprivate let AGENT_PING: UInt32 = 1, AGENT_HALT: UInt32 = 8, AGENT_START: UInt32 = 11, AGENT_ACTIVATE: UInt32 = 17
 fileprivate let AGENT_STOP: UInt32 = 4, AGENT_CELLS: UInt32 = 5
-fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26, AGENT_THREAD_FILES: UInt32 = 40
+fileprivate let AGENT_SOURCE: UInt32 = 22, AGENT_THREADS: UInt32 = 23, AGENT_THREAD_SET: UInt32 = 26, AGENT_THREAD_FILES: UInt32 = 40, AGENT_THREAD_TESTS: UInt32 = 41
 fileprivate let AGENT_STARTED: UInt32 = 126, AGENT_FORGET: UInt32 = 39
 fileprivate let AGENT_STAGE_SOURCE: UInt32 = 35
 fileprivate let AGENT_PONG: UInt32 = 101, AGENT_COMPLETED: UInt32 = 129, AGENT_DONE: UInt32 = 107, AGENT_ERROR: UInt32 = 108
@@ -483,7 +483,7 @@ final class AgentPort {
     static func limits(_ type: UInt32, building: Bool) -> (first: UInt64, extends: UInt64) {
         let s: UInt64 = 1_000_000_000
         switch type {
-        case AGENT_THREADS...AGENT_THREAD_SET, AGENT_THREAD_FILES: return (threadSeconds * s, 0)
+        case AGENT_THREADS...AGENT_THREAD_SET, AGENT_THREAD_FILES, AGENT_THREAD_TESTS: return (threadSeconds * s, 0)
         case AGENT_SOURCE where building: return (180 * s, 180 * s)
         case AGENT_SOURCE: return (sourceSeconds * s, sourceSeconds * s)
         case AGENT_STAGE_SOURCE: return (2550 * s, otherSeconds * s) // 120 s lookup, 16 × 150 s builds, 30 s to commit
