@@ -144,9 +144,7 @@ fn root t ref types.Table, source u32 -> int = {
   0
 }
 
-fn transfer t ref types.Table, tree ref types.Source, frame ref instance.Frame, locals view instance.Local = {
-  let slot = int frame.mapping_slot
-  if slot > locals.len then return
+fn transfer t ref types.Table, tree ref types.Source, frame ref instance.Frame, locals view instance.Local, slot int = {
   var id = frame.held
   while id != 0 {
     let item = t.loans[int id - 1]

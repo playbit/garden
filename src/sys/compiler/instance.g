@@ -1107,7 +1107,6 @@ type Frame = rec
   fields u32,
   deferred_field u32,
   owner_token u32,
-  mapping_slot u16,
   given arr 4 u64,
   literal bool,
   narrowed int,
@@ -4135,7 +4134,6 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     copy_use t value target access frame.arg 0
     if t.recording_body then {
       let owner = mapping_owner tree frame locals
-      frame.mapping_slot = owner
       let site = loan t { source = stored_loan t tree value access, statement = t.statement, stored = true, mapping_owner = owner, caller_name = frame.call.signature, token = frame.subject }
       push t.uses (use_site site value LoanCheck)
     }
@@ -5432,7 +5430,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
   }
   if locals[slot].moved_with_owner != 0 then {
     types.detail t 27 "handle already moved or dropped" locals[slot].token 0 locals[slot].moved_with_owner
-    return 0, Temporary
+    if !types.collect t then return 0, Temporary
   }
   let gone = locals[slot].effect.moved
   moves.use_handle t tree stack locals[slot] slot frame.node
@@ -6037,7 +6035,7 @@ fn start_application q ref Queue, graph ref buffer Vertex, t ref types.Table, tr
   return 0, 0
 }
 
-fn construction_step q ref Queue, t ref types.Table, tree ref types.Source, frame ref Frame, calls ref buffer u32, locals view Local, ranges ref buffer FieldUse, count ref int, value u32, access Access -> u32, u32, Access = {
+fn construction_step q ref Queue, t ref types.Table, tree ref types.Source, stack slice Frame, frame ref Frame, calls ref buffer u32, locals view Local, ranges ref buffer FieldUse, count ref int, value u32, access Access -> u32, u32, Access = {
   if value != 0 then {
     accept_field t tree frame value access locals
     if t.error.len != 0 then return 0, 0, access
@@ -6054,8 +6052,7 @@ fn construction_step q ref Queue, t ref types.Table, tree ref types.Source, fram
     frame.expected = subst t frame.call frame.param
     return child, 0, access
   }
-  if frame.mapping_slot != 0 then holds.transfer t tree frame locals
-  moves.constructed frame.node locals
+  moves.constructed t tree frame locals (invalidates tree stack frame.node)
   let result = constructed q t tree frame calls
   if t.recording_body && t.error.len == 0 then {
     let first = copy count - frame.mark
@@ -6894,7 +6891,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         value = types.intern t types.Unit 0 0
       }
       parse.Construct => {
-        let child, result_type, result_access = construction_step q t tree frame calls locals[0..count] ranges range_count value access
+        let child, result_type, result_access = construction_step q t tree stack[0..depth] frame calls locals[0..count] ranges range_count value access
         if child != 0 then {
           id = child
           reading = (outer t frame.expected).kind == types.Slice

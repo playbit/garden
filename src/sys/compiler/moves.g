@@ -150,7 +150,10 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
   if enclosing < 0 && slot < stack[-enclosing - 1].outer_locals then types.detail t 27 "handle moved in a block" local.token 0 (if drop_call then 1 else 0)
   if enclosing > 0 && slot < stack[enclosing - 1].outer_locals then types.detail t 27 "handle moved in a loop" local.token 0 (if drop_call then 1 else 0)
   if local.pending_move != 0 then {
-    types.reject t 27 "handle already supplied to constructor"
+    t.subject = local.token
+    t.actual = local.effect.consumed
+    types.reject t 27 "handle already moved or dropped"
+    let _ = types.collect t
     return
   }
   var depth = stack.len
@@ -209,12 +212,14 @@ fn apply q ref Trace, t ref types.Table, frame ref instance.Frame, locals view i
 }
 
 -- A later field can borrow the handle that its in clause names. Transfer
--- the captured owner only after evaluating the last field.
-fn constructed id u32, locals view instance.Local = {
+-- each captured owner only after evaluating the last field. A result keeps
+-- what is mapped, so there the views stay as they are.
+fn constructed t ref types.Table, tree ref types.Source, frame ref instance.Frame, locals view instance.Local, leaves bool = {
   for i in 0..locals.len {
-    if locals[i].pending_move == id then {
+    if locals[i].pending_move == frame.node then {
       locals[i].pending_move = 0
       locals[i].effect.moved = true
+      if leaves then holds.transfer t tree frame locals (i + 1)
     }
   }
 }
