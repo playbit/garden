@@ -215,8 +215,10 @@ struct cell {
     uint32_t output_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
-    /* Chronological console chunks through log_past, retained until fresh_state. */
+    /* Chronological console chunks through log_past, retained until the
+     * slot's next start, which moves them (bedrock/cell.c, log_keep). */
     uint64_t             log_past;
+    bool                 log_read; /* read whole since the cell ended */
     struct sys_log_chunk log[SYS_LOG_CHUNKS];
 
     /* Pending sends, active per-handle waits and unposted TAKEN, CLOSED
