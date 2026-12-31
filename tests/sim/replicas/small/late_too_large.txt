@@ -1,7 +1,5 @@
 # Devices 1 and 2 save on Anna after device 0 closed it. The work of each fits,
-# and both together do not. So nobody can open what is offered, or go on from
-# it.
-# fails: late work too large
+# and both together do not. So each is offered by itself, one after the other.
 0 save Main a 0
 0 save Main b 0
 0 save Main c 0

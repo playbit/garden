@@ -1427,6 +1427,7 @@ static int stops; /* cuts and refusals that struck in this scenario */
 static struct {
     _Atomic uint64_t scenarios, ops, deliveries, shows, boots, cuts, answers[KINDS][20];
     _Atomic uint64_t short_of[3], made_room; /* scenarios that ended so */
+    _Atomic uint64_t taken_up; /* late revisions that got a branch at the end */
     _Atomic uint64_t digest;                 /* of every answer, so that two runs can be compared */
 }* totals;
 
@@ -3277,7 +3278,13 @@ static void check_kept(void) {
     bool            whole = true;
     for (int64_t id = 0; (id = next_late(text, id, &late, &covers)) != 0;) {
         set_join(&kept, &covers);
-        whole &= late.len < 80; /* the others come once these have a branch */
+        /* Others can come once these have a branch, if they are more than a
+         * revision names or more files than a view shows. */
+        struct set all = covers;
+        for (int i = 0; i < branch_count; i++)
+            if (branches[i].id == id)
+                set_join(&all, &branches[i].covers);
+        whole &= late.len < 80 && births(&all, -1) < files_most;
     }
     for (int i = 0; i < branch_count; i++) {
         size_t      size = 0;
@@ -3410,6 +3417,51 @@ static bool agree(uint32_t order) {
     return true;
 }
 
+/* Somebody goes on from all late work: a branch from what is offered, until
+ * nothing is. Then each save is on a branch or was. */
+static void take_late(struct replica* r) {
+    const int       d = (int)(r - replica);
+    struct revision late, last = { 0 };
+    struct set      covers;
+    int64_t         id, last_id = 0;
+    while ((id = next_late(r->shown, 0, &late, &covers)) != 0) {
+        const bool more = id == last_id;
+        for (uint32_t at = 8; more && at < last.len; at += 24)
+            if (set_has(&covers, save_find(last.bytes + at)))
+                fail(
+                    "older late work: device %d offered %s of branch %lld before what follows it",
+                    d,
+                    save_name(save_find(last.bytes + at)),
+                    (long long)id);
+        int name = 0;
+        while (name < NAMES && branch_shown(r, names[name], false))
+            name++;
+        if (name == NAMES || set_size(&r->have) + 2 > journal_most || r->left < 2)
+            return;
+        struct set had = r->have;
+        perform(r, &(struct op){ LATE, d, { 0 } });
+        if (more && late.len == 32 && last.len == 32) { /* one save each */
+            perform(r, &(struct op){ JOIN, d, { 1, 0 } });
+            perform(r, &(struct op){ FORK, d, { name, 1 } });
+            if (!set_equal(&had, &r->have))
+                fail(
+                    "split late work: device %d offered two saves of branch %lld one by one, and "
+                    "both fit",
+                    d,
+                    (long long)id);
+        }
+        perform(r, &(struct op){ LATE, d, { 1 } });
+        perform(r, &(struct op){ FORK, d, { name, 0 } });
+        if (set_equal(&had, &r->have))
+            return; /* contents given up, or a full catalogue: that answer was checked */
+        perform(r, &(struct op){ CLOSE, d, { name } });
+        totals->taken_up++;
+        last = late;
+        last_id = id;
+    }
+    check_kept();
+}
+
 /* Everyone deletes what they can in every branch. With fewer files there is
  * room for what others made, unless a journal is full. */
 static bool make_room(uint32_t order) {
@@ -3471,7 +3523,10 @@ static void settle(uint32_t order) {
                 ? 1
                 : why;
     totals->short_of[why] += !all;
-    totals->made_room += !all && make_room(order + 2);
+    const bool made = !all && make_room(order + 2);
+    totals->made_room += made;
+    if (all || made)
+        take_late(&replica[0]);
 }
 
 static void prologue(void) {
@@ -3768,6 +3823,8 @@ static int explore(struct share w) {
             (unsigned long long)totals->short_of[1],
             (unsigned long long)totals->short_of[2],
             (unsigned long long)totals->made_room);
+    printf(
+        "  late work taken up at the end: %llu revisions\n", (unsigned long long)totals->taken_up);
     printf(
         "  %s: %llu scenarios passed, %llu operations, %llu deliveries, %llu looks, %llu starts, "
         "%llu power cuts in %.1f s, answers %016llx\n",

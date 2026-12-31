@@ -234,19 +234,25 @@ fn lateat group int, f ref resolver.Fact -> opt Tips = {
   None
 }
 
--- Add a token unless the revision has as many members as one can hold.
+-- Add a token unless the revision has as many members as one can hold, or
+-- no view could show all their files. One save always fits, since its author
+-- had it open.
 fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token = {
   var more = buffer std.fs.Token
   for p in part { push more p }
   push more t
   let status, tips = reduce more
-  if status == std.fs.Ok then part = tips
+  if status != std.fs.Ok then return
+  var ready = views.pending publication.groups.len
+  for tip in tips { mark (slotof tip) ready }
+  if part.len == 0 || collection.fits (ref ready) then part = tips
 }
 
 -- The first closed branch after this File ID that has late saves, and the
--- revision they make up. One that needs more members than a revision holds
--- comes in parts: once the first part has a branch, the rest is next.
--- In the order of their names, so that every replica makes the same parts.
+-- revision they make up. One that needs more members than a revision holds,
+-- or more files than a view can show, comes in parts: once the first part has
+-- a branch, the rest is next. A save that another one follows is no member.
+-- The newest comes first, so every replica makes the same parts.
 fn late after int -> int, Tips = {
   var id = 0
   for i in 0..publication.groups.len {
@@ -258,26 +264,19 @@ fn late after int -> int, Tips = {
       if let _ = lateat i f then id = f.id
     }
   }
-  var tokens = buffer std.fs.Token
+  var part = buffer TIPS std.fs.Token
+  if id == 0 then return id, part
+  var ready = views.pending publication.groups.len
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
-    if id == 0 || !collection.catalogued g.edit.stamp then continue
+    if !collection.catalogued g.edit.stamp then continue
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.id != id then continue
-      if let tips = lateat i f then for t in tips {
-        push tokens t
-        var j = tokens.len - 1
-        while j > 0 && before t tokens[j - 1] {
-          tokens[j] = tokens[j - 1]
-          j = j - 1
-        }
-        tokens[j] = t
-      }
+      if let tips = lateat i f then for t in tips { mark (slotof t) ready }
     }
   }
-  var part = buffer TIPS std.fs.Token
-  for i in 0..tokens.len { grow part tokens[i] }
+  for t in compact.parents (collection.contextof ready) { grow part t }
   return id, part
 }
 
