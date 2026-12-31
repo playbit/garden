@@ -743,7 +743,10 @@ fn handle owner int, view int, root int, resolved ref int, generation int, q ref
     let i = issue owner scope fs.REFS history.len
     if i < 0 then return fs.Reply { status = fs.Full }
     let blob = try decode fs.Digest q.data[0..32]
-    backlinks.collect i scope blob
+    if !backlinks.collect i scope blob then {
+      files[i].owner = 0
+      return fs.Reply { status = fs.Full }
+    }
     return fs.Reply { file = files[i].token }
   }
   if q.op == fs.LOOKUP then {
@@ -1091,7 +1094,7 @@ fn initialize m ref Mount = {
   collection.whole = m.error == MOUNT_COLLECTION
   epoch = m.epoch
   copy_transfer.domain = m.copydomain
-  push tree.nodes tree.Node { id = 1 }
+  assert tree.addnode 0 1 == 0
   push tree.bindings tree.Binding { }
   push publication.domains filesystem
   push publication.rows resolver.Row { file = publication.file 1 }
