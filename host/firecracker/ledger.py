@@ -12,6 +12,8 @@ from hosting import (
     BOOTING, COMPLETED, E_BOOTING, E_BUSY, E_CHANGED, E_ENDED, E_LIMIT, E_NONE, E_REFUSED, E_SPENT, E_STALE, ENDED,
     NEVER, OK, PENDING, READY, REFUSED, STOPPING, UNKNOWN, WAITING)
 
+WAIT = -1  # acquire's alone: the instance stops, ask again when that is over
+LAUNCHES_MAX = 1024  # of one allocation. An INSPECT names them all.
 LISTED = 64  # allocations in one LIST. What runs is among them: limits keep that far below.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS allocations (
@@ -23,8 +25,15 @@ CREATE TABLE IF NOT EXISTS allocations (
     boot BLOB,       -- the guest's present life, once it was ready
     ready INTEGER,   -- usage starts
     ended INTEGER,   -- it stopped serving and usage ends, at the deadline at the latest
-    freed INTEGER,   -- its VM is gone and its capacity is back
-    UNIQUE (account, request)) STRICT;
+    management BLOB, -- of a named instance: the struct agent_targets that are not work
+    freed INTEGER    -- its VM is gone and its capacity is back
+) STRICT;
+-- Of several requests that wake one instance at once, one makes the allocation.
+CREATE TABLE IF NOT EXISTS requests (
+    account BLOB NOT NULL, request BLOB NOT NULL,
+    size TEXT NOT NULL, system TEXT NOT NULL, seconds INTEGER NOT NULL,
+    allocation BLOB NOT NULL REFERENCES allocations,
+    PRIMARY KEY (account, request)) STRICT;
 CREATE TABLE IF NOT EXISTS launches (
     allocation BLOB NOT NULL REFERENCES allocations, request BLOB NOT NULL,
     boot BLOB NOT NULL, start BLOB NOT NULL,
@@ -65,15 +74,27 @@ class Ledger:
     # ---- what a client asks. A foreign ID is answered like one that never was. ----
 
     def acquire(self, account, request, size, system, seconds):
-        """(E_*, allocation, new). The same request gets its allocation, whatever became of it."""
+        """(E_*, allocation, new). The same request gets its allocation, whatever became of it.
+        A named instance that is up is what a request for it gets."""
+        def ask(allocation):
+            self.db.execute("INSERT INTO requests VALUES (?, ?, ?, ?, ?, ?)",
+                            (account, request, size, system, seconds, allocation))
+
         def work():
-            row = self.one("SELECT * FROM allocations WHERE account = ? AND request = ?", account, request)
+            row = self.one("SELECT * FROM requests WHERE account = ? AND request = ?", account, request)
             if row:
                 same = (row["size"], row["system"], row["seconds"]) == (size, system, seconds)
-                return (OK, row, False) if same else (E_CHANGED, None, False)
+                return (OK, self.get(row["allocation"]), False) if same else (E_CHANGED, None, False)
             limits, shape = self.config["accounts"][account.hex()], self.config["sizes"].get(size)
-            if not shape or system not in self.config["systems"] or not 0 < seconds <= limits["seconds"]:
+            named = self.config["systems"].get(system, {}).get("instance")
+            if not shape or system not in self.config["systems"] or not 0 < seconds <= limits["seconds"] \
+                    or named and (named["account"], named["size"]) != (account.hex(), size):
                 return E_REFUSED, None, False
+            if named and (row := self.holder(system)):
+                if row["state"] not in (BOOTING, READY):
+                    return WAIT, None, False
+                ask(row["id"])
+                return OK, row, False
             # What is not freed counts, also when it no longer serves.
             mine = self.one("SELECT count(*) FROM allocations WHERE freed IS NULL AND account = ?", account)[0]
             if mine >= limits["workers"]:
@@ -87,8 +108,16 @@ class Ledger:
                 " state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (allocation, account, request, size, system, seconds, shape["vcpus"], shape["memory"], created,
                  created + seconds * 1000, BOOTING))
+            ask(allocation)
             return OK, self.get(allocation), True
         return self.transact(work)
+
+    def holder(self, system):
+        """What has the store of a named instance, also when it stops. None is stopped."""
+        return self.one("SELECT * FROM allocations WHERE system = ? AND freed IS NULL", system)
+
+    def asked(self, account, request):
+        return self.one("SELECT 1 FROM requests WHERE account = ? AND request = ?", account, request)
 
     def owned(self, account, allocation):
         return self.one("SELECT * FROM allocations WHERE id = ? AND account = ?", allocation, account)
@@ -115,8 +144,10 @@ class Ledger:
                 return E_ENDED, False
             if row["boot"] != boot:
                 return E_STALE, False
-            if self.launches(allocation):
+            if "instance" not in self.config["systems"][row["system"]] and self.launches(allocation):
                 return E_SPENT, False  # a disposable worker does one thing
+            if self.work(allocation)[0] >= LAUNCHES_MAX:
+                return E_LIMIT, False
             self.db.execute("INSERT INTO launches (allocation, request, boot, start, state, accepted)"
                             " VALUES (?, ?, ?, ?, ?, ?)", (allocation, request, boot, start, WAITING, now()))
             return OK, True
@@ -131,14 +162,15 @@ class Ledger:
         """What has capacity, which is what a service has to look after."""
         return self.db.execute("SELECT * FROM allocations WHERE freed IS NULL").fetchall()
 
-    def ready(self, allocation, boot):
-        self.db.execute("UPDATE allocations SET state = ?, boot = ?, ready = ? WHERE id = ? AND state = ?",
-                        (READY, boot, now(), allocation, BOOTING))
+    def ready(self, allocation, boot, management):
+        self.db.execute("UPDATE allocations SET state = ?, boot = ?, ready = ?, management = ? WHERE id = ? AND state = ?",
+                        (READY, boot, now(), management, allocation, BOOTING))
 
-    def restarted(self, allocation, boot):
+    def restarted(self, allocation, boot, management):
         """The same VM, another life of the guest. Nothing of the last one is known any more."""
         def work():
-            self.db.execute("UPDATE allocations SET boot = ? WHERE id = ? AND state = ?", (boot, allocation, READY))
+            self.db.execute("UPDATE allocations SET boot = ?, management = ? WHERE id = ? AND state = ?",
+                            (boot, management, allocation, READY))
             self.never(allocation)
         self.transact(work)
 
@@ -150,6 +182,11 @@ class Ledger:
                 " WHERE id = ? AND state IN (?, ?)", (STOPPING, reason, at or now(), allocation, BOOTING, READY))
             self.never(allocation)
         self.transact(work)
+
+    def work(self, allocation):
+        """(launches there were, launches whose end is not kept yet)."""
+        return tuple(self.one("SELECT count(*), total(state IN (?, ?)) FROM launches WHERE allocation = ?",
+                              WAITING, PENDING, allocation))
 
     def freed(self, allocation):
         """Its VM is gone. What the guest did not say, nobody will."""

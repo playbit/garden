@@ -527,7 +527,8 @@ worker let the supervisor that admits work track the lifetime of
 workloads and their descendants. Its own management loop and gateway must not
 keep an empty machine running. Use existing completion and cleanup
 events. Avoid scanning all cells, guessing from labels or adding a
-Bedrock timer. An arbitrary root without a reliable empty signal needs
+Bedrock timer. The [first provider](hosting.md#a-named-instance) asks for the
+live cells when its last launch ends and once more before it stops. An arbitrary root without a reliable empty signal needs
 explicit shutdown or expiry.
 
 ```mermaid
@@ -694,10 +695,9 @@ parallel, using fixtures at the boundaries.
    from G. Prove account attribution, revocation and isolated failure
    while discovery, Source, replication and upload remain usable.
 2. **Provider.** Exercise [allocation and accounting](#recording-usage)
-   on one parent. [Disposable workers with a hard deadline](hosting.md) are there.
-   Test [automatic stop and wake](#stopping-an-empty-instance) on one
-   named fixture, including simultaneous starts, a held store, failed
-   boot, an idle live cell and zero compute use while stopped.
+   on one parent. [Disposable workers with a hard deadline](hosting.md) and
+   [automatic stop and wake](hosting.md#a-named-instance) of one named
+   fixture are there. A parent with Nitro has not run either.
 3. **Garden.** From Home request, inspect and release a small worker.
    A second client can see it. Switching account cannot retarget an
    action. Grant a test tool just the work it needs. Show recorded
