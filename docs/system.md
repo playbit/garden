@@ -545,7 +545,8 @@ make one. A disk outside a persistent profile gets a
 A choice there lasts until that VM ends, and the last row applies afterwards.
 
 The approval names a build, so activating the build that current already
-holds changes nothing it was given, with or without the key. If only
+holds keeps its approval, with or without the key. It also restores
+current's bytes from another slot that holds the build. If only
 current's approval is damaged, that build runs without services until it is
 activated again with the key.
 

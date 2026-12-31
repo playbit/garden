@@ -6039,18 +6039,24 @@ static bool good_approved(void) {
     return root_header(slot_at(SYS_BOOT_SLOT_GOOD)) && tagged(slot_at(SYS_BOOT_SLOT_GOOD), CHOSEN);
 }
 
-/* Only the owner's own requests come here. Recovery and a return install
- * an earlier choice, with the approval it has. What init did not prepare
- * under this key it does not approve: it refuses, or without an approved
- * good to keep installs a selection that gets no services. Another init
- * gets no key from this image and its selections stay as they are. */
-static int64_t write_chosen(const struct sys_boot_slot* target, uint64_t bytes) {
-    if (target->version != SYS_BOOT_SLOT_APPROVED || memcmp(target->init_hash, approved.init, 32))
+/* Only the owner's own requests come here, for target's build. said is a
+ * copy of it whose approval counts, often target itself. Recovery and a
+ * return install an earlier choice, with the approval it has. What init did
+ * not prepare under this key it does not approve: it refuses, or without an
+ * approved good to keep installs a selection that gets no services. Another
+ * init gets no key from this image and its selections stay as they are. */
+static int64_t write_chosen(
+    const struct sys_boot_slot* target, const struct sys_boot_slot* said, uint64_t bytes) {
+    if (target->version != SYS_BOOT_SLOT_APPROVED)
         return write_current(target, bytes, NULL);
-    if (!vouched(target))
-        return good_approved() ? INIT_E_UNTAGGED : write_current(target, bytes, NULL);
-    uint8_t tag[32];
-    approval_tag(CHOSEN, target->binding, tag);
+    uint8_t tag[32]; /* said can be current, which the copy overwrites */
+    memcpy(tag, said->approval, sizeof tag);
+    if (!memcmp(target->init_hash, approved.init, 32)) {
+        if (vouched(said))
+            approval_tag(CHOSEN, target->binding, tag);
+        else if (good_approved())
+            return INIT_E_UNTAGGED;
+    }
     return write_current(target, bytes, tag);
 }
 
@@ -6064,7 +6070,7 @@ static int64_t choose(const struct init_request* q) {
         || !memcmp(trial->binding, launch_build, 32))
         return SYS_E_INVALID;
     int64_t r = check_build(trial);
-    return r < 0 ? r : write_chosen(trial, sizeof *trial);
+    return r < 0 ? r : write_chosen(trial, trial, sizeof *trial);
 }
 
 /* A boot from good normally leaves the failed selection for inspection.
@@ -6112,10 +6118,11 @@ static int64_t activate(const uint8_t hash[SHA256_SIZE]) {
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
-    /* A source hash can name several builds and the owner means one. Its
-     * copies differ in their approval alone. Take one that verifies now.
-     * Without the key none does, so what current holds stays, then good's. */
-    const struct sys_boot_slot* target = NULL;
+    /* A source hash can name several builds and the owner means one. Copy it
+     * from trial, else good, since current's own bytes can be damaged. Of
+     * the approvals its copies have, take one that verifies now. Without the
+     * key none does, so what current says stays, then good. */
+    const struct sys_boot_slot *target = NULL, *said = NULL;
     for (uint32_t i = 0; i < SYS_BOOT_SLOTS; i++) { /* current, good, trial */
         const struct sys_boot_slot* s = slot_at(i);
         if (!slot_root(i)
@@ -6124,10 +6131,11 @@ static int64_t activate(const uint8_t hash[SHA256_SIZE]) {
             continue;
         if (target && memcmp(target->binding, s->binding, SHA256_SIZE))
             return INIT_E_BUILDS;
-        if (!target || (!vouched(target) && vouched(s)))
-            target = s;
+        if (!said || (!vouched(said) && vouched(s)))
+            said = s;
+        target = s;
     }
-    return target ? write_chosen(target, SYS_BLOCK_SIZE) : INIT_E_NOBINARY;
+    return target ? write_chosen(target, said, SYS_BLOCK_SIZE) : INIT_E_NOBINARY;
 }
 
 /* Rotate the single previous header in the same SYNC as good. Return

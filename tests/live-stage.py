@@ -552,6 +552,18 @@ def exercise(profile):
         manage()
         assert headers() == [current, good, other]
         garden("halt")
+        # Activating B again repairs current from good's bytes. Without the
+        # key too it keeps what current says of the approval.
+        edited(9)
+        assert "does not hash to its hash" in direct(image, "")
+        manage()
+        garden("activate", b)
+        wait(lambda: "init: G root ready" in log(), "B from a repaired current")
+        garden("halt")
+        boot_edited("B repaired, with its key")
+        condition(c)
+        assert headers() == [current, good, trial]
+        garden("halt")
         # A root that never asks for services is judged like any other.
         fresh_copy()
         boot_edited("B before staging a root without services")

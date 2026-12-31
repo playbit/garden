@@ -2843,6 +2843,7 @@ The checksum uses the version 3 field order with domain `GRDNBOOT4`,
 followed by the one-byte catalog flag and the counted masks, including
 the zero catalog mask when present. This binds kinds, order and all
 direct sets even when changing an edge leaves the reachable set intact.
+
 **Version 5** is version 4 with an approval in 32 of its zero bytes. Its
 checksum is version 4's, so a build has one binding in both.
 

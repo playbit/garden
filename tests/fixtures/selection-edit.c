@@ -69,10 +69,10 @@ static void refused_choice(void) {
     uint8_t               theirs[32];
     memcpy(theirs, good->approval, sizeof theirs);
     approval_tag(CHOSEN, good->binding, good->approval);
-    cell_assert(write_chosen(trial, sizeof *trial) == INIT_E_UNTAGGED);
+    cell_assert(write_chosen(trial, trial, sizeof *trial) == INIT_E_UNTAGGED);
     approval_tag(PREPARED, trial->binding, trial->approval);
     refuse = true;
-    cell_assert(write_chosen(trial, sizeof *trial) == SYS_E_FULL && !refuse);
+    cell_assert(write_chosen(trial, trial, sizeof *trial) == SYS_E_FULL && !refuse);
     cell_assert(!memcmp(&before, current, sizeof before));
     memcpy(good->approval, theirs, sizeof theirs);
 }
@@ -125,6 +125,9 @@ void cell_main(const struct sys_boot_info* boot) {
                 slot_at(k)->version = SYS_BOOT_SLOT_SELECTION;
                 memset(slot_at(k)->approval, 0, sizeof slot_at(k)->approval);
             }
+            break;
+        case 9: /* a bad write under current's sound header */
+            ((uint8_t*)s)[SYS_BOOT_SLOT_BEDROCK] ^= 1;
             break;
         default: fail("no such edit");
     }
