@@ -256,12 +256,20 @@ fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token -> bool = {
   true
 }
 
+-- Does the store have all that this save brought and follows?
+fn opens t std.fs.Token -> bool = {
+  var next = views.Groups { }
+  retention.keep next (slotof t)
+  retention.intact next
+}
+
 -- The first closed branch after this File ID that has late saves, and the
 -- revision they make up. One that needs more members than a revision holds,
 -- or more files than a view can show, comes in parts: once the first part has
 -- a branch, the rest is next. A save that another one follows is no member.
 -- The newest comes first and the first that has no room ends the part, so
--- every replica makes the same parts.
+-- every replica that has their contents makes the same parts. A save that
+-- lacks some here would keep the others from opening, so it comes after them.
 fn late after int -> int, Tips = {
   var id = 0
   for i in 0..publication.groups.len {
@@ -285,7 +293,9 @@ fn late after int -> int, Tips = {
       if let tips = lateat i f then for t in tips { mark (slotof t) ready }
     }
   }
-  for t in compact.parents (collection.contextof ready) { if !grow part t then break }
+  let members = compact.parents (collection.contextof ready)
+  for t in members { if opens t && !grow part t then break }
+  if part.len == 0 then for t in members { if !grow part t then break }
   return id, part
 }
 

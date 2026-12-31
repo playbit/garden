@@ -1546,7 +1546,8 @@ sequenceDiagram
   in this list. More than three concurrent saves come in parts, one after another,
   and so do saves that have more files together than a branch can.
   `exact` returns `Missing` where a full disk has given back files that the
-  save follows. Its author's device still has them. To give it up, close that entry too.
+  save follows. Its author's device still has them. Such saves come after those that
+  can be opened here, so two devices can offer different parts. To give late work up, close that entry too.
   A device that has yet to hear of the close can get the branch without files
   that were given back. A save there returns `Missing`, or `Unavailable` over a file
   that was given back. After the close it returns the same.
