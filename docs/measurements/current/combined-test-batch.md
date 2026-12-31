@@ -1,8 +1,9 @@
 # Tests built and run by one Garden, edit to result
 
-Nine tests, one edited: 1.59 s when a worker on an M4 Pro compiles and runs them,
-2.56 s when one on this M5 Max does, 3.03 s when this Mac compiles and an instance
-that stays up here runs them. 48 tests: 4.94, 9.27 and 9.17 s. Medians of seven and
-five rounds on a Mac at load 70 to 123. The supervisor is on a branch.
+One test of nine edited, medians of eight rounds: 3.29 s when a compiler VM builds it
+and an instance that stays up runs the nine, 3.06 s when one worker on this M5 Max does
+both, 2.00 s when one on an M4 Pro does. Paired by round the two workers were 1.1 and
+1.4 s sooner. 48 tests: 6.20, 5.33 and 4.75 s, four rounds. Every worker has 1 vCPU and
+512 MiB. Load 29 to 99. The supervisor is on a branch.
 
 - [Dec 30, tests built and run by one Garden](../combined-test-batch.md)

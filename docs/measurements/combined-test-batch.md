@@ -1,16 +1,14 @@
 # 2026-12-30, tests built and run by one Garden, edit to result, CPU and bytes
 
 After an edit to one of nine tests, a Garden that compiles and runs the batch
-gave the result in 1.59 s on another Mac. Compiling here and running on an
-instance that stays up here, the fastest way until now, took 3.03 s. The other
-Mac was faster in 7 of 7 rounds. The same supervisor on this Mac took 2.56 s
-and was faster in 6 of 7. **Compile where the tests run.** With nothing to
-compile, sending nine tests away gained nothing.
+itself gave the result sooner than compiling in a VM of its own and running on
+an instance that stays up. It was 1.1 s sooner on this Mac, in 7 of 8 rounds,
+and 1.4 s on another, in 8 of 8. **Compile where the tests run.** The other Mac
+adds to that only when this one is slow. With nothing to compile, nine tests
+gained 0.2 s.
 
-This Mac was busy with other work throughout, and the gain grows with that. The
-fastest rounds were 2.23 s for compiling here, 1.45 s for the other Mac and 1.69 s
-for the supervisor here. An idle Mac was not measured. The supervisor is an
-experiment on a branch, not on main.
+Both Macs were busy with other work. An idle one was not measured, and nothing
+ran on Graviton. The supervisor is an experiment on a branch, not on main.
 
 ## What ran
 
@@ -39,126 +37,149 @@ sequenceDiagram
     F-->>C: Every outcome, bound to source and job
 ```
 
-| Arm | Compiles | Runs |
-|---|---|---|
-| Present path | `tools/programs.py`, a compiler VM of its own when there is a miss | [The batch driver](hosted-test-batch.md) on a worker that stays up |
-| Supervisor | The same compiler, in the worker | The same worker |
+- **Built here** is `tools/programs.py`, which boots a compiler VM of 1 vCPU and 2 GiB a
+  job when a program is missing, and [the batch driver](hosted-test-batch.md), which
+  uploads the programs and starts them one after the other.
+- **Supervisor** compiles in the worker, one program at a time on 1 vCPU, up to four
+  on 4 vCPUs.
+- **Here** is an M5 Max with 18 CPUs, **there** an M4 Pro over `ssh` at 8 to 24 ms ping.
+  Both have macOS 27.2.
+- **Workers** stay up between batches. One of 1 vCPU has 512 MiB, one of 4 has 2 GiB.
+  All run the [hosted bundle](../firecracker.md) with Virtualization in Firecracker's
+  place.
 
-This Mac is an M5 Max with 18 CPUs, load 87 to 123. The other is an M4 Pro over
-`ssh` at 8 to 24 ms ping, also busy with CI. Both have macOS 27.2. Every worker
-has 1 vCPU and 512 MiB under the [hosted bundle](../firecracker.md), with
-Virtualization in Firecracker's place. All arms are built at `745d81a26`, whose
-compiler and tests equal those of the [earlier comparison](hosted-test-batch.md)
-at `f14842939`. Both machines gave the bytes of the build here for each program.
-Nothing ran on Graviton.
+All arms are built at `745d81a26`, whose compiler and tests equal those of the
+[earlier comparison](hosted-test-batch.md) at `f14842939`. Unedited programs had the
+same bytes wherever they were compiled. The arms take turns in each round, and another
+one goes first in the next.
 
-The [supervisor](https://github.com/playbit/garden/blob/fef9309781c9598a692050e02ab75475358400a6/tests/suite/suite.g), [its client](https://github.com/playbit/garden/blob/fef9309781c9598a692050e02ab75475358400a6/tests/suite.py),
-[its check](https://github.com/playbit/garden/blob/fef9309781c9598a692050e02ab75475358400a6/tests/suite-check.py) and [this comparison](https://github.com/playbit/garden/blob/fef9309781c9598a692050e02ab75475358400a6/tests/suite-measure.py)
+The [supervisor](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite/suite.g), [its client](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite.py),
+[its check](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite-check.py) and [this comparison](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite-measure.py)
 are on the branch `claude/garden-build-test-experiment-23da0d`.
 
 ## Nine tests
 
-Seconds from the command to the result, medians and ranges of seven rounds, the
-arms one after the other in each. *Gain* is the present path less this arm,
-paired by round.
+From the command to the result, medians and ranges of eight rounds at load 36 to 84.
 
-| | Cold | Unchanged | One test edited |
+| Seconds | Cold | Unchanged | One test edited |
 |---|---:|---:|---:|
-| Present path | 3.69 (2.27–10.20) | 1.09 (0.95–4.14) | 3.03 (2.23–10.50) |
-| Built here, run on the other Mac | 3.90 (3.07–9.26) | 1.67 (1.53–3.03) | 3.48 (2.87–9.55) |
-| Supervisor here | 3.80 (1.72–8.65) | 1.99 (0.82–3.47) | 2.56 (1.69–6.73) |
-| Supervisor on the other Mac | 2.05 (1.85–4.21) | 1.20 (1.04–2.36) | 1.59 (1.45–3.75) |
-| *Gain*, built here, run on the other Mac | −0.12, faster in 3 of 7 | −0.45, faster in 2 of 7 | −0.45, faster in 2 of 7 |
-| *Gain*, supervisor here | +0.54, faster in 6 of 7 | +0.13, faster in 5 of 7 | +0.63, faster in 6 of 7 |
-| *Gain*, supervisor on the other Mac | +1.73, faster in 7 of 7 | +0.05, faster in 4 of 7 | +1.49, faster in 7 of 7 |
-| CPU of this Mac, present path | 2.73 | 0.87 | 2.27 |
-| CPU of this Mac, built here, run on the other Mac | 2.40 | 0.55 | 2.00 |
-| CPU of this Mac, supervisor here | 1.46 | 0.82 | 1.26 |
-| CPU of this Mac, supervisor on the other Mac | 0.57 | 0.52 | 0.55 |
+| Built and run here, 1 vCPU | 2.36 (2.12–7.59) | 1.50 (0.99–3.20) | 3.29 (1.98–7.90) |
+| Built and run here, 4 vCPUs | 2.83 (2.28–7.69) | 1.51 (1.09–3.38) | 3.27 (2.13–8.50) |
+| Built here, run there | 3.12 (3.01–7.48) | 2.01 (1.62–3.75) | 3.78 (2.62–7.67) |
+| Supervisor here, 1 vCPU | 1.96 (1.53–8.11) | 1.27 (0.82–3.24) | 3.06 (1.33–6.65) |
+| Supervisor here, 4 vCPUs | 2.52 (1.44–5.43) | 1.54 (0.84–2.72) | 1.63 (1.34–6.72) |
+| Supervisor there, 1 vCPU | 2.52 (1.91–5.27) | 1.53 (1.07–1.99) | 2.00 (1.49–3.17) |
+
+| CPU seconds of this Mac | Cold | Unchanged | One test edited |
+|---|---:|---:|---:|
+| Built and run here, 1 vCPU | 2.07 | 0.83 | 1.76 |
+| Built and run here, 4 vCPUs | 2.11 | 0.92 | 1.84 |
+| Built here, run there | 1.73 | 0.53 | 1.44 |
+| Supervisor here, 1 vCPU | 1.48 | 0.86 | 1.31 |
+| Supervisor here, 4 vCPUs | 1.67 | 0.90 | 1.40 |
+| Supervisor there, 1 vCPU | 0.59 | 0.56 | 0.55 |
+
+After an edit, in the same round:
+
+| Seconds sooner than | Supervisor here, 1 vCPU | Supervisor here, 4 vCPUs | Supervisor there |
+|---|---:|---:|---:|
+| built and run here, 1 vCPU | 1.09, in 7 of 8 rounds | 1.26, in 7 of 8 rounds | 1.40, in 8 of 8 rounds |
+| built and run here, 4 vCPUs | 0.95, in 7 of 8 rounds | 1.30, in 7 of 8 rounds | 1.38, in 8 of 8 rounds |
+
+Rounds differ by a factor of four, and the recorded load does not predict which. In
+the four where building here was fastest, the supervisor here took 1.33 to 1.57 s and
+the one there 1.49 to 1.80 s. In the other four the one there was ahead.
 
 *Cold* is a worker just booted with an empty store, and an empty program cache here.
-Boots are not in the table: 0.35 s here, 0.52 s there. A halt took 0.35 s and 0.58 s.
+Boots are not in the table: 0.40 s here, 0.52 s there. A halt took 0.36 s and 0.57 s.
 
-| Of one batch | Present path | Supervisor |
+| Of one batch | Built here | Supervisor |
 |---|---:|---:|
-| Round trips | 2 a test | 2 a batch |
+| Requests that wait for an answer | 2 a test | 2 a batch |
 | Sent cold / unchanged / edited | 855,468 / 0 / 76,108 B of programs | 8,130,599 / 1,224 / 3,612 B |
 | Received | 14,564 to 23,640 B, [measured before](hosted-test-batch.md) | 1,036 to 1,204 B |
 | Compiler jobs cold / unchanged / edited | 9 / 0 / 1 | 9 / 0 / 1 |
 | VMs booted for it | 1 / 0 / 1 | 0 |
 | Cells started, cold | 9 tests | 9 tests, 9 compilers, a reader, the supervisor |
 
-A cold batch sends all of `src`, 7.4 MB, and the compiler's inputs. Of the 1.59 s,
-the client took 0.34 s to freeze the tree and have `lang check` name what each test
-needs. The worker took 0.46 s to read the whole tree and compile one program, and
-0.25 s to run nine tests. Connecting and `ssh` are the rest.
+A cold batch sends all of `src`, 7.4 MB, and the compiler's inputs. Of the 2.00 s there
+after an edit, the client took 0.59 s to freeze the tree and have `lang check` name what each
+test needs. The worker took 0.47 s to read the whole tree and compile one program, and
+0.27 s to run nine tests. Connecting and `ssh` are the rest.
 
 ## 48 tests
 
-The same with 48 tests that pass both ways, five rounds at load 70 to 118.
+The same, four rounds at load 29 to 99.
 
-| | Cold | Unchanged | One test edited |
+| Seconds | Cold | Unchanged | One test edited |
 |---|---:|---:|---:|
-| Present path | 13.83 (6.82–32.48) | 6.43 (4.20–19.66) | 9.17 (5.83–19.13) |
-| Built here, run on the other Mac | 10.02 (7.70–15.87) | 5.64 (5.18–6.70) | 7.41 (6.42–9.29) |
-| Supervisor here | 13.38 (6.36–30.45) | 6.45 (4.63–9.23) | 9.27 (4.75–31.16) |
-| Supervisor on the other Mac | 5.53 (5.28–6.24) | 3.97 (3.73–4.29) | 4.94 (4.30–6.70) |
-| *Gain*, built here, run on the other Mac | +3.82, faster in 4 of 5 | +0.79, faster in 3 of 5 | +1.76, faster in 4 of 5 |
-| *Gain*, supervisor here | +0.47, faster in 4 of 5 | +0.36, faster in 3 of 5 | +0.51, faster in 3 of 5 |
-| *Gain*, supervisor on the other Mac | +7.71, faster in 5 of 5 | +2.14, faster in 5 of 5 | +4.23, faster in 5 of 5 |
-| CPU of this Mac, present path | 6.62 | 3.54 | 5.14 |
-| CPU of this Mac, built here, run on the other Mac | 3.57 | 0.69 | 2.13 |
-| CPU of this Mac, supervisor here | 4.84 | 3.59 | 4.21 |
-| CPU of this Mac, supervisor on the other Mac | 0.72 | 0.72 | 0.74 |
+| Built and run here, 1 vCPU | 7.02 (5.21–10.89) | 5.54 (4.36–12.27) | 6.20 (4.76–8.20) |
+| Built and run here, 4 vCPUs | 9.02 (7.84–11.05) | 6.46 (5.16–23.36) | 6.40 (6.23–11.56) |
+| Built here, run there | 8.16 (7.69–8.63) | 5.26 (4.77–5.98) | 6.18 (5.89–6.97) |
+| Supervisor here, 1 vCPU | 6.72 (6.03–7.36) | 4.63 (3.36–7.05) | 5.33 (3.99–17.97) |
+| Supervisor here, 4 vCPUs | 7.44 (5.23–9.30) | 5.92 (5.41–7.83) | 5.97 (5.66–24.18) |
+| Supervisor there, 1 vCPU | 5.50 (5.46–6.17) | 3.81 (3.52–4.65) | 4.75 (4.13–4.99) |
 
-On the other Mac compiling all 48 took 1.20 s and running them 2.9 s, of which `hello` is 1.2 s.
-With more to run, sending the batch away gains also when nothing is compiled.
+| CPU seconds of this Mac | Cold | Unchanged | One test edited |
+|---|---:|---:|---:|
+| Built and run here, 1 vCPU | 5.99 | 3.60 | 4.43 |
+| Built and run here, 4 vCPUs | 7.90 | 5.30 | 5.89 |
+| Built here, run there | 2.90 | 0.61 | 1.50 |
+| Supervisor here, 1 vCPU | 5.23 | 3.64 | 4.07 |
+| Supervisor here, 4 vCPUs | 6.99 | 5.49 | 5.63 |
+| Supervisor there, 1 vCPU | 0.80 | 0.81 | 0.72 |
+
+After an edit, in the same round:
+
+| Seconds sooner than | Supervisor here, 1 vCPU | Supervisor here, 4 vCPUs | Supervisor there |
+|---|---:|---:|---:|
+| built and run here, 1 vCPU | 0.77, in 3 of 4 rounds | −0.45, in 2 of 4 rounds | 1.63, in 4 of 4 rounds |
+| built and run here, 4 vCPUs | 0.97, in 3 of 4 rounds | 0.33, in 3 of 4 rounds | 1.92, in 4 of 4 rounds |
 
 ## The link
 
 The nine and the 48 tests on the other Mac with nothing to compile, and a delay added
-to each round trip. Seconds from the first connection to the result,
-medians of two to five rounds.
+to each round trip. Seconds for the whole command, medians of two to five rounds.
 
 | Added delay | 9, one start a test | 9, one submission | 48, one start a test | 48, one submission |
 |---:|---:|---:|---:|---:|
-| 0 ms | 1.12 | 0.63 | 4.53 | 3.01 |
-| 40 ms | 3.29 | 1.20 | 11.05 | 3.75 |
-| 120 ms | 6.49 | 2.12 | 20.66 | 4.73 |
+| 0 ms | 1.12 | 1.06 | 4.53 | 3.55 |
+| 40 ms | 3.29 | 1.66 | 11.05 | 4.32 |
+| 120 ms | 6.49 | 2.83 | 20.66 | 5.49 |
 
-A test started from here costs about 2.3 round trips. One submission costs about
-twelve for the whole batch, most of them `ssh` connecting. So the delay of each test
-is gone, and that of the batch stays.
+A test started from here costs 2 to 3 round trips. One submission costs 12 to 18 for
+the whole batch, most of them `ssh` connecting. So the delay of each test is gone, and
+that of the batch stays.
 
 ## Memory
 
-| Limit | Smallest that passed | Largest that did not |
+| Compiling one program at a time | Passed | Did not |
 |---|---:|---:|
-| Supervisor and compiler, 48 programs one at a time | 192 MiB | 160 MiB |
-| The whole VM, nine tests | 320 MiB | 256 MiB |
+| Budget of the supervisor and its compilers, 48 programs in a VM of 2 GiB | 192 MiB | 160 MiB |
+| The whole VM, nine programs | 320 MiB, budget 224 | 256 MiB, budget 192 |
 
 A test has its own budget beside the supervisor's. Sixteen edits in a row in one 512 MiB
 worker took the same time from the second to the last, and nothing was left at its halt.
 
 ## What the result can say
 
-[The check](https://github.com/playbit/garden/blob/fef9309781c9598a692050e02ab75475358400a6/tests/suite-check.py) passes 18 batches. Wrong text at exit 0,
-another exit code, a fault, a deadline and a compiler diagnostic each fail their
-test alone. A refused start, a compiler past its deadline and output that the log
-lost make the batch incomplete, exit 2, also when another test failed. The console
-showed every test started once at most, in these too:
+[The check](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite-check.py) passes 19 batches. Wrong text at exit 0, another exit
+code, a fault, a deadline and a compiler diagnostic each fail their test alone. A
+refused start, a compiler past its deadline and output that the log lost make the
+batch incomplete, exit 2. The last was also tried beside a test that failed. The
+console showed every test started once at most, in these too:
 
 | Lost | What the client got |
 |---|---|
 | Link, while a test ran | The same result on a new connection |
 | Link, before the start was confirmed | The same result, found by the batch's label |
-| The same, and the worker booted again | Unknown. It does not send the job again |
+| Link, and the worker booted again | Unknown, also when another client's batch had taken the same cell and incarnation. It does not send the job again |
 | The supervisor, stopped | Unknown, its test stopped with it. The next batch passed |
 | The VM, killed | Unknown. A new boot ran the next batch |
 
-A reused cell index and incarnation cannot pass for an old batch, as the result carries
-the job's random number. It also carries the digest of the G source it compiled. That is
-not a project's directory revision, which the caller has to keep beside it.
+Every answer carries the job's random number, since a cell index and incarnation come
+again after a boot. The result also carries the digest of the G source it compiled. That
+is not a project's directory revision, which the caller has to keep beside it.
 
 Limits:
 
@@ -205,5 +226,7 @@ If a supervisor replaces the present path, the 48 tests no longer need a compile
 a build, a copy of each program on this Mac, its upload, two requests a test or a boot
 a test. Images still need programs exported. Nothing is deleted yet.
 
-It is 1,900 lines, half of them the supervisor, and it stands on a first cell that
-only a test worker has. So main gets the numbers and not the code.
+Keeping the compiler VM between builds may give part of the same gain with less. That
+was not measured. The supervisor is about 1,900 lines with its client and checks, and it
+stands on a first cell that only a test worker has. So main gets the numbers and not
+the code.

@@ -592,8 +592,8 @@ and run tests. Return diagnostics, required output and the
 A lost result is incomplete. A clean VM exit alone proves nothing
 about an individual test. Build where the tests run, so that only
 inputs, diagnostics and requested results cross the link. That
-[gave a result sooner](measurements/combined-test-batch.md) than moving
-binaries back and uploading them again. Preserve a local offline path.
+[gave a result sooner](measurements/combined-test-batch.md) after an edit
+than building here and uploading the programs. Preserve a local offline path.
 
 For the pilot try one watched supervisor launch per disposable allocation.
 Bind access to the allocation and actual Garden boot before forwarding
