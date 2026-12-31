@@ -59,9 +59,10 @@ cp host/macos/Garden.entitlements "$entitlements"
 "$plist" -c "Add :com.apple.application-identifier string $appID" "$entitlements"
 "$plist" -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"
 
-# The CLI first: code nested in a bundle is signed before the bundle, whose signature seals it. The bundle's own is vzrun's, with the
-# virtualization and app ID entitlements. The notary service takes only code signed
-# with the hardened runtime and a timestamp of Apple's.
+# The CLI first: code nested in a bundle is signed before the bundle, whose
+# signature seals it. The bundle's own is vzrun's, with the virtualization
+# and app ID entitlements. The notary service takes only code signed with
+# the hardened runtime and a timestamp of Apple's.
 codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden"
 codesign --force --options runtime --timestamp --sign "$identity" \
   --entitlements "$entitlements" "$app"
