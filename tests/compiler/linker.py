@@ -139,11 +139,11 @@ def compare(peer, target, path, objects, page, abi=False, *, web=False):
     return image, table
 
 
-def run(name, image):
+def run(name, image, limit=90):
     path = DIR / f"{name}.bin"
     path.write_bytes(image)
-    log = subprocess.check_output(["./run.sh", "incognito=1", path], stderr=subprocess.STDOUT,
-                                  text=True, timeout=90)
+    log = subprocess.check_output(["./run.sh", "incognito=1", f"timeout={limit + 30}", path],
+                                  stderr=subprocess.STDOUT, text=True, timeout=limit)
     return log
 
 
@@ -442,7 +442,7 @@ def check(peer):
             suite.boots([binary, binary], row["expected"])
         elif row["status"] == "ran":
             addr, size = table["cell_main"]
-            suite.output(run(name, image), row["expected"], (addr, addr + size))
+            suite.output(run(name, image, suite.limit(row["expected"])), row["expected"], (addr, addr + size))
     catalog.run(DIR)
     suite.upgrade({name: [DIR / (name + ".bin")] for name in suite.MIGRATIONS})
     print("N6 flat links per profile", counts["linked"] + counts["ran"], "ran on Mac", counts["ran"],
