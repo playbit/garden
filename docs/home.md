@@ -2319,9 +2319,9 @@ would refuse every build for is refused here, since nobody could take the
 file away again. A save arrives in pieces, is held in memory and replaces the
 file at once after the last piece, so one that is cut off changes nothing. A
 file is at most 4 MiB, which Garden's longest text needs. An agent cannot
-read a file with several versions until a person settles it on its page. An agent cannot build or run these files, delete
-one, or make, close or review a branch. The person presses **Run** and
-**Review...** for that.
+read a file with several versions until a person settles it on its page. An
+agent cannot build or run these files, delete one, or make, close or review a
+branch. The person presses **Run** and **Review...** for that.
 
 An agent that the service starts for such a conversation has these three
 tools, the conversation's own and `garden_src`, which only reads
@@ -2355,8 +2355,11 @@ Garden or replace its Home decides what it runs.
 
 `garden thread export <thread> <directory> [<revision>]` writes all of the
 branch's files to a new directory, and says which revision they are. With a
-revision it writes exactly that one, whatever was saved since. The directory
-appears when it is whole.
+revision it writes exactly that one, whatever was saved since. The branch must
+show that revision or have grown from it, so what Main had when the branch was
+made can be read, and what another branch or a later Main has cannot. The
+directory appears when it is whole. What devices saved apart on a branch has
+no revision of its own until the next save there, and an export waits for it.
 
 **A project keeps more than a build needs.** Its G files are in the folder
 that has its `bindings`, which is `src` in a project laid out as Garden is
@@ -2364,7 +2367,8 @@ and otherwise the whole project. **Run** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
-1,025 G files, 60 such other files and 16 MiB in one build.
+1,025 G files, 60 such other files and 16 MiB in one build. A review gives
+Source the same choice of files, and compares the others itself.
 
 ```mermaid
 flowchart LR
@@ -2377,20 +2381,24 @@ flowchart LR
 
 **A directory can become a project.** `garden project import <name> <directory>`
 makes a new project whose Main has exactly the directory's files, such as
-Garden's own tree at one commit. Links, special files, empty folders and Git's
-own data stop it by name before anything is sent, and so does an entry at the
-top with more than 16 MiB or 4,096 files. The files arrive a folder at a time
-on a branch that Home does not list. Main shows all of them in one last step,
-so an import that is cut off leaves an empty project, which the same command
-fills. A project with files takes no import. This needs no **Let Agents Edit**,
-since it reads and changes nothing that anybody has. File modes and the commit
-are not kept. Whoever made the directory from Git keeps those.
+Garden's own tree at one commit. What a project cannot keep, or an export could
+not write back, stops it by name before anything is sent: links, special
+files, empty folders, Git's own data, a file over 4 MiB, a folder with more than
+1,024 entries, or an entry at the top with more than 16 MiB or 4,096 files. The
+files arrive a folder at a time on a branch that Home does not list. Main shows
+all of them in one last step, so an import that is cut off leaves an empty
+project, which the same command fills. Of two imports into one project, the
+one that began last goes on and the other fails. A project with files takes no
+import. This needs no **Let Agents Edit**, since it reads and changes nothing
+that anybody has. File modes and the commit are not kept. Whoever made the
+directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
 Three limits show at that size. **Run** without a program's name checks every
 program, and Garden's first one needs the [generated](source.md#c-content-leaves)
 `sys.platform`, which is no tracked file. **Review...** reads the whole project
-and stops at 1,085 files. The Text Editor holds
+and stops at 1,085 files, and takes only a project with its `bindings` at the
+top. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
 
 **New Project...** on File Systems' page takes a name and opens the

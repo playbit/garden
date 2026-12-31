@@ -10,12 +10,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 project = import_module("home-project")
 agents = import_module("home-agents")
 BUILD, ROOT = project.BUILD, project.ROOT
+sys.path.insert(0, str(ROOT / "tools"))
+from blobid import base58  # noqa: E402
 
 
 def tree(path):
@@ -41,18 +44,75 @@ def timed(what, call):
     return result
 
 
+def tried(d, *words):
+    return subprocess.Popen([BUILD / "garden", "project", "-n", d.name, "import", *words], text=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env=dict(os.environ, GARDEN_PROFILE=str(d.profile)))
+
+
 def refusals(d, scratch):
-    """What a project cannot keep is named, and no project appears."""
+    """What a project cannot keep, or could not be written back, is named, and
+    no project appears."""
     bad = scratch / "bad"
-    (bad / "docs").mkdir(parents=True)
-    (bad / "docs/a.md").write_text("a")
-    for name, make in (("link", lambda p: p.symlink_to("docs/a.md")), ("empty", lambda p: p.mkdir()), (".git", lambda p: p.mkdir())):
+    bad.mkdir()
+    (bad / "a.md").write_text("a")
+    large = lambda p: p.write_bytes(b"x" * (0x400000 + 1))
+    many = lambda p: (p.mkdir(), [(p / str(n)).write_text("") for n in range(1025)])
+    for name, make in (("link", lambda p: p.symlink_to("a.md")), ("empty", lambda p: p.mkdir()), (".git", lambda p: p.mkdir()),
+                       ("large", large), ("many", many)):
         make(bad / name)
-        r = subprocess.run([BUILD / "garden", "project", "-n", d.name, "import", "Bad", bad], text=True, capture_output=True,
-                           env=dict(os.environ, GARDEN_PROFILE=str(d.profile)))
-        assert r.returncode and name in r.stderr, (name, r)
+        out, err = tried(d, "Bad", bad).communicate()
+        assert err and name in err and not out, (name, out, err)
         p = bad / name
-        p.rmdir() if p.is_dir() and not p.is_symlink() else p.unlink()
+        shutil.rmtree(p) if p.is_dir() and not p.is_symlink() else p.unlink()
+    assert '"Bad"' not in d("tree")
+
+
+def small(d, scratch):
+    """Files that no program names cannot stop a build, with bindings at the
+    top or in src, whatever they are called and however many there are."""
+    quiet = "This version has no program that opens a window."
+    shape = scratch / "shape"
+    shutil.copytree(ROOT / "tests/fixtures/garden_project", shape, symlinks=True)
+    link = shape / "tests/fixtures/notes.md"
+    text = str(link.readlink())
+    link.unlink()
+    link.write_text(text)
+    flat = scratch / "flat"
+    for n in range(1100):
+        note = flat / f"notes/{n % 2}/{n}.txt"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(str(n))
+    (flat / ".hidden").write_text("kept")
+    (flat / "mine.txt").write_text("mine")
+    (flat / "bindings").write_text("G1\n")
+    (flat / "app.g").write_text('const NOTE str = blob  "./mine.txt"\n\nfn main = { write NOTE }\n')
+    for name, source in ("Shape", shape), ("Flat", flat):
+        print(d("project", "import", name, source).strip(), flush=True)
+        d.outline("File Systems", name)
+        d.click("Main")
+        d.see(f'"{name}   /   Main"')
+        d.click("Run")
+        d.see('"' + re.escape(quiet) + '"')
+    print("Files that no program names did not stop a build", flush=True)
+
+
+def together(d, scratch):
+    """Two imports into one project never mix, whichever of them is shown."""
+    sides = []
+    for side in "ab":
+        source = scratch / side
+        source.mkdir()
+        for n in range(8):
+            (source / f"{n}{side}").write_text(side)
+        sides.append(tried(d, "Both", source))
+    ends = [p.communicate() for p in sides]
+    assert any(not p.returncode for p in sides), ends
+    d.outline("File Systems", "Both")
+    d.click("Main")
+    d.see('"Both   /   Main"[\\s\\S]*"0[ab]"')
+    names = set(re.findall(r'"(\d[ab])"', d("tree")))
+    assert names in ({f"{n}a" for n in range(8)}, {f"{n}b" for n in range(8)}), names
+    print("Two imports into one project did not mix", flush=True)
 
 
 def export(d, thread, out, *revision):
@@ -123,6 +183,14 @@ def apart(d, source, scratch, base):
     change(d, second_thread, two)
     pinned = export(d, first_thread, out)
     expect(source, out, one)
+    # The branch was made from base. It never had what the other one saved, and
+    # Main as it is now (std.fs.branchview) is no revision at all.
+    other = export(d, second_thread, out)
+    now = (2**63 - 1).to_bytes(8, "little") + (1).to_bytes(8, "little") + bytes(16)
+    for name in other, base58(now):
+        r = subprocess.run([BUILD / "garden", "thread", "-n", d.name, "export", str(first_thread), scratch / "stolen", name],
+                           text=True, capture_output=True, env=dict(os.environ, GARDEN_PROFILE=str(d.profile)))
+        assert "no such revision" in r.stderr and not (scratch / "stolen").exists(), r
     d.halt()
     d.boot()
     d.outline("File Systems", "Weather")
@@ -143,7 +211,6 @@ def apart(d, source, scratch, base):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path)
-    p.add_argument("--package", type=Path)
     a = p.parse_args()
     with tempfile.TemporaryDirectory(prefix="garden-tree-") as t:
         t = Path(t)
@@ -153,9 +220,11 @@ def main():
         profile.mkdir()
         d = project.Desktop(profile, a.out and a.out.resolve())
         try:
-            timed("Installed", lambda: d.install(a.package))
+            timed("Installed", lambda: d.install(None))
             base = first(d, source, t)
             apart(d, source, t, base)
+            small(d, t)
+            together(d, t)
         finally:
             d("halt", ok=False)
             print(d.log()[-1500:])

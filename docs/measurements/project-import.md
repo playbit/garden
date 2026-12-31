@@ -44,3 +44,8 @@ not read.
 cells and Home's default window size, offscreen. Other sessions were at work,
 with a one-minute load of 6 to 11 on 18 cores. `tests/home-tree.py` repeats
 the import, the exports and the saves and prints their times.
+
+After the exact reads were bound to their branch, three more runs with a load
+that fell from 14 to 8 took 8.3, 7.1 and 6.3 s to import, and 5.7, 3.2 and
+3.3 s to export. Memory was the same. The times
+above need a Mac with little else to do.

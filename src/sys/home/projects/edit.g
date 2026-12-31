@@ -17,8 +17,13 @@ global draft Draft
 
 -- An exact revision stays open for a moment after a read, since an export
 -- reads thousands of files of one, and opening it takes a look at them all.
+-- It was found in the history of this branch, and only this one is given it.
 -- What failed may have left handles, so then it is closed.
-type Exact = rec digest std.fs.Digest, session opt std.fs.Session, left opt MonoTime
+type Exact = rec
+  branch int,
+  digest std.fs.Digest,
+  session opt std.fs.Session,
+  left opt MonoTime
 
 const STAYS Duration = 2sec
 
@@ -32,13 +37,13 @@ fn perform root ref std.fs.Root, exact ref Exact, order Order, project int, even
     if held != order.ask.size then return held
   }
   let named = order.ask.op != u32 gateway.FilesSave && !ap.equal order.ask.digest (arr 32 byte)
-  if !named || !ap.equal order.ask.digest exact.digest then leave exact
+  if !named || exact.branch != order.branch || !ap.equal order.ask.digest exact.digest then leave exact
   let open = if let _ = exact.left then true else false
   if !open then {
     use std.fs
     let access = if order.ask.op == u32 gateway.FilesSave then fs.Ordinary else fs.ReadOnly
-    let status, grant = fs.connect root access (if named then order.ask.digest else fs.branchview order.branch) 1
-    if status == fs.Missing then return gateway.FILES_CLOSED
+    let status, grant = if named then past root order.branch order.ask.digest else fs.connect root access (fs.branchview order.branch) 1
+    if status == fs.Missing && !named then return gateway.FILES_CLOSED
     if status != fs.Ok then return answer (crowded status)
     exact.session = grant
   }
@@ -48,12 +53,34 @@ fn perform root ref std.fs.Root, exact ref Exact, order Order, project int, even
     let made = if order.ask.op == u32 gateway.FilesSave then save (ref s) path order.ask project events else if order.ask.op == u32 gateway.FilesRead then read (ref s) path project events else if order.ask.op == u32 gateway.FilesRevision then revision (ref s) project events else list (ref s) path project events
     if named && made >= 0 then {
       exact.session = Some s
+      exact.branch = order.branch
       exact.digest = order.ask.digest
       exact.left = Some (monotime () + STAYS)
     }
     return made
   }
   gateway.FILES_OFFLINE
+}
+
+-- A revision that the branch shows or has grown from. A name can be guessed,
+-- and one of another branch, or of what this one never had, is Missing.
+fn past root ref std.fs.Root, branch int, digest std.fs.Digest -> std.fs.Status, opt std.fs.Session = {
+  use std.fs std.ap
+  let status, grant = fs.exact root digest
+  if status != fs.Ok then return status, None
+  var s = try grant
+  let read, bytes = fs.revision (ref s)
+  if read != fs.Ok then return read, None
+  if !ap.equal (sha256 bytes) digest then return fs.Missing, None
+  let opened, whole = fs.readonly root 1
+  if opened != fs.Ok then return opened, None
+  var c = try whole
+  let shown, now = fs.selected (ref c) branch
+  if shown != fs.Ok then return shown, None
+  let known, both = fs.common (ref c) now bytes
+  if known != fs.Ok then return known, None
+  if !ap.equal both bytes then return fs.Missing, None
+  return fs.Ok, Some s
 }
 
 fn leave exact ref Exact = {
@@ -77,10 +104,12 @@ fn answer status std.fs.Status -> int = {
 }
 
 -- The name of all that the branch shows now. A list or a read with it is of
--- exactly that, whatever is saved meanwhile.
+-- exactly that, whatever is saved meanwhile. What devices saved apart has no
+-- such name until a later save on the branch holds it all.
 fn revision s ref std.fs.Session, project int, events wchan Event -> int = {
   let status, bytes = std.fs.revision s
   if status != std.fs.Ok then return answer status
+  if bytes.len > 32 then return std.gateway.FILES_APART
   var e = Event { project = project, kind = Piece }
   for b in sha256 bytes { push e.text b }
   if send events e then 0 else std.gateway.FILES_OFFLINE
@@ -117,12 +146,12 @@ fn list s ref std.fs.Session, path str, project int, events wchan Event -> int =
     var both = false
     if fs.hasblob info then {
       let inside = fs.list s row.file
-      if inside.status == fs.Ok then {
-        let one = fs.next s inside.file
-        both = one.status == fs.Ok
-        if both then { let _ = fs.close s one.file 0 { } }
-        let _ = fs.close s inside.file 0 { }
-      }
+      if inside.status != fs.Ok then return answer inside.status
+      let one = fs.next s inside.file
+      both = one.status == fs.Ok
+      if !both && one.status != fs.End then return answer one.status
+      if both then { let _ = fs.close s one.file 0 { } }
+      let _ = fs.close s inside.file 0 { }
     }
     var e = Event { project = project, kind = Piece, folder = (if both then 2 else if info.file != 0 && !fs.hasblob info then 1 else 0), size = (if fs.hasblob info then load int info.descriptor 8 else 0) }
     for b in row.data[0..row.count] { push e.text b }

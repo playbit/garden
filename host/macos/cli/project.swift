@@ -13,12 +13,14 @@ let PACK_MAX = 16 << 20, PACK_ROW = 140, PACK_BODIES = 4096, PROJECT_FILES = 163
 
 func bytewise(_ a: String, _ b: String) -> Bool { a.utf8.lexicographicallyPrecedes(b.utf8) }
 
-// Every file under dir, in order. entries counts the folders too.
-func directoryEntries(_ dir: String) throws -> (files: [Entry], entries: Int) {
+// Every file under dir, in order. What an export could not write back is
+// refused too.
+func directoryFiles(_ dir: String) throws -> [Entry] {
     var files: [Entry] = [], entries = 0
     func walk(_ under: String) throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: under.isEmpty ? dir : dir + "/" + under)
         if names.isEmpty { throw Failure("\(under.isEmpty ? dir : under): an empty folder. A project keeps only folders with files") }
+        if names.count > FILES_ENTRIES { throw Failure("\(under.isEmpty ? dir : oneLine(under)): \(names.count) entries. A folder can bring \(FILES_ENTRIES)") }
         for name in names {
             let path = under.isEmpty ? name : under + "/" + name
             var s = stat()
@@ -31,7 +33,7 @@ func directoryEntries(_ dir: String) throws -> (files: [Entry], entries: Int) {
             switch s.st_mode & S_IFMT {
             case S_IFDIR: try walk(path)
             case S_IFREG:
-                if s.st_size > PACK_MAX - 4096 { throw Failure("\(oneLine(path)): \(s.st_size) bytes, more than a save of a project can bring") }
+                if s.st_size > THREAD_FILE_MAX { throw Failure("\(oneLine(path)): \(s.st_size) bytes. A file can bring \(THREAD_FILE_MAX)") }
                 guard let data = FileManager.default.contents(atPath: dir + "/" + path), data.count == s.st_size else { throw Failure("\(oneLine(path)): could not be read whole") }
                 files.append(Entry(path: path, bytes: Array(data)))
             default: throw Failure("\(oneLine(path)): a link or a special file. A project keeps plain files")
@@ -40,7 +42,7 @@ func directoryEntries(_ dir: String) throws -> (files: [Entry], entries: Int) {
     }
     try walk("")
     if entries >= PROJECT_FILES { throw Failure("\(entries) files and folders: a project keeps fewer than \(PROJECT_FILES)") }
-    return (files.sorted { bytewise($0.path, $1.path) }, entries)
+    return files.sorted { bytewise($0.path, $1.path) }
 }
 
 // The saves that bring the files: each entry at the top is one, so its place
@@ -73,40 +75,50 @@ func packs(_ files: [Entry]) throws -> [Pack] {
     return out
 }
 
-// One request about a project that has no conversation yet. A project's cell
-// may still be starting, so a busy one is asked again.
-func projectRequest(_ c: Connection, _ op: UInt32, path: String, offset: Int = 0, size: Int = 0, digest: [UInt8] = [UInt8](repeating: 0, count: 32),
-                    piece: ArraySlice<UInt8> = []) throws -> (files: [[UInt8]], result: Int64) {
+// One request about a project that has no conversation yet. It gives nil when
+// the project is busy, as when its cell is still starting.
+func projectRequest(_ c: Connection, _ op: UInt32, path: String, offset: Int = 0, size: Int = 0, begun: [UInt8] = [UInt8](repeating: 0, count: 24),
+                    digest: [UInt8] = [UInt8](repeating: 0, count: 32), piece: ArraySlice<UInt8> = []) throws -> [[UInt8]]? {
+    let r = try threadFilesResult(c, 0, op, path: path, offset: offset, size: size, revision: begun, digest: digest, piece: piece)
+    if r.result == -310 { return nil }
+    if r.result >= 0 { return r.files }
+    let why = r.result == -305 ? "it has files already. A directory becomes a project of its own"
+        : r.result == -304 ? "another import into this project began, or something was saved in it. Nothing of this one is shown"
+        : r.result == -309 && op == FILES_BEGIN ? "Home cannot make a project with that name, or holds as many as it can"
+        : filesRefusals[r.result] ?? "refused (\(r.result))"
+    throw Failure("\(oneLine(path)): \(why)")
+}
+
+// A busy project is asked again, from the start of what is being sent.
+func untilTaken<T>(_ name: String, _ ask: () throws -> T?) throws -> T {
     let until = Date().addingTimeInterval(30)
     while true {
-        let r = try threadFilesResult(c, 0, op, path: path, offset: offset, size: size, digest: digest, piece: piece)
-        if r.result >= 0 { return r }
-        guard r.result == -310, Date() < until else {
-            let why = r.result == -305 ? "it has files already. A directory becomes a project of its own"
-                : r.result == -309 && op == FILES_BEGIN ? "Home cannot make a project with that name, or holds as many as it can"
-                : filesRefusals[r.result] ?? "refused (\(r.result))"
-            throw Failure("\(oneLine(path)): \(why)")
-        }
+        if let r = try ask() { return r }
+        if Date() >= until { throw Failure("\(oneLine(name)): \(filesRefusals[-310]!)") }
         usleep(100_000)
     }
 }
 
 func projectImport(_ c: Connection, name: String, dir: String) throws -> (files: Int, bytes: Int, revision: String) {
-    let (files, _) = try directoryEntries(dir)
+    let files = try directoryFiles(dir)
     let all = try packs(files)
-    _ = try projectRequest(c, FILES_BEGIN, path: name)
+    guard let first = try untilTaken(name, { try projectRequest(c, FILES_BEGIN, path: name) }).first, first.count >= 24 else {
+        throw Failure("\(oneLine(name)): Home did not begin the import")
+    }
+    let begun = Array(first[..<24])
     for p in all {
-        let digest = Array(SHA256.hash(data: p.bytes))
-        var offset = 0
-        while offset < p.bytes.count {
-            let end = min(offset + THREAD_PIECE_MAX, p.bytes.count)
-            _ = try projectRequest(c, FILES_PACK, path: name + "/" + p.place, offset: offset, size: p.bytes.count, digest: digest, piece: p.bytes[offset..<end])
-            offset = end
+        let digest = Array(SHA256.hash(data: p.bytes)), path = name + "/" + p.place
+        try untilTaken(path) { () -> Void? in
+            for offset in stride(from: 0, to: p.bytes.count, by: THREAD_PIECE_MAX) {
+                let piece = p.bytes[offset..<min(offset + THREAD_PIECE_MAX, p.bytes.count)]
+                if try projectRequest(c, FILES_PACK, path: path, offset: offset, size: p.bytes.count, begun: begun, digest: digest, piece: piece) == nil { return nil }
+            }
+            return ()
         }
     }
-    let r = try projectRequest(c, FILES_PUBLISH, path: name)
-    guard let said = r.files.first, said.count == 72 else { throw Failure("\(oneLine(name)): Home did not say the revision") }
-    return (files.count, files.reduce(0) { $0 + $1.bytes.count }, hashBase58(Array(said[40...])))
+    let said = try untilTaken(name) { try projectRequest(c, FILES_PUBLISH, path: name, begun: begun) }
+    guard let revision = said.first, revision.count == 72 else { throw Failure("\(oneLine(name)): Home did not say the revision") }
+    return (files.count, files.reduce(0) { $0 + $1.bytes.count }, hashBase58(Array(revision[40...])))
 }
 
 // Every file of the branch at one revision, or at what it shows now. The
@@ -117,7 +129,9 @@ func threadExport(_ c: Connection, thread: UInt32, dir: String, revision: String
         guard let digest = bootSourceHash(revision).flatMap({ try? parseHash($0) }) else { throw Failure("\(oneLine(revision)): not a revision's hash") }
         at = digest
     } else {
-        let r = try threadFilesRequest(c, thread, FILES_REVISION, path: "")
+        let r = try threadFilesResult(c, thread, FILES_REVISION, path: "")
+        if r.result == -306 { throw Failure("thread \(thread): devices saved this branch while they were apart, so no revision holds it all yet. It has one after the next save") }
+        if r.result < 0 { throw Failure("thread \(thread): \(filesRefusals[r.result] ?? "refused (\(r.result))")") }
         guard let said = r.files.first, said.count == 72 else { throw Failure("Home did not say the revision") }
         at = Array(said[40...])
     }

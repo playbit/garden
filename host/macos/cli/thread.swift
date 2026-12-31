@@ -151,7 +151,7 @@ func threadTell(_ c: Connection, which: UInt32, thread: UInt32, text: String, wh
 // The files of the branch that a project's conversation belongs to
 // (struct agent_thread_files). Home finds the branch from the thread and
 // asks at each request whether the person lets agents edit it.
-let THREAD_FILE_MAX = 0x400000, THREAD_PATH_MAX = 512, THREAD_PIECE_MAX = 3072
+let THREAD_FILE_MAX = 0x400000, THREAD_PATH_MAX = 512, THREAD_PIECE_MAX = 3072, FILES_ENTRIES = 1024
 let FILES_LIST: UInt32 = 1, FILES_READ: UInt32 = 2, FILES_SAVE: UInt32 = 3, FILES_REVISION: UInt32 = 4
 let FILES_BEGIN: UInt32 = 5, FILES_PACK: UInt32 = 6, FILES_PUBLISH: UInt32 = 7
 
@@ -160,12 +160,12 @@ let filesRefusals: [Int64: String] = [
     -1: "not a project's conversation, or not a path inside its branch",
     -301: "the person does not let agents edit this branch, or stopped it. They can allow it with Let Agents Edit on the branch's page. Say so in the conversation and stop",
     -302: "the branch is closed, here or on another device. Nothing can be saved there",
-    -303: "there is no such file or folder",
+    -303: "there is no such file or folder, or no such revision in this branch's history",
     -304: "conflict: the file changed after you read it, and nothing was saved. Read it again and save with its new revision",
     -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",
     -306: "people saved this file while they were apart, so it has several versions. A person has to settle it first: the file's page in Home shows every version, to keep one or edit one. Say so in the conversation, and read the file again after that",
     -307: "that is a folder where a file is needed, or a file where a folder is",
-    -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than 1024 entries",
+    -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than \(FILES_ENTRIES) entries",
     -309: "the project has no room for it, and nothing was saved",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",

@@ -217,6 +217,8 @@ def first(d):
     agent("thread_save", thread=thread, path="a/b/c/d/e/f/g/" + "h" * 64 + ".g", text="fn more -> int = 1\n")
     # A name that only Source would refuse is no matter for another file.
     agent("thread_save", thread=thread, path=".hidden", text="kept")
+    for n in range(61):
+        agent("thread_save", thread=thread, path=f"notes/{n}.txt", text=str(n))
     agent("thread_save", thread=thread, path="notes/more.g", text="fn more -> int = 1\n")
     names = {f["name"] for f in agent("thread_files", thread=thread)["files"]}
     assert names == {".hidden", "a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
@@ -237,6 +239,11 @@ def first(d):
     d.click("Conversation")
     d.see('"It says Good night now.')
     d.shot("answered")
+    # A review reads the G by definition, whatever else the branch keeps.
+    page(d, "Evening")
+    d.click("Review...")
+    d.see('"Weather   /   Review of Evening"[\\s\\S]*"app.greeting"', 60)
+    d.shot("review")
     page(d, "Main")
     d.click("app.g")
     d.click("Open")

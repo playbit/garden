@@ -4,8 +4,9 @@
 -- step, so nobody sees a part of the directory. Starting again drops what an
 -- earlier attempt left.
 
--- The branch that is being filled, and the digest of the empty Main under it.
-type Work = rec branch int, main std.fs.Digest
+-- The branch that is being filled, its first revision, which names this
+-- import, and the digest of the empty Main under it.
+type Work = rec branch int, begun std.fs.Token, main std.fs.Digest
 
 global work Work
 
@@ -15,8 +16,12 @@ fn perform root ref std.fs.Root, order Order, project int, events wchan Event ->
   let q = order.ask
   let path = order.text[0..int q.path]
   let piece = order.text[path.len..order.text.len]
-  if q.op == u32 std.gateway.FilesBegin then return edit.answer (begin root)
-  if work.branch == 0 then return std.gateway.FILES_INVALID
+  if q.op == u32 std.gateway.FilesBegin then {
+    let status = begin root
+    if status != std.fs.Ok then return edit.answer status
+    return if send events Event { project = project, kind = Piece, token = work.begun } then 0 else std.gateway.FILES_OFFLINE
+  }
+  if work.branch == 0 || !std.fs.same q.revision work.begun then return std.gateway.FILES_CONFLICT
   if q.op == u32 std.gateway.FilesPublish then return publish root project events
   let held = edit.take order path piece
   if held != q.size then return held
@@ -45,6 +50,7 @@ fn begin root ref std.fs.Root -> std.fs.Status = {
   var s = try grant
   let left = fs.open (ref s) PLACE fs.READ (fs.any ())
   if left.status == fs.Ok then {
+    if fs.hasblob left.info then return fs.Occupied
     let gone = fs.delete (ref s) left.file (std.session.request ())
     if gone.status != fs.Ok then return gone.status
   } else if left.status != fs.Missing then return left.status
@@ -57,7 +63,7 @@ fn begin root ref std.fs.Root -> std.fs.Status = {
   let made = pack.send (ref s) (ref p) folder PLACE (std.session.request ())
   if made.status != fs.Ok then return made.status
   let f = fs.open (ref s) "import/candidate" fs.READ (fs.any ())
-  if f.status == fs.Ok then work = Work { f.info.file, sha256 bytes }
+  if f.status == fs.Ok then work = Work { f.info.file, f.info.revision, sha256 bytes }
   f.status
 }
 

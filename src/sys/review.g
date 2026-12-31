@@ -206,13 +206,41 @@ fn add out ref buffer byte, path str, bytes str = {
 -- Source reads G by definition and bindings by name.
 fn text path str -> bool = same path "bindings" || path.len > 2 && same path[path.len - 2..path.len] ".g"
 
--- Source compares no other bytes, so name those files alone.
+-- What a blob constant can say: each text after a quote that is a path or as
+-- long as a Blob ID. The language decides what a constant is, so this finds
+-- too much and never too little. A file more is only read and not used.
+fn quoted source str -> buffer Span = {
+  var found = buffer Span
+  for i in 1..source.len {
+    if source[i - 1] != 34 then continue
+    var end = i
+    while end < source.len && end - i <= PATHS && source[end] != 34 && source[end] != 10 {
+      end = end + 1
+    }
+    let id = end - i >= 32 && end - i <= 44
+    if end < source.len && source[end] == 34 && (id || end - i > 2 && same source[i..i + 2] "./") then push found Span { true, i, end }
+  }
+  found
+}
+
+const PATHS int = 1024
+
+fn mentioned source str, texts view Span, path str -> bool = {
+  for t in texts {
+    if t.end - t.start == path.len + 2 && same source[t.start..t.start + 2] "./" && same source[t.start + 2..t.end] path then return true
+  }
+  false
+}
+
+-- Source compares no other bytes. It needs the name of a file that a
+-- constant uses, and has no room for all the others that a project has.
 fn paths out ref buffer byte, set str = {
+  let texts = quoted set
   var pos = 0
   while pos < set.len {
     let f = try file set pos
     let path = set[f.path.start..f.path.end]
-    add out path (if text path then set[f.bytes.start..f.bytes.end] else "")
+    if text path then add out path set[f.bytes.start..f.bytes.end] else if mentioned set texts path then add out path ""
     pos = f.next
   }
 }

@@ -392,7 +392,8 @@ struct agent_thread_set {
  * starts over. Nothing but the digest tells two saves of a file apart.
  *
  * A LIST or a READ whose digest is one that REVISION gave is of exactly that
- * revision, whatever was saved since.
+ * revision, whatever was saved since. The branch must show it or have grown
+ * from it. Any other is MISSING, since a name can be guessed.
  *
  * BEGIN, PACK and PUBLISH make a new project from a directory. No conversation
  * has it yet, so thread is 0 and the path begins with the project's name. BEGIN
@@ -400,14 +401,17 @@ struct agent_thread_set {
  * PACK brings one entry of the directory's top, sent as a SAVE is: the path
  * names it, and the bytes are a struct source_file each with its path under
  * it, in order, or one with no path when the entry is a file. PUBLISH shows
- * all of it on Main at once. Until then nobody sees any of it. */
+ * all of it on Main at once. Until then nobody sees any of it. BEGIN is answered
+ * with a THREAD_FILE whose revision names this import. PACK and PUBLISH carry
+ * it, and are in CONFLICT once another BEGIN came. */
 struct agent_thread_files {
     uint32_t thread;
     uint32_t op;          /* AGENT_FILES_* */
     int64_t  offset;      /* SAVE: this piece's first byte. 0 otherwise */
     int64_t  size;        /* SAVE: the whole file's, at most AGENT_THREAD_FILE_MAX. PACK: all its
                              bytes, at most AGENT_THREAD_PACK_MAX. 0 otherwise */
-    uint8_t revision[24]; /* SAVE: the revision it replaces, zeros for a new file. 0 otherwise */
+    uint8_t revision[24]; /* SAVE: the revision it replaces, zeros for a new file. PACK and
+                             PUBLISH: what BEGIN gave. 0 otherwise */
     uint8_t digest[32];   /* SAVE and PACK: the SHA-256 of all size bytes. LIST and READ: a
                              revision, or 0 for what the branch shows now. 0 otherwise */
     uint32_t path_size;   /* path bytes that follow, at most AGENT_THREAD_PATH_MAX */
@@ -419,12 +423,12 @@ struct agent_thread_files {
 #define AGENT_FILES_READ     2 /* a file, in one or more THREAD_FILE, all of one revision */
 #define AGENT_FILES_SAVE     3 /* a THREAD_FILE with the new revision after the last piece */
 #define AGENT_FILES_REVISION 4 /* a THREAD_FILE whose 32 bytes name all that the branch shows */
-#define AGENT_FILES_BEGIN    5
+#define AGENT_FILES_BEGIN    5 /* a THREAD_FILE whose revision names the import */
 #define AGENT_FILES_PACK     6
 #define AGENT_FILES_PUBLISH  7 /* a THREAD_FILE as REVISION's, of Main */
 
 struct agent_thread_file {
-    uint8_t  revision[24]; /* READ and SAVE: the file's. A LIST gives none */
+    uint8_t  revision[24]; /* READ and SAVE: the file's. BEGIN: the import's. A LIST gives none */
     int64_t  size;         /* the whole file's */
     uint32_t folder;       /* 1 for a folder, 2 for a file that has entries under it too */
     uint32_t reserved;     /* 0 */
@@ -442,7 +446,7 @@ struct agent_thread_file {
 #define AGENT_FILES_MISSING  (-303)
 #define AGENT_FILES_CONFLICT (-304) /* the file is no longer at that revision */
 #define AGENT_FILES_EXISTS   (-305) /* a new file's name is taken */
-#define AGENT_FILES_APART    (-306) /* people saved it while apart, so it has several versions */
+#define AGENT_FILES_APART    (-306) /* people saved this file, or this branch, while apart */
 #define AGENT_FILES_KIND     (-307) /* a folder for a file, or a file for a folder */
 #define AGENT_FILES_LARGE    (-308) /* a longer file, or more entries, than these limits */
 #define AGENT_FILES_FULL     (-309) /* the project has no room */
