@@ -1058,9 +1058,9 @@ def edge(bench):
     os.kill(vm, signal.SIGCONT)
     check("and has an answer of the guest's", c.answer()[1][-1].state == REFUSED
           and c.inspect(a).state == READY, "")
-    total = 0
+    total, pause = 0, .6
     a = Client(bench).acquire(request(), system=b"mine")[1]
-    for i in range(60):
+    for _ in range(60):
         if done >= 5 and refused >= 5:
             break
         end = Client(bench).launch(a, request(), start(bench.program("counter.main"), b"counter"))
@@ -1069,12 +1069,14 @@ def edge(bench):
             if end.state != COMPLETED or printed(end) != f"counter: {total}\n":
                 check("a start that was taken ran", False, (total, end))
             done += 1
+            pause += .05
         elif end == E_ENDED:
             refused += 1
+            pause -= .05
             a = Client(bench).acquire(request(), system=b"mine")[1]
         else:
             check("a start is taken or refused", False, end)
-        time.sleep(.5 + i % 7 * .06)
+        time.sleep(pause)  # which finds the moment of the stop, wherever this machine has it
     check(f"{done} starts ran, {refused} came too late and none is unknown", done >= 5 and refused >= 5, "")
     count(bench, a if Client(bench).inspect(a).state == READY else Client(bench).acquire(request(), system=b"mine")[1],
           total + 1)
