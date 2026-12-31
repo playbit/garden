@@ -110,8 +110,13 @@ reset closes the service's connection. The AP resets the stream with
 code 3 when bytes may have been lost, for example when the service dies
 with input unread. A service that leaves a 16 KiB block of input waiting
 for five seconds loses the stream the same way, because those bytes hold
-credit the account's other streams share. A client may read as slowly
-as it likes. That holds back only its own reply.
+credit the account's other streams share.
+
+A client may read as slowly as it likes. Unread replies hold the
+connection's receive credit. A client must size its connection window so
+that it keeps granting credit to its other streams while every open
+service stream is unread. After the reply ends, end the request too. The
+stream keeps its place until both have ended.
 
 A service authorizes its own operations. Losing the stream says nothing
 about an operation the service accepted: a client reconnects, opens again
@@ -135,6 +140,10 @@ the AP. The connection lives no longer than the admission: sign-out,
 expiry, a replaced key, revocation and loss of the QUIC connection all
 close it. A service must see that its connection is still open before it
 starts an operation with an effect.
+
+A service that answers before the request ends must end its reply, then
+read and discard input until it ends. Closing or stalling with input
+unread can lose the reply.
 
 ### Email sign-in
 

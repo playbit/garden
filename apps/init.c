@@ -2937,8 +2937,8 @@ static void start_llm(void) {
  * Channel's two directions, the optional setup Channel, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
  * two and the optional selected-store control and notification handles in
- * a second message. Each message uses the same nine option slots. */
-#define AP_BOOT_SLOTS    9
+ * a second message. Each message uses the same ten option slots. */
+#define AP_BOOT_SLOTS    10
 #define AP_FIRST_GRANTS  7
 #define AP_SECOND_GRANTS 5
 _Static_assert(
