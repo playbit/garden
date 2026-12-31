@@ -8,7 +8,8 @@ tests the other Mac beat a worker of its size here only in rounds where this one
 was slow, with 48 in 3 of 4. With nothing to compile, nine tests gained 0.2 s.
 
 On one Mac a compiler VM that stays up between builds has most of that gain, for about
-a tenth of the code. **Do that first.** The supervisor is for tests on another machine.
+a tenth of the code, though it was slower with an empty cache. **Do that first.** The
+supervisor has its use when the tests run on another machine.
 
 Both Macs were busy with other work. An idle one was not measured, and nothing
 ran on Graviton. The supervisor is an experiment on a branch, not on main.
@@ -57,7 +58,7 @@ same bytes wherever they were compiled. The arms take turns in each round, and a
 one goes first in the next.
 
 The [supervisor](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite/suite.g), [its client](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite.py),
-[its check](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite-check.py) and [this comparison](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite-measure.py)
+[its check](https://github.com/playbit/garden/blob/4cca9a640ef4399123c82e06f57ade2577316904/tests/suite-check.py) and [this comparison](https://github.com/playbit/garden/blob/4fd9c175aead88b596f7f651c10646b23c191be9/tests/suite-measure.py)
 are on the branch `claude/garden-build-test-experiment-23da0d`.
 
 ## Nine tests
@@ -145,7 +146,7 @@ After an edit, in the same round:
 The simpler change: today's build and driver, but the compiler's VM stays up and takes
 one build after the other. [It](https://github.com/playbit/garden/blob/4fd9c175aead88b596f7f651c10646b23c191be9/tests/suite-keep.py) is a loop in the VM's
 first cell and a process here that holds the connection, 130 lines. The VM has 1 vCPU
-and 512 MiB, as the supervisor. A run of its own, eight rounds of nine tests at load 115
+and 512 MiB, as the supervisor. A run of its own on 2026-12-31, eight rounds of nine tests at load 115
 to 179 and four of 48 at 96 to 138, so compare within this table only.
 
 | Seconds | 9: cold | 9: unchanged | 9: one edited | 48: one edited |
@@ -158,15 +159,28 @@ to 179 and four of 48 at 96 to 138, so compare within this table only.
 After an edit to one of nine, in the same round, the kept VM was 1.3 s sooner than a VM a
 build, in 8 of 8, and the supervisor here 1.7 s, in 8 of 8. The supervisor was 0.2 s
 sooner than the kept VM, in 5 of 8, and 0.2 s with 48 tests, in 2 of 4. So **on one Mac
-keeping the VM has most of the gain**. The supervisor on the other Mac was 1.4 s sooner
-than the kept VM here, in 8 of 8, and 4.2 s with 48, in 4 of 4. A kept VM there was not
-measured.
+keeping the VM has most of the gain**. With 48 the
+kept VM was 1.3 s sooner than a VM a build, in 3 of 4, and 2.0 s later in the fourth.
 
-Cold it was no faster, in 3 of 8 rounds: it compiles one program at a time, and a VM a
-build has up to eight vCPUs. The nine programs had the bytes of today's build, twelve edits
-in a row took no longer at the end, and a build after two refused ones had the same bytes.
-A client that leaves in the middle of a build ends this VM, and a new compiler needs a new VM. A build
-tool that kept one would have to handle both.
+With the tests on the other Mac, the supervisor there was 1.7 s sooner than building in
+the kept VM here and running there, in 8 of 8, and 2.0 s with 48, in 4 of 4. A kept VM
+there was not measured.
+
+With an empty cache the kept VM was slower: by 0.5 s with nine tests, sooner in 3 of 8,
+and by 0.1 s with 48, sooner in 1 of 4, where the build alone took 4.13 s against 2.71 s.
+It compiles one program at a time, and a VM a build has up to eight jobs of 2 GiB. Which
+size suits real builds is open: Home alone needs over 384 MiB.
+
+The nine programs had the bytes of today's build, twelve edits in a row took no longer at
+the end, and a build after two refused ones had the same bytes. A build tool that kept a
+VM would have to handle what the experiment does not:
+
+- **A new compiler.** `tools/programs.py` names a program by the compiler on disk, not by
+  the one that the VM runs. An old VM's program would go into the shared cache as the new
+  compiler's. So the VM must be bound to its compiler's digest.
+- **No memory.** The driver tells that from the VM's console, which it does not have here.
+  A good program then reads as refused, exit 1 in place of 2.
+- **A client that leaves in a build.** It ends the VM.
 
 ## The link
 
