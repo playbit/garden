@@ -1201,7 +1201,7 @@
  * equals binary, no assets), 0 for a G program linked against Bedrock's
  * own runtime. Another program supplies the runtime artifact its header
  * names: f = READ handle to its frozen Memory, d's high half its bytes.
- * The Image holds it for every start and child of that program. c..e
+ * The Image holds it for every start of that program. c..e
  * zero with f = 0 or 1 probes for a live binding, returning zero on a
  * miss. Success gives an Image handle.
  * SELECT takes a = Instance, b = IPA of c sys_program_rows, d = IPA of
