@@ -2598,7 +2598,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
       let base = if init.kind == parse.Field then tree.nodes[int init.a] else parse.Node { }
       let operand = if base.kind == parse.Prefix then tree.nodes[int base.a] else parse.Node { }
       let from_copy = init.kind == parse.Field && base.kind == parse.Prefix && operand.kind == parse.Call && lex.same (types.spelling tree tree.nodes[int operand.a]) "Some"
-      if t.recording_body && (closed || access.temporary && access.expires || from_copy) then {
+      if t.recording_body && (closed || access.temporary && access.expires || from_copy && (outer t item).kind == types.Slice) then {
         push t.uses Use { t.statement, u16 item, EscapingResult, false, 0, locals[count].token, 0 }
       }
       locals[count].target = if mutable || list != 0 then access.root | PARTIAL else access.root
@@ -5442,6 +5442,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     if !types.collect t then return 0, Temporary
   }
   let gone = locals[slot].effect.moved
+  if !gone then moves.rebuilding t tree stack locals slot
   moves.use_handle t tree stack locals[slot] slot frame.node
   let taken = locals[slot].effect.moved && !gone
   if taken && ((outer t locals[slot].ty).kind == types.Opened || contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
