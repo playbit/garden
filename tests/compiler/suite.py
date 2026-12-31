@@ -127,7 +127,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "followed_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
@@ -141,7 +141,7 @@ def tasks():
 
 
 def memory():
-    for name in ("memory", "releases", "moves", "records"):
+    for name in ("memory", "releases", "moves", "records", "held_references", "followed_links"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("memory." + name, (path,), markers(path, "run"))
     for name, code, error in [
@@ -468,7 +468,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
         "begun": (9 if control else 12,),
-        "kept: true true 42": (2 if control else 6,),
+        "kept: true true 42": (2 if control else 11,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
