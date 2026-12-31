@@ -121,6 +121,8 @@ def compare(trial, tree, pairs, edited, edited_pairs):
         trial.batch("this Mac, one test edited", local, edited, edited_pairs, 0)
     finally:
         trial.run(GARDEN, "halt", "-n", local, ok=False)
+        for path in (ROOT / "_build").glob(local + ".*"):  # a stopped instance keeps its files
+            path.unlink()
     there = trial.batch("worker, cold", trial.worker, tree, pairs, 0)
     assert text(here) == text(there), (here, there)
     assert trial.batch("worker, warm", trial.worker, tree, pairs, 0)["uploaded"] == 0
