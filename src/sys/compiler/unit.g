@@ -2084,10 +2084,6 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       for prior in diagnostics[0..i] { if repeats prior item then duplicate = true }
       if duplicate then continue
     }
-    if item.code == 22 && i != 0 then {
-      let previous = diagnostics[i - 1]
-      if item.function == previous.function && item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
-    }
     if item.code == 38 then {
       var repeated = false
       for j in 0..i {

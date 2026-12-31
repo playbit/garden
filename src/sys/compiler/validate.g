@@ -439,15 +439,19 @@ fn signatures t ref types.Table, tree ref types.Source, q ref instance.Queue, fi
 
 -- The one reference that a message about a suspension names, as C does:
 -- the first argument of the call, else the first root held elsewhere,
--- else the oldest binding.
+-- else the oldest binding. In a block it counts only what the block holds
+-- itself: the call that runs the block suspends too, and checks the rest.
 fn waiting t ref types.Table, item instance.Use -> u32, bool = {
+  let own = u32 (item.stacks & 0xffffffff)
+  let block = u32 (item.stacks >> 32)
+  let outside = if block == 0 then u16 0 else t.loans[int block - 1].receiver
   var found = u32 0
   var order = 0
   var id = item.ordinal
-  while id != 0 {
+  while id > block {
     let loan = t.loans[int id - 1]
     if loan.shrinking && loan.definition != 0 then {
-      let place = if loan.token == u32 item.stacks then int loan.argument else 256 + int t.values[int loan.definition - 1].mark
+      let place = if loan.token == own then int loan.argument else 256 + int t.values[int loan.definition - 1].mark
       if found == 0 || place <= order then {
         found = id
         order = place
@@ -459,7 +463,7 @@ fn waiting t ref types.Table, item instance.Use -> u32, bool = {
   id = item.token
   while id != 0 {
     let loan = t.loans[int id - 1]
-    if loan.shrinking && loan.definition != 0 && loan.token != 0 then found = id
+    if loan.shrinking && loan.definition != 0 && loan.token != 0 && loan.receiver > outside then found = id
     id = loan.live
   }
   found, false
@@ -474,7 +478,7 @@ fn waits t ref types.Table, f instance.Function = {
         let loan = t.loans[int id - 1]
         t.statement = item.statement
         t.member = f.member
-        types.detail t 22 "suspended borrow" loan.definition (if held then 0 else loan.token) (if held && loan.token == u32 item.stacks then u32 loan.argument + 1 else 0)
+        types.detail t 22 "suspended borrow" loan.definition (if held then 0 else loan.token) (if held && loan.token == u32 (item.stacks & 0xffffffff) then u32 loan.argument + 1 else 0)
         if !types.collect t then return
       }
     }

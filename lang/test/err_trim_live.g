@@ -46,6 +46,8 @@
 -- expect: E022 rebuilt:3 Shrunk store under v
 -- expect: E022 recalled:3 Shrunk store under v, by renew
 -- expect: E022 unmapped:2 Shrunk plain under v, by remap
+-- expect: E022 remapped:3 Shrunk c under v
+-- expect: E022 dropped:3 Shrunk c under v
 -- expect: E022 resumed:5 Shrunk kept under v across a suspension point
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
@@ -444,6 +446,19 @@ fn remap = { plain = try memcreate 4096 }
 fn unmapped rows ref buffer C = {
   let v = try map plain
   remap ()
+  assert v.len > rows.len
+}
+fn fresh c ref cap Memory = { c = try memcreate 4096 }
+fn remapped rows ref buffer C = {
+  var c = try memcreate 4096
+  let v = try map c
+  fresh (ref c)
+  assert v.len > rows.len
+}
+fn dropped rows ref buffer C = {
+  let c = try memcreate 4096
+  let v = try map c
+  drop c
   assert v.len > rows.len
 }
 fn step = { }

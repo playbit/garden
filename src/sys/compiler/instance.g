@@ -4312,7 +4312,7 @@ fn accept_argument t ref types.Table, tree ref types.Source, frame ref Frame, va
       if formal.kind == types.Ref || formal.kind == types.View then {
         let ty = (outer t formal.a).kind
         let trimmed = frame.local_call && (contains t tree formal.a VariableSize || contains t tree formal.a Mapping)
-        if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Fixed || ty == types.Array || ty == types.Named || types.recovering t && contains t tree formal.a Handles then {
+        if trimmed || ty == types.Buffer || ty == types.Bound || ty == types.Fixed || ty == types.Array || ty == types.Named || contains t tree formal.a Handles then {
           input.receiver = receiver tree tree.nodes[int frame.arg] access
           if input.receiver == 0 then {
             if access.loan != 0 then input.field = t.loans[int access.loan - 1].field
@@ -5253,18 +5253,28 @@ fn active_loans t ref types.Table, tree ref types.Source, locals view Local -> u
   head
 }
 
+-- The innermost block being checked has a loan that counts the locals
+-- outside it. The loans made in the block come after that one.
+fn enter_block t ref types.Table, outer int = {
+  if t.recording_body then t.block = loan t { source = t.block, receiver = u16 outer }
+}
+
+fn leave_block t ref types.Table = {
+  if t.block != 0 then t.block = t.loans[int t.block - 1].source
+}
+
 -- A returned reference or a block can hide the global until
 -- placement resolves its loan. A zero root requests the callee's
 -- own effects instead of those through one parameter.
 fn suspension q ref Queue, t ref types.Table, tree ref types.Source, locals view Local, vertex_id u32, held u32, own u32 = {
   if !q.has_globals || !t.recording_body then return
   let active = active_loans t tree locals
-  if active != 0 || held != 0 then push t.uses Use { t.statement, u16 vertex_id, Suspension, false, active, held, u64 own }
+  if active != 0 || held != 0 then push t.uses Use { t.statement, u16 vertex_id, Suspension, false, active, held, u64 own | u64 t.block << 32 }
 }
 
 fn global_shrink t ref types.Table, tree ref types.Source, locals view Local, root u32, callee u16, argument byte, held u32, own u32, receiver u16, global_only bool = {
   if !t.recording_body then return
-  let site = loan t { shrink = STATIC, shrink_root = root, global_only = global_only, callback = t.in_callback, receiver = receiver, statement = t.statement, when_called = callee, argument = argument, live = active_loans t tree locals, held = held, source = own }
+  let site = loan t { shrink = STATIC, shrink_root = root, global_only = global_only, callback = t.block != 0, receiver = receiver, statement = t.statement, when_called = callee, argument = argument, live = active_loans t tree locals, held = held, source = own }
   push t.uses Use { site, 0, LoanCheck, false, 0, 0, 0 }
 }
 
@@ -5425,7 +5435,7 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     return 0, Temporary
   }
   moves.use_handle t tree stack locals[slot] slot frame.node
-  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || types.recovering t && contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
+  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
   if types.recovering t && locals[slot].effect.moved && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
@@ -6199,6 +6209,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
   var ordinals = arr 26 u32
   t.member = fnc.member
   t.statement = 0
+  t.block = 0
   var unchecked = false
   var borrowed = false
   let inputs = parameters t tree fnc decl locals ordinals
@@ -6243,6 +6254,7 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       depth = 1
       stack[0].arg = id
       q.active = fnc.vertex
+      t.block = 0
       count = stack[0].outer_locals
       narrowed = stack[0].narrowed
       tracking.paths = 0
@@ -6258,7 +6270,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
       context = if tree.nodes[int id].next == 0 then body_result else types.intern t types.Unit 0 0
       continue
     }
-    t.in_callback = q.active != fnc.vertex
     if id != 0 then {
       access = Access { }
       all_literal = false
@@ -6919,8 +6930,10 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
         if value != 0 then {
           count = checked_arguments t tree frame locals[0..count] value access values used
         }
+        if frame.callbacks then leave_block t
         let wanted = next_argument q graph t tree edges frame n start
         if t.error.len != 0 then continue
+        if frame.callbacks && frame.arg != 0 then enter_block t count
         if frame.arg != 0 then {
           reading = !frame.callbacks && (outer t wanted).kind == types.Slice
           context = if t.items[int wanted].variable then u32 0 else wanted
@@ -6928,7 +6941,6 @@ fn body q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref types.
           if frame.callbacks then frame.offered = false else lend_argument t tree frame n start locals[0..count] inputs
           depth = save stack depth frame
         } else {
-          t.in_callback = q.active != fnc.vertex
           if frame.local_call then {
             for arg in values[frame.mark..used] { let _ = join_use t arg t.uses.len }
             used = frame.mark
