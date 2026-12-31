@@ -325,7 +325,6 @@ def released(d, facts, out):
     before = d.programs()
     assert "offline/" + facts["pin"] in d.garden("binaries")
     d.garden("src", "drop", facts["pin"])
-    d.garden("src", "drop", facts["pin"])
     assert "offline/" not in d.garden("binaries")
     result = {"collected": d.garden("collect")}
     assert len(before - d.programs()) >= len(facts["sketch"])
@@ -337,28 +336,40 @@ def released(d, facts, out):
     return result
 
 
-def damage(d, program, byte, most=None):
-    """Flip a byte of the program in its copies on the disk, or in the first few. A build leaves a copy beside the hold's until a collection."""
+def copies(d, program):
+    """Where the disk has the program, and its first byte there. A build leaves a copy beside the hold's until a collection."""
     trailer = b"GRNPRG4\0" + bytes.fromhex(program)
-    at, copies = 0, 0
-    with (d.profile / "disk.img").open("r+b") as disk, mmap.mmap(disk.fileno(), 0) as bytes_:
-        while copies != most and (at := bytes_.find(trailer, at + 1)) > 0:
-            bytes_[at + len(trailer) + byte] ^= 1
-            copies += 1
-    return copies
+    with (d.profile / "disk.img").open("rb") as disk, mmap.mmap(disk.fileno(), 0, access=mmap.ACCESS_READ) as bytes_:
+        return {m.end(): bytes_[m.end()] for m in re.finditer(re.escape(trailer), bytes_)}
+
+
+def flip(d, places):
+    with (d.profile / "disk.img").open("r+b") as disk:
+        for at in places:
+            disk.seek(at)
+            byte = disk.read(1)[0]
+            disk.seek(at)
+            disk.write(bytes([byte ^ 1]))
 
 
 def damaged(d, facts, out):
-    """Damage the view's program on the disk. Another copy of the same bytes may open the drawing, nothing else may, and Keep Offline repairs it."""
+    """Damage the view's program on the disk. A good copy of the same bytes mends the hold's, nothing else opens the drawing, and Keep Offline repairs it."""
     d.build = d.bare
     d.relink()
-    assert damage(d, facts["sketch"][1], 0, most=1) == 1
-    d.boot()
-    d.open("Cove")
-    assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
-    d.halt()
-    # Another byte, since the same one again would mend the first copy.
-    assert damage(d, facts["sketch"][1], 1) > 1
+    program, mended = facts["sketch"][1], 0
+    found = copies(d, program)
+    good, = set(found.values())
+    for at in found:
+        flip(d, [at])
+        sound = list(copies(d, program).values()).count(good)
+        d.boot()
+        d.open("Cove")
+        assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
+        d.halt()
+        mended += list(copies(d, program).values()).count(good) > sound
+        flip(d, [at])
+    assert len(found) == 2 and mended == 1, (found, mended)  # the hold's, not the build's
+    flip(d, copies(d, program))
     d.boot()
     d.refused("Cove", "The saved program is unavailable.")
     result = {"says": d.available("Cove")}
@@ -382,8 +393,44 @@ def damaged(d, facts, out):
     return result
 
 
+def crowded(d, facts, out):
+    """Keep a drawing when its second program no longer fits under the cache's limit. The collection inside leaves the hold whole."""
+    os.truncate(d.profile / "disk.img", 4 << 30)
+    d.boot()
+    d.open("Cove")  # Both programs are built, so that only the hold's copies are new.
+    d.home.close_drawing()
+
+    def used():
+        return sum(map(int, re.findall(r"^binary [a-f0-9]{64}: (\d+) bytes", d.garden("binaries"), re.M)))
+
+    filler = d.profile / "filler"
+    room = (1 << 30) - used() - 700_000  # for one of the two, 467,012 and 400,436 bytes
+    while room > 0:
+        filler.write_bytes(os.urandom(min(room, 4 << 20)))
+        assert "stored" in d.garden("push", filler)
+        room -= filler.stat().st_size
+    result = {"used_mib": used() >> 20}
+    assert d.available("Cove") == "On demand"
+    d.home.click("Keep Offline")
+    d.home.wait('"Available offline"', 60)
+    result["left_mib"] = used() >> 20
+    assert result["used_mib"] == 1023 and result["left_mib"] < 64 and d.jobs() == [], result  # the hold collected
+    d.halt()
+    d.manage("collect")
+    d.build = d.bare
+    d.relink()
+    d.boot()
+    d.open("Cove")
+    assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
+    d.halt()
+    return result
+
+
+crowded.fixture = "unkept"
+
+
 def full(d, facts, out):
-    """Choose Keep Offline with no room for another program. The stroke still saves, and Home claims no more than it did."""
+    """Choose Keep Offline with no room on the disk for another program. The stroke still saves, and Home claims no more than it did."""
     d.boot()
     filler = d.profile / "filler"
     pushed, size = 0, 4 << 20
@@ -535,7 +582,7 @@ def keyless(d, facts, out):
     return result
 
 
-CASES = {f.__name__: f for f in (offline, warm, uncollected, collected, unkept, released, damaged, full, replaced, keyless)}
+CASES = {f.__name__: f for f in (offline, warm, uncollected, collected, unkept, released, damaged, crowded, full, replaced, keyless)}
 
 
 def relink(d):

@@ -539,7 +539,7 @@ fn discovery = {
 -- compositor takes either BootClient. The last slot belongs to one view.
 -- The clipboard reply also uses BootClient but takes no scene.
 fn admission = {
-  use sys.home sys.home.launch sys.home.drawings sys.home.frame std.scene.host
+  use sys.home sys.home.launch sys.home.frame sys.home.drawings std.scene.host sys.home.finder
   let tx, inbox = channel host.Boot 1
   let out, rx = channel host.Boot 1
   let worker = spawn coro drawings.forward inbox out
@@ -555,7 +555,7 @@ fn admission = {
   launch.owner = frame.FILES
   launch.open (Some launch.starter.Started { })
   assert launch.windows[1].scene == 0 && launch.owner == 0
-  assert home.real.starts (home.finder.page frame.FILES).message "Close a window"
+  assert home.real.starts (finder.page frame.FILES).message "Close a window"
   try send tx host.Boot { kind = u32 sys.BootGone, cell = 12 }
   let _ = try recv rx
   drop tx
@@ -563,10 +563,13 @@ fn admission = {
   assert drawings.room ()
   launch.owner = frame.FILES
   launch.open None
-  assert launch.owner == 0 && home.real.starts (home.finder.page frame.FILES).message "The program could not start"
+  assert launch.owner == 0 && home.real.starts (finder.page frame.FILES).message "The program could not start"
   launch.owner = frame.FILES
   launch.ready (Some launch.Prepared { status = sys.prepare.NOCOMPILER })
-  assert launch.owner == 0 && home.data.same (home.finder.page frame.FILES).message launch.NOTREADY
+  assert launch.owner == 0 && home.data.same (finder.page frame.FILES).message launch.NOTREADY
+  launch.owner = frame.FILES
+  launch.ready (Some launch.Prepared { status = sys.prepare.BUSY })
+  assert launch.owner == 0 && home.data.same (finder.page frame.FILES).message launch.TOOBUSY
   print "home_source: startup failures and pending scenes preserve other windows\n"
 }
 

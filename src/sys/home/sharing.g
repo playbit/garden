@@ -245,7 +245,7 @@ fn held request int, status int = {
     return files.dispatch files.Open
   }
   if status == 0 then return close ()
-  fail (if status == FULL then "The program is stored here, but there is no room left to keep it ready offline." else if status == prepare.NOCOMPILER then "The program is stored here, but this Garden has no compiler to prepare it for offline use." else "The program is stored here, but it could not be prepared for offline use. Retry.")
+  fail (if status == FULL then "The program is stored here, but there is no room left to keep it ready offline." else if status == prepare.NOCOMPILER then "The program is stored here, but this Garden has no compiler to prepare it for offline use." else if status == prepare.BUSY then "The program is stored here. Home was too busy to prepare it for offline use. Retry." else "The program is stored here, but it could not be prepared for offline use.")
 }
 
 const FULL int = -5

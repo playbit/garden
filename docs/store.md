@@ -2208,7 +2208,7 @@ in memory until the next commit. Holds, labels and other pins share the
 
 A program is pinned by hash as before, with a line on the console, when
 it reaches over 16 programs and blob catalogs or has a blob that cannot
-be packed. Large installed ranges are kept as their descriptors and come
+be packed. A hold of such a program is refused. Large installed ranges are kept as their descriptors and come
 from the running Garden, as at a boot.
 
 ## A persistent root's entry

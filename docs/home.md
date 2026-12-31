@@ -2630,6 +2630,8 @@ drawing's file. So:
 
 - Drawings and aliases that use one revision share its hold. **Keep Offline**
   on one makes all of them available.
+- A program that reaches over 16 programs and blob catalogs, or has a blob
+  that cannot be packed, cannot be held. It stays **Not ready offline**.
 - A drawing updated to another revision needs that revision held. The earlier
   hold stays for the drawings that still use it.
 - Renaming, removing or updating a drawing releases nothing.
