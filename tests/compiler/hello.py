@@ -32,11 +32,11 @@ def link(obj, count=None, *, control=False):
     return elf
 
 
-def run(elf, fault=None, *, faults=0, status=0):
+def run(elf, fault=None, *, faults=0, status=0, limit=90):
     binary = elf.with_suffix(".bin")
     subprocess.run([LLVM / "llvm-objcopy", "-O", "binary", elf, binary], check=True)
-    log = subprocess.check_output(["./run.sh", "incognito=1", binary], stderr=subprocess.STDOUT,
-                                  text=True, timeout=90)
+    log = subprocess.check_output(["./run.sh", "incognito=1", f"timeout={limit + 30}", binary],
+                                  stderr=subprocess.STDOUT, text=True, timeout=limit)
     if fault:
         assert "bedrock: cell 0: fault: " + fault in log and log.count(": fault:") == (faults or 1), log
     else:
