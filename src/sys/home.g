@@ -213,6 +213,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
   }
+  let _ = spawn coro workers.keeper
   var frames = 0
   loop {
     use std.ui
@@ -268,6 +269,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           if let heard = event then {
             var e = heard
             agents.take g (ref e)
+            hosted.take (ref e)
             projects.take (ref e)
           } else projects.events = None
         }
@@ -397,6 +399,7 @@ fn arrive = {
 
 fn carry w ref std.ui.Window = {
   appearance.tend ()
+  hosted.tend ()
   if launch.closing >= 0 then {
     launch.requestclose launch.closing
     launch.closing = -1
@@ -960,6 +963,7 @@ fn members rows std.instances.View = {
     }
   }
   visible = rows
+  workers.account (if rows.count > 0 then rows.generation else 0)
   data.machines = machines
   data.nmachines = if rows.count == 0 then 1 else int rows.count
   if key != 0 then restoremachine key

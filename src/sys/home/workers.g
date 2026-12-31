@@ -37,7 +37,12 @@ type Job = rec
   ran Ran,
   release bool,
   worker hosting.Allocation,
-  result std.compute.Result
+  result std.compute.Result,
+  project arr 16 byte,
+  saving Saving
+
+-- Whether the project has the result. The job keeps it until then.
+type Saving = enum#u32 Unsaved#0 | Saved#1
 
 -- One unfinished job an account. The rest are for the page to show.
 const LIMIT int = 8
@@ -98,6 +103,9 @@ global serving u64
 
 -- The account of the serving generation once the access point said it.
 global who hosting.Id
+
+-- Whether Home was given the way to the service at all.
+global offered bool
 
 global connected bool
 
@@ -519,8 +527,14 @@ fn answer = {
 -- Whether there is a reason to talk to the service. Another account's job
 -- is none, once it is known whose turn it is.
 fn wanted -> bool = {
-  if serving == 0 then return false
+  if serving == 0 || !offered then return false
   shown || doomed.some || (if same who (arr 16 byte) then pending () else current () >= 0)
+}
+
+-- What init gave Home, before the keeper runs.
+fn offer door wchan Open = {
+  shared.door = Some door
+  offered = true
 }
 
 -- The grant of an earlier run of Home went with its tool.
@@ -537,6 +551,9 @@ fn recall = {
 }
 
 fn keeper = {
+  let wake, woken = channel bool 1
+  shared.wake = Some wake
+  shared.woken = Some woken
   recall ()
   var delay = pace
   var due = monotime ()
@@ -585,11 +602,11 @@ fn hurried step Step -> bool = step == Acquire || step == Launch || step == End
 -- ---- What a person does ----
 
 -- Permission for one worker of the account that was on screen.
-fn issue seen u64 -> opt std.compute.Grant = {
+fn issue seen u64, project arr 16 byte -> opt std.compute.Grant = {
   if seen != generation || serving != generation || !connected || !listed || current () >= 0 then return None
   var ids = arr 32 byte
   if !randombytes ids then return None
-  var job = Job { account = who, before = now () + MINUTES * 60000 }
+  var job = Job { account = who, project = project, before = now () + MINUTES * 60000 }
   std.blit job.request[0..16] ids[0..16]
   std.blit job.launch[0..16] ids[16..32]
   let slot = place ()
@@ -607,8 +624,8 @@ fn issue seen u64 -> opt std.compute.Grant = {
 }
 
 -- One tool with one grant.
-fn start seen u64 -> bool = {
-  if let permission = issue seen then {
+fn start seen u64, project arr 16 byte -> bool = {
+  if let permission = issue seen project then {
     shared.tool = spawn cell std.compute.once permission
     return true
   }

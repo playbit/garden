@@ -102,17 +102,14 @@ fn settle what Moment = {
   }
 }
 
-fn issue -> std.compute.Grant = try sys.home.workers.issue number
+fn issue -> std.compute.Grant = try sys.home.workers.issue number (arr 16 byte)
 fn asked kind u32 -> int = hosting.asked[int kind]
 
 fn main = {
   use sys.home.workers
   workers.pace = 40ms
   let doors, opened = channel workers.Open 1
-  let wake, woken = channel bool 1
-  workers.shared.door = Some doors
-  workers.shared.wake = Some wake
-  workers.shared.woken = Some woken
+  workers.offer doors
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
   vectors ()
@@ -137,8 +134,8 @@ fn main = {
 fn simple = {
   use sys.home.workers
   begin "one run and its usage"
-  assert workers.start number
-  assert !workers.start number
+  assert workers.start number (arr 16 byte)
+  assert !workers.start number (arr 16 byte)
   settle Over
   let j = ref workers.jobs[0]
   assert j.ran == workers.Finished && std.compute.passed (ref j.result) && !j.result.cut
@@ -289,7 +286,7 @@ fn signedout = {
   assert if let _ = recv answers then false else true
   let opened = hosting.opened
   std.time.sleep 300ms
-  assert !workers.connected && hosting.opened == opened && !workers.start number_before
+  assert !workers.connected && hosting.opened == opened && !workers.start number_before (arr 16 byte)
   hosting.boots = true
   again ()
   settle Over

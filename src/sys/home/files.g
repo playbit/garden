@@ -514,7 +514,7 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 32 + data.nmachines * 5 else 2 * most + 48
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 40 + data.nmachines * 5 else if pane.place.id == HOSTED then 180 else 2 * most + 48
   look.min (rows.len + BUILTINS + sources.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
 }
 
@@ -729,21 +729,22 @@ const OFFLINE int = -8
 const INSTANCES int = -9
 const LOCAL int = -10
 const CELLS int = -11
-const PROGRAMS int = -12
-const SKETCH int = -13
-const FIND int = -14
-const SOURCES int = -15
-const PROJECT int = -16
-const REFS int = -17
-const DRAFTS int = -18
-const AGENT int = -19
-const NEW_CHAT int = -20
-const SETTINGS int = -21
-const NETWORK int = -22
-const STORAGE int = -23
-const DATE_TIME int = -24
-const APPEARANCE int = -25
-const ACCOUNT int = -26
+const HOSTED int = -12
+const PROGRAMS int = -13
+const SKETCH int = -14
+const FIND int = -15
+const SOURCES int = -16
+const PROJECT int = -17
+const REFS int = -18
+const DRAFTS int = -19
+const AGENT int = -20
+const NEW_CHAT int = -21
+const SETTINGS int = -22
+const NETWORK int = -23
+const STORAGE int = -24
+const DATE_TIME int = -25
+const APPEARANCE int = -26
+const ACCOUNT int = -27
 const BUILTINS int = -ACCOUNT
 const TOGGLES int = BUILTINS + sources.LIMIT + views.NODES + 1
 
@@ -844,7 +845,7 @@ fn parent id int -> int = {
   if id == PERSONAL then return SYSTEMS
   if id == DRAWINGS || id == DESKTOP then return PERSONAL
   if id == OFFLINE then return DEVICES
-  if id == LOCAL then return INSTANCES
+  if id == LOCAL || id == HOSTED then return INSTANCES
   if id == CELLS then return LOCAL
   if id == SKETCH || id == FIND then return PROGRAMS
   if id == GARDEN then return 0
@@ -862,6 +863,7 @@ fn title id int -> str = {
   if id == INSTANCES then return "Instances"
   if id == LOCAL then return "This instance"
   if id == CELLS then return "Running Cells"
+  if id == HOSTED then return "Playbit Workers"
   if id == PROGRAMS then return "Programs"
   if id == SKETCH then return "Sketch"
   if id == FIND then return "Find a Program..."
@@ -896,6 +898,7 @@ fn symbol pane ref Browser, id int -> std.ui.icons.Icon = {
   if id == DEVICES then return icons.Display
   if id == OFFLINE then return icons.DiskDrive
   if id == LOCAL then return icons.Window
+  if id == HOSTED then return icons.Globe
   if id == PROGRAMS then return icons.Things
   if id == SKETCH then return icons.PencilLine
   if id == FIND then return icons.Plus
@@ -1444,7 +1447,7 @@ fn category pane ref Browser, id int, w int = {
     } else if id == PERSONAL then {
       link pane DRAWINGS "Sessions" (if opening then look.words "" else look.num "" (split ()))
       link pane DESKTOP "Aliases" (if opening then look.words "" else look.num "" (rows.len - split ()))
-    } else if id == INSTANCES then devices.instances pane else if id == LOCAL then {
+    } else if id == INSTANCES then devices.instances pane else if id == HOSTED then hosted.view pane else if id == LOCAL then {
       data.wantcells ()
       link pane CELLS "Inspect a cell" (if data.cellsstate == data.Filled then look.num "" data.ncells else look.words "")
       if data.preview && !data.management then {
@@ -1541,7 +1544,7 @@ fn detail pane ref Browser, w int = {
     }
   }
   if requester == pane.window then if offer then return
-  if id == CELLS || id == LOCAL || id == INSTANCES then return
+  if id == CELLS || id == LOCAL || id == INSTANCES || id == HOSTED then return
   if views.dynamic id then {
     if pane.editing == Browse && (views.talk id || ready () && !unsaved pane) then views.footer pane
   } else if sources.here id && pane.editing == Browse then sources.footer pane w else if id == FIND && pane.editing == Browse then finder.footer pane w else if id == SKETCH && (updates.get pane).phase != updates.Closed then updates.footer pane else if pane.editing == Browse && ready () && !unsaved pane then footer pane id i w
