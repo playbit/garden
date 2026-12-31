@@ -9,8 +9,9 @@ connection, including resumption. The public HTTP/3 read origin negotiates
 its own key exchange. [Hybrid TLS group](https://www.rfc-editor.org/rfc/rfc10024#section-4)
 
 Client bidirectional stream 0 carries account admission and renewal. After
-admission the client opens a bidirectional stream per topic or upload. Its
-first frame is Join or PUT. A topic or upload can finish independently.
+admission the client opens a bidirectional stream per topic, upload or
+service conversation. Its first frame is Join, PUT or
+[OpenService](#service-streams). Each can finish independently.
 Closing stream 0 ends the authenticated session and all its streams.
 
 The [relay](https://github.com/playbit/garden-ap/pull/18) grants up to 128
@@ -51,6 +52,11 @@ affected stream. Failure of the control stream closes the session.
 | 0x21 | AP → C | Message(topic 32, sender peer ID 16, destination 16, sequence 8, ciphertext, GCM tag 16) |
 | 0x22 | AP → C | Accepted(sequence 8) |
 | 0x23 | AP → C | Unavailable(sequence 8) |
+| 0x40 | C → AP | OpenService(name 1–64) |
+| 0x41 | AP → C | ServiceOpened() |
+| 0x42 | AP → C | ServiceUnavailable() |
+| 0x43 | AP → C | ServiceDenied() |
+| 0x44 | AP → C | ServiceBusy() |
 
 Feature masks are unsigned 32-bit big-endian integers. Zero implements the
 whole baseline described here. Offer features again on Resume. Ignore unknown
@@ -58,50 +64,77 @@ offered bits. The enabled mask is the intersection of offered and supported
 features. If any required feature is missing, return Incompatible and end
 admission. A feature never grants account privileges.
 
-### Proposed service streams
+### Service streams
 
-**Design for the first [hosted workload](../docs/machines_plan.md#26-playbits-cloud).**
-The current baseline still accepts only Join and PUT as opening frames.
-Negotiate one optional feature for named services. Offer it again on
-Resume. Without it, leave sign-in and baseline operations alone and
-report the service unavailable locally. Assign wire values and bounds
-with the first interoperating clients and server.
+A service is a program the AP is configured to reach, named for its
+protocol and version, such as `playbit.host/1`. Feature bit 0
+(`0x00000001`) enables them. Without it, leave sign-in and the baseline
+operations alone and report the service unavailable locally. An AP with
+no configured service does not enable the feature.
 
-After admission a client may open a fresh bidirectional stream with
-`OpenService(name)`. Use a bounded, versioned name such as
-`playbit.host/1`. The AP routes only to configured services. A name
-cannot specify a network destination. Return `Opened` or a terminal
-`Unavailable`, `Denied` or `Busy` on this stream. Unknown names and
-malformed requests must not break the control stream. No service opens
-in early data.
+After admission a client opens a fresh bidirectional stream with
+OpenService and waits for the answer before sending anything else.
+ServiceOpened hands both directions to the service: what follows is its
+bytes, without AP frames. The other three answers end the stream.
+
+| Answer | Meaning |
+| --- | --- |
+| ServiceUnavailable | The AP has no such service, could not reach it or got no valid answer within five seconds |
+| ServiceDenied | The service refuses this account |
+| ServiceBusy | The service, or the AP's own stream limit, has no room now |
+
+The name is an exact match against the configured names. It never
+selects a network destination. Reset only this stream with code 1 when
+the request is malformed or the feature was not negotiated. Service
+streams never open in early data.
 
 ```mermaid
 sequenceDiagram
     participant G as Signed-in Garden
     participant A as AP
     participant S as Configured service
-    G->>A: OpenService on a new stream
-    A->>S: Bind stream to admitted account
-    S-->>A: Accept
-    A-->>G: Opened
+    G->>A: OpenService(playbit.host/1) on a new stream
+    A->>S: connect, 01 and account ID
+    S-->>A: 41
+    A-->>G: ServiceOpened
     G->>A: Service bytes
     A->>S: Forward with backpressure
     S-->>A: Reply bytes
     A-->>G: Forward with backpressure
+    Note over A,S: The admission ends: the AP closes this connection
 ```
 
-Convey the canonical account and current admission lifetime over the
-trusted service boundary. A service authorizes its own operations.
-Never forward the sign-in proof or resume token. After success the
-service owns framing in both directions. The AP forwards bounded bytes
-and propagates closure. Account expiry or revocation closes the streams.
-A reconnect requires fresh admission and a new open. Leave recovery
-of accepted operations to the service.
+Either direction can end alone. A client FIN reaches the service as the
+end of its input while the reply continues, and the reverse. A client
+reset closes the service's connection. The AP resets the stream with
+code 3 when bytes may have been lost, for example when the service dies
+with input unread. A service that leaves a 16 KiB block of input waiting
+for five seconds loses the stream the same way, because those bytes hold
+credit the account's other streams share. A client may read as slowly
+as it likes. That holds back only its own reply.
 
-There is no general RPC envelope, service catalog or feature bit per
-service. Keep provider operations and error details out of the public
-protocol. Test sign-in and resume against an older peer, refusal,
-reset during transfer and loss of admission under load.
+A service authorizes its own operations. Losing the stream says nothing
+about an operation the service accepted: a client reconnects, opens again
+and asks. There is no general RPC envelope, service catalog or feature
+bit per service.
+
+#### The service's side
+
+The AP connects to the service's Unix stream socket once per opened
+stream. Permission to use the socket is the trust boundary, so keep it
+between the AP and the service alone.
+
+```text
+AP to service   01 || canonical account ID (16) || the client's bytes
+service to AP   41, 42, 43 or 44 || the reply's bytes, after 41 only
+```
+
+The one-byte answers are the opcodes above. The account is the one this
+connection was admitted as. The sign-in proof and resume token stay in
+the AP. The connection lives no longer than the admission: sign-out,
+expiry, a replaced key, revocation and loss of the QUIC connection all
+close it. A service must see that its connection is still open before it
+starts an operation with an effect.
 
 ### Email sign-in
 

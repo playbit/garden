@@ -414,7 +414,7 @@ direction alone through lease expiry. [Channel rules](../docs/concurrency.md#acr
 
 ## Opening a provider service
 
-**Proposed.** Use [service streams](protocol.md#proposed-service-streams)
+**Proposed.** Use [service streams](protocol.md#service-streams)
 over the existing admitted connection. The AP cell borrows a stream
 through [the link owner](../src/sys/ap/link.g) for the confirmed account
 and connection generation. Check both again before delivering the
