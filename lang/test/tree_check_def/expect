@@ -6,5 +6,8 @@ E008 spare:1 Type expected int, got bool
 $ check lib.holds
 = 1
 E022 lib.holds:2 Shrunk kept under v, by forget
+$ check lib.starts
+= 1
+E022 lib.starts:2 Shrunk kept in a block, which the function it is given to does not see
 $ fmt
 = 0
