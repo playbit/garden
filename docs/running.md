@@ -4193,9 +4193,11 @@ python3 -B tests/record-lookup.py
 ```
 
 A small program owns an archive as the filesystem does and
-[times lookups](measurements/record-lookup.md) as its index grows. After a
-cold start the test counts the blocks Bedrock loaded. It fails if a lookup
-loads the index again. A second disk times opening a project with 500 saves.
+[times lookups](measurements/record-lookup.md) as its index grows. The same
+program does it with [its default store](measurements/default-store-lookup.md),
+where a project in Home keeps its records. After a cold start the test counts
+the blocks Bedrock loaded. It fails if a lookup loads the index again. A third
+disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 
