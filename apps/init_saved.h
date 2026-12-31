@@ -471,7 +471,12 @@ static int64_t saved_start(
      * start by code can still replace it. */
     if (r == INIT_E_INCOMPLETE) {
         struct binary_entry e;
-        return entry_get(hash, &e) == INIT_E_NOBINARY ? KV_E_NOTFOUND : r;
+        if (entry_get(hash, &e) == INIT_E_NOBINARY)
+            return KV_E_NOTFOUND;
+        SAY("init: ");
+        put_str(name.at);
+        SAY(" has a damaged record, so only a new save can replace it\n");
+        return r;
     }
     if (r < 0)
         return r;

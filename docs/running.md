@@ -2525,6 +2525,7 @@ cases named on the command line can run beside each other.
 | `mended` | A start mends two parts from the build's own copies, though the first has to collect for room. |
 | `spare` | With two copies of a binary on disk, damage to either stops no collection and is mended from the other, by a push or by a new pin. After damage to both a push brings back both. No Space is left behind. |
 | `unread` | A collection that runs before a start has read a damaged copy leaves the healthy one, whichever it is. |
+| `record` | A damaged record stops every collection until its label is saved anew or unpinned. A released record leaves the store. A record carries no approval. |
 | `blobs` | Saving the same program again mends the copy of its blobs. |
 | `large` | A program that starts 16 others runs, and the answer says that it is not saved whole. |
 | `capped` | A push of what a saved program has succeeds when the cache has no room for a second copy. |

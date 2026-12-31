@@ -1986,7 +1986,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
         throw Failure(sourceRefusal(c, result))
     case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, its Source is not the one its image names, or its installation has no compiler")
     case -37: throw Failure("\(hash): checked build failed verification")
-    case INIT_E_INCOMPLETE: throw Failure("\(label) is saved, but a part of it is missing or damaged, so it was not started: garden console names the part. garden push the same bytes, or garden run the program again to save it anew")
+    case INIT_E_INCOMPLETE: throw Failure("\(label) is saved, but a part of it is missing or damaged, so it was not started. garden console says what. For a binary or a runtime garden push the same bytes. Anything else, a damaged record too, needs a new save: garden run the program, or garden start it by name")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")

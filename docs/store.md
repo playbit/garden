@@ -2165,7 +2165,8 @@ lacking. When only the `i` entry has no room, the console says so and
 the push succeeds, since the saved program is whole. An `i` entry that
 nothing needs goes at the next collection. Nothing is ever started in
 place of a missing part. A damaged record cannot say what it kept, so it
-refuses the collection until its label is unpinned or started anew.
+refuses the collection until its label is unpinned or started anew, and a
+push cannot repair it.
 
 **Older inits.** Every init since entry version 3 collects the keys that
 start with `i` and passes over the others. It keeps a saved program and
