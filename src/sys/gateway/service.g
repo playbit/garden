@@ -127,11 +127,9 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
         event state b port
       }
       recv rx reply => {
+        if stopping then settle (ref state.service)
         if let packet = reply then {
-          if source || packet.size != 4 then {
-            if stopping then settle (ref state.service)
-            return Some packet
-          } else notify (ref state.service) packet
+          if source || packet.size != 4 then return Some packet else notify (ref state.service) packet
         } else return None
       }
       until (if source then bounded.sooner notice else notice) => {
@@ -144,7 +142,8 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
   }
 }
 
--- Take init's answer to the STOP that bounded.halt sent.
+-- Take init's answer to the STOP that bounded.halt sent, before anybody
+-- else reads that Channel. Source may have ended meanwhile.
 fn settle state ref State = {
   if let rx = state.initRx then {
     var input = clone rx
