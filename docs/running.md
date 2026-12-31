@@ -2514,11 +2514,15 @@ cases named on the command line can run beside each other.
 | `twins` | Two builds with the same entry bytes keep their own children. A damaged child refuses the start until the same bytes are pushed. |
 | `interrupted` | A power-off around a save leaves the whole program or none. |
 | `full` | A full device refuses a new save, keeps the old one and takes a repair after a collection. |
-| `rollback` | An older Garden starts its own pins and collects twice between runs of a newer one. |
+| `rollback` | An older Garden starts its own pins and collects twice between runs of a newer one. It finds what the newer one pinned by hash. |
+| `crowded` | A save that has to collect for room takes nothing that an older Garden's pin names. |
+| `staged` | A stage that has to collect for room keeps every role for the older Garden. |
+| `spare` | With two copies of a binary on disk, damage to either is mended from the other or by a push, and no Space is left behind. |
 | `slots` | An older Garden boots its own root, which starts the same encoder, after Album was saved and after it was released. |
 | `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime, and a damaged runtime is named and mended by a push or a new save. |
 
-The last three need another built checkout. `GARDEN_OLDER` is one with
+The last six need another built checkout. `spare` runs without one, less its
+last part. `GARDEN_OLDER` is one with
 the init to go back to and the same compiler, or the two would share no
 bytes and prove nothing. For `GARDEN_RUNTIME` add
 `__asm__ volatile("mov x9, x9");` to a function of `cell/runtime/mem.c` in

@@ -2146,36 +2146,41 @@ starts. A start by P still resolves the current build. When nothing can
 build it, the label's record is used if its root has that P. `BINARIES`
 shows the pin by its root's B, which is what a client starts.
 
-**Publishing.** Init first writes the parts, the packed blobs and copies
-of the runtimes, Bedrock's own included, which a later Garden may not
-have. One `COMMIT` with `SYNC` then moves each binary's entry from `i` to
-`j`, adds the record and sets the pin, before the start is answered. A
-stop at any point leaves the previous pin whole. What was written before
-that commit is garbage for the next collection.
+**Publishing.** Init first writes a copy of every part under `j`: the
+binaries, the packed blobs and the runtimes, Bedrock's own included, which
+a later Garden may not have. It leaves the `i` entries as they are. One
+`COMMIT` with `SYNC` then adds the record and sets the pin, before the
+start is answered. A stop at any point leaves the previous pin whole. What
+was written before that commit is garbage for the next collection.
 
-**A missing part.** A start with a part gone, damaged or of another size
-answers `INIT_E_INCOMPLETE` (-45). The console names each binary and
-runtime it lacks. A damaged one is dropped. The pin stays, and a push of
-the same bytes or saving the program anew completes it. Nothing is ever
+**A missing part.** A start whose `j` entry of a part is gone or damaged
+writes it again from the `i` entry when that one still hashes right.
+Otherwise it answers `INIT_E_INCOMPLETE` (-45) and the console names
+each binary and runtime it lacks. The pin stays, and a push of the same
+bytes or saving the program anew completes it. A push checks both
+entries and writes each that is damaged or lacking. Nothing is ever
 started in place of a missing part. A damaged record cannot say what it
-kept, so it refuses the collection until its label is unpinned or started
-anew.
+kept, so it refuses the collection until its label is unpinned or
+started anew.
 
 **Older inits.** Every init since entry version 3 collects the keys that
 start with `i` and passes over the others. It keeps a saved program and
-cannot start it. It still needs `i` entries for what it reaches itself.
-A binary that a pin by hash or a slot in either bank also names therefore
-has an entry under both keys, each with its own Space. While a pin by hash
-reaches compiled rows, that goes for every binary a start saves, since
-those rows can lead to any of them. The spare copies go once no such pin
-is left. A stage makes the `i` entries its slot needs.
+cannot start it. What it reaches itself it finds under `i` alone, so the
+two entries of a binary each have a Space, and neither is ever turned into
+the other. A pin by hash and a stage write the `i` entry when only `j` has
+the bytes, and a pin does so for the binary's runtime too.
 
-**Collection** marks a saved program's parts from its record, with no
-compiler and no compiled row. Pins that name a P or a B are not converted,
-since a hash does not say which build was meant. They keep the rows of
-every toolchain that has one, and what those rows reach. A row of the
-current toolchain whose binary is saved stays too, so that the next start
-from source is still a cache hit. Its edges keep nothing.
+**Collection** marks a saved program's `j` entries from its record, with
+no compiler and no compiled row. An `i` entry stays while a pin by hash,
+a slot in either bank or a compiled row that is kept leads to it. The
+program's own row is kept while it runs, so the second copy goes with
+the first collection after that. The count a collection answers has each
+copy in it. During a request both entries of what it names stay. Pins
+that name a P or a B are not converted, since a hash does not say which
+build was meant. They keep the rows of every toolchain that has one, and
+what those rows reach. A row of the current toolchain whose binary is
+saved stays too, so that the next start from source is still a cache
+hit. Its edges keep nothing.
 
 A program is pinned by hash as before, with a line on the console, when
 it reaches over 16 programs and blob catalogs or has a blob that cannot
