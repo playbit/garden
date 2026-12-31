@@ -3185,6 +3185,7 @@ These an agent does in a roundabout way:
 |---|---|
 | Read a change as text | `diff` names the definitions that differ, and `show` prints each side. |
 | Read what a test printed | `garden_run` returns the end and the exit code. The text is in `garden_console`, among every other cell's. |
+| Edit the comment of a namespace | `put` edits definitions. `replace-all` takes the comment with the text of the whole namespace. |
 
 The agent also has the whole graph. A project conversation with one
 branch, a grant to run it, edits on a second branch and a review request

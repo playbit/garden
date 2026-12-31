@@ -143,8 +143,8 @@ def exercise(package, home):
         broken = agent.src("commit", "work", "Count an emoji as a letter").split()[0]
         failed = agent.run(TEST, broken)
         assert failed[0] == "faulted", failed
-        console = agent.call("console", lines=40)["content"][0]["text"]
-        assert "\nwords:" in console, console
+        # The console may get a line after the run's end is told.
+        wait(lambda: "\nwords:" in agent.call("console", lines=40)["content"][0]["text"], "the failed assert in words")
 
         # A type error is reported and starts nothing.
         agent.src("put", "work", "std.text", text=head + brace + '  if cp == "," then return false\n' + rest)
