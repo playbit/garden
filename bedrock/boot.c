@@ -536,10 +536,11 @@ uint32_t boot_selection(uint32_t root, uint32_t memory, uint64_t size) {
     bedrock_die("select: too many entries");
 }
 
-/* Packaged roots identify one build. Source roots can name several:
- * use the same trial, good, current preference as init's activate. */
+/* Packaged roots identify one build. A source hash can name several, and
+ * then only a build's own hash selects one, as in init's activate. Equal
+ * builds start from trial, then good, then current. */
 static uint32_t choose_system(uint32_t space, const char* w) {
-    uint8_t  want[SHA256_SIZE];
+    uint8_t  want[SHA256_SIZE], build[SHA256_SIZE];
     uint32_t source = SYS_BOOT_SLOTS;
     /* This request must reach the confirmed owner without spending an
      * attempt or running an unconfirmed selection. No build comes from
@@ -558,14 +559,27 @@ static uint32_t choose_system(uint32_t space, const char* w) {
         if (slot_load(space, k) != NULL)
             continue;
         const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
-        if (memcmp(s->root, want, sizeof want))
+        bool named = boot_source(s) && !memcmp(s->binding, want, sizeof want);
+        if (!named && memcmp(s->root, want, sizeof want))
             continue;
-        if (s->version == SYS_BOOT_SLOT_VERSION || k == SYS_BOOT_SLOT_TRIAL)
+        if (s->version == SYS_BOOT_SLOT_VERSION)
             return k;
-        source = k; /* good takes precedence over current */
+        if (source < SYS_BOOT_SLOTS && memcmp(build, s->binding, sizeof build))
+            power_off("system=: slots hold two builds of this source. Name one by its build hash");
+        memcpy(build, s->binding, sizeof build);
+        source = k; /* the slots are in the order current, good, trial */
     }
-    if (source < SYS_BOOT_SLOTS && !slot_load(space, source))
+    if (source < SYS_BOOT_SLOTS && !slot_load(space, source)) {
+        const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+        if (memcmp(s->root, want, sizeof want)) {
+            print_str(BEDROCK_STDERR, "bedrock: boot: system=");
+            print_hash(want);
+            print_str(BEDROCK_STDERR, " is a build of ");
+            print_hash(s->root);
+            print_str(BEDROCK_STDERR, "\n");
+        }
         return source;
+    }
     print_str(BEDROCK_STDERR, "bedrock: boot: system=");
     print_hash(want);
     print_str(BEDROCK_STDERR, ": no slot holds that root\n");

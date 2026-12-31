@@ -1,0 +1,12 @@
+# Devices 0 and 1 each fill Main while they are apart. Together their files are
+# more than a branch holds, so neither has room for all of the other's until some
+# are deleted. Then all agree.
+0 save Main a 0
+1 sync 0 0
+0 save Main d/a 1
+0 save Main d/b 2
+1 save Main e/a 3
+1 copy Main e d
+1 save Main c 4
+1 sync 0 0
+0 sync 1 0

@@ -712,6 +712,7 @@ do {
             case 0: say("garden: committed \(hashHex(build[...])) for next boot")
             case -42: throw Failure("installation, running build, selection or trial changed since review. Inspect garden roots again")
             case INIT_E_NOBINARY: throw Failure("prepared executable missing or corrupt")
+            case INIT_E_UNTAGGED: throw Failure("this build was not prepared on this installation. Stage it again")
             case SYS_E_FULL: throw Failure("insufficient resources to verify or commit the choice")
             default: throw Failure("next boot choice refused (\(result))")
             }
