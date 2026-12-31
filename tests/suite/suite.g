@@ -581,7 +581,11 @@ fn supervise given Job = {
 
 fn work job ref Job, input str, source cap Memory, tree view byte, disk view byte, began MonoTime -> int = {
   if !receive input disk tree then {
-    print "suite: base\n"
+    var out = buffer byte
+    say out "suite: base "
+    hex out input[NONCE..HEADER]
+    push out 10
+    print out[0..out.len]
     return 2
   }
   let base = int (load u32 input BASE)

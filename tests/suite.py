@@ -32,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -279,7 +280,7 @@ def run(args, connect=Link):
     roots, state = args.root, args.state / (args.instance.replace("/", "-") + ".source")
     report = {"instance": args.instance, "tests": [{"root": root, "state": "not run"} for root in roots], "lost": None}
     if len(set(roots)) < len(roots) or len(roots) > 64:
-        raise SystemExit("suite: name each test once, and at most 64")
+        raise Incomplete("name each test once, and at most 64")
     with tempfile.TemporaryDirectory(prefix="suite-") as tmp:
         tree = programs.freeze(args.tree, Path(tmp) / "source")
         frozen = time.monotonic()
@@ -289,7 +290,7 @@ def run(args, connect=Link):
         for program in checked:
             # The worker's compiler says what is wrong with one that lang refused.
             if program.want and (why := requirement(tree, program.root, program.want.decode())):
-                raise SystemExit(f"suite: {program.root}: {why}")
+                raise Incomplete(f"{program.root}: {why}")
             wants.append(bytes.fromhex("".join(program.want.decode().split()[:2])) if program.want else bytes(64))
         prepared = time.monotonic()
         held = state.read_bytes() if state.exists() else None
@@ -309,8 +310,9 @@ def run(args, connect=Link):
                 for key, value in batch.meter.items():
                     report[key] = report.get(key, 0) + value
             said = batch.text()
-            # It holds another source than thought. No test has started.
-            if batch.code != 2 or said != "suite: base" or whole:
+            # It holds another source than thought. No test of this job has
+            # started. After a new boot the words can be another job's.
+            if batch.code != 2 or said != f"suite: base {job[104:120].hex()}" or whole:
                 break
             held = None
     ended = time.monotonic()
@@ -394,7 +396,13 @@ def main(words=None):
     args = options(words)
     if args.verb == "image":
         return image(args.out)
-    report = run(args)
+    try:
+        report = run(args)
+    except Exception as error:  # 1 is for a test that failed
+        if not isinstance(error, Incomplete):
+            traceback.print_exc()
+        print(f"suite: nothing ran: {error}" if isinstance(error, Incomplete) else "suite: the client failed", file=sys.stderr)
+        return 2
     show(report)
     if args.report:
         args.report.write_text(json.dumps(report, indent=1) + "\n")

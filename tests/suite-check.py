@@ -167,6 +167,13 @@ def forgotten(trial, tree, roots):
     assert report["connections"] == 2 and report["sent"] > 7_000_000, report
 
 
+def nothing_ran():
+    """Exit 1 is a test that failed, and here there was none."""
+    for words in (["a.main", "a.main"], ["tests.counter.main"], ["--tree", "/nowhere", "a.main"]):
+        assert suite.main(["run", "-n", "nowhere", *words]) == 2, words
+    print("three runs that start nothing: exit 2", flush=True)
+
+
 def interruptions(trial, tree):
     good, slow = "tests.math.main", "batch.slow.main"
     three = [good, slow, "tests.names.main"]
@@ -225,6 +232,33 @@ def interruptions(trial, tree):
     report = trial.batch("a worker booted again before the answers", tree, [good], 2, ["unknown"], range(1), connect=Fresh)
     assert "may have run" in report["lost"], report
 
+    class Elsewhere(Kept):
+        """The worker boots again, and another client's edit is its first batch,
+        in the same cell and incarnation. Its base is not held."""
+        cut = False
+
+        def __init__(self, *args):
+            if Elsewhere.cut:
+                worker.garden("halt", ok=False)
+                worker.boot()
+                args2 = suite.options(["run", "-n", worker.instance, "--tree", str(tree), good])
+                other = suite.Run(worker.instance, suite.Link)
+                other.submit(suite.make_job(args2, suite.make_job(args2, None, tree, [good], [bytes(64)], True)[1], tree, [good], [bytes(64)], False)[0], 768)
+                other.collect()
+                assert other.text().startswith("suite: base ") and struct.unpack("<IxxxxQ", other.target) == (1, 1), (other.text(), other.target)
+                other.link.close()
+            Elsewhere.cut = True
+            super().__init__(*args)
+
+    worker.garden("halt", ok=False)
+    worker.boot()
+    for held in (trial.tmp / "state").iterdir():
+        held.unlink()
+    thread = when_slow(lambda: links[-1].process.kill())
+    report = trial.batch("another client's answer after a new boot", tree, three, 2, ["unknown"] * 3, range(2), connect=Elsewhere)
+    thread.join()
+    assert report["target"] == "1:1" and report["connections"] == 2, report
+
     def stop():
         """The client gives up. Another ends the batch."""
         link = suite.Link(worker.instance, dict.fromkeys(("sent", "received", "round trips", "connections"), 0))
@@ -278,6 +312,7 @@ def main():
             file.write_text(file.read_text().replace('"tree: ', '"tree, edited: ').replace("-- run: tree: ", "-- run: tree, edited: "))
             edited = trial.batch("one test edited", tree, roots, 0, passed, range(9))
             assert edited["worker us"]["compiled"] == 1 and edited["round trips"] == 2, edited
+            nothing_ran()
             failures(trial, tree)
             forgotten(trial, tree, roots)
             interruptions(trial, tree)

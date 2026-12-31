@@ -7,14 +7,14 @@ builds and runs, here and on another machine.
 RUN_BATCH.py is tests/run-batch.py of the branch claude/hosted-batch-driver.
 Its instances and tests/suite.py's all stay up for the run. A round makes
 each arm run cold, unchanged and after one edit, one arm after the other, so
-that other work on the machine meets all of them. Every round has an edit of
+that other work on the machine meets all of them. The arm that goes first
+changes each round. Every round has an edit of
 its own. The parent is set up as docs/firecracker.md says.
 """
 import argparse
 import json
 import os
 from pathlib import Path
-import resource
 import shutil
 import statistics
 import subprocess
@@ -112,21 +112,22 @@ class Bench:
 
     def timed(self, words, vm=None, compiler=False, env=None):
         """Seconds, CPU of the client and its children, CPU of a VM here."""
-        before, vm_before = resource.getrusage(resource.RUSAGE_CHILDREN), cpu(vm) if vm else 0
+        vm_before = cpu(vm) if vm else 0
         began = time.monotonic()
         with open(self.tmp / "said", "w") as said:
             process = subprocess.Popen(words, stdout=said, stderr=said, env=dict(os.environ, **(env or {})))
             watch = Compiler(process.pid) if compiler else None
-            status = process.wait()
+            # What it and its own children used, and nothing of the watch.
+            _, status, used = os.wait4(process.pid, 0)
+            process.returncode = status
         seconds = time.monotonic() - began
         extra = 0
         if watch:
             watch.done = True
             watch.join()
             extra = watch.seconds
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
         assert status == 0, (tmp_text(self.tmp / "said"), words)
-        return {"wall": seconds, "client cpu": after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime,
+        return {"wall": seconds, "client cpu": used.ru_utime + used.ru_stime,
                 "vm cpu": (cpu(vm) - vm_before if vm else 0) + extra}
 
     def note(self, turn, arm, case, **values):
@@ -171,7 +172,7 @@ def rounds(bench, args, tree, roots):
     for turn in range(args.rounds):
         ident = uuid.uuid4().hex[:4]
         kinds = [("r", 512, 1, "service.cpio", SERVICE), ("s", args.memory, 1, "suite.cpio", suite.LINE)]
-        wide = [("w", 4096, 4, "suite.cpio", suite.LINE), ("q", 2048, 4, "service.cpio", SERVICE)] if args.wide else []
+        wide = [("w", 2048, 4, "suite.cpio", suite.LINE), ("q", 2048, 4, "service.cpio", SERVICE)] if args.wide else []
         plan = [(host, kind) for host, _ in hosts for kind in kinds] + [("here", kind) for kind in wide]
         instances = []
         out = bench.tmp / f"b{turn}"
@@ -181,14 +182,23 @@ def rounds(bench, args, tree, roots):
                 bench.boot(host, kind + ident, *how)
             for case in ("cold", "unchanged", "edited"):
                 at = tree if case != "edited" else bench.edited(tree, bench.tmp / f"e{turn}")
-                pairs = bench.build(turn, case, at, out, roots)
-                for host, where in hosts:
-                    bench.ran(turn, case, where, f"{host}/r{ident}", at, pairs, "r" + ident if host == "here" else None)
+
+                def present():
+                    pairs = bench.build(turn, case, at, out, roots)
+                    for host, where in hosts:
+                        bench.ran(turn, case, where, f"{host}/r{ident}", at, pairs, "r" + ident if host == "here" else None)
+                    if args.wide:
+                        bench.ran(turn, case, "this Mac, 4 vCPUs", f"here/q{ident}", at, pairs, "q" + ident)
+
+                def supervised(host, where):
                     name = "s" + ident
                     bench.both(turn, case, where, name if host == "here" else f"{host}/{name}", at, roots, args.memory - 128, 1, name if host == "here" else None)
+
+                arms = [present] + [lambda h=h: supervised(*h) for h in hosts]
                 if args.wide:
-                    bench.ran(turn, case, "this Mac, 4 vCPUs", f"here/q{ident}", at, pairs, "q" + ident)
-                    bench.both(turn, case, "this Mac, 4 vCPUs", "w" + ident, at, roots, 3072, 4, "w" + ident)
+                    arms.append(lambda: bench.both(turn, case, "this Mac, 4 vCPUs", "w" + ident, at, roots, 1024, 4, "w" + ident))
+                for i in range(len(arms)):  # another one first each round
+                    arms[(turn + i) % len(arms)]()
         finally:
             for host, name in instances:
                 bench.halt(host, name)
@@ -211,7 +221,7 @@ def main():
         bench = Bench(tmp, args)
         tree = suite.programs.freeze(ROOT / "src", tmp / "src")
         rounds(bench, args, tree, roots)
-        args.out.write_text(json.dumps({"tests": len(roots), "boots": bench.boots, "rows": bench.rows}, indent=1) + "\n")
+        args.out.write_text(json.dumps({"tests": len(roots), "memory": args.memory, "boots": bench.boots, "rows": bench.rows}, indent=1) + "\n")
     for arm in dict.fromkeys(row["arm"] for row in bench.rows):
         for case in ("cold", "unchanged", "edited"):
             rows = [r for r in bench.rows if (r["arm"], r["case"]) == (arm, case)]
