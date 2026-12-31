@@ -4176,7 +4176,7 @@ in the discarded thread's draft.
 ### A project as large as Garden
 
 ```sh
-gmake _build/storeverify _build/tests/fs_pack.g.bin
+gmake _build/storeverify _build/store.programs
 python3 -B tests/fs-pack.py
 ```
 
