@@ -1345,11 +1345,11 @@ static bool fits(const struct replica* r, const struct replica* from, int i) {
         const char*      text = text_of(&v);
         const size_t     size = text ? strlen(text) : 0;
         const struct set has = covers_of(s, n), gets = covers_of(text, size);
-        const bool       known =
-            set_any(&has) && set_any(&gets) && !memmem(text, size, " list 10", 8);
+        const bool known = set_any(&has) && set_any(&gets) && !memmem(text, size, " list 10", 8);
         most = known && set_within(&has, &gets) ? rows_of(text, size)
-             : known && set_within(&gets, &has) ? now
-                                                : any;
+             : known && set_within(&gets, &has)
+                 ? now
+                 : any;
     } else if (saves[i].branch) {
         /* Deleted folders come back with what is saved in them. */
         const int64_t parent = word_at(b + (small ? 80 : 88));

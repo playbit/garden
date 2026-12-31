@@ -9,17 +9,18 @@ the explorer with the shipped limits. The Macs were shared.
 
 ## Limits reached
 
-The filesystem compares with one of these limits in 12 places before it answers
-`Full`. A copy that prints the place ran the build's 1,000 seeds.
+In 12 places that the explorer can drive, the filesystem compares with one of these
+limits before it answers `Full`. A copy that prints the place ran the build's 1,000
+seeds.
 
 | | Full size | Small |
 |---|---:|---:|
 | Places that answered `Full` | 0 of 12 | 7 of 12 |
 
-An eighth, a close with a full journal, is reached by a kept scenario. The other
-four are not: a second look at a full journal, which an earlier place has refused,
-a journal full of the marks of other writers, more branches than saves, and a
-copied folder with as many files as a whole branch.
+An eighth, a save of an open file with a full journal, is reached by a kept scenario.
+The other four are not: a second look at a full journal, which an earlier place has
+refused, a journal full of the marks of other writers, more branches than saves, and
+a copied folder with as many files as a whole branch.
 
 ## Planted bugs
 
@@ -35,7 +36,8 @@ The two that are not found are the limit on files that merges moved in open view
 which nothing reached, and the second look at a full journal.
 
 Two of the 21 came from the review. The first version of the checks missed one and
-found the other with one seed, since it guessed how many files a revision has.
+found the other with one seed. It guessed how many files a revision has, and closed
+sessions to look again without asking if that had been needed.
 
 ## How many saves a small journal needs
 
@@ -60,11 +62,18 @@ hand. Of 2,200 seeds at another small size none met it.
 
 ## Seeds
 
-100,000 new seeds passed at the small size with 2,749,549 operations and 35,947
-power cuts. 23,572 of them ended with a device that had no room for what the others
-made, and 16,063 of those agreed after files were deleted. Half ran before the last
-change of the checks, which only allows more. 50,000 new seeds passed at full size
-with 1,373,187 operations and 18,112 power cuts.
+New seeds with the checks as they are now, all of which passed:
+
+| | Full size | Small |
+|---|---:|---:|
+| Seeds | 20,000 | 26,500 |
+| Operations | 550,175 | 728,565 |
+| Power cuts | 7,194 | 9,355 |
+| Ended with a device short of room for files | | 5,957 |
+| Of those, agreed after files were deleted | | 4,257 |
+
+Before the review's last two rounds changed how the checks count files, 50,000
+seeds at full size and 100,000 at the small size had passed too.
 
 An earlier wide run found three errors, all of the explorer's. It gave
 two made-up records one name, called a late save lost that had no room beside an
