@@ -211,7 +211,12 @@ fn latein id int, group int, tips Tips -> Tips = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
-      if let next = named f.fields.body then for t in next { mark (slotof t) ready }
+      if let next = named f.fields.body then {
+        for t in next { mark (slotof t) ready }
+        var all = true
+        for t in tips { if ready[slotof t] != resolver.Ready then all = false }
+        if all then return rest
+      }
     }
   }
   for t in tips { if ready[slotof t] != resolver.Ready then push rest t }
