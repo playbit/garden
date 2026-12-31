@@ -396,22 +396,22 @@ sequenceDiagram
 ```
 
 For some drops the framework says why, and leaves the interface with no
-attachment: `vzrun` prints what it said and attaches again. For others it
-says nothing. The dropped interface's end on the Mac, a `vmenet`, is down,
-has never carried a packet and stays so, after the VM ends too. `vzrun`
-looks for that (`host/macos/network.swift`) once a second for 20 s after
-the start. A `vmenet` that is so for 4 s, and was not before the start,
-makes it attach the guest's interface again, saying `vzrun: network: macOS
-left vmenet2 down: attaching the interface again`. Both marks are needed:
-an ending VM's `vmenet` is down for some seconds with its packets counted,
-and one that is coming up is silent, for up to 3 s seen on a loaded Mac.
-macOS uses the names again, so which `vmenet` it was is its name and the
-time it last changed. A replacement can be dropped as well, when this is
-the only VM and letting go of the old interface stops the network, so
-another 20 s of looks follow each replacement, three at most, and they
-leave alone every `vmenet` that was silent when it was made. Another VM's
-interface that is lost the same way during those looks costs this guest one
-replacement it did not need.
+attachment: `vzrun` prints what it said, and the looks below attach again.
+For others it says nothing. The dropped interface's end on the Mac, a
+`vmenet`, is down, has never carried a packet and stays so, after the VM
+ends too. `vzrun` looks for that (`host/macos/network.swift`) once a second
+for 20 s after the start. A `vmenet` that is so for 4 s, and was not before
+the start, makes it attach the guest's interface again, saying `vzrun:
+network: macOS left vmenet2 down: attaching the interface again`. Both
+marks are needed: an ending VM's `vmenet` is down for some seconds with its
+packets counted, and one that is coming up is silent, for up to 3 s seen on
+a loaded Mac. macOS uses the names again, so which `vmenet` it was is its
+name and the time it last changed. A replacement can be dropped as well,
+when this is the only VM and letting go of the old interface stops the
+network, so another 20 s of looks follow each replacement, three at most,
+and they leave alone every `vmenet` that was silent when it was made.
+Another VM's interface that is lost the same way during those looks costs
+this guest one replacement it did not need.
 
 ## 3) Acceptance
 
