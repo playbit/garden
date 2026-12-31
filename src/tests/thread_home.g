@@ -88,6 +88,7 @@ fn serve g ref std.gateway.Gateway = {
           }
         }
         gateway.Files q _ => refuse g gateway.MsgThreadFiles "files" q.thread
+        gateway.Tests q _ => refuse g gateway.MsgThreadTests "tests" q.thread
         gateway.Set q text => {
           let i = int q.thread
           if q.which == u32 gateway.ThreadAgent then {
