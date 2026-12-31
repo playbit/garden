@@ -102,7 +102,10 @@ explicit build and in CI.
    Require a clean offline build with the cache empty and no host service.
    Running tests alone on another Mac [did not pay](measurements/hosted-test-batch.md):
    up to 46 built tests finished sooner on a local instance that stays up.
-   Compare compiling and testing on one worker next.
+   [Compiling and testing on one worker](measurements/combined-test-batch.md) did,
+   for a changed source. The experiment lists the 48 tests that qualify and
+   what an ordinary supervisor still lacks: a program from new bytes, a
+   budget and fresh data for each test, and its output.
 
 Compare clean, unchanged, second-worktree and single-edit runs with
 the [local baseline](measurements/hosted-builds.md). Count generated
