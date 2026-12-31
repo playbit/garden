@@ -1363,9 +1363,11 @@ $(B)/store.img:
 	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=524288 2>/dev/null
 endif
 
-ifneq ($(MACOS),)
-include deps/llvm/build.mk
-include host/macos/package.mk
+ifeq ($(TARGET),macos)
+.PHONY: test-compiler-parity
+test-compiler-parity: build
+	tools/build-app.sh tests.hello.main
+	python3 tests/compiler-parity.py
 endif
 include tools/compiler/seed.mk
 

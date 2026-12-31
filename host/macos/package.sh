@@ -32,7 +32,7 @@ bundle=_build/Garden.app
 # worktree built is a development build's, so this one is built here.
 export GARDEN_PROGRAM_CACHE=
 rm -f _build/src.programs
-gmake build _build/llvm-notices.ok
+gmake build
 [ -f $bundle/Contents/Resources/Assets.car ] \
   || _err "$bundle has no icon: make builds it with actool, which is Xcode's"
 [ -f $bundle/Contents/Resources/skill/SKILL.md ] && [ -x $bundle/Contents/Resources/skill/garden ] \
@@ -120,8 +120,6 @@ mv _build/package.store.img "$part/disk.img"
 # The Mac's tar records the file's holes: 1 TiB of which a few MiB are
 # written is a few hundred KiB, and unpacks in a few hundredths of a second.
 /usr/bin/tar -cJf "$res/disk.tar.xz" -C "$part" disk.img
-
-cp _build/llvm-notices/*.txt "$res/licenses/"
 
 # The bundle's signature seals what was added. codesign says on its
 # standard error that it replaced the signature make made, and says there

@@ -17,23 +17,14 @@ store for the Home desktop.
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
 | Native guest compiler | The image carries the [G compiler](../src/sys/compiler/guest.g) as [a program](source-build.md#selecting-the-compiler), and the same compiler builds every G program of the image in a [VM of its own](#g-programs), which needs a Mac that can run one. No Linux toolchain or guest LLVM is involved. |
-| Mac LLVM package | `host/macos/package.sh` verifies the pinned package, unpacks it under `_build/deps` and takes its notices. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
 On self-hosted GitHub Actions runners, Garden caches blobs in `$HOME/ci/blobs`.
-Builds using that directory share the Linux, Dawn and release LLVM archives
+Builds using that directory share the Linux, Dawn and compiler seed archives
 from `blob.playbit.app` and `blob.garden` across checkouts on the same machine. Each archive
 is locked and verified by SHA-256. On APFS, each workspace gets a
 copy-on-write clone. Set `GARDEN_BLOB_CACHE` to choose a directory on a
 runner or opt in locally. The normal host-test targets do not fetch these packages.
-
-To update the LLVM package, change its version, upstream source SHA-256,
-patch or helper, then run `gmake llvm-package` on arm64 macOS
-with CMake, Ninja and Python 3. The archive contains the stripped helper,
-the builder’s reference tools, builtin headers, cell flags and licenses.
-Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
-`deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
-Publish the tested archive and replace the local URL with its download URL.
 
 To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
 the binary and corresponding source archives under `_build/linux-build/`.
@@ -2457,7 +2448,7 @@ python3 -Bu tests/source-runtime.py
 4. Link the same inputs for Mac and web in G. Compare each image with
    host LLD, check its header and run the Mac scenarios on disposable
    stores. This includes all four C/native caller and worker pairings
-   for both ordinary identities and borrowed Program handles.
+   for ordinary identities, and native ones for borrowed Program handles.
    The [browser test](web.md#compiling-in-the-browser) exercises
    the web compiler in Chromium.
 5. Compare the host and native probe on direct requirements, including
