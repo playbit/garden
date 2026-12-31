@@ -446,7 +446,8 @@ let tools: [Tool] = [
              + "gives, and is refused if somebody saved since. The program gets \(TEST_SECONDS) seconds, \(TEST_MIB) MiB and no window, file or "
              + "network, so choose one that needs none and ends by itself. The result is of exactly that revision. Each call uses one of "
              + "the runs that the person allowed, also when the source does not build. Home runs one test at a time. In 'words:18 assert failed', "
-             + "words is the definition and 18 counts the lines below its fn line, without empty lines and comments.",
+             + "words is the function and 18 its 18th statement. Count only the outermost ones: no use line, and a loop, an if or a block "
+             + "with all that is in it as one.",
          properties: ["thread": prop("integer", "the thread's number"), "program": prop("string", "the program's full name, as tests.greeting.main"),
                       "revision": prop("string", "the branch's revision")],
          required: ["thread", "program", "revision"], readOnly: false),
