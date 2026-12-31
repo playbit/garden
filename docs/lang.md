@@ -757,7 +757,8 @@ reference or view, and evaluation of the destination of an assignment or `push`.
 A later variable-size field can assign
 to the binding once the handle has been stored. A block or choice that moves
 its result into a temporary also lets a later operand reinitialize the source
-binding. A call takes fixed-size arguments as it captures them. A spawn holds
+binding. A call takes fixed-size arguments, and records that hold handles, as it
+captures them. A spawn holds
 the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A record's `buffer` or `arr` field can
@@ -1040,7 +1041,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.open_boot instance header target` | `int` | Open the v4 selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
+| `std.instance.open_boot instance header target` | `int` | Open the selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
 | `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
@@ -1403,7 +1404,8 @@ declare up to 31 such names of up to 64 bytes each. The child's entry,
 its calls and its global initializers determine which names it needs.
 A missing binding gives `chess needs shared`. A reachable `commit` of a
 bound root gives `chess writes shared` even on a conditional path. Both
-are build errors (`E030`). A direct start supplies no bindings.
+are build errors (`E030`), which name the first store in alphabetical
+order. A direct start supplies no bindings.
 
 At startup all bound names read one snapshot of the parent's committed
 table. Fixed-size entries are copied and checked. Object entries are
@@ -1592,7 +1594,7 @@ The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `default`, `for` over a channel and calls that transitively suspend,
 `std.time.sleep` among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
-vCPU until it waits or returns. Its frame contains the resume point,
+vCPU until it suspends or returns. Its frame contains the resume point,
 fixed-size values and the record of the data stacks its values hold.
 Variable-size arguments are copied when it starts. Every value can live
 across suspension. `await` [takes over a variable-size result](stacks.md#5-which-stack-a-value-takes)
@@ -1631,7 +1633,9 @@ single owners. Assignment to another binding, passing by value, returning,
 storing and sending transfer ownership. A moved or dropped binding is
 unusable (`E027`). Scope exit drops remaining owned values in reverse
 binding order. `drop h` drops a named local that owns handles early. Overwriting a place
-drops the handles it held.
+drops the handles it held. If an operand leaves its form with `return`, `break`
+or `continue`, the values that the form's earlier operands own are dropped,
+whether or not they had a name.
 
 | Operation | Ownership effect |
 |---|---|
@@ -2261,9 +2265,14 @@ flowchart LR
   its channels and its deadline. It runs the `until` case no sooner than
   `t`. It runs it later by what the host takes to wake a cell
   ([measured](measurements/wait-deadline.md)) and by what the cell's other
-  coroutines take: the scheduler reads the clock after each `WAIT`, at each
-  `yield ()` and when it hands out events without waiting, and never
-  between two coroutines that keep one another running. Selects found due
+  coroutines take. The scheduler reads the clock after each `WAIT` and at
+  each `yield ()`. While others keep the cell busy a program can count on
+  no more. Native G reads it once in 64 turns, so a timer beside a
+  coroutine that reads a stream without a pause can come some milliseconds
+  late ([measured](measurements/native-turns.md)). The C backend reads it
+  when it hands out events without waiting, and never between two
+  coroutines that keep one another running. A coroutine that keeps its cell
+  busy calls `yield ()` if a timer beside it matters. Selects found due
   at one reading run in the order of their deadlines. A cell with a
   coroutine waiting until a deadline is not deadlocked.
 - **No deadline.** `until None` leaves the cell's wait untimed. An empty
@@ -2315,6 +2324,18 @@ end has been passed on. The scheduler first submits any queued pulls
 and checks for completions. Bedrock reports inter-cell deadlock. A `print`
 formats and writes after all its arguments have evaluated, without
 interleaving other coroutines’ output in the same cell.
+
+A coroutine reading from another cell may find a message each time it
+asks. A `recv` then still lets the coroutines that are ready run first,
+once for each message, or once for each batch of at most 16 that
+`std.mailbox.prefetch` has fetched. So does a `select` without `default`
+whose last case has the message. Native G does the same for every case of
+such a `select`. The C backend does not, so there a busy channel written before
+another case can keep the other coroutines waiting. A `select` with a
+`default` never suspends, and a `send` with room at the receiver need not.
+A loop of only those calls `yield ()`. The same goes for two coroutines
+that keep one another running: the C backend takes no message from another
+cell in between, and native G does.
 
 ## 5) What the compiler proves and says
 
@@ -2510,7 +2531,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 2,359,296 tokens and 9 MiB of text, excluding
+A source unit holds up to 3,145,728 tokens and 12 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables

@@ -8,6 +8,9 @@ import source
 import test
 
 BUILD = test.BUILD
+TOKENS_MAX = 3072 << 10
+SOURCE_MAX = 12 << 20
+EDIT_MAX = SOURCE_MAX + 2 * TOKENS_MAX
 
 
 def unit(*files):
@@ -25,8 +28,8 @@ def fixtures():
     yield "bytes", unit(bytes(range(256)), *(bytes([b]) for b in range(256)))
     for directory in ("src", "lang/test", "tests/compiler"):
         yield directory, unit(*(p.read_bytes() for p in sorted(Path(directory).rglob("*.g"))))
-    yield "last token", unit(b"+" * ((2304 << 10) - 1))
-    yield "last byte", unit(b"`use`", b" " * ((9 << 20) - 3))
+    yield "last token", unit(b"+" * (TOKENS_MAX - 1))
+    yield "last byte", unit(b"`use`", b" " * (SOURCE_MAX - 3))
 
 
 def check(peer):
@@ -41,9 +44,9 @@ def check(peer):
         print(name, (len(got) - 4) // 12, "tokens")
 
     for data, error in ((b"123", "short file header"), (unit(b"a")[:-1], "short file"),
-                        (unit(b"+" * (2304 << 10)), "more than 2359296 tokens"),
-                        (unit(b" " * (9 << 20), b"a"), "larger than 9437184 bytes"),
-                        (unit(b" " * (9 << 20), b" " * ((4608 << 10) + 1)), "edit capacity")):
+                        (unit(b"+" * TOKENS_MAX), f"more than {TOKENS_MAX} tokens"),
+                        (unit(b" " * SOURCE_MAX, b"a"), f"larger than {SOURCE_MAX} bytes"),
+                        (unit(b" " * SOURCE_MAX, b" " * (EDIT_MAX - SOURCE_MAX + 1)), "edit capacity")):
         assert subprocess.run([BUILD / "lex"], input=data, capture_output=True).returncode == 1
         test.exchange(peer, data, 0, error)
     print("truncated and over-limit units refused")

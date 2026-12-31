@@ -38,7 +38,7 @@ python3 tests/firecracker/test.py
 
 The second command leaves [the boot media](../host/firecracker/package.sh) in
 `_build/firecracker/bundle`: a kernel, four small initramfs archives, the
-runner and their digests. With the same tools, the same source gives the same
+runner, the service and their digests. With the same tools, the same source gives the same
 bytes. The parent needs only that directory, Python and Firecracker 1.18 or
 later.
 
@@ -49,6 +49,8 @@ failures that a healthy guest does not show. The stand-in has
 no UEFI, ACPI or `ttyS0`. If QEMU is installed the test boots the kernel
 there with those three. Neither is Firecracker. For that run the same test
 on the parent with `--vmm firecracker`.
+
+[Workers for accounts](hosting.md) is a service on top of this runner.
 
 ## Boot
 

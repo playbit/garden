@@ -51,7 +51,7 @@ let BINARY_MAX = 16 * 1_048_576 - 32 // BUILD_BINARY_MAX (cell/build.h): what a 
 let CACHE_BINARY_MAX = 511 * 2_097_152 - 524_288 // INIT_BINARY_MAX (cell/init.h), startup RAM less SYS_POOL_MIN
 let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is not the binary's last
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
-let INIT_E_NOGBOOT: Int64 = -41
+let INIT_E_NOGBOOT: Int64 = -41, INIT_E_UNTAGGED: Int64 = -43, INIT_E_BUILDS: Int64 = -44
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
 let INIT_E_INCOMPLETE: Int64 = -45
 let INIT_E_ASSETS: Int64 = -35
@@ -834,19 +834,21 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
         if !buildPort { env["GARDEN_BUILD_PORT"] = "0" }
         proc.environment = env
         var selected = root == nil, started = binaries, succeeded = binaries, missing = false
+        var source = root // system= can also name a build, whose root Bedrock then says
         var initCell: Substring?
         if binaries {
             try proc.run()
         } else {
             try runWithBootReport(proc) { line in
                 if let root, line == "bedrock: boot: system=\(root): no slot holds that root" { missing = true }
+                if let root, line.hasPrefix("bedrock: boot: system=\(root) is a build of ") { source = String(line.suffix(64)) }
                 if line.hasPrefix("bedrock: boot: the root ") {
                     // A return starts the owner in good. Only the following
                     // attempt of current counts, never a fallback to good.
                     if root == "previous" {
                         selected = line.contains(" in slot current, attempt ")
                     } else {
-                        selected = root.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
+                        selected = source.map { line.hasPrefix("bedrock: boot: the root \($0) in slot ") } ?? true
                     }
                     started = false
                     succeeded = false
@@ -1545,7 +1547,7 @@ func parseRoot(_ p: [UInt8]) throws -> RootInfo {
     let magic = u64(h[8..<16]), version = u32(h[16..<20]), state = u32(h[20..<24])
     let slotMagic: UInt64 = 0x544F4C534E445247, slotVersion: UInt32 = 2 // GRDNSLOT, SYS_BOOT_SLOT_VERSION
     let lineLen = min(Int(u32(h[28..<32])), BOOT_LINE_MAX - 1)
-    let sourceRoot = version == 3 || version == 4
+    let sourceRoot = (3...5).contains(version) // SYS_BOOT_SLOT_SOURCE to _APPROVED
     return RootInfo(slot: Int(u32(p[0..<4])), booted: u32(p[4..<8]) != 0,
                     isRoot: magic == slotMagic && (version == slotVersion || sourceRoot) && state == 1,
                     otherVersion: magic == slotMagic && version != slotVersion && !sourceRoot ? version : nil,
@@ -1673,7 +1675,7 @@ func activate(_ c: Connection, root: String) throws -> Activation {
     let digest = hashHex(hash[...])
     do {
         let slots = try roots(c)
-        if slots.contains(where: { $0.isRoot && $0.sourceRoot && $0.root == digest }) {
+        if slots.contains(where: { $0.isRoot && $0.sourceRoot && ($0.root == digest || hashHex($0.binding) == digest) }) {
             let outcome = try activateSource(c, hash: hash, digest: digest)
             close(c.fd)
             return outcome
@@ -1707,6 +1709,8 @@ private func activateSource(_ c: Connection, hash: [UInt8], digest: String) thro
         return .sent(digest)
     }
     guard let result else { throw unanswered(c, "the activation of \(digest)", 30) }
+    if result == INIT_E_UNTAGGED { throw Failure("this build was not prepared on this installation. Stage it again") }
+    if result == INIT_E_BUILDS { throw Failure("two builds of \(digest) are staged. Activate one by the build hash that garden roots shows") }
     if result != 0 { throw Failure("source root activation refused (\(result))") }
     do { try sendRecord(c, AGENT_ACTIVATE, []) }
     catch { throw Failure("committed \(digest), but the restart receipt could not be sent", lost: true) }
@@ -1909,7 +1913,8 @@ struct StartResult {
     let incarnation: UInt64
     let label: String
     let us: UInt64
-    var line: String { "cell \(cell) runs \(label), in \(us) us" }
+    let unsaved: String // what the Garden says of a program it could not save whole
+    var lines: [String] { ["cell \(cell) runs \(label), in \(us) us"] + (unsaved.isEmpty ? [] : [unsaved]) }
 }
 
 // A slot's share of memory as a start names it, of its cells' RAM, their
@@ -1940,7 +1945,7 @@ func entryHashes(_ c: Connection, _ program: String, at revision: String) throws
     return (try parseHash(String(fields[0])), hash)
 }
 
-// Init replaces the cell at label and pins the requested identity after wiring.
+// Init replaces the cell at label and, after wiring, pins the program that it saved there.
 func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, selection: SourceRequest? = nil, watch: Bool = false) throws -> StartResult {
     let h = selection == nil ? try startHash(c, program) : [UInt8](repeating: 0, count: 32)
     let hash = selection == nil ? hashHex(h[...]) : program
@@ -1956,13 +1961,13 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     var started: (cell: UInt32, incarnation: UInt64)?
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
-    var diagnostic: [UInt8] = []
+    var diagnostic: [UInt8] = [], unsaved: [UInt8] = []
     guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 270000, onRecord: { type, bytes in
         if type == AGENT_SOURCE_OUT {
             guard selection != nil, linked == nil, bytes.count == 32 else { throw Failure("invalid linked app hash", lost: true) }
             linked = hashHex(bytes[...])
         } else if type == AGENT_SOURCE_ERR {
-            diagnostic += bytes
+            if started == nil { diagnostic += bytes } else { unsaved += bytes }
         } else {
             guard started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
@@ -1981,7 +1986,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
         throw Failure(sourceRefusal(c, result))
     case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, its Source is not the one its image names, or its installation has no compiler")
     case -37: throw Failure("\(hash): checked build failed verification")
-    case INIT_E_INCOMPLETE: throw Failure("\(label) is saved, but a part of it is missing or damaged, so it was not started: garden console names the part. garden push the same bytes, or garden run the program again to save it anew")
+    case INIT_E_INCOMPLETE: throw Failure("\(label) is saved, but a part of it is missing or damaged, so it was not started. garden console says what. For a binary or a runtime garden push the same bytes. Anything else, a damaged record too, needs a new save: garden run the program, or garden start it by name")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
@@ -1993,7 +1998,8 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     default:
         guard let started = started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
         guard selection == nil || linked != nil else { throw Failure("missing linked app hash", lost: true) }
-        return StartResult(cell: started.cell, hash: linked ?? hash, incarnation: started.incarnation, label: label, us: us)
+        return StartResult(cell: started.cell, hash: linked ?? hash, incarnation: started.incarnation, label: label, us: us,
+                           unsaved: String(decoding: unsaved, as: UTF8.self))
     }
 }
 
@@ -2267,7 +2273,7 @@ let SOURCE_RUNTIME: UInt32 = 0x400, SOURCE_LINK: UInt32 = 0x800
 let SOURCE_IF_SESSION: UInt32 = 0x40
 let SOURCE_CONTINUE: Int64 = 4, SOURCE_CHANGED: Int64 = 5
 let SOURCE_BLOB_RANGE = 2 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
-let SOURCE_IMPORT_MAX = 16 << 20 // lang/mirror_format.h: the complete framed file stream
+let SOURCE_IMPORT_MAX = 20 << 20 // lang/mirror_format.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8
 let SOURCE_NAME_SIZE = 592 // its name and other: 584 bytes at most, its NUL, rounded to 8

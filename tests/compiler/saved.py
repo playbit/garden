@@ -159,6 +159,7 @@ class Garden:
         """The refusal of a saved program with a part missing."""
         out = self.garden("start", binary, label, ok=False)
         assert "a part of it is missing" in out, out
+        return out
 
     def export(self, name, where="main"):
         return Path(self.garden("src", "build", name, where).splitlines()[-1]).read_bytes()
@@ -188,6 +189,23 @@ class Garden:
                 m[at + 8] ^= 1
         assert found, "the page is not on the disk"
         return len(found)
+
+
+    def edit_record(self):
+        """Change the saved program's record on the halted Garden's disk, or say that there is none."""
+        with tempfile.TemporaryDirectory() as share:
+            apps = Path(share) / "_build/apps"
+            apps.mkdir(parents=True)
+            subprocess.run([BUILD / "app-backend", "--direct", BUILD / "app.env",
+                            ROOT / "tests/fixtures/saved-record.c", share], cwd=ROOT, check=True)
+            shutil.copyfile(Path(share) / "app.bin", apps / "init.bin")
+            r = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
+                                "console=hvc0 share=garden driver_async_probe=virtio-pci -- /garden/_build/apps/init.bin",
+                                "2048", "4", "share=" + share, "disk=" + str(self.disk)],
+                               env=dict(os.environ, GARDEN_BUILD_PORT="0"), cwd=ROOT, text=True, capture_output=True,
+                               stdin=subprocess.DEVNULL, timeout=90)
+        out = r.stdout + r.stderr
+        return re.search("saved record changed|no saved record", out)[0]
 
 
 @contextmanager
@@ -617,6 +635,52 @@ def blobs(build):
         assert g.start(saved) == "60", "a save left the damaged blobs"
 
 
+def record(build):
+    """A damaged record stops every collection until its name is released or saved anew, and a released one goes."""
+    source.image(build, MAC, "frozen")
+    with fresh(build) as g:
+        g.boot()
+        seed(g)
+        saved = g.save("trip")
+        cache = g.spaces().most_common(1)[0][0]
+        for repair in ("save", "unpin"):
+            g.halt()
+            assert g.edit_record() == "saved record changed"
+            g.boot()
+            before = g.listing()[0]
+            assert "nothing was deleted: the record" in g.garden("collect", ok=False)
+            assert g.listing()[0] == before, "a refused collection deleted something"
+            _, said = g.said(lambda: g.refused(saved), r"(has a damaged record)[^\r\n]*")
+            assert said
+            if repair == "save":
+                assert g.save("trip", "60") == saved
+                g.garden("collect")
+                assert g.start(saved) == "60"
+        g.garden("unpin", "app/" + LABEL)
+        g.garden("collect")
+        assert g.listing() == ({}, {}) and not g.spaces()[cache], (g.listing(), g.garden("spaces"))
+        g.halt()
+        assert g.edit_record() == "no saved record", "the release left the record"
+
+
+def large(build):
+    """A program that starts too many others runs, and the answer says that it is not saved whole."""
+    source.image(build, MAC, "frozen")
+    with fresh(build) as g:
+        g.boot()
+        count = 16  # With its own that is one more than a record holds.
+        many = "".join(f"fn part{i} n int = exit (n + {i})\n\n" for i in range(count))
+        many += "fn main = {\n  var sum = 0\n" + "".join(
+            f"  if let child = spawn prog part{i} 1 then sum = sum + (try await child)\n" for i in range(count))
+        seed(g, {"many": many + '  print "album " sum "\\n"\n}\n'})
+        answer, said = g.said(lambda: g.garden("run", "many.main", "main"))
+        assert said == str(count + sum(range(count))) and "could not be saved whole" in answer, (said, answer)
+        code = re.findall(HASH, g.garden("src", "hash", "main", "many.main"))[1]
+        assert "could not be saved whole" in g.garden("start", code, "many")
+        answer = g.garden("run", "album.main", "trip")
+        assert "saved whole" not in answer, answer
+
+
 def capped(build):
     """Without room for the copy that an older Garden reads, a push of what a saved program has is no failure."""
     source.image(build, MAC, "frozen")
@@ -750,7 +814,7 @@ def runtime(build):
             g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, unread, blobs, capped, slots, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, unread, record, blobs, large, capped, slots, runtime)}
 
 
 def main():

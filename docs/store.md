@@ -709,11 +709,11 @@ space ID and a signed little-endian 64-bit length. All other KV keys remain
 available to the owner. The length selects the local placement.
 
 The KV writes changed pages at its frontier, so the pages that one lookup
-visits end up in several 2 MiB blocks. A mounted archive is looked up through
-the mapping its writer keeps, whose blocks stay resident until Bedrock
-evicts them. A program on its default store takes a snapshot of each block
-for each lookup, since opening the store would format an empty one.
-[What each costs](measurements/record-lookup.md)
+visits end up in several 2 MiB blocks. A lookup reads the mapping that the
+archive's one writer keeps, whose blocks stay resident until Bedrock evicts
+them. Opening a default store would format an empty one, so a program on its
+default store looks in a snapshot until it finds or saves its first record.
+[What a lookup costs](measurements/default-store-lookup.md)
 
 | Length | Child |
 | --- | --- |
@@ -1261,9 +1261,9 @@ not decide what is a branch.
 A delete in the catalogue is final for its File ID. Records whose authors
 had not seen it are still admitted, in any order, and leave the entry
 closed. An edit that follows a delete can give the same File ID no body,
-kind or alias. An assignment that no close had seen is **late**. It stays
-late until an event that has seen it assigns a body with the same saves,
-as a fork of them does. Nothing more is stored for this. A replay finds
+kind or alias. The saves of an assignment that no close had seen are **late**.
+Each stays late until an event that has seen the assignment assigns a body
+with that save, as a fork of it does. Nothing more is stored for this. A replay finds
 the same late saves. A deleted folder that still has children stays as a
 folder.
 
@@ -1281,7 +1281,7 @@ unchanged. Replay gives it the same events as its arrival did. So a disk from be
 and another replica's older saves still join. New saves are always
 `GRDNFIL9`, which an earlier reader refuses. The journal key, the generation
 limit and the File ID interval are shared by all branches. A record after
-which a branch would show more than 4,096 files and folders, its root
+which a branch would show more than 16,384 files and folders, its root
 included, is `Full` and is not stored, whether or not that branch is open.
 So is one after which the catalogue would have had more than 1,024 entries
 besides Main, closed ones included.
@@ -2165,7 +2165,8 @@ lacking. When only the `i` entry has no room, the console says so and
 the push succeeds, since the saved program is whole. An `i` entry that
 nothing needs goes at the next collection. Nothing is ever started in
 place of a missing part. A damaged record cannot say what it kept, so it
-refuses the collection until its label is unpinned or started anew.
+refuses the collection until its label is unpinned or started anew, and a
+push cannot repair it.
 
 **Older inits.** Every init since entry version 3 collects the keys that
 start with `i` and passes over the others. It keeps a saved program and
@@ -2206,9 +2207,10 @@ leaves it alone. `INIT_RELEASE` deletes every hold of H. Like UNPIN it is
 in memory until the next commit. Holds, labels and other pins share the
 64 places of the pin table.
 
-A program is pinned by hash as before, with a line on the console, when
-it reaches over 16 programs and blob catalogs or has a blob that cannot
-be packed. A hold of such a program is refused. Large installed ranges are kept as their descriptors and come
+A program is pinned by hash as before, and the answer to its start says
+that it is not saved whole, when it reaches over 16 programs and blob
+catalogs or has a blob that cannot be packed. A hold of such a program is
+refused. Large installed ranges are kept as their descriptors and come
 from the running Garden, as at a boot.
 
 ## A persistent root's entry
@@ -2935,7 +2937,7 @@ refuses a version 3 slot. Boot a disk containing a source current with a
 version 3-capable image.
 
 **Version 4** retains the prepared selection in the same 1,280-byte
-header. Only version 4 assigns these bytes.
+header. Only versions 4 and 5 assign these bytes.
 
 | Offset | Bytes | Selection fields |
 |---|---|---|
@@ -2957,6 +2959,32 @@ The checksum uses the version 3 field order with domain `GRDNBOOT4`,
 followed by the one-byte catalog flag and the counted masks, including
 the zero catalog mask when present. This binds kinds, order and all
 direct sets even when changing an edge leaves the reachable set intact.
+
+**Version 5** is version 4 with an approval in 32 of its zero bytes. Its
+checksum is version 4's, so a build has one binding in both.
+
+| Offset | Bytes | Field |
+|---|---|---|
+| 205 | 32 | Approval |
+| 237 | 19 | Zero |
+
+The approval is HMAC-SHA-256 under the installation key over the 18
+bytes `garden-selection-1`, one kind byte, the 16-byte installation
+identity and the 32-byte build binding. The kind is `p`, prepared, or `c`,
+chosen. Init writes the first at `STAGE` and the second at `CHOOSE` or
+`ACTIVATE`, in the slot's own commit. While good is approved under this
+key, both refuse with `INIT_E_UNTAGGED` (−43) a selection of init's own
+that has neither. Otherwise they copy it as it is, and it gets no
+services. A copy of the header keeps its approval.
+[What the approval permits](system.md#approving-a-system-on-one-instance)
+
+The approval is outside the checksum, and Bedrock does not check it. Init
+stages version 5 only. It reads a version 4 slot as a selection without
+an approval, whose stored init runs it as before. An older Bedrock
+refuses a version 5 slot by its version, and an older init's collection
+deletes nothing while it meets one. Use a version 5-capable image to boot
+a selection staged by one.
+
 Attempts stay outside the checksum. Previous headers require the same
 version and both inline digests. The stored Bedrock and first cell run
 older slots with their original encodings. No reader reconstructs
@@ -3091,6 +3119,7 @@ since the next life's pool is on the memory `vzrun` maps (docs/m7.md
 two seconds, saying so: the next boot boots the boot space as a restart
 would have, and an activation from such a life is completed by that
 boot and a `GOOD`.
-`system=<root>` counts no attempt. For a source hash it prefers trial,
-then good, then current, so a trial runs the same build that activation
-would select. For a packaged hash it prefers current, then good, then trial.
+`system=<root>` counts no attempt. A source hash, or a build binding,
+must name one build among the slots, as for `ACTIVATE`, which answers
+`INIT_E_BUILDS` (−44) otherwise. Equal copies start from trial, then
+good, then current. For a packaged hash it prefers current, then good, then trial.

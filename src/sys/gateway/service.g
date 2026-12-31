@@ -3,7 +3,7 @@
 -- while we deliver the reply, including while the requester is blocked.
 type InitReply = rec
   kind u32,
-  reserved u32,
+  flags u32,
   result int,
   incarnation u64,
   hash arr 32 byte
@@ -62,6 +62,7 @@ const INIT_CHOOSE u32 = 17
 const INIT_COMPLETIONS u32 = 18
 const INIT_FORGET u32 = 19
 const INIT_RELEASE u32 = 20
+const INIT_REPLY_UNSAVED u32 = 1
 const COMPLETED u32 = 129
 const HALT u32 = 8
 const STATUS_CHANGED u32 = 102
@@ -120,6 +121,7 @@ fn waiting home bool -> opt MonoTime = if home then Some (monotime () + 500ms) e
 fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
   var port = Output { channel = operator out }
   var notice = waiting (out.homeGeneration != 0)
+  var stopping = false
   loop {
     select {
       recv state.boots message => {
@@ -127,14 +129,31 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
         event state b port
       }
       recv rx reply => {
+        if stopping then settle (ref state.service)
         if let packet = reply then {
           if source || packet.size != 4 then return Some packet else notify (ref state.service) packet
         } else return None
       }
-      until notice => {
-        emit port 200 ""
-        notice = Some (monotime () + 500ms)
+      until (if source then bounded.sooner notice else notice) => {
+        if source && bounded.due () then stopping = bounded.halt (ref state.service) else {
+          emit port 200 ""
+          notice = Some (monotime () + 500ms)
+        }
       }
+    }
+  }
+}
+
+-- Take init's answer to the STOP that bounded.halt sent, before anybody
+-- else reads that Channel. Source may have ended meanwhile.
+fn settle state ref State = {
+  if let rx = state.initRx then {
+    var input = clone rx
+    state.initRx = Some rx
+    loop {
+      let packet = try recv input
+      if packet.size != 4 then return
+      notify state packet
     }
   }
 }

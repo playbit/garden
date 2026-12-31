@@ -16,6 +16,7 @@ const WATCH u32 = 64
 const INIT_STAGE_IF u32 = 1
 const ROOT u32 = 112
 const INSTALLATION u32 = 128
+const UNSAVED str = "It runs, but it could not be saved whole. A program that it starts later can be gone by then. The console says why."
 
 -- Rows in init's shared listing. Binary and pin records use the same
 -- layout on both sides of the gateway.
@@ -180,6 +181,8 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
       return true
     }
   }
+  let test = start && bounded.of q
+  if test then bounded.stop state out
   let r = ask state out q (if kind == PUSH then b else "")
   var result = r.result
   if propose && result >= 0 then {
@@ -194,7 +197,10 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   } else if kind == PUSH && (result == 0 || result == 1) then {
     emit out (u32 gateway.MsgBinary) (encode gateway.Binary { hash = r.hash, size = load u64 b 0 })
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
-    emit out (u32 gateway.MsgStarted) (encode Target { cell = u32 result, incarnation = r.incarnation })
+    let made = Target { cell = u32 result, incarnation = r.incarnation }
+    if test then bounded.began made (out.homeGeneration == home.generation)
+    emit out (u32 gateway.MsgStarted) (encode made)
+    if r.flags & INIT_REPLY_UNSAVED != 0 then emit out (u32 gateway.MsgSourceErr) UNSAVED
   } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
   if kind == ROOTS && result == 3 then {
     var info = arr 48 byte

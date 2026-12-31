@@ -127,7 +127,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "followed_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
@@ -141,7 +141,7 @@ def tasks():
 
 
 def memory():
-    for name in ("memory", "releases", "moves", "records"):
+    for name in ("memory", "releases", "moves", "records", "held_references", "followed_links"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("memory." + name, (path,), markers(path, "run"))
     for name, code, error in [
@@ -452,6 +452,10 @@ def output(log, expected, main_bounds=None, *, control=False):
                                  (9, 9, 4, 12, 15, 16, 19, 20),
         "select receivers: 19 23": (2,),
         "selected ends: 19 23": (3,),
+        "select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets":
+            tuple(range(2, 10)) if control else tuple(range(25, 33)),
+        "closed readers: flag ask end text bytes numbers tail next packet":
+            tuple(tag for first in range(2, 28, 5) for tag in (first, first, first, first + 3)) + (10, 40, 34, 41),
         "link: 4000 byte records after a lost prefix":
             (2, 2, 3, 3, 4, 4) + (5,) * 22 + (10,) if control else
             (54, 54, 17, 17, 51, 51) + (70,) * 22 + (40,),
@@ -459,7 +463,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
         "begun": (9 if control else 12,),
-        "kept: true true 42": (2 if control else 4,),
+        "kept: true true 42": (2 if control else 11,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
@@ -478,6 +482,10 @@ def output(log, expected, main_bounds=None, *, control=False):
     }.get(expected[0])
     nested = {}
     child_ends = ()
+    if expected[0].startswith("select_malformed:"):
+        last = starts[-1]
+        starts = (tuple(tag for tag in starts for _ in range(2)) + starts + (last + 1, last + 2, last + 3)
+                  + (last + 5,) * 6 + (last + 8,) * 3 + (last + 10,) * 3)
     if expected[0].startswith("sketch: concurrent writers"):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]

@@ -341,8 +341,8 @@ static struct staging_roots* candidate_begin(void) {
 /* The Program for the build in result, zero when it starts no other, with
  * the whole choice saved for label's pin. One that cannot be kept whole is
  * started all the same and pinned as every init has pinned it, by the hash
- * asked for: say so, since a collection can take its children. A preview
- * has no label and saves nothing. */
+ * asked for: the reply says so, since a collection can take its children. A
+ * preview has no label and saves nothing. */
 static int64_t chosen_program(
     const char*                   label,
     const struct sys_program_key* key,
@@ -371,6 +371,7 @@ static int64_t chosen_program(
         drop(program);
         return r;
     }
+    unsaved = true;
     SAY("init: ");
     put_str(label);
     put_str(
@@ -471,7 +472,12 @@ static int64_t saved_start(
      * start by code can still replace it. */
     if (r == INIT_E_INCOMPLETE) {
         struct binary_entry e;
-        return entry_get(hash, &e) == INIT_E_NOBINARY ? KV_E_NOTFOUND : r;
+        if (entry_get(hash, &e) == INIT_E_NOBINARY)
+            return KV_E_NOTFOUND;
+        SAY("init: ");
+        put_str(name.at);
+        SAY(" has a damaged record, so only a new save can replace it\n");
+        return r;
     }
     if (r < 0)
         return r;

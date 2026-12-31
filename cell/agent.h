@@ -45,8 +45,10 @@ struct agent_header {
                       /* SYS_E_INVALID for a piece out of order, INIT_E_TOOBIG, SYS_E_FULL */
 /* A struct agent_start, optionally with zero hash and a source_request
  * (BUILD, LINK, optionally BUILD_PINNED) appended. The gateway links and starts in one turn.
- * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR
- * on failure, then DONE with the cell's index or the negative start error. */
+ * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR,
+ * then DONE with the cell's index or the negative start error. SOURCE_ERR
+ * after STARTED says that the program could not be saved whole, and without
+ * STARTED why the start failed. */
 #define AGENT_START       11
 #define AGENT_START_WATCH 64 /* reserve one COMPLETED after STARTED and DONE */
 #define AGENT_FORGET      39 /* runner only: agent_target, relinquish a wait without stopping */
@@ -81,8 +83,8 @@ struct agent_header {
                         /* SYS_E_CLOSED when the source cell ended during the request */
 /* Home's threads (docs/home.md 3), asked of the home: the gateway sends the
  * record to the root's home on their Channel unchanged and relays the
- * home's answer, THREAD, THREAD_MESSAGE and THREAD_FILE records, then its DONE
- * (src/sys/gateway/home.g). An ERROR of AGENT_E_NOHOME when there
+ * home's answer, THREAD, THREAD_MESSAGE, THREAD_FILE and THREAD_TEST
+ * records, then its DONE (src/sys/gateway/home.g). An ERROR of AGENT_E_NOHOME when there
  * is no home, or the home ended before its DONE. A home answers a request
  * it cannot, an index that is no thread's say, with DONE SYS_E_INVALID.
  * The port waits for a thread request's DONE or ERROR before it sends
@@ -110,6 +112,10 @@ struct agent_header {
     40 /* a struct agent_thread_files, the path, a SAVE's bytes: the files of the branch a */
        /* project's conversation belongs to. THREAD_FILE records, then DONE with a count or a */
        /* size, SYS_E_INVALID or AGENT_FILES_* */
+/* A struct agent_thread_tests, the program's name, a REVIEW's message: tests
+ * of that branch. THREAD_TEST records, then DONE with a run's number or a
+ * count, SYS_E_INVALID, AGENT_FILES_* or AGENT_TESTS_*. */
+#define AGENT_THREAD_TESTS 41
 /* Pausing a cell (cell/sys.h, "Pausing a cell"), asked of init as STOP is, from
  * the port and from the home. */
 #define AGENT_PAUSE 30  /* a uint32_t, the cell, or a struct agent_target: INIT_PAUSE of it */
@@ -185,9 +191,10 @@ struct agent_target {
 /* Home's threads, from the home through the gateway. */
 #define AGENT_THREAD         119 /* a struct agent_thread */
 #define AGENT_THREAD_MESSAGE 120 /* a struct agent_thread_message, then its text */
-#define AGENT_THREAD_FILE                                                   \
-    130 /* a struct agent_thread_file, then a LIST's name or a READ's bytes \
-         */
+/* A struct agent_thread_file, then a LIST's name or a READ's bytes. */
+#define AGENT_THREAD_FILE 130
+/* A struct agent_thread_test, the program's name and its text. */
+#define AGENT_THREAD_TEST 131
 
 /* What the gateway tells the home unasked, between the answers to its
  * requests and never inside one (src/sys/gateway/home.g): a record
@@ -435,6 +442,65 @@ struct agent_thread_file {
     (-311)                      /* no answer from the project. A last piece may have been saved */
 #define AGENT_FILES_NAME (-312) /* a new file that Source would refuse the project for */
 
+/* Tests of a project's branch (docs/home.md, "Agents in a project's branch").
+ * Home serves these only while the person lets agents run tests on the
+ * branch, which is a permission of its own beside editing. A RUN names one
+ * program and the revision the branch is at. Home builds and runs exactly
+ * those files, without a window, and answers at once with the run's number. */
+struct agent_thread_tests {
+    uint32_t thread;
+    uint32_t op;           /* AGENT_TESTS_* below */
+    uint32_t run;          /* RESULTS: one, or 0 for the branch, all and the request. STOP: it */
+    uint32_t name_size;    /* RUN: the program's name that follows, at most AGENT_TEST_NAME_MAX */
+    uint8_t  revision[32]; /* RUN and REVIEW: the branch's revision. 0 otherwise */
+};
+#define AGENT_TESTS_RESULTS 1
+#define AGENT_TESTS_RUN     2
+#define AGENT_TESTS_STOP    3
+#define AGENT_TESTS_REVIEW  4 /* ask the person to review a revision that was tested here */
+
+struct agent_thread_test {
+    uint32_t run;          /* its number, or 0 for the branch itself */
+    uint32_t state;        /* AGENT_TEST_*, 0 for the branch */
+    int64_t  code;         /* EXITED: the exit code. The branch: how many runs are left */
+    uint8_t  revision[32]; /* what was run, or what the branch is at */
+    uint8_t  input[32];    /* SHA-256 of the files that were built, zeros before that */
+    uint8_t  base[32];     /* the revision that it and Main share, zeros before that */
+    uint32_t flags;        /* AGENT_TEST_PASSED and the rest */
+    uint32_t name_size;    /* of the program's name, which the text follows: what the */
+                           /* program printed, what is wrong with the source, or why */
+                           /* there is no result */
+};
+#define AGENT_TEST_BUILDING 1
+#define AGENT_TEST_RUNNING  2
+#define AGENT_TEST_EXITED   3
+#define AGENT_TEST_FAULTED  4
+#define AGENT_TEST_STOPPED  5
+#define AGENT_TEST_REJECTED 6 /* it did not build */
+#define AGENT_TEST_UNKNOWN  7 /* it was started, and its result is lost */
+#define AGENT_TEST_REFUSED  8 /* it was not started */
+#define AGENT_TEST_REVIEW   9 /* no run: the person was asked to review revision. run tested it, */
+                              /* and the text is the message */
+
+#define AGENT_TEST_PASSED 1 /* exit code 0, and nothing it printed differs from what its source */
+                            /* says. Without CHECKED its source says nothing about that */
+#define AGENT_TEST_CUT \
+    2 /* the text has only the end of what was printed, or the start of what is wrong */
+#define AGENT_TEST_LATE    4 /* stopped because its time was up */
+#define AGENT_TEST_CHECKED 8 /* all it printed was compared with what its source says */
+
+#define AGENT_TEST_NAME_MAX      128
+#define AGENT_TEST_MESSAGE_MAX   1024
+#define AGENT_TEST_MESSAGE_LINES 12 /* and no other character that breaks a line or turns it */
+#define AGENT_TEST_OUTPUT_MAX    2048
+
+#define AGENT_TESTS_DENIED   (-321) /* the person does not let agents run tests here */
+#define AGENT_TESTS_STALE    (-322) /* the branch is no longer at that revision */
+#define AGENT_TESTS_SPENT    (-323) /* no runs are left until the person allows more */
+#define AGENT_TESTS_BUSY     (-324) /* Home runs another test. It runs one at a time */
+#define AGENT_TESTS_UNTESTED (-325) /* no test of that revision ended on this branch */
+#define AGENT_TESTS_MERGED   (-326) /* Main has that revision, so there is nothing to review */
+
 /* A text of a thread, whichever way it goes, at most what one message of
  * the home's Channel holds beside a THREAD_MESSAGE's header and fields,
  * the largest of the three records that carry one: the home sends a
@@ -466,6 +532,8 @@ _Static_assert(
             + AGENT_THREAD_PIECE_MAX
         <= SYS_MSG_MAX,
     "a THREAD_FILES is one message of the home's Channel");
+_Static_assert(sizeof(struct agent_thread_tests) == 48, "a THREAD_TESTS is 48 bytes and its texts");
+_Static_assert(sizeof(struct agent_thread_test) == 120, "a THREAD_TEST is 120 bytes and its texts");
 _Static_assert(sizeof(struct agent_source_changed) == 72, "a SOURCE_CHANGED is 72 bytes");
 _Static_assert(
     sizeof(struct agent_thread_say) <= sizeof(struct agent_thread_message)

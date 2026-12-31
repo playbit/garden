@@ -29,7 +29,7 @@ code. Approval and the cost of a restart belong to the other two.
 | Public assets | Packed catalog, a content row of the header | Yes | Same |
 
 Slots never needed the rows for their bytes. They keep them for the
-three privileged services alone, whose [admission](../system.md#keeping-software-independently-of-the-compiler-cache)
+three privileged services alone, whose [admission](../system.md#approving-a-system-on-one-instance)
 reads an authenticated row. The prototype keeps those rows unread and
 follows no edge from them, so that check is untouched.
 

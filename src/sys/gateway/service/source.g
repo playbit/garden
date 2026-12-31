@@ -100,7 +100,8 @@ fn nibble c byte -> int = if c <= 57 then int c - 48 else int c - 87
 -- are ordinary clients without service grants or a custom RAM share.
 -- Never let a preview reuse the writer or data of an ordinary start.
 -- Only a default link can have statically declared children.
--- Files that Home sends get a preview, as its draft does.
+-- Files that Home sends get a preview, as its draft does. They may be a
+-- test's, which has no window and exactly the memory that a test gets.
 fn link state ref gateway.State, out ref Output, payload str, q ref Request -> int = {
   let files = payload.len > HEADER && load u32 payload 0 == DERIVE
   if int (load u32 payload 8) != payload.len - HEADER || !files && (payload.len != HEADER || load u32 payload 0 != BUILD) then return INVALID
@@ -113,7 +114,8 @@ fn link state ref gateway.State, out ref Output, payload str, q ref Request -> i
     if q.incarnation != 0 then {
       if flags != LINK || files || payload[784] == 0 then return INVALID
     } else {
-      if q.flags != std.gateway.CLIENT || q.size != 0 || payload[784] != 0 then return INVALID
+      let test = files && q.flags == 0 && q.size == u64 std.gateway.TEST_MIB << 20
+      if !test && (q.flags != std.gateway.CLIENT || q.size != 0) || payload[784] != 0 then return INVALID
       if draft then {
         var nonce = arr 32 byte
         if q.name[0] != 0 || !randombytes nonce then return INVALID

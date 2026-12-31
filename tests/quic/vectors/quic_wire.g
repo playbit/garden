@@ -4,6 +4,7 @@ global state std.quic.transport.State
 
 fn setup = {
     use std.quic
+    quic.streams.clear state.stream
     state = quic.transport.State { result = quic.Again, peersize = 12, probe = -1, idle = 30000000000 }
     quic.recovery.init state.loss 1200
     quic.streams.init state.stream

@@ -339,7 +339,7 @@ func startCommand(_ instance: Instance) throws {
     let r = try start(c, hash: rest[0], label: rest[1], client: w.client, discard: w.discard,
                       clipboard: w.clipboard, vault: w.vault, ramMiB: w.ramMiB, selection: selection, watch: watchSeconds > 0)
     if selection != nil { say("garden: linked \(r.hash)") }
-    say("garden: " + r.line)
+    for line in r.lines { say("garden: " + line) }
     try followStart(c, cell: r.cell, incarnation: r.incarnation, client: w.client, name: r.label)
 }
 
@@ -630,7 +630,7 @@ do {
         }
         let r = try runAt(c, program: words[0], at: words.count == 2 ? words[1] : "main", client: client, watch: watchSeconds > 0)
         say("garden: linked " + r.hash)
-        say("garden: " + r.line)
+        for line in r.lines { say("garden: " + line) }
         try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label)
     case "stop": try stopCommand(instance)
     case "pause": try pauseCommand(instance, resume: false)
@@ -712,6 +712,7 @@ do {
             case 0: say("garden: committed \(hashHex(build[...])) for next boot")
             case -42: throw Failure("installation, running build, selection or trial changed since review. Inspect garden roots again")
             case INIT_E_NOBINARY: throw Failure("prepared executable missing or corrupt")
+            case INIT_E_UNTAGGED: throw Failure("this build was not prepared on this installation. Stage it again")
             case SYS_E_FULL: throw Failure("insufficient resources to verify or commit the choice")
             default: throw Failure("next boot choice refused (\(result))")
             }

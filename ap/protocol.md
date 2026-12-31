@@ -18,10 +18,10 @@ concurrent client-initiated bidirectional streams per connection, including
 stream 0. Only stream 0 has a fixed assignment. A client must respect the
 stream credit advertised by its peer. An older relay may grant fewer streams.
 
-The native guest reserves five local slots. With at least five streams of
-credit it can keep discovery, its selected store and Source joined while a
-retained upload waits for bytes. Extra stream credit does not increase the
-connection receive window.
+With at least five streams of credit the native guest can keep discovery,
+its selected store and Source joined while a retained upload waits for
+bytes. It opens more within the relay's credit and [its own
+limits](../docs/quic.md#stream-capacity).
 
 ### Frames
 
@@ -57,6 +57,51 @@ whole baseline described here. Offer features again on Resume. Ignore unknown
 offered bits. The enabled mask is the intersection of offered and supported
 features. If any required feature is missing, return Incompatible and end
 admission. A feature never grants account privileges.
+
+### Proposed service streams
+
+**Design for the first [hosted workload](../docs/machines_plan.md#26-playbits-cloud).**
+The current baseline still accepts only Join and PUT as opening frames.
+Negotiate one optional feature for named services. Offer it again on
+Resume. Without it, leave sign-in and baseline operations alone and
+report the service unavailable locally. Assign wire values and bounds
+with the first interoperating clients and server.
+
+After admission a client may open a fresh bidirectional stream with
+`OpenService(name)`. Use a bounded, versioned name such as
+`playbit.host/1`. The AP routes only to configured services. A name
+cannot specify a network destination. Return `Opened` or a terminal
+`Unavailable`, `Denied` or `Busy` on this stream. Unknown names and
+malformed requests must not break the control stream. No service opens
+in early data.
+
+```mermaid
+sequenceDiagram
+    participant G as Signed-in Garden
+    participant A as AP
+    participant S as Configured service
+    G->>A: OpenService on a new stream
+    A->>S: Bind stream to admitted account
+    S-->>A: Accept
+    A-->>G: Opened
+    G->>A: Service bytes
+    A->>S: Forward with backpressure
+    S-->>A: Reply bytes
+    A-->>G: Forward with backpressure
+```
+
+Convey the canonical account and current admission lifetime over the
+trusted service boundary. A service authorizes its own operations.
+Never forward the sign-in proof or resume token. After success the
+service owns framing in both directions. The AP forwards bounded bytes
+and propagates closure. Account expiry or revocation closes the streams.
+A reconnect requires fresh admission and a new open. Leave recovery
+of accepted operations to the service.
+
+There is no general RPC envelope, service catalog or feature bit per
+service. Keep provider operations and error details out of the public
+protocol. Test sign-in and resume against an older peer, refusal,
+reset during transfer and loss of admission under load.
 
 ### Email sign-in
 

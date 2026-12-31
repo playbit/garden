@@ -1523,6 +1523,8 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 `gmake firecracker` builds the media for a Linux arm64 host and
 `python3 tests/firecracker/test.py` checks the runner on the Mac.
 See [Garden on Firecracker](firecracker.md).
+`python3 tests/firecracker/service.py` checks the
+[service that hands out workers](hosting.md#run-it).
 
 ### Boot an arm64 virt disk
 
@@ -1782,9 +1784,10 @@ use `garden src` for this instance in place of `devsrc`.
 
 For a one-off trial, check `garden roots` before halting. Only use
 `garden boot offscreen=1 service=0 network=0 system="$desktop"` for this
-purpose when **trial** holds that exact root. The hash selects the first
-match in trial, good, current order. A match in good or current opens
-personal data. A foreground `garden boot background=1
+purpose when **trial** holds that exact root. A source hash that names
+two different builds in the slots is refused. Use the **build** hash from
+`garden roots` then. Equal builds start from trial, then good, then
+current. A match in good or current opens personal data. A foreground `garden boot background=1
 network=0 "$desktop"` stages a missing hash and streams the console.
 Add `buildport=0` to require the stored build. A bare hash runs headless.
 
@@ -1839,6 +1842,8 @@ use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
 Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
+It also edits stopped copies of the disk without the key, refuses a source hash that
+names two builds, fails a choice's commit and starts a disk that lost its key.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with
@@ -2299,7 +2304,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. `gmake test-host` runs this under ASan and UBSan. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and `gmake test-host` runs it under ASan and UBSan. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
 | The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
-| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
+| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `gmake _build/replicas-small.ok` does so with little room in a project. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
 | Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after `gmake full` boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
 | Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
@@ -2529,7 +2534,9 @@ cases named on the command line can run beside each other.
 | `mended` | A start mends two parts from the build's own copies, though the first has to collect for room. |
 | `spare` | With two copies of a binary on disk, damage to either stops no collection and is mended from the other, by a push or by a new pin. After damage to both a push brings back both. No Space is left behind. |
 | `unread` | A collection that runs before a start has read a damaged copy leaves the healthy one, whichever it is. |
+| `record` | A damaged record stops every collection until its label is saved anew or unpinned. A released record leaves the store. A record carries no approval. |
 | `blobs` | Saving the same program again mends the copy of its blobs. |
+| `large` | A program that starts 16 others runs, and the answer says that it is not saved whole. |
 | `capped` | A push of what a saved program has succeeds when the cache has no room for a second copy. |
 | `slots` | An older Garden boots its own root, which starts the same encoder, after Album was saved and after it was released. |
 | `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime, and a damaged runtime is named and mended by a push or a new save, also when no start has noticed it. |
@@ -3228,6 +3235,43 @@ Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
 
+### A G change through garden mcp graph alone
+
+After `gmake` and `host/macos/package.sh`, run
+`python3 tests/garden-alone.py`. It installs the packaged Garden outside
+the checkout and boots it with no share, network or window. The rest goes
+through one `garden mcp graph`. Its sandbox lets it start no other program,
+use no network and read nothing of the checkout or the home folder.
+
+It plants a bug in `std.text.wordy` on a ref of its own, and
+`tests.ui_edit.main` must fault at that revision. A type error must be
+reported, and a run with it must start nothing. With the definition restored, that test and
+`tests.ui_fields.main` must exit with 0. Then it restarts Garden and runs both
+revisions again, with the same source hashes and the same ends. No model
+takes part.
+
+This is the graph's part of [D0](system.md#d0-one-change-through-garden-alone).
+A person or a script outside Garden still does these:
+
+| Step | Why it is outside |
+|---|---|
+| Install Garden, and start it when it is halted | An agent can halt the Garden it is served from, but not start it. The test starts the packaged runner itself, since Garden.app always has a network and a window. |
+| Hand the agent the design and the G primer | The graph holds `src/` and no docs. |
+| Change a shader, font or other file under `src/` | The graph holds G alone, and a blob is loaded from the Mac's files. |
+| Hand the change over for review | `export` writes to the Mac's files. The packaged graph also holds [generated G](source.md#c-content-leaves), which Git ignores. |
+
+These an agent does in a roundabout way:
+
+| Step | How |
+|---|---|
+| Read a change as text | `diff` names the definitions that differ, and `show` prints each side. |
+| Read what a test printed | `garden_run` returns the end and the exit code. The text is in `garden_console`, among every other cell's. |
+| Edit the comment of a namespace | `put` edits definitions. `replace-all` takes the comment with the text of the whole namespace. |
+
+The agent also has the whole graph. A project conversation with one
+branch, a grant to run it, edits on a second branch and a review request
+are not in this test.
+
 ### Projects shared between two Gardens
 
 After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
@@ -3304,6 +3348,16 @@ with the branch.
 
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
+
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
 
 ### Editing a supplied text file
 
@@ -3590,11 +3644,16 @@ second keeps each pair through an outside SEND. `sweep` and
 `mixed` start with reachability and check the candidates after all
 three passes. The first frees a 120-queue cycle. The second keeps
 60 reachable queues and one discarded pair with an outside sender.
-Finally `drop_chain` drops the last RECV and drains all 120 queues.
+`drop_chain` drops the last RECV and drains all 120 queues.
 `drop_mixed` drops both directions, drains 60 queues and keeps the
 rest through a dormant receiver. Both start with a handle and end
 after pair teardown. The trial also checks refusals with earlier work
 pending, a charged Space drop and a table drop with no queue to drain.
+[The last two cases](bedrock_plan.md#clone-through-pair-teardown) clone
+a duplex endpoint, drop the source and then drop the returned handle.
+In `clone_chain`, the RECV clone keeps all queues until the second drop.
+In `clone_mixed`, the SEND clone keeps the first pair while the first
+drop drains 60 queues. The second drop releases that pair.
 Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
@@ -3760,7 +3819,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)
@@ -4003,7 +4065,7 @@ grant returns `Denied`. Publishing close returns `Conflict` if the file or
 the parent of a staged creation has disappeared.
 
 The service supports ten concurrent sessions, sixteen live handles including
-list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
+list iterators, 16,384 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
@@ -4228,6 +4290,18 @@ after its helper appears, and submit a new request from main. The fixture
 reports the dropped conversation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
+### A project as large as Garden
+
+```sh
+gmake _build/storeverify _build/tests/fs_pack.g.bin
+python3 -B tests/fs-pack.py
+```
+
+One cell saves ten packs of 393 entries, 34 MB of random bytes in all, on
+a fresh disk. It first sends five wrong packs, and none leaves anything
+behind. A second boot finds every file, compares 280 of them and saves
+one more. The test prints how long each step took and what the store holds.
+
 ### Waiting for a file to change
 
 ```sh
@@ -4259,9 +4333,11 @@ python3 -B tests/record-lookup.py
 ```
 
 A small program owns an archive as the filesystem does and
-[times lookups](measurements/record-lookup.md) as its index grows. After a
-cold start the test counts the blocks Bedrock loaded. It fails if a lookup
-loads the index again. A second disk times opening a project with 500 saves.
+[times lookups](measurements/record-lookup.md) as its index grows. The same
+program does it with [its default store](measurements/default-store-lookup.md),
+where a project in Home keeps its records. After a cold start the test counts
+the blocks Bedrock loaded. It fails if a lookup loads the index again. A third
+disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 

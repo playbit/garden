@@ -26,6 +26,8 @@ fn check ok bool, step int = {
 fn setup id int = {
   use std.quic
   let s = ref endpoints[id]
+  s.stream.bank = id
+  quic.streams.clear s.stream
   s = quic.transport.State { result = quic.Ok, peersize = 12, probe = -1, idle = 30000000000, prefixid = -1 }
   s.local[0] = byte id
   s.peer[0] = byte (1 - id)
@@ -42,9 +44,9 @@ fn setup id int = {
   quic.recovery.discard s.loss 1
   s.loss.confirmed = true
   s.loss.validated = true
-  quic.streams.init s.stream
   s.stream.bank = id
-  quic.streams.configure s.stream quic.streams.RXDATA quic.streams.RXWINDOW quic.streams.RXWINDOW 1
+  quic.streams.init s.stream
+  quic.streams.configure s.stream quic.streams.RXDATA quic.streams.INITIAL quic.streams.INITIAL 1
   assert quic.streams.open s.stream == 0
 }
 
@@ -117,8 +119,8 @@ fn schedule initial int = {
     if got.status == quic.StreamReset || got.status == quic.Eof then {
       let final = if cancel then tx.sentbytes else model.len
       check (if cancel then reset && got.status == quic.StreamReset else got.status == quic.Eof && read == model.len) tick
-      check (rx.slots[0].final == final && rx.recvbytes == final && rx.recvcredit == quic.streams.RXDATA + final) tick
-      if cancel && !tx.slots[0].resetacked || !cancel && (!tx.slots[0].finacked || tx.slots[0].acked != model.len) then continue
+      check (quic.streams.table[1][0].final == final && rx.recvbytes == final && rx.recvcredit == quic.streams.RXDATA + final) tick
+      if cancel && !quic.streams.table[0][0].resetacked || !cancel && (!quic.streams.table[0][0].finacked || quic.streams.table[0][0].inflight != 0) then continue
       -- A second terminal frame that agrees is harmless. A different
       -- final size is FINAL_SIZE_ERROR even after EOF or remote reset.
       var frame = arr 16 byte
