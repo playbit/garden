@@ -676,6 +676,63 @@ fn versionnegotiation = {
   assert conn.result == quic.Lost && !conn.closing
 }
 
+-- A stream of the peer's can take the first slot before the prefix has
+-- credit for a stream of its own.
+fn peerfirst = {
+  use std.quic
+  let prefix = "prefix"
+  quic.streams.clear conn.stream
+  conn = quic.transport.State { result = quic.Ok, peersize = 12, probe = -1, idle = 30000000000, prefixid = -1, prefixsize = prefix.len }
+  for i in 0..prefix.len { conn.prefix[i] = prefix[i] }
+  conn.hs.verified = true
+  conn.finishedsent = true
+  let client = quic_tls.b32 APC
+  let server = quic_tls.b32 APS
+  var write = quic.crypto.traffic server
+  quic.keys.install conn.hs.app server client
+  quic.recovery.init conn.loss 1200
+  conn.loss.confirmed = true
+  quic.streams.init conn.stream
+  quic.streams.configure conn.stream 65536 8192 8192 0
+  assert (quic.transport.drive conn 1).len == 0 && conn.prefixid == -1
+  -- STREAM id 1 offset 0 length 1 "x", then MAX_STREAMS 1.
+  let packet = quic.packet.seal write quic.packet.Application false 0 conn.local "" "" (decode "0e010001781201") false
+  quic.transport.input conn packet 2 1800000000
+  assert conn.result == quic.Ok
+  assert (quic.transport.drive conn 2).len > 0 && conn.prefixid > 0
+  quic.streams.clear conn.stream
+}
+
+-- Memory for a connection and not for its first stream is AGAIN.
+fn shortpool = {
+  use std.quic
+  quic.streams.clear conn.stream
+  conn = quic.transport.State { }
+  var entropy = arr 120 byte
+  for i in 0..entropy.len { entropy[i] = byte (i + 1) }
+  var cached = quic.handshake.Ticket { size = 32, received = 0, issued = 0, validuntil = 1000, authuntil = 1000, authdeadline = 1000000000000, early = true }
+  cached.params.data = 65536
+  cached.params.bidilocal = 65536
+  cached.params.bidiremote = 65536
+  cached.params.streams = 4
+  var context = arr 96 byte
+  var p = 0
+  quic.tls.append context p (sha256 "localhost")
+  quic.tls.append context p (sha256 "garden-x/1")
+  quic.tls.append context p (sha256 "anchor")
+  cached.scope = sha256 context
+  let first = quic.transport.start conn "localhost" "garden-x/1" "anchor" entropy 1 10 cached "prefix"
+  assert first == quic.Ok && conn.earlyactive
+  quic.streams.clear conn.stream
+  let need = quic.streams.RXDATA / quic.pool.PAGE + quic.streams.PEERS * quic.streams.STREAMPAGES
+  let before = quic.pool.reserved
+  let taken = quic.pool.PAGES - before - need - 2
+  assert quic.pool.reserve taken
+  assert quic.transport.start conn "localhost" "garden-x/1" "anchor" entropy 1 10 cached "prefix" == quic.Again
+  quic.pool.unreserve taken
+  assert quic.pool.reserved == before
+}
+
 -- RFC 9000 section 7.5. Receive the far end before the missing
 -- first 4 KiB, independently of the size of the usual ServerHello.
 fn initialwindow = {
@@ -707,6 +764,8 @@ fn main = {
   validationprobe ()
   phases ()
   prefixcredit ()
+  peerfirst ()
+  shortpool ()
   firstopen ()
   parameters ()
   for mode in 0..12 { run mode }

@@ -102,7 +102,7 @@ fn stageprefix s ref State -> bool = {
   assert s.prefixsize > 0 && s.prefixid < 0
   let id = streams.open s.stream
   if id < 0 then return false
-  assert id == 0 && streams.table[s.stream.bank][id].id == 0
+  assert streams.table[s.stream.bank][id].id == 0
   assert streams.write s.stream id s.prefix[0..s.prefixsize] == Ok
   s.prefixid = id
   true
@@ -162,7 +162,10 @@ fn start s ref State, name str, alpn str, ca str, entropy str, now int, wall int
     s.idle = idletimeout limits.idlems
     streams.configure s.stream limits.data limits.bidilocal limits.bidiremote limits.streams
     s.earlyactive = stageprefix s
-    assert s.earlyactive
+    if !s.earlyactive then {
+      streams.clear s.stream
+      return Again
+    }
   }
   Ok
 }

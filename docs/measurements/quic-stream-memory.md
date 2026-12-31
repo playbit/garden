@@ -12,7 +12,7 @@ stays below 64 MiB.
 |---|---:|---:|
 | Zeroed data in the binary | 17,336,256 bytes | 10,538,688 bytes |
 | Local streams a connection | 5 | 128 |
-| Issued streams, all connections | 20 | 32 |
+| Issued streams, all connections | 12 | 32 |
 
 Peak resident KiB, two boots each, from `VmHWM` read by a temporary probe
 in Bedrock as the cell ended:
