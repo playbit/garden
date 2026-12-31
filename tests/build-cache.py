@@ -58,11 +58,11 @@ def main(measure):
                 for i in range(6):
                     begin = time.monotonic_ns()
                     a = Path(garden("src", "build", program).splitlines()[-1])
-                    # Without its record the direct build compiles again.
+                    # Without its record and the shared cache the direct build compiles again.
                     (BUILD / "obj/tests" / (app + ".g.native")).unlink(missing_ok=True)
                     middle = time.monotonic_ns()
                     direct = subprocess.check_output([ROOT / "tools/build-app.sh", program],
-                                                     cwd=ROOT, text=True).strip()
+                                                     cwd=ROOT, text=True, env=os.environ | {"GARDEN_PROGRAM_CACHE": ""}).strip()
                     end = time.monotonic_ns()
                     check_program(a.read_bytes(), Path(direct).read_bytes())
                     if i:
