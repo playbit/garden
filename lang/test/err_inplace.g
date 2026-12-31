@@ -2,6 +2,7 @@
 -- expect: E013 tried:1 Discarded opt Both, which no binding holds: bind it first
 -- expect: E013 triedsome:1 Discarded opt Both, which no binding holds: bind it first
 -- expect: E013 triedpick:1 Discarded opt Both, which no binding holds: bind it first
+-- expect: E013 triedtext:1 Discarded opt Label, which no binding holds: bind it first
 -- expect: E013 cons:1 Discarded Both, which no binding holds: bind it first
 -- expect: E013 block:1 Discarded Both, which no binding holds: bind it first
 -- expect: E013 own:3 Discarded Both, which no binding holds: bind it first
@@ -17,7 +18,7 @@
 -- A value holding a handle where its context does not take it, used in
 -- place, lies in no binding the emitter drops (lang.md 4, "Handles are
 -- single-owner"): a part read out of a call's result (call), of an option
--- that try takes apart (tried, triedsome, triedpick), of a
+-- that try takes apart (tried, triedsome, triedpick, triedtext), of a
 -- construction (cons) or of a block's value that is its own binding
 -- (block), a choice with a branch that yields its own binding (own) or a
 -- new value (fresh), or one whose storage is not followed (chans), and a
@@ -40,6 +41,7 @@ fn tried = { print (try mko ()).n "\n"; }
 fn triedsome = { print (try (Some (mk ()))).n "\n"; }
 fn triedpick c bool = { print (try (if c then mko () else None)).n "\n"; }
 type Label = rec m opt cap Memory, s str
+fn triedtext = { print (try (Some (Label { memcreate 4096, "x" }))).s "\n"; }
 fn triedplace = { let o = Some (Label { memcreate 4096, "x" }); print (try o).s " " (try o).s "\n"; }
 fn cons = { print Both { try memcreate 4096, 1 }.n "\n"; }
 fn block = { print { var z = mk (); z; }.n "\n"; }
