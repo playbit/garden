@@ -199,6 +199,7 @@ static const struct staging_roots* staging; /* a boot slot's */
 static struct staging_roots*       saving;  /* a saved program's (apps/init_saved.h) */
 static int64_t                     saved_put(int64_t writer, const struct sys_boot_slot* h);
 static int64_t                     pin_bytes(const uint8_t hash[32]);
+static int64_t                     older_copy(const uint8_t hash[32]);
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
 static uint64_t                    fs_nonce[2], fs_started;
 static int                         fs_retried;
@@ -4979,21 +4980,18 @@ static int64_t saved_needed(const uint8_t hash[32], uint64_t size);
 static int64_t entry_has(uint8_t kind, const uint8_t hash[32]);
 static int64_t entry_copy(uint8_t kind, const uint8_t hash[32], int64_t keep);
 
-/* The entries that draft d's bytes should have under hash and lack: a bit
- * for the one that older inits read and one for a saved program's, or the
- * error. A damaged entry is deleted here, and so lacked. Bytes that no
- * saved program needs go where older inits find them. */
+/* The entries that draft d's bytes lack under hash: a bit for the one that
+ * older inits read, whatever they reach it by, and one for a saved
+ * program's when one needs it. Or the error. A damaged entry is deleted
+ * here, and so lacked. */
 enum { LACKS_OLDER = 1, LACKS_SAVED = 2 };
 static int64_t draft_lacks(const struct draft* d, const uint8_t hash[SHA256_SIZE]) {
-    int64_t had = entry_has(BINARY_ENTRY, hash);
-    int64_t older = had < 0 ? had : entry_sound(BINARY_ENTRY, hash);
+    int64_t older = entry_sound(BINARY_ENTRY, hash);
     int64_t own = older < 0 ? older : entry_sound(SAVED_ENTRY, hash);
     int64_t needed = own < 0 ? own : saved_needed(hash, d->size);
     if (needed < 0)
         return needed;
-    bool named = pins_naming(hash) || slot_hashes_load() < 0 || slot_named(hash);
-    return (!older && (had || named || !needed) ? LACKS_OLDER : 0)
-         | (!own && needed ? LACKS_SAVED : 0);
+    return (older ? 0 : LACKS_OLDER) | (own || !needed ? 0 : LACKS_SAVED);
 }
 
 /* The whole draft d, whose bytes are hash's, stored under hash, and the
@@ -5019,6 +5017,11 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
     draft_drop(d);
     if (r == 0 && lacks == (LACKS_OLDER | LACKS_SAVED))
         r = entry_copy(BINARY_ENTRY, hash, preparing_object);
+    /* room answers INIT_E_COMPILER where a collection needs the compiler. */
+    if ((r == SYS_E_FULL || r == INIT_E_COMPILER) && entry_has(SAVED_ENTRY, hash) > 0) {
+        SAY("init: no room for the copy of a binary that an older Garden reads\n");
+        r = lacks & LACKS_SAVED ? 0 : 1; /* the saved program is whole all the same */
+    }
     return r;
 }
 
@@ -5069,9 +5072,10 @@ static int64_t entry_add(
 }
 
 /* The binary under hash in an entry of kind too, its bytes checked. A
- * saved program and an older init each delete their own entry. */
+ * saved program and an older init each delete their own entry. One that is
+ * there is read, since nothing else may do so before the other is gone. */
 static int64_t entry_copy(uint8_t kind, const uint8_t hash[32], int64_t keep) {
-    int64_t r = entry_has(kind, hash);
+    int64_t r = entry_sound(kind, hash);
     if (r)
         return r < 0 ? r : 0;
     struct binary_entry e;
@@ -6064,7 +6068,7 @@ static int64_t stage_programs(struct staging_roots* candidate) {
         r = retain_choice(h, &candidate->selection, &blobs);
     /* A slot can boot an older init, which has no saved entries. */
     for (uint32_t i = 0; i < h->program_count && r == 0; i++)
-        r = entry_copy(BINARY_ENTRY, h->programs[i].binary, -1);
+        r = older_copy(h->programs[i].binary);
     return r;
 }
 
@@ -6134,7 +6138,7 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
                 (void)entry_drop(r.hash[k]);
             }
             if (kept == 0 && r.has[k])
-                kept = entry_copy(BINARY_ENTRY, r.hash[k], -1);
+                kept = older_copy(r.hash[k]);
         }
         staging = NULL;
         if (kept < 0)
@@ -7484,6 +7488,8 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         case INIT_RETIRE: result = retire_data(q.name); break;
         case INIT_START:
             result = start_request(&q, &incarnation);
+            if (result < 0 && saving && collected_held)
+                garbage = 1; /* the copies of a save that failed after it */
             saving = NULL;
             break;
         case INIT_PUSH:         result = push(&q, hash); break;

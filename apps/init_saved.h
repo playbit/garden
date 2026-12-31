@@ -10,7 +10,7 @@
 static int64_t keep_embedded(uint8_t kind) {
     const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
     const uint8_t* id = boot + SYS_BINARY_RUNTIME;
-    int64_t        r = entry_has(kind, id);
+    int64_t        r = entry_sound(kind, id);
     if (r)
         return r < 0 ? r : 0;
     static uint8_t bytes[SYS_RUNTIME_MAX];
@@ -112,10 +112,10 @@ static int64_t entry_runtime(int64_t t, const uint8_t key[BINARY_KEY], uint8_t i
     return 0;
 }
 
-/* The same for a saved program's binary. */
-static int64_t binary_runtime(const uint8_t hash[32], uint8_t id[32]) {
+/* The same for the entry of kind under hash. */
+static int64_t binary_runtime(uint8_t kind, const uint8_t hash[32], uint8_t id[32]) {
     uint8_t key[BINARY_KEY];
-    cache_key(key, SAVED_ENTRY, hash);
+    cache_key(key, kind, hash);
     int64_t t = cache_read();
     if (t < 0)
         return t;
@@ -214,6 +214,68 @@ static int64_t saved_needs(
     return r;
 }
 
+static void put_hash(const uint8_t hash[32]) {
+    char hex[65] = { 0 };
+    for (uint32_t i = 0; i < 64; i++)
+        hex[i] = "0123456789abcdef"[hash[i / 2] >> (i % 2 ? 0 : 4) & 15];
+    put_str(hex);
+}
+
+/* The part of name's program that hash names, read whole and put back from
+ * an older init's entry when its own is gone or damaged: 0, or the error
+ * with a part that is nowhere named on the console. */
+static int64_t part_mend(
+    const struct saved_name* name, const char* part, const uint8_t hash[32], bool runtime) {
+    int64_t r = incomplete(
+        runtime ? keep_runtime(SAVED_ENTRY, hash, preparing_object)
+                : entry_copy(SAVED_ENTRY, hash, preparing_object));
+    if (r != INIT_E_INCOMPLETE)
+        return r;
+    SAY("init: ");
+    put_str(name->at);
+    SAY(" is saved without its ");
+    put_str(part);
+    put_hash(hash);
+    SAY("\n");
+    return r;
+}
+
+/* The same for the runtimes that h's binaries name. */
+static int64_t runtimes_mend(const struct saved_name* name, const struct sys_boot_slot* h) {
+    uint8_t last[32] = { 0 }, id[32];
+    int64_t r = 0;
+    for (uint32_t i = 0; i < h->program_count - h->has_catalog && r == 0; i++) {
+        const struct sys_boot_program* p = &h->programs[i];
+        if (!memcmp(p->code, p->binary, 32))
+            continue;
+        r = binary_runtime(SAVED_ENTRY, p->binary, id);
+        if (r == 0 && memcmp(id, last, 32)) /* the programs share one, as a rule */
+            r = part_mend(name, "runtime ", id, true);
+        memcpy(last, id, 32);
+    }
+    return r;
+}
+
+/* Mend the parts of h and name those that only a push of the same bytes or
+ * a new save can put back: 0 when it is whole, INIT_E_INCOMPLETE, or what
+ * kept a part from being written. */
+static int64_t saved_mend(const struct saved_name* name, const struct sys_boot_slot* h) {
+    /* A write can collect, which spares the older entry of a part only
+     * once its own is gone. So drop what is damaged before the first. */
+    for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
+        int64_t r = entry_sound(SAVED_ENTRY, h->programs[i].binary);
+        if (r < 0)
+            return r;
+    }
+    int64_t whole = 0;
+    for (uint32_t i = 0; i < h->program_count; i++) {
+        int64_t r = part_mend(name, "binary ", h->programs[i].binary, false);
+        if (r < 0 && whole != INIT_E_INCOMPLETE)
+            whole = r;
+    }
+    return whole ? whole : runtimes_mend(name, h);
+}
+
 /* The choice in saving, made ready to be saved under name: every part in an
  * entry of its own. An entry that older inits read is left as it is: the
  * next collection takes it unless one of them can still look it up. What
@@ -225,16 +287,16 @@ static int64_t save_prepare(const struct saved_name* name) {
     uint8_t                    id[32];
     if (s->count > BOOT_PROGRAMS_MAX)
         return INIT_E_TOOBIG;
-    /* The same choice needs no second look at its blobs. */
+    /* The same choice needs only its copies read. */
     if (saved_named(name, &before, id) == 0 && boot_selection(&before, &kept) == 0
-        && kept.count == s->count && saved_whole(&before) == 0)
+        && kept.count == s->count)
     {
         uint32_t i = 0;
         while (i < s->count && !memcmp(kept.entries[i].code, s->entries[i].code, 32)
                && !memcmp(kept.entries[i].binary, s->entries[i].binary, 32)
                && kept.entries[i].direct == s->entries[i].direct)
             i++;
-        if (i == s->count) {
+        if (i == s->count && saved_mend(name, &before) == 0) {
             *h = before;
             return 0;
         }
@@ -340,64 +402,6 @@ static int64_t saved_assets(
              : blob_table(&m, false, true, packed, saved);
 }
 
-static void put_hash(const uint8_t hash[32]) {
-    char hex[65] = { 0 };
-    for (uint32_t i = 0; i < 64; i++)
-        hex[i] = "0123456789abcdef"[hash[i / 2] >> (i % 2 ? 0 : 4) & 15];
-    put_str(hex);
-}
-
-/* The part of name's program that hash names, read whole and put back from
- * an older init's entry when its own is gone or damaged: 0, or the error
- * with a part that is nowhere named on the console. */
-static int64_t part_mend(
-    const struct saved_name* name, const char* part, const uint8_t hash[32], bool runtime) {
-    int64_t r = entry_sound(SAVED_ENTRY, hash);
-    if (r == 0)
-        r = runtime ? keep_runtime(SAVED_ENTRY, hash, -1) : entry_copy(SAVED_ENTRY, hash, -1);
-    r = r > 0 ? 0 : incomplete(r);
-    if (r != INIT_E_INCOMPLETE)
-        return r;
-    SAY("init: ");
-    put_str(name->at);
-    SAY(" is saved without its ");
-    put_str(part);
-    put_hash(hash);
-    SAY("\n");
-    return r;
-}
-
-/* Mend the parts of h and name those that only a push of the same bytes or
- * a new save can put back: 0 when it is whole, INIT_E_INCOMPLETE, or what
- * kept a part from being written. */
-static int64_t saved_mend(const struct saved_name* name, const struct sys_boot_slot* h) {
-    uint32_t count = h->program_count - h->has_catalog;
-    uint8_t  last[32] = { 0 };
-    int64_t  whole = 0;
-    /* A write can collect, which spares the older entry of a part only
-     * once its own is gone. So drop what is damaged before the first. */
-    for (uint32_t i = 0; i < h->program_count && whole == 0; i++) { /* Bound: BOOT_PROGRAMS_MAX */
-        int64_t r = entry_sound(SAVED_ENTRY, h->programs[i].binary);
-        whole = r < 0 ? r : 0;
-    }
-    if (whole < 0)
-        return whole;
-    for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
-        const struct sys_boot_program* p = &h->programs[i];
-        uint8_t                        id[32];
-        int64_t                        r = part_mend(name, "binary ", p->binary, false);
-        if (r == 0 && i < count && memcmp(p->code, p->binary, 32)) {
-            r = binary_runtime(p->binary, id);
-            if (r == 0 && memcmp(id, last, 32)) /* the programs share one, as a rule */
-                r = part_mend(name, "runtime ", id, true);
-            memcpy(last, id, 32);
-        }
-        if (r < 0 && whole != INIT_E_INCOMPLETE)
-            whole = r;
-    }
-    return whole;
-}
-
 static int64_t saved_open(const struct sys_boot_slot* h, struct boot_program* out) {
     struct prepared_selection s;
     if (boot_selection(h, &s) < 0)
@@ -479,18 +483,23 @@ static int64_t saved_start(
     return r;
 }
 
-/* An older init reads a pin by hash too, and finds only entries of its own:
- * one for the binary and one for the runtime it is linked against. */
-static int64_t pin_bytes(const uint8_t hash[32]) {
-    int64_t r = entry_has(SAVED_ENTRY, hash);
-    if (r <= 0)
-        return r;
+/* The entries that an older init reads: one for the binary under hash and
+ * one for the runtime it is linked against. The pool keeps an object of the
+ * binary that a start is about to use. */
+static int64_t older_copy(const uint8_t hash[32]) {
     uint8_t id[32];
-    r = entry_copy(BINARY_ENTRY, hash, preparing_object);
-    if (r < 0 || binary_runtime(hash, id) < 0)
+    int64_t keep = object_holding(hash);
+    int64_t r = entry_copy(BINARY_ENTRY, hash, keep);
+    if (r < 0 || binary_runtime(BINARY_ENTRY, hash, id) < 0)
         return r; /* an asset, a C binary or a runtime names none */
     r = entry_has(SAVED_ENTRY, id);
-    return r > 0 ? entry_copy(BINARY_ENTRY, id, preparing_object) : r;
+    return r > 0 ? entry_copy(BINARY_ENTRY, id, keep) : r;
+}
+
+/* A pin by hash can name what only a saved program has. */
+static int64_t pin_bytes(const uint8_t hash[32]) {
+    int64_t r = entry_has(SAVED_ENTRY, hash);
+    return r > 0 ? older_copy(hash) : r;
 }
 
 /* Whether hash is a binary of the saved program h or, for bytes no larger
@@ -588,6 +597,7 @@ static int64_t hold_make(const struct build_choice* choice) {
     struct saved_name     name = hold_name(choice);
     struct staging_roots* c = candidate_begin();
     held = key.code;
+    collected_held = 0;
     saving = c;
     r = prepare_target(&key, choice, &c->selection);
     if (r > 0) {
@@ -596,6 +606,8 @@ static int64_t hold_make(const struct build_choice* choice) {
     }
     if (r == 0)
         r = finish_pin(prepare_pin(name.at, name.len, c->slot->binding), 0);
+    if (r < 0 && collected_held)
+        garbage = 1; /* the copies of a save that failed after it */
     saving = NULL;
     held = NULL;
     return r;

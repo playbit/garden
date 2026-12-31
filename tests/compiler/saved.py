@@ -184,7 +184,7 @@ class Garden:
             while (at := m.find(page, at)) >= 0:
                 found.append(at)
                 at += 4096
-            for at in found if copy is None else [found[copy]]:
+            for at in found if copy is None else found[copy:copy + 1]:
                 m[at + 8] ^= 1
         assert found, "the page is not on the disk"
         return len(found)
@@ -478,15 +478,12 @@ def staged(build):
         g.save("main")
         g.garden("collect")  # Only the saved copies are left.
         parts = {"gateway": g.export("album.main"), "source": g.export("encoder.main")}
-        line = [f"bedrock={BUILD / 'bedrock'}", f"init={BUILD / 'apps/init.bin'}"]
-        for role, binary in parts.items():
-            (g.profile / role).write_bytes(binary)
-            line.append(f"{role}={g.profile / role}")
-        for part in line[:2]:
-            g.garden("push", part.partition("=")[2])
+        line = {role: source.digest(binary).hex() for role, binary in parts.items()}
+        for role, binary in ("bedrock", BUILD / "bedrock"), ("init", BUILD / "apps/init.bin"):
+            line[role] = re.search(HASH, g.garden("push", binary))[0]
         gateway, encoded = map(len, parts.values())
         g.fill(CACHE_MAX - gateway - encoded // 2)  # Room for one of the two.
-        assert "trial" in g.garden("stage", *line)
+        assert "trial" in g.garden("stage", *(f"{role}={digest}" for role, digest in line.items()))
         assert sum(map(int, g.listing()[0].values())) < 64 << 20, "the stage did not collect"
         g.halt()
         g.use(older)
@@ -532,20 +529,29 @@ def spare(build):
         spaces = g.spaces()[cache]
         push = g.profile / "encoder.bin"
         push.write_bytes(encoded)
-        for mend in ("start", "push"):
+        for mend in ("start", "push", "pin"):
             for copy in (0, 1):
                 g.halt()
                 assert g.damage(encoded, copy=copy) == 2, "not on disk twice"
                 g.boot()
+                g.garden("collect")  # Before anything has read the damaged copy.
                 if mend == "push":
                     assert "stored" in g.garden("push", push), copy
+                elif mend == "pin":  # It gives an older Garden a copy that is whole.
+                    g.garden("unpin", "keep")
+                    g.garden("pin", "keep", keep)
                 assert g.start(saved) == "60", (mend, copy)
-                if mend == "push":
-                    g.garden("collect")
-                    assert g.spaces()[cache] == spaces, "a Space without an entry"
-                else:
+                if mend == "start":
                     g.garden("push", push)  # The copy that no start reads.
-                    g.garden("collect")
+                g.garden("collect")
+                assert g.spaces()[cache] == spaces, "a copy lost, or a Space without an entry"
+        g.halt()
+        assert g.damage(encoded) == 2
+        g.boot()
+        g.refused(saved)
+        assert "stored" in g.garden("push", push) and g.start(saved) == "60"
+        g.garden("collect")
+        assert g.spaces()[cache] == spaces, "the push gave back one copy of two"
         if older:
             g.halt()
             g.use(older)
@@ -564,6 +570,76 @@ def spare(build):
         g.garden("unpin", "app/" + LABEL)
         g.garden("collect")
         assert g.listing() == ({}, {}) and not g.spaces()[cache], (g.listing(), g.garden("spaces"))
+
+
+def unread(build):
+    """A collection before a start has read a damaged copy leaves the other, whichever it is. No pin names the encoder."""
+    for copy in (0, 1):
+        source.image(build, MAC, "frozen")
+        with fresh(build) as g:
+            g.boot()
+            seed(g)
+            saved, encoded = g.save("trip"), g.export("encoder.main", "trip")
+            g.garden("src", "abort", "trip")
+            g.halt()
+            assert g.damage(encoded, copy=copy) == 2, "not on disk twice"
+            g.boot()
+            for _ in range(2):
+                g.garden("collect")
+            g.halt()
+            g.offline()
+            assert g.start(saved) == "60", copy
+            g.halt()
+            g.boot()
+            g.garden("collect")
+            assert len(g.listing()[0]) == 3, "the damaged start left other than the two programs and their runtime"
+            g.garden("unpin", "app/" + LABEL)
+            g.garden("collect")
+            assert g.listing() == ({}, {})
+
+
+def blobs(build):
+    """A save of the same program again reads the copy of its blobs, which nothing had."""
+    source.image(build, MAC, "frozen")
+    shader = (ROOT / "src/std/paint.wgsl").read_bytes()
+    name = re.search('SHADER str = blob "([^"]+)"', (ROOT / "src/std/paint.g").read_text())[1]
+    with fresh(build) as g:
+        g.boot()
+        seed(g, {"album": f'const TEXT str = blob "{name}"\n' + ALBUM.replace("saved == 0", "saved == 0 && TEXT.len > 0")})
+        saved = g.save("trip")
+        g.garden("collect")
+        g.halt()
+        g.damage(shader)
+        g.boot()
+        assert g.save("trip", "60") == saved
+        g.halt()
+        g.offline()
+        assert g.start(saved) == "60", "a save left the damaged blobs"
+
+
+def capped(build):
+    """Without room for the copy that an older Garden reads, a push of what a saved program has is no failure."""
+    source.image(build, MAC, "frozen")
+    with fresh(build) as g:
+        os.truncate(g.disk, 4 << 30)
+        g.boot()
+        seed(g)
+        saved, encoded = g.save("trip"), g.export("encoder.main", "trip")
+        g.garden("src", "abort", "trip")
+        g.garden("collect")
+        parts = set(g.listing()[0])
+        g.fill(CACHE_MAX - len(encoded) // 2)
+        for n, junk in enumerate(set(g.listing()[0]) - parts):
+            g.garden("pin", f"junk{n}", junk)
+        push = g.profile / "encoder.bin"
+        push.write_bytes(encoded)
+        assert "held already" in g.garden("push", push)
+        g.halt()
+        g.damage(encoded)
+        g.boot()
+        g.refused(saved)
+        assert "stored" in g.garden("push", push)
+        assert g.start(saved) == "60"
 
 
 def slots(build):
@@ -615,6 +691,17 @@ def runtime(build):
         g.garden("pin", "late", saved)
         g.garden("collect")
         assert g.spaces()[cache] == before + 2, "the pin has no binary and runtime that an older Garden finds"
+        artifact = (MAC.parent / "linker/runtime.bin").read_bytes()
+        for copy in range(3):  # Two are in use. A deleted one can still be on the disk.
+            g.halt()
+            g.damage(artifact, copy=copy)
+            g.boot()
+            g.garden("unpin", "late")
+            g.garden("collect")
+            assert g.start(saved) == "60", copy
+            g.garden("collect")
+            assert g.spaces()[cache] == before
+            g.garden("pin", "late", saved)
         g.garden("unpin", "late")
         g.garden("collect")
         assert g.spaces()[cache] == before
@@ -627,11 +714,22 @@ def runtime(build):
         assert g.start(saved) == "60"
         g.halt()
         # Damage to the runtime shows on the Garden that has to read it.
-        artifact = (MAC.parent / "linker/runtime.bin").read_bytes()
         push = g.profile / "runtime.bin"
         push.write_bytes(artifact)
-        for mend in ("push", "run"):
+        for mend in ("save", "push", "run"):
             g.damage(artifact)
+            if mend == "save":  # Its own Garden runs the program without reading the artifact.
+                g.use(build)
+                g.boot()
+                draft(g)
+                assert g.save("trip", "60") == saved
+                g.garden("src", "abort", "trip")
+                g.halt()
+                g.use(later)
+                g.offline()
+                assert g.start(saved) == "60", "a save left the damaged runtime"
+                g.halt()
+                continue
             g.use(later)
             g.offline()
             g.refused(saved)
@@ -652,7 +750,7 @@ def runtime(build):
             g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, slots, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, unread, blobs, capped, slots, runtime)}
 
 
 def main():

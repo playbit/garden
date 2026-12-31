@@ -156,6 +156,11 @@ static const uint8_t* runtime_digest(const uint8_t* image, uint64_t size) {
     return image + SYS_BINARY_RUNTIME;
 }
 
+/* The other entry that the binary under key can have. */
+static void twin_key(uint8_t other[BINARY_KEY], const uint8_t key[BINARY_KEY]) {
+    cache_key(other, key[0] == SAVED_ENTRY ? BINARY_ENTRY : SAVED_ENTRY, key + 1);
+}
+
 #define CACHE_PREFIX (SYS_BINARY_SHARED + sizeof(uint64_t))
 /* Read only the header. A cold collection needs neither an object pool
  * slot nor the compiler. Keep the verified frozen copy authoritative
@@ -190,6 +195,33 @@ static int64_t cache_prefix(
         memcpy(prefix, (const uint8_t*)(uintptr_t)va, CACHE_PREFIX);
     cell_assert(cell_space_close(h) == 0);
     return r < 0 ? r : (int64_t)e.size;
+}
+
+/* The same for a mark. Both entries of a binary hold the same bytes, so a
+ * header that cannot be read in the one is read in the other, and damage to
+ * a copy stops no collection. Twin then says that the other has to stay
+ * too: only a start or a push reads whole bytes, and mends from it. */
+static int64_t mark_prefix(
+    struct kv*    s,
+    int64_t       t,
+    const uint8_t key[BINARY_KEY],
+    uint8_t       prefix[CACHE_PREFIX],
+    bool*         twin) {
+    int64_t size = cache_prefix(s, t, key, prefix);
+    *twin = false;
+    if (size != SYS_E_IO)
+        return size;
+    uint8_t other[BINARY_KEY];
+    twin_key(other, key);
+    int64_t again = cache_prefix(s, t, other, prefix);
+    *twin = again > 0;
+    return *twin ? again : size;
+}
+
+static bool mark_twin(const uint8_t key[BINARY_KEY]) {
+    uint8_t other[BINARY_KEY];
+    twin_key(other, key);
+    return mark_key(other, BINARY_KEY);
 }
 
 /* The entry of a binary. An older init finds only a BINARY_ENTRY, so what
@@ -234,16 +266,17 @@ static int64_t mark_runtime(struct kv* s, int64_t t, const uint8_t* id, bool old
     if (!id)
         return 0;
     uint8_t key[BINARY_KEY], prefix[CACHE_PREFIX];
+    bool    twin;
     for (uint32_t i = 0; i < 2; i++) {
         cache_key(key, older == !i ? BINARY_ENTRY : SAVED_ENTRY, id);
         if (marked(key, BINARY_KEY))
             return 0;
-        int64_t size = cache_prefix(s, t, key, prefix);
+        int64_t size = mark_prefix(s, t, key, prefix, &twin);
         if (size < 0)
             return size;
         if (size > SYS_RUNTIME_HEADER && (uint64_t)size <= SYS_RUNTIME_MAX
             && !memcmp(prefix, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
-            return mark_key(key, BINARY_KEY) ? 0 : SYS_E_FULL;
+            return mark_key(key, BINARY_KEY) && (!twin || mark_twin(key)) ? 0 : SYS_E_FULL;
     }
     return 0;
 }
@@ -351,9 +384,12 @@ static int64_t mark_cache(struct kv* s, int64_t t) {
         if (marks[i].len != BINARY_KEY || marks[i].key[0] == SAVED_RECORD)
             continue;
         uint8_t prefix[CACHE_PREFIX];
-        int64_t size = cache_prefix(s, t, marks[i].key, prefix);
+        bool    twin;
+        int64_t size = mark_prefix(s, t, marks[i].key, prefix, &twin);
         if (size < 0)
             return size;
+        if (twin && !mark_twin(marks[i].key))
+            return SYS_E_FULL;
         r = mark_runtime(
             s, t, runtime_digest(prefix, (uint64_t)size), marks[i].key[0] == BINARY_ENTRY);
         if (r < 0)
