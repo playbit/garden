@@ -151,34 +151,42 @@ func threadTell(_ c: Connection, which: UInt32, thread: UInt32, text: String, wh
 // The files of the branch that a project's conversation belongs to
 // (struct agent_thread_files). Home finds the branch from the thread and
 // asks at each request whether the person lets agents edit it.
-let THREAD_FILE_MAX = 0x40000, THREAD_PATH_MAX = 512, THREAD_PIECE_MAX = 3072
-let FILES_LIST: UInt32 = 1, FILES_READ: UInt32 = 2, FILES_SAVE: UInt32 = 3
+let THREAD_FILE_MAX = 0x400000, THREAD_PATH_MAX = 512, THREAD_PIECE_MAX = 3072, FILES_ENTRIES = 1024
+let FILES_LIST: UInt32 = 1, FILES_READ: UInt32 = 2, FILES_SAVE: UInt32 = 3, FILES_REVISION: UInt32 = 4
+let FILES_BEGIN: UInt32 = 5, FILES_PACK: UInt32 = 6, FILES_PUBLISH: UInt32 = 7
 
 // AGENT_FILES_*, in words that say what an agent can do about it.
 let filesRefusals: [Int64: String] = [
     -1: "not a project's conversation, or not a path inside its branch",
     -301: "the person does not let agents edit this branch, or stopped it. They can allow it with Let Agents Edit on the branch's page. Say so in the conversation and stop",
     -302: "the branch is closed, here or on another device. Nothing can be saved there",
-    -303: "there is no such file or folder",
+    -303: "there is no such file or folder, or no such revision in this branch's history",
     -304: "conflict: somebody saved the file in the meantime, and nothing of yours was saved. An edit can be made again as it is. For a save, read the file again and use its new revision",
     -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",
     -306: "people saved this file while they were apart, so it has several versions. A person has to settle it first: the file's page in Home shows every version, to keep one or edit one. Say so in the conversation, and read the file again after that",
     -307: "that is a folder where a file is needed, or a file where a folder is",
-    -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than 1024 entries",
-    -309: "the project has no room for it, and nothing was saved. A project also holds at most 60 files that are not .g files",
+    -308: "longer than \(THREAD_FILE_MAX) bytes, or a folder with more than \(FILES_ENTRIES) entries",
+    -309: "the project has no room for it, and nothing was saved",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
-    -312: "Garden cannot build a project with a file of that name, and nothing was saved. No part of a path starts with a dot. A .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
+    -312: "Garden cannot build a project with a .g file of that name, and nothing was saved. Under src, or anywhere in a project whose bindings are not in src, a .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
 ]
 
 func threadFilesRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, path: String, offset: Int = 0, size: Int = 0,
                         revision: [UInt8] = [UInt8](repeating: 0, count: 24), digest: [UInt8] = [UInt8](repeating: 0, count: 32),
                         piece: ArraySlice<UInt8> = []) throws -> (files: [[UInt8]], result: Int64) {
+    let r = try threadFilesResult(c, thread, op, path: path, offset: offset, size: size, revision: revision, digest: digest, piece: piece)
+    if r.result < 0 { throw Failure("thread \(thread)\(path.isEmpty ? "" : ", \(oneLine(path))"): " + (filesRefusals[r.result] ?? "refused (\(r.result))")) }
+    return r
+}
+
+func threadFilesResult(_ c: Connection, _ thread: UInt32, _ op: UInt32, path: String, offset: Int = 0, size: Int = 0,
+                       revision: [UInt8] = [UInt8](repeating: 0, count: 24), digest: [UInt8] = [UInt8](repeating: 0, count: 32),
+                       piece: ArraySlice<UInt8> = []) throws -> (files: [[UInt8]], result: Int64) {
     let p = Array(path.utf8)
     if p.count > THREAD_PATH_MAX { throw Failure("the path is \(p.count) bytes: at most \(THREAD_PATH_MAX)") }
     let fields = le32(thread) + le32(op) + le64(UInt64(offset)) + le64(UInt64(size)) + revision + digest + le32(UInt32(p.count)) + le32(0)
     let r = try request(c, AGENT_THREAD_FILES, fields + p + piece, wholeMs: 10000)
-    if r.result < 0 { throw Failure("thread \(thread)\(path.isEmpty ? "" : ", \(oneLine(path))"): " + (filesRefusals[r.result] ?? "refused (\(r.result))")) }
     return (r.records.filter { $0.type == AGENT_THREAD_FILE && $0.payload.count >= 40 }.map { $0.payload }, r.result)
 }
 
@@ -357,7 +365,8 @@ func threadTestEnded(_ c: Connection, thread: UInt32, run: Int) throws -> TestRe
 }
 
 let threadUsage = "usage: garden thread [-n <name>] [--] list | read <thread> [<from>] | say [-a <author>] <thread> <text> | "
-    + "note [-a <author>] <thread> <text> | name <thread> <text> | summary <thread> <text> | agent [<name>] | activity <thread> [<text>]"
+    + "note [-a <author>] <thread> <text> | name <thread> <text> | summary <thread> <text> | agent [<name>] | activity <thread> [<text>] | "
+    + "export <thread> <directory> [<revision>]"
 
 // garden thread <operation>: a line a thread or a message, or what was done.
 func threadCommand(_ instance: Instance, author: String?) throws {
@@ -396,6 +405,12 @@ func threadCommand(_ instance: Instance, author: String?) throws {
         let thread = try number(w[0])
         try withConnection(instance) { c in try threadActivity(c, thread: thread, text: w.count == 2 ? w[1] : nil) }
         say("garden: thread \(thread): " + (w.count == 2 ? "the activity set" : "no activity"))
+    case "export" where w.count == 2 || w.count == 3:
+        let thread = try number(w[0])
+        try withConnection(instance) { c in
+            let r = try threadExport(c, thread: thread, dir: w[1], revision: w.count == 3 ? w[2] : nil)
+            say("garden: thread \(thread): \(r.files) files, revision \(r.revision)")
+        }
     default:
         throw Failure(threadUsage)
     }
