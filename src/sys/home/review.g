@@ -9,6 +9,7 @@
 type Job = rec
   view int,
   source int,
+  revision arr 32 byte,
   window int,
   child opt cell,
   orders opt wchan worker.Order,
@@ -108,6 +109,10 @@ fn advance = {
   if done != std.fs.Ok then job = Job { view = next.view, source = next.source, window = next.window, report = worker.Report { status = done }, picked = -1 }
 }
 
+-- Whether the review that a person began last found that Main has this
+-- revision, or nothing else to review in it.
+fn empty source int, revision std.fs.Digest -> bool = job.view == 0 && job.source == source && !job.working && job.report.status == std.fs.End && std.ap.equal job.revision revision
+
 -- Whether a branch's page waits for its review to begin.
 fn waits v int -> bool = if let w = asked then w.view == 0 && w.source == v else false
 
@@ -148,7 +153,7 @@ fn begin v int, source int, window int, revision std.fs.Digest -> std.fs.Status 
   reports = Some rx
   trim rows
   let child = spawn prog worker.main start
-  job = Job { view = v, source = source, window = window, child = child, orders = Some ask, picked = -1 }
+  job = Job { view = v, source = source, revision = revision, window = window, child = child, orders = Some ask, picked = -1 }
   if tell { } then fs.Ok else fs.Unavailable
 }
 

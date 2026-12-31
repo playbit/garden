@@ -2407,7 +2407,8 @@ The page shows the message with the result, and says when there are newer
 saves. **Review This...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
-page says so. The request is over once Main has the revision or the branch is
+page says so. The request is over once that review is finished or finds
+nothing to review, Main has everything from the branch, or the branch is
 closed. Only a person opens, finishes or merges a review. The tools give the
 request and the results only while both permissions last, so read them before
 **Stop Agents**.

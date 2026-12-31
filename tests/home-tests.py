@@ -295,7 +295,7 @@ def moves(d, agent, thread):
     assert held == {"run": number, "revision": at, "base": r["base"], "message": "Say old.\nThe test passes."}, held
     page(d, "Evening")
     # An agent's words come after what stops agents.
-    d.see('"Stop Tests"[\\s\\S]*"An agent asks you to review an earlier save[\\s\\S]*Say old[\\s\\S]*tests.slow.main at that version: Passed')
+    d.see('"Stop Tests"[\\s\\S]*"An agent asks you to review an earlier save[\\s\\S]*tests.slow.main at that version: Passed[\\s\\S]*Say old')
     d.shot("asked")
     print("A save during a run left the result with the revision that was run, and that one can be reviewed", flush=True)
 

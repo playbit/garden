@@ -489,7 +489,7 @@ struct agent_thread_test {
 
 #define AGENT_TEST_NAME_MAX      128
 #define AGENT_TEST_MESSAGE_MAX   1024
-#define AGENT_TEST_MESSAGE_LINES 12 /* so that the person's page stays in sight */
+#define AGENT_TEST_MESSAGE_LINES 12 /* and no other character that breaks a line or turns it */
 #define AGENT_TEST_OUTPUT_MAX    2048
 
 #define AGENT_TESTS_DENIED   (-321) /* the person does not let agents run tests here */

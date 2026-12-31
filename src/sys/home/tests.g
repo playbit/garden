@@ -140,11 +140,20 @@ fn program name str -> bool = {
   part > 0 && parts > 1
 }
 
+-- U+061C, U+200E and F, U+202A to E and U+2066 to 9.
+fn turns c u32 -> bool = c == 0x61C || c == 0x200E || c == 0x200F || c >= 0x202A && c <= 0x202E || c >= 0x2066 && c <= 0x2069
+
+-- An agent's message is text in a few lines. A control, a separator that
+-- ends a line where no line feed is, or a mark that turns the direction of
+-- the text could make it look like something else.
 fn readable text str -> bool = {
   var lines = 1
-  for c in text {
+  var b = 0
+  while b < text.len {
+    let c, n = std.text.codepoint text b
+    if c == 0xFFFFFFFF || c < 32 && c != 10 || c >= 127 && c < 160 || c == 0x2028 || c == 0x2029 || turns c then return false
     if c == 10 then lines = lines + 1
-    if c < 32 && c != 10 || c == 127 then return false
+    b = b + n
   }
   lines <= std.gateway.TEST_MESSAGE_LINES
 }
@@ -540,10 +549,12 @@ fn wanted w ref Review -> bool = {
   v >= 0 && !over v w.revision
 }
 
--- The branch is closed, or Main has it, or the review of this revision was
--- finished. Main can have a revision while its branch has later saves.
+-- The branch is closed, or Main has all of it, or the review of this
+-- revision was finished or found nothing. Main can also get a revision with
+-- a later one, while the branch has saves after both. Only a review finds
+-- that out.
 fn over v int, revision std.fs.Digest -> bool = {
-  if views.all[v].closed || views.all[v].merged then return true
+  if views.all[v].closed || views.all[v].merged || review.empty v revision then return true
   let name = review.name views.all[v].selector.branch revision
   for i in views.PERSONAL + 1..views.all.len {
     if views.all[i].merged && std.ap.equal views.all[i].selector.filesystem views.all[v].selector.filesystem && data.same views.all[i].review name then return true
@@ -705,11 +716,11 @@ fn of v int, filesystem arr 16 byte, branch int, revision std.fs.Digest -> bool 
 
 fn current v int, revision std.fs.Digest -> bool = std.ap.equal views.all[v].revision revision
 
+-- Apart from what Home says itself.
 fn asking pane ref files.Browser, v int, w ref Review = {
   use std.ui
   ui.box (apart.card true) {
     ui.para (if current v w.revision then "An agent asks you to review this version." else "An agent asks you to review an earlier save of this branch. What was saved here since is not in it.") look.colors.text
-    ui.para w.message look.colors.text
     let i = numbered w.run
     if i >= 0 then {
       var text = buffer 512 byte
@@ -717,6 +728,9 @@ fn asking pane ref files.Browser, v int, w ref Review = {
       data.addtext (ref text) " at that version: "
       data.addtext (ref text) (verdict (ref results[i]))
       ui.para text look.colors.quiet
+    }
+    ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well } {
+      ui.para w.message look.colors.text
     }
     if review.wanted v && files.button 1 "Review This..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
   }

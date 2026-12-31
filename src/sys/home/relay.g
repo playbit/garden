@@ -87,7 +87,7 @@ fn pages size int -> int = (size + 4095) / 4096 * 4096
 
 -- ---- In Home ----
 
--- busy is from a question until its answer. part says that more pieces of
+-- open is while the cell can ask. busy is from a question until its answer. part says that more pieces of
 -- one set of files are to come. cell and incarnation are of the program
 -- that the last answer started, and since is when it came.
 type Slot = rec
@@ -101,6 +101,7 @@ type Slot = rec
   owed bool,
   busy bool,
   part bool,
+  open bool,
   cell int,
   incarnation u64,
   since MonoTime
@@ -115,7 +116,7 @@ fn connect i int -> opt Line = {
   let asks, asked = channel Asked 1
   let answers, answered = channel int 1
   let line = Line { asks, answered, clone answer }
-  slots[i] = Slot { asks = Some asked, answers = Some answers, answer = Some answer, cell = -1 }
+  slots[i] = Slot { asks = Some asked, answers = Some answers, answer = Some answer, cell = -1, open = true }
   Some line
 }
 
@@ -146,6 +147,7 @@ fn source p str, op std.gateway.SourceOp, flags u32 -> bool = {
 fn take i int, event opt Asked = {
   let asked = if let e = event then e else {
     slots[i].asks = None
+    slots[i].open = false
     slots[i].part = false
     return
   }
@@ -198,13 +200,17 @@ fn unfinished message str -> bool = {
   int (load u32 p head) + p.len - head - std.gateway.PIECE < int (load u32 p (head + 4))
 }
 
+-- A cell that ended after it asked sends no more pieces, so the others do
+-- not wait for them.
+fn begun i int, bytes str = { slots[i].part = slots[i].open && unfinished bytes }
+
 fn sendone g ref std.gateway.Gateway, i int -> bool = {
   slots[i].written = 0
   slots[i].full = false
   slots[i].cell = -1
   if let m = question i then {
     let bytes = map slice byte m
-    slots[i].part = unfinished bytes[0..slots[i].size]
+    begun i bytes[0..slots[i].size]
     return std.gateway.forward g bytes[0..slots[i].size]
   }
   false

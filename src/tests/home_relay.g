@@ -63,14 +63,9 @@ fn tested text str, digest arr 32 byte = {
   tests.job = tests.Job { }
 }
 
--- A second request behind the first, and one that promises more than it has.
--- Nothing else that Home may ask, for either cell.
--- A START as another kind of program than one with a window.
--- A size past the memory's end.
--- A cell that takes the place of one whose question is still out would
--- get the answer to it.
 -- Source gathers one set of files at a time, so a cell that has sent a
 -- part of its set goes first until the last part is answered.
+-- Its question was still on the way when it ended.
 fn together = {
   use sys.home.relay std.gateway
   var files = buffer byte
@@ -89,17 +84,39 @@ fn together = {
   assert !relay.next relay.RUN
   relay.take relay.TEST None
   assert relay.next relay.RUN
-  relay.slots[relay.TEST].part = true
+  relay.begun relay.TEST first
+  assert relay.next relay.RUN
+  relay.slots[relay.TEST].open = true
+  relay.begun relay.TEST first
+  assert !relay.next relay.RUN
   relay.answered relay.TEST 6 1
   assert relay.next relay.RUN
 }
 
--- A long message would push the rest of the person's page out of sight.
+-- Whether a message may have these bytes. U+2028, U+2029, U+202E, U+2066 and
+-- U+0085 break or turn a line, and U+2026 is an ellipsis.
+fn odd a int, b int, c int -> bool = {
+  var text = buffer 8 byte
+  push text (byte a)
+  push text (byte b)
+  push text (byte c)
+  sys.home.tests.readable text
+}
+
+-- A second request behind the first, and one that promises more than it has.
+-- Nothing else that Home may ask, for either cell.
+-- A START as another kind of program than one with a window.
+-- A size past the memory's end.
+-- A cell that takes the place of one whose question is still out would
+-- get the answer to it.
 fn main = {
-  use sys.home.relay std.gateway sys.home.tests
+  use sys.home.relay sys.home std.gateway
   together ()
-  assert tests.readable "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
-  assert !tests.readable "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"
+  assert home.tests.readable "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
+  assert !home.tests.readable "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"
+  assert home.tests.readable "Åå, 你好"
+  assert !odd 0xE2 0x80 0xA8 && !odd 0xE2 0x80 0xA9 && !odd 0xE2 0x80 0xAE && !odd 0xE2 0x81 0xA6 && odd 0xE2 0x80 0xA6
+  assert !odd 0x20 0xC2 0x85 && !odd 0x20 0x20 0x09
   let text = "module weather"
   let digest = sha256 text
   let review = gateway.review text digest 0
