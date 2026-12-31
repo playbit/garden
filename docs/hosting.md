@@ -6,7 +6,7 @@ it has no work and wakes with what it stored. This is the service behind that, o
 machine is there already. It counts use and takes no payment. Nothing runs it
 in production.
 
-The [AP](../ap/protocol.md#proposed-service-streams) signs the account in and carries
+The [AP](../ap/protocol.md) signs the account in and carries
 its streams. The service owns the workers. What runs in a worker is an ordinary
 Garden program, sent over the [agent stream](../cell/agent.h) or the compiler's
 [peer stream](firecracker.md#a-batch-of-programs). The service knows neither builds nor tests.
@@ -45,7 +45,8 @@ account. Its mode is 0600, and nothing but the AP may run as its owner.
 An open connection is the account's admission. The AP closes it when the
 account signs out or is revoked, and the service looks for that right before
 each effect. The end of what a client sends means that the client is gone, so
-**a client keeps its sending side open while it wants answers**. Closing a
+**a client keeps its sending side open while it wants answers**. What it sent
+just before it left may be dropped. Closing a
 stream ends that stream and nothing else.
 
 The service reads up to 16 MiB ahead of what the guest takes, so a batch for the
@@ -245,8 +246,8 @@ allocation up as failed, and the client asks for another under a new ID. A unit
 that starts late cannot win: the service took the boot's directory, which run.py
 must make itself.
 
-An account that is revoked loses its streams at once. Its workers stay until
-their deadline.
+An account that is revoked loses its streams within a minute, and at once when the
+AP hears of it. Its workers stay until their deadline.
 
 ## Run it
 
