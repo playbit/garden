@@ -2,7 +2,10 @@
 -- The service has the account from the access point's admission, so no
 -- request here names one. A record is a type, a length and that many
 -- bytes, little endian. The client sends one request and reads its answer
--- up to a Done before the next. Times are milliseconds since 1970.
+-- up to a Done before the next. ACQUIRE, LAUNCH and RELEASE tell each
+-- state until the last, which can take as long as the program runs. The
+-- end of a conversation ends nothing else. Times are milliseconds since
+-- 1970. [The contract](../../docs/hosting.md)
 
 const SERVICE str = "playbit.host/1"
 
@@ -121,7 +124,8 @@ fn release allocation Id -> arr byte = encode Named { RELEASE, 16, allocation }
 fn inspect allocation Id -> arr byte = encode Named { INSPECT, 16, allocation }
 fn collect allocation Id, request Id -> arr byte = encode Collect { OUTCOME, 32, allocation, request }
 
--- A program that the worker's system holds, by its full name.
+-- A program that the worker's system holds, by its full name. The hash is
+-- left to the service, which has the file.
 fn launch allocation Id, boot Id, request Id, program str -> arr byte = {
   var q = Launch { kind = LAUNCH, length = 320, allocation = allocation, boot = boot, request = request }
   std.blit q.label[0..program.len] program
@@ -135,6 +139,12 @@ const ROWS int = 64
 -- The largest record that is kept whole.
 const BODY int = 152
 
+-- An Output is a head and then lines of a log, each of one size.
+const HEAD int = 16
+
+const CHUNK int = 272
+const LINE int = 256
+
 -- No record is longer, whatever its length says.
 const LONGEST int = 1048576
 
@@ -145,6 +155,9 @@ type Reply = rec
   left int,
   rows buffer ROWS Allocation,
   launched opt Launched,
+  chunk buffer CHUNK byte,
+  past int,
+  chunks int,
   output buffer std.compute.OUTPUT byte,
   cut bool,
   over bool,
@@ -155,6 +168,9 @@ fn expect r ref Reply, kind u32 = {
   trim r.body
   trim r.rows
   trim r.output
+  trim r.chunk
+  r.past = 0
+  r.chunks = -1
   r.asked = kind
   r.left = 0
   r.launched = None
@@ -177,7 +193,10 @@ fn take r ref Reply, bytes str -> bool = {
       let end = pos + smaller r.left (bytes.len - pos)
       if load u32 r.head 0 == OUTPUT then {
         for b in bytes[pos..end] {
-          if r.output.len < std.compute.OUTPUT then push r.output b else r.cut = true
+          push r.chunk b
+          if r.chunk.len == (if r.chunks < 0 then HEAD else CHUNK) then {
+            if !line r then return false
+          }
         }
       } else for b in bytes[pos..end] {
         push r.body b
@@ -194,13 +213,33 @@ fn take r ref Reply, bytes str -> bool = {
   true
 }
 
+-- The end of a log says how a program ended, so the oldest lines go first.
+fn line r ref Reply -> bool = {
+  if r.chunks < 0 then r.past = load int r.chunk 0 else {
+    let size = int (load u32 r.chunk 8)
+    if size > LINE then return false
+    let over = r.output.len + size - std.compute.OUTPUT
+    if over > 0 then {
+      r.cut = true
+      let kept = copy r.output[over..r.output.len]
+      trim r.output
+      for b in kept { push r.output b }
+    }
+    for b in r.chunk[12..12 + size] { push r.output b }
+  }
+  r.chunks = r.chunks + 1
+  if r.past > r.chunks && r.chunks > 0 then r.cut = true
+  trim r.chunk
+  true
+}
+
 fn smaller a int, b int -> int = if a < b then a else b
 
 fn expected kind u32, length int -> bool = match kind {
   ALLOCATION => length == 152
   LAUNCHED => length == 104
   DONE => length == 8
-  OUTPUT => true
+  OUTPUT => length >= HEAD && (length - HEAD) % CHUNK == 0 && length <= HEAD + 32 * CHUNK
   _ => false
 }
 

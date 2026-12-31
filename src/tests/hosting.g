@@ -40,6 +40,7 @@ fn reset = {
   ends = true
   fate = sys.hosting.Completed
   code = 0
+  past = 0
   asked = arr 8 int
   opened = 0
 }
@@ -65,6 +66,8 @@ fn serve doors rchan sys.home.workers.Open = {
   }
 }
 
+-- What goes on is told as far as it is, and the answer stays open until
+-- the client hangs up.
 fn converse mine sys.hosting.Id, requests rchan arr byte, answers ref Wire = {
   loop {
     let request = if let r = recv requests then r else return
@@ -80,9 +83,15 @@ fn converse mine sys.hosting.Id, requests rchan arr byte, answers ref Wire = {
       fault.after = 0
       return
     }
+    if result == GOES then {
+      if let _ = recv requests then panic "a request before the last answer was over\n"
+      return
+    }
     say answers sys.hosting.DONE (encode sys.hosting.Done { kind, i32 result })
   }
 }
+
+const GOES int = -1
 
 -- A record in pieces that end where no field does.
 fn say answers ref Wire, kind u32, body str = {
@@ -158,16 +167,16 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
   }
   if kind == hosting.ACQUIRE then {
     let q = try decode hosting.Acquire request
-    for i in 0..workers.len {
-      if ap.equal workers[i].account mine && ap.equal workers[i].row.request q.request then {
-        row answers (ref workers[i]) heard
-        return hosting.OK
-      }
+    var slot = 0
+    while slot < workers.len && !(ap.equal workers[slot].account mine && ap.equal workers[slot].row.request q.request) {
+      slot = slot + 1
     }
-    if fault.refuse != 0 then return fault.refuse
-    add mine q.request (int q.seconds)
-    row answers (ref workers[workers.len - 1]) heard
-    return hosting.OK
+    if slot == workers.len then {
+      if fault.refuse != 0 then return fault.refuse
+      add mine q.request (int q.seconds)
+    }
+    row answers (ref workers[slot]) heard
+    return if workers[slot].row.state == hosting.Booting then GOES else hosting.OK
   }
   let i = locate mine request[8..24]
   if i < 0 then return hosting.E_NONE
@@ -175,13 +184,14 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
   pass w
   if kind == hosting.INSPECT then {
     row answers w heard
+    if let l = w.launch then if heard then say answers hosting.LAUNCHED (encode l)
     return hosting.OK
   }
   if kind == hosting.RELEASE then {
     w.released = true
     close w hosting.Released
     row answers w heard
-    return hosting.OK
+    return if w.row.state == hosting.Ended then hosting.OK else GOES
   }
   if kind == hosting.LAUNCH then {
     let q = try decode hosting.Launch request
@@ -192,11 +202,22 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
   }
   let l = if let launched = w.launch then launched else return hosting.E_NONE
   if !ap.equal l.request request[request.len - (if kind == hosting.LAUNCH then 288 else 16)..request.len - (if kind == hosting.LAUNCH then 272 else 0)] then return hosting.E_NONE
-  if heard then {
-    say answers hosting.LAUNCHED (encode l)
-    if l.state == hosting.Completed && kind == hosting.OUTCOME then say answers hosting.OUTPUT WORDS
-  }
+  if heard then say answers hosting.LAUNCHED (encode l)
+  if l.state == hosting.Waiting || l.state == hosting.Pending then return GOES
+  if l.state == hosting.Completed && heard then say answers hosting.OUTPUT (log WORDS)
   hosting.OK
+}
+
+-- A log with one line in it, and as many before it as past says.
+global past int
+
+fn log text str -> buffer 288 byte = {
+  var out = buffer 288 byte
+  for _ in 0..288 { push out 0 }
+  store out 0 (past + 1)
+  store out 24 (u32 text.len)
+  std.blit out[28..28 + text.len] text
+  out
 }
 
 fn add mine sys.hosting.Id, request sys.hosting.Id, seconds int = {

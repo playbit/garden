@@ -115,6 +115,7 @@ fn main = {
   workers.shared.woken = Some woken
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
+  vectors ()
   simple ()
   crowd ()
   acquired ()
@@ -163,7 +164,7 @@ fn acquired = {
   hosting.fault.after = sys.hosting.ACQUIRE
   var g = issue ()
   assert ready (compute.ask g compute.Acquire)
-  assert hosting.workers.len == 1 && hosting.opened == 2
+  assert hosting.workers.len == 1
   let _ = compute.ask g compute.Release
   hosting.reset ()
   begin "the acquire itself is lost"
@@ -179,11 +180,12 @@ fn launched = {
   begin "the answer to the launch is lost"
   hosting.fault.after = sys.hosting.LAUNCH
   hosting.code = 3
+  hosting.past = 40
   var g = issue ()
   assert ready (compute.ask g compute.Acquire)
   assert done (compute.ask g compute.Run)
   assert workers.jobs[0].result.code == 3 && !compute.passed (ref workers.jobs[0].result)
-  assert asked sys.hosting.LAUNCH == 1 && hosting.opened == 2
+  assert asked sys.hosting.LAUNCH == 1
   let _ = compute.ask g compute.Release
 }
 
@@ -201,7 +203,7 @@ fn watching = {
   settle Away
   hosting.ends = true
   assert done (try recv answers)
-  assert asked sys.hosting.LAUNCH == 1 && hosting.opened == 2
+  assert asked sys.hosting.LAUNCH == 1
   let _ = compute.ask g compute.Release
 }
 
@@ -328,4 +330,48 @@ fn abandoned = {
   }
   settle Over
   assert hosting.workers[0].released && asked sys.hosting.LAUNCH == 0
+}
+
+-- The service's own example of a conversation, tests/firecracker/hosting.json.
+const ACQUIRE str = "010000003800000001010101010101010101010101010101736d616c6c0000000000000000000000776f726b6572000000000000000000005802000000000000"
+
+const ENDED str = "6500000098000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b001010101010101010101010101010101736d616c6c0000000000000000000000776f726b65720000000000000000000004000000010000000100000000000000000000100000000000e3dfcaa2010000e8e6dfcaa2010000c00ae9caa2010000a0f2dfcaa2010000b80b0000000000000000003000000000"
+const LAUNCHED str = "6600000068000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b00202020202020202020202020202020203000000010000000300000000000000070000000000000000000000000000000000000000000000d0eadfcaa2010000b8eedfcaa2010000"
+const OUTPUT str = "670000002001000001000000000000000000000000000000003d596a1f44f618030000006f6b0a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+const RELEASE str = "0400000010000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+
+fn unhex text str -> buffer 400 byte = {
+  var out = buffer 400 byte
+  var i = 0
+  while i < text.len {
+    push out (digit text[i] * 16 + digit text[i + 1])
+    i = i + 2
+  }
+  out
+}
+
+fn digit c byte -> byte = if c >= 97 then c - 87 else c - 48
+
+fn filled b byte -> sys.hosting.Id = {
+  var id = arr 16 byte
+  for i in 0..16 { id[i] = b }
+  id
+}
+
+fn vectors = {
+  use sys.hosting std.ap
+  print "home_workers: the service's vectors\n"
+  let request = hosting.acquire (filled 1) "small" "worker" 600
+  assert ap.equal request (unhex ACQUIRE)
+  let release = hosting.release (filled 160)
+  assert ap.equal release (unhex RELEASE)
+  var r = hosting.Reply { }
+  hosting.expect (ref r) hosting.OUTCOME
+  let ended = unhex ENDED
+  for k in 0..ended.len { assert hosting.take (ref r) ended[k..k + 1] }
+  assert r.rows.len == 1 && r.rows[0].state == hosting.Ended && r.rows[0].reason == hosting.Released && r.rows[0].cpums == 3000
+  assert hosting.take (ref r) (unhex LAUNCHED) && hosting.take (ref r) (unhex OUTPUT)
+  let l = try r.launched
+  assert l.state == hosting.Completed && l.code == 0 && ap.equal l.request (filled 2)
+  assert ap.equal r.output "ok\n" && !r.cut && !r.over
 }

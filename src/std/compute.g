@@ -26,9 +26,9 @@ type Refusal = enum#u32 Denied#0 | Quota#1 | Capacity#2 | Spent#3 | Busy#4 | Off
 const OUTPUT int = 2048
 
 -- How a program ended on the worker. Only an exit has a code. A stopped
--- program and one that never got going say nothing about what it tests.
--- cut says that output is only the beginning of what it wrote.
-type End = enum#u32 Exited#0 | Faulted#1 | Stopped#2 | Unstarted#3
+-- program says nothing about what it tests.
+-- cut says that output is only the end of what it wrote.
+type End = enum#u32 Exited#0 | Faulted#1 | Stopped#2
 
 type Result = rec
   end End,

@@ -12,7 +12,7 @@ const MEMORY int = 512
 const MINUTES int = 10
 
 -- The worker's Garden, which holds the test by its full name.
-const SYSTEM str = "tests"
+const SYSTEM str = "worker"
 
 const TEST str = "tests.hello.main"
 
@@ -111,6 +111,9 @@ global shown bool
 -- When the whole inventory was read last.
 global looked MonoTime
 
+-- Whether rows are of this account and not only of nobody yet.
+global known bool
+
 -- The job whose tool holds the grant, and whether it asked for the run.
 global given bool
 
@@ -154,6 +157,7 @@ fn account number u64 = {
 
 fn forget = {
   trim rows
+  known = false
   listed = false
   doomed = Doomed { }
   stale = false
@@ -204,10 +208,16 @@ fn connect = {
   connected = true
 }
 
--- One request and its whole answer. False when the answer never came, and
--- then nobody here knows whether the request arrived.
-fn exchange kind u32, request arr byte -> bool = {
+-- One request and its answer. Silent when none came, and then nobody here
+-- knows whether the request arrived. Begun has the first state of
+-- something that goes on. The service would tell each state up to the
+-- last, but this keeper has to hear its tool meanwhile, so it hangs up and
+-- asks again later.
+type Heard = enum#u32 Silent#0 | Begun#1 | Whole#2
+
+fn exchange kind u32, request arr byte -> Heard = {
   let deadline = monotime () + PATIENCE
+  let goes = kind == hosting.ACQUIRE || kind == hosting.LAUNCH || kind == hosting.RELEASE
   hosting.expect (ref reply) kind
   var good = select {
     send line.tx request ok => ok
@@ -219,18 +229,24 @@ fn exchange kind u32, request arr byte -> bool = {
       recv shared.woken _ => { }
       until deadline => good = false
     }
+    if good && goes && !reply.over && serving == generation && (reply.rows.len > 0 || started ()) then {
+      hangup ()
+      return Begun
+    }
   }
-  if good && reply.over && serving == generation then return true
+  if good && reply.over && serving == generation then return Whole
   hangup ()
-  false
+  Silent
 }
+
+fn started -> bool = if let _ = reply.launched then true else false
 
 -- ---- What comes next ----
 
 type Step = enum#u32 Nothing#0 | List#1 | Acquire#2 | Launch#3 | Collect#4 | Inspect#5 | Release#6 | End#7
 
--- Outcome and worker are looked at in turn.
-global turn bool
+-- The service said that the launch is over. Its output is there to fetch.
+global told bool
 
 fn live a ref hosting.Allocation -> bool = a.state == hosting.Booting || a.state == hosting.Ready
 
@@ -253,7 +269,7 @@ fn plan -> Step = {
       if j.worker.state == hosting.Booting then return Inspect
       if j.ran == Unsent && running then return Launch
       if shown && monotime () - looked > pace * 5 then return List
-      if j.ran == Sent && !turn then Collect else Inspect
+      if j.ran == Sent && told then Collect else Inspect
     }
     Over | Refused => Collect
   }
@@ -264,7 +280,7 @@ fn act step Step -> bool = {
   let i = current ()
   match step {
     List => {
-      if !exchange hosting.LIST (hosting.list ()) then return false
+      if exchange hosting.LIST (hosting.list ()) != Whole then return false
       if reply.result != hosting.OK then {
         hangup ()
         return false
@@ -273,18 +289,16 @@ fn act step Step -> bool = {
       for r in 0..reply.rows.len { learn (ref reply.rows[r]) }
       listed = true
       looked = monotime ()
+      known = true
     }
     Acquire => return acquire i
     Launch => return launch i
     Collect => return collect i
-    Inspect => {
-      turn = false
-      return inspect i
-    }
+    Inspect => return inspect i
     Release => {
       let worker = jobs[i].worker.id
-      if !exchange hosting.RELEASE (hosting.release worker) then return false
-      return inspect i
+      if exchange hosting.RELEASE (hosting.release worker) == Silent then return false
+      if reply.rows.len > 0 then learn (ref reply.rows[reply.rows.len - 1])
     }
     End => return end ()
     Nothing => { }
@@ -304,9 +318,10 @@ fn acquire i int -> bool = {
     commit jobs
   }
   let request = j.request
-  if !exchange hosting.ACQUIRE (hosting.acquire request SIZE SYSTEM (MINUTES * 60)) then return false
-  if reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].request request then {
-    learn (ref reply.rows[0])
+  if exchange hosting.ACQUIRE (hosting.acquire request SIZE SYSTEM (MINUTES * 60)) == Silent then return false
+  let last = reply.rows.len - 1
+  if last >= 0 && same reply.rows[last].request request then {
+    learn (ref reply.rows[last])
     return true
   }
   refused i (if reply.result == hosting.E_LIMIT then compute.Quota else if reply.result == hosting.E_BUSY then compute.Capacity else if reply.result == hosting.E_REFUSED then compute.Denied else compute.Failed)
@@ -325,7 +340,7 @@ fn launch i int -> bool = {
   let j = ref jobs[i]
   j.ran = Sent
   commit jobs
-  if !exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch TEST) then return false
+  if exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch TEST) == Silent then return false
   if reply.result != hosting.OK then {
     jobs[i].ran = Never
     jobs[i].why = std.compute.Failed
@@ -338,19 +353,20 @@ fn launch i int -> bool = {
 -- The launch is not there. While the worker lives it could still be on
 -- its way, so only the end of the worker makes that certain.
 fn collect i int -> bool = {
-  turn = true
   let j = ref jobs[i]
-  if !exchange hosting.OUTCOME (hosting.collect j.worker.id j.launch) then return false
-  if reply.result == hosting.OK then {
-    settle i
-    return true
-  }
+  if exchange hosting.OUTCOME (hosting.collect j.worker.id j.launch) != Whole then return false
+  if reply.result == hosting.OK then settle i else missing i
+  true
+}
+
+-- The service has no such launch. While the worker lives it could still be
+-- on its way, so only the end of the worker makes that certain.
+fn missing i int = {
   if jobs[i].have == Over then {
     jobs[i].ran = Never
     jobs[i].why = std.compute.Failed
   } else jobs[i].release = true
   commit jobs
-  true
 }
 
 fn settle i int = {
@@ -358,10 +374,10 @@ fn settle i int = {
   let l = if let launched = reply.launched then launched else return
   if !same l.request j.launch then return
   match l.state {
-    hosting.Waiting | hosting.Pending => if j.have == Over && now () > j.worker.ended + 60000 then j.ran = Lost else return
+    hosting.Waiting | hosting.Pending => return
     hosting.Completed => {
       j.ran = Finished
-      j.result.end = if l.code == -1 then std.compute.Stopped else if l.code == -2 then std.compute.Faulted else if l.flags % 2 == 0 then std.compute.Unstarted else std.compute.Exited
+      j.result.end = if l.code == -1 then std.compute.Stopped else if l.code == -2 then std.compute.Faulted else std.compute.Exited
       j.result.code = l.code
       j.result.cut = reply.cut
       j.result.output = reply.output
@@ -373,11 +389,20 @@ fn settle i int = {
 }
 
 -- The service has no such worker any more, and with it nothing to ask.
+-- The service has no such worker any more, and with it nothing to ask.
 fn inspect i int -> bool = {
   let worker = jobs[i].worker.id
-  if !exchange hosting.INSPECT (hosting.inspect worker) then return false
+  if exchange hosting.INSPECT (hosting.inspect worker) != Whole then return false
   if reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].id worker then {
     learn (ref reply.rows[0])
+    if jobs[i].ran != Sent then return true
+    if let l = reply.launched then {
+      if same l.request jobs[i].launch then {
+        if l.state == hosting.Completed then told = true else settle i
+        return true
+      }
+    }
+    missing i
     return true
   }
   jobs[i].have = Over
@@ -391,7 +416,7 @@ fn inspect i int -> bool = {
 fn end -> bool = {
   let chosen = doomed
   doomed = Doomed { }
-  if !exchange hosting.INSPECT (hosting.inspect chosen.worker) then return false
+  if exchange hosting.INSPECT (hosting.inspect chosen.worker) != Whole then return false
   stale = reply.result != hosting.OK || reply.rows.len != 1 || !same reply.rows[0].id chosen.worker || !same reply.rows[0].boot chosen.boot || !live (ref reply.rows[0])
   if !stale then {
     let i = find reply.rows[0].request
@@ -399,7 +424,8 @@ fn end -> bool = {
       jobs[i].release = true
       commit jobs
     }
-    if !exchange hosting.RELEASE (hosting.release chosen.worker) then return false
+    if exchange hosting.RELEASE (hosting.release chosen.worker) == Silent then return false
+    if reply.rows.len > 0 then learn (ref reply.rows[reply.rows.len - 1])
   }
   listed = false
   true
@@ -575,6 +601,7 @@ fn issue seen u64 -> opt std.compute.Grant = {
   shared.asks = Some asked
   grant = job.request
   given = true
+  told = false
   poke ()
   Some std.compute.Grant { asks }
 }
