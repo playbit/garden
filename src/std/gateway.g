@@ -1,5 +1,5 @@
--- Home's scene, gateway, account, vault, llm, service, clipboard and peer
--- channels.
+-- Home's scene, gateway, clipboard, account, vault, llm, service, peer and
+-- pairs channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -60,8 +60,8 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account, vault, llm, service, clipboard and peer grants
--- before launching a packaged Home or sending Input to a source Home.
+-- Init queues the optional clipboard, account, vault, llm, service, peer and
+-- pairs grants before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 -- The llm cell's is the Channel to open conversations on (SYS_BOOT_CLIENT_LLM).

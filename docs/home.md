@@ -1546,8 +1546,10 @@ A root with `home=` and `gpu=` gives Home the display when it omits
 end for the first-frame acknowledgement. Next comes the gateway record,
 then a clipboard channel, an account channel, the vault's control
 channel, the writer that opens conversations with the
-[llm cell](llm_plan.md) and the
-[peer port](kvts.md) for each configured service.
+[llm cell](llm_plan.md), the one that asks the access point for the
+[hosting service](#hosted-workers), the [peer port](kvts.md) and, with
+that port, a [vault](vault.md) compartment for paired Gardens' secrets,
+each only on a boot that has it.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home

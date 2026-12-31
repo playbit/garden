@@ -195,6 +195,7 @@ fn received h ref std.gateway.Home, services ref Services, packet opt arr byte =
 -- each is a select's case beside a default (docs/lang.md 4, "Limits"),
 -- lost when 16 wait untaken in the service's queue, as it is when the
 -- Channel closed.
+-- workers.keeper runs as long as this does, on a boot that has the service.
 fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home, services ref Services = {
   if let a = h.account then {
     sharing.hasaccount = true
@@ -214,9 +215,11 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
   }
-  if let door = h.service then workers.offer door
-  workers.open ()
-  let _ = spawn coro workers.keeper
+  let _ = if let door = h.service then {
+    workers.offer door
+    workers.open ()
+    Some (spawn coro workers.keeper)
+  } else None
   var frames = 0
   loop {
     use std.ui
