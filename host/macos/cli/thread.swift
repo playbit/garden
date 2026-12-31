@@ -161,7 +161,7 @@ let filesRefusals: [Int64: String] = [
     -301: "the person does not let agents edit this branch, or stopped it. They can allow it with Let Agents Edit on the branch's page. Say so in the conversation and stop",
     -302: "the branch is closed, here or on another device. Nothing can be saved there",
     -303: "there is no such file or folder, or no such revision in this branch's history",
-    -304: "conflict: the file changed after you read it, and nothing was saved. Read it again and save with its new revision",
+    -304: "conflict: somebody saved the file in the meantime, and nothing of yours was saved. An edit can be made again as it is. For a save, read the file again and use its new revision",
     -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",
     -306: "people saved this file while they were apart, so it has several versions. A person has to settle it first: the file's page in Home shows every version, to keep one or edit one. Say so in the conversation, and read the file again after that",
     -307: "that is a folder where a file is needed, or a file where a folder is",
@@ -206,6 +206,42 @@ func threadFile(_ c: Connection, thread: UInt32, path: String) throws -> (bytes:
 }
 
 func revisionText(_ file: [UInt8]) -> String { file[0..<24].map { String(format: "%02x", $0) }.joined() }
+
+// Where each line of a text begins. A last line needs no line feed.
+func fileLines(_ bytes: [UInt8]) -> [Int] {
+    var starts = bytes.isEmpty ? [] : [0]
+    for (i, b) in bytes.enumerated() where b == 10 && i + 1 < bytes.count { starts.append(i + 1) }
+    return starts
+}
+
+// Some whole lines of a text, from line on, and how many the text has.
+func filePart(_ bytes: [UInt8], line: Int, count: Int?) throws -> (text: String, lines: Int) {
+    let starts = fileLines(bytes)
+    guard line >= 1, line <= starts.count else { throw Failure("line \(line): the file has \(starts.count) lines") }
+    if let count, count < 1 { throw Failure("count: at least one line") }
+    let last = min(count ?? starts.count, starts.count - line + 1) + line - 1
+    let end = last < starts.count ? starts[last] : bytes.count
+    return (String(decoding: bytes[starts[line - 1]..<end], as: UTF8.self), starts.count)
+}
+
+// Save the file with new in place of old, which it has once. The save is
+// over the revision that old was found in. The new one is not given: an
+// agent that read only a part could save that over the whole file with it.
+func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new: String) throws {
+    if old.isEmpty { throw Failure("old is empty: give the text to replace") }
+    if Array(old.utf8) == Array(new.utf8) { throw Failure("old and new are the same: nothing was saved") }
+    let read = try threadFile(c, thread: thread, path: path)
+    var bytes = Data(read.bytes)
+    let piece = Data(old.utf8)
+    guard let at = bytes.range(of: piece) else {
+        throw Failure("\(oneLine(path)): old is not in the file as it is now, and nothing was saved. Read that part again")
+    }
+    if bytes.range(of: piece, in: at.lowerBound + 1..<bytes.count) != nil {
+        throw Failure("\(oneLine(path)): old is in the file more than once, and nothing was saved. Give more of the text around it")
+    }
+    bytes.replaceSubrange(at, with: Data(new.utf8))
+    _ = try threadSave(c, thread: thread, path: path, bytes: Array(bytes), revision: read.revision)
+}
 
 // The whole file saved over revision, or a new file with none: its new
 // revision. The last request saves. One that ends sooner changes nothing.

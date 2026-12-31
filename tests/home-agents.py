@@ -61,6 +61,7 @@ def nothing(agent, why, thread):
     """No request about the branch's files gets through."""
     agent.refused(why, "thread_files", thread=thread)
     agent.refused(why, "thread_file", thread=thread, path="app.g")
+    agent.refused(why, "thread_edit", thread=thread, path="app.g", old="Hello", new="late")
     agent.refused(why, "thread_save", thread=thread, path="late.txt", text="late")
 
 
@@ -195,6 +196,7 @@ def first(d):
     got = agent("thread_file", thread=thread, path="notes/long.txt")
     assert got["text"] == long and got["revision"] == made["revision"]
     assert agent("thread_files", thread=thread, path="notes")["files"][0]["name"] == "long.txt"
+    parts(agent, thread, long)
     assert agent("thread_save", thread=thread, path="empty.txt", text="") and agent("thread_file", thread=thread, path="empty.txt")["text"] == ""
     largest = "x" * 0x400000
     agent("thread_save", thread=thread, path="largest.txt", text=largest)
@@ -259,6 +261,42 @@ def first(d):
     agent("thread_files", thread=thread)
     agent.end()
     return thread
+
+
+def parts(agent, thread, long):
+    """A long file is read some lines at a time and changed a piece at a time."""
+    at = dict(thread=thread, path="notes/long.txt")
+    part = agent("thread_file", line=10, count=2, **at)
+    assert part["text"] == "9 grüße\n10 grüße\n" and (part["line"], part["lines"]) == (10, 1500), part
+    assert "revision" not in part, "a part could be saved over the whole file"
+    assert agent("thread_file", line=1500, **at)["text"] == "1499 grüße\n" == agent("thread_file", line=1500, count=9, **at)["text"]
+    assert agent("thread_file", count=1, **at)["text"] == "0 grüße\n"
+    for line in 0, 1501:
+        agent.refused("the file has 1500 lines", "thread_file", line=line, **at)
+    agent.refused("at least one line", "thread_file", line=1, count=0, **at)
+    before = agent("thread_file", **at)["revision"]
+    agent.refused("not in the file", "thread_edit", old="1500 grüße", new="x", **at)
+    agent.refused("more than once", "thread_edit", old="99 grüße\n", new="x", **at)
+    agent.refused("old is empty", "thread_edit", old="", new="x", **at)
+    agent.refused("the same", "thread_edit", old="\n99 grüße\n", new="\n99 grüße\n", **at)
+    agent.refused("no such file", "thread_edit", thread=thread, path="none.txt", old="a", new="b")
+    assert agent("thread_file", **at)["revision"] == before, "a refused edit saved"
+    # Three x are two places for xx.
+    agent("thread_save", thread=thread, path="notes/x.txt", text="xxx")
+    agent.refused("more than once", "thread_edit", thread=thread, path="notes/x.txt", old="xx", new="y")
+    agent("thread_edit", thread=thread, path="notes/x.txt", old="xxx", new="")
+    assert agent("thread_file", thread=thread, path="notes/x.txt")["text"] == ""
+    made = agent("thread_edit", old="\n99 grüße\n", new="\nneun\nund\n", **at)
+    assert "revision" not in made, "with it a part could be saved over the whole file"
+    want = long.replace("\n99 grüße\n", "\nneun\nund\n")
+    got = agent("thread_file", **at)
+    assert got["text"] == want and got["lines"] == 1501 and got["revision"] != before
+    # An edit keeps what somebody saved after the agent read, and a whole save from before it is refused.
+    agent("thread_edit", old="1499 grüße\n", new="", **at)
+    agent.refused("conflict", "thread_save", text=want, revision=got["revision"], **at)
+    agent("thread_edit", old="\nneun\nund\n", new="\n99 grüße\n", **at)
+    assert agent("thread_file", **at)["text"] == long.replace("1499 grüße\n", "")
+    print("A long file was read in parts and changed in pieces, and an edit that could go wrong saved nothing", flush=True)
 
 
 def second(d, thread):

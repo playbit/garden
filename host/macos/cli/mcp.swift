@@ -51,7 +51,7 @@ var graphOnly = false
 // The person let agents edit one branch, and Garden's source is not in it.
 // Input would let the agent press what the person did not let it do.
 var projectOnly = false
-let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "thread_tests", "thread_test", "thread_test_stop", "thread_review", "src"]
+let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_edit", "thread_save", "thread_tests", "thread_test", "thread_test_stop", "thread_review", "src"]
 let projectSource = ["show", "list", "find", "check", "hash", "log", "diff"]
 var servedInstance: String? = nil
 var ending: sig_atomic_t = 0 // set by the host's signal; the loop ends the server
@@ -363,7 +363,7 @@ let tools: [Tool] = [
              + "wait (the person's, after the last of an agent's: no agent has answered them yet), the ref of the source "
              + "graph it names, where its changes land, the session its work goes into before a commit, which Home "
              + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. The conversation "
-             + "of a project's branch has no ref and no session, and garden_thread_files, garden_thread_file and garden_thread_save "
+             + "of a project's branch has no ref and no session, and garden_thread_files, garden_thread_file, garden_thread_edit and garden_thread_save "
              + "reach its files. Its messages wait only while the person lets agents edit that branch. Read a waiting thread with "
              + "garden_thread_read, answer with garden_thread_say. Refused when the instance has no home (home=<cell>).",
          properties: [:], required: [], readOnly: true),
@@ -408,15 +408,26 @@ let tools: [Tool] = [
     Tool(name: "garden_thread_files",
          description: "The files and folders of the project's branch that a conversation without a ref belongs to, one folder at a time: "
              + "a line each, its name, then its size or folder. Refused unless the person pressed Let Agents Edit on the branch's page, "
-             + "as garden_thread_file and garden_thread_save are.",
+             + "as garden_thread_file, garden_thread_edit and garden_thread_save are.",
          properties: ["thread": prop("integer", "the thread's number"),
                       "path": prop("string", "a folder in the branch, as notes/2026; the branch itself by default")],
          required: ["thread"], readOnly: true),
     Tool(name: "garden_thread_file",
-         description: "Read a text file of a project's branch: its text, at most \(THREAD_FILE_MAX) bytes, and its revision, which "
-             + "garden_thread_save takes.",
-         properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g")],
+         description: "Read a text file of a project's branch: its text, at most \(THREAD_FILE_MAX) bytes, its number of lines, and its "
+             + "revision, which garden_thread_save takes. Read a file of more than about 40 KB in parts, with line and count. A part comes "
+             + "without a revision, so that it cannot be saved over the whole file: change that one with garden_thread_edit.",
+         properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
+                      "line": prop("integer", "the first line of a part, from 1"),
+                      "count": prop("integer", "how many lines the part has; to the end of the file by default")],
          required: ["thread", "path"], readOnly: true),
+    Tool(name: "garden_thread_edit",
+         description: "Replace one piece of a file of a project's branch, which the person sees at once. The rest of the file stays as it is "
+             + "at that moment, so it takes no revision and gives none. Refused, with nothing saved, when old is not in the file or is there more than "
+             + "once, and as a conflict when somebody saved the file at the same time: make the same edit again.",
+         properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
+                      "old": prop("string", "the text to replace, exactly as the file has it, with enough around it to be there once"),
+                      "new": prop("string", "the text to put there; empty to remove old")],
+         required: ["thread", "path", "old", "new"], readOnly: false),
     Tool(name: "garden_thread_save",
          description: "Save a file of a project's branch, whole, which the person sees at once. With the revision that "
              + "garden_thread_file gave, it replaces the file, and is refused as a conflict when somebody saved it since: read it again. "
@@ -434,7 +445,9 @@ let tools: [Tool] = [
          description: "Build a project's branch and run one program from it, then wait for its end. The revision is the one that garden_thread_tests "
              + "gives, and is refused if somebody saved since. The program gets \(TEST_SECONDS) seconds, \(TEST_MIB) MiB and no window, file or "
              + "network, so choose one that needs none and ends by itself. The result is of exactly that revision. Each call uses one of "
-             + "the runs that the person allowed, also when the source does not build. Home runs one test at a time.",
+             + "the runs that the person allowed, also when the source does not build. Home runs one test at a time. In 'words:18 assert failed', "
+             + "words is the function and 18 its 18th statement. Count only the outermost ones: no use line, and a loop, an if or a block "
+             + "with all that is in it as one.",
          properties: ["thread": prop("integer", "the thread's number"), "program": prop("string", "the program's full name, as tests.greeting.main"),
                       "revision": prop("string", "the branch's revision")],
          required: ["thread", "program", "revision"], readOnly: false),
@@ -1357,7 +1370,21 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let text = String(validatingUTF8: r.bytes.map { CChar(bitPattern: $0) } + [0]), text.utf8.count == r.bytes.count else {
             throw Failure("\(oneLine(path)): \(r.bytes.count) bytes that are not text")
         }
-        return ToolResult(lines: ["revision \(r.revision)", text], structured: ["path": path, "revision": r.revision, "text": text])
+        let first = try a.int("line"), count = try a.int("count")
+        if first == nil && count == nil {
+            return ToolResult(lines: ["revision \(r.revision)", text],
+                              structured: ["path": path, "revision": r.revision, "lines": fileLines(r.bytes).count, "text": text])
+        }
+        let part = try filePart(r.bytes, line: first ?? 1, count: count)
+        return ToolResult(lines: ["from line \(first ?? 1) of \(part.lines)", part.text],
+                          structured: ["path": path, "line": first ?? 1, "lines": part.lines, "text": part.text])
+    case "garden_thread_edit":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
+        guard let old = try a.string("old") else { throw RPCError(-32602, "old: the text to replace") }
+        guard let new = try a.string("new") else { throw RPCError(-32602, "new: the text to put there") }
+        try threadEdit(try connection(try a.instance), thread: UInt32(thread), path: path, old: old, new: new)
+        return ToolResult(lines: ["\(oneLine(path)): saved"], structured: ["path": path])
     case "garden_thread_save":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
@@ -1644,7 +1671,7 @@ func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any]
     case "initialize":
         return ["protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": (projectOnly ? ["tools": [:], "logging": [:]] : ["tools": [:], "resources": [:], "logging": [:]]) as [String: Any],
-                "serverInfo": ["name": "garden", "version": "M6"], "instructions": projectOnly ? "Use garden_thread_files, garden_thread_file and garden_thread_save for the files of the conversation's branch, garden_thread_tests and garden_thread_test to test it where the person allows that, garden_thread_review to ask them to review a tested revision, and garden_src to read Garden's own source, as with find main main." : graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
+                "serverInfo": ["name": "garden", "version": "M6"], "instructions": projectOnly ? "Use garden_thread_files, garden_thread_file, garden_thread_edit and garden_thread_save for the files of the conversation's branch, garden_thread_tests and garden_thread_test to test it where the person allows that, garden_thread_review to ask them to review a tested revision, and garden_src to read Garden's own source, as with find main main." : graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
     case "ping": return [:]
     case "tools/list": return ["tools": tools.map(toolJSON)]
     case "tools/call": return try callTool(params)

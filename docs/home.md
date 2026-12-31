@@ -2323,6 +2323,16 @@ read a file with several versions until a person settles it on its page. An
 agent that may edit cannot run anything. It cannot delete a file, or make,
 close, review or merge a branch.
 
+A harness takes only so much text in one answer, 25,000 tokens in Claude
+Code, and `src/tests/ui_edit.g` with its 64 KB is more. So an agent can
+read some lines of a file and replace one piece of it. `garden mcp`
+does both on the Mac, over the requests above. It reads the whole file,
+finds the old text, which must be there exactly once, and saves the file
+over the revision it just read. What somebody saved before that read
+stays, and a save after it makes a conflict. A part comes without a
+revision and an edit gives none, so a part cannot be saved over the whole
+file by mistake.
+
 **Let Agents Run Tests** is a permission of its own. The page offers it once
 agents may edit the branch, and takes it only from a person. It lets an
 agent build the branch and run one program from it, 20 times in all. The
