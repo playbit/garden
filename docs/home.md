@@ -2331,7 +2331,8 @@ does both on the Mac, over the requests above. It reads the whole file,
 finds the old text, which must be there exactly once, and saves the file
 over the revision it just read. What somebody saved before that read
 stays, and a save after it makes a conflict. A part comes without a
-revision, so it cannot be saved over the whole file by mistake.
+revision and an edit gives none, so a part cannot be saved over the whole
+file by mistake.
 
 An agent that the service starts for such a conversation has these four
 tools, the conversation's own and `garden_src`, which only reads

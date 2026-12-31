@@ -217,7 +217,7 @@ def first(d):
     agent("src", operation="list", args=["main", "std.session"])
     # The longest names that Source takes, and as many other files.
     agent("thread_save", thread=thread, path="a/b/c/d/e/f/g/" + "h" * 64 + ".g", text="fn more -> int = 1\n")
-    for n in range(57):
+    for n in range(56):
         agent("thread_save", thread=thread, path=f"notes/{n}.txt", text=str(n))
     agent.refused("no room", "thread_save", thread=thread, path="notes/57.txt", text="one too many")
     agent.refused("name exists", "thread_save", thread=thread, path="notes/1.txt", text="again")
@@ -276,13 +276,19 @@ def parts(agent, thread, long):
     agent.refused("the same", "thread_edit", old="\n99 grüße\n", new="\n99 grüße\n", **at)
     agent.refused("no such file", "thread_edit", thread=thread, path="none.txt", old="a", new="b")
     assert agent("thread_file", **at)["revision"] == before, "a refused edit saved"
+    # Three x are two places for xx.
+    agent("thread_save", thread=thread, path="notes/x.txt", text="xxx")
+    agent.refused("more than once", "thread_edit", thread=thread, path="notes/x.txt", old="xx", new="y")
+    agent("thread_edit", thread=thread, path="notes/x.txt", old="xxx", new="")
+    assert agent("thread_file", thread=thread, path="notes/x.txt")["text"] == ""
     made = agent("thread_edit", old="\n99 grüße\n", new="\nneun\nund\n", **at)
+    assert "revision" not in made, "with it a part could be saved over the whole file"
     want = long.replace("\n99 grüße\n", "\nneun\nund\n")
     got = agent("thread_file", **at)
-    assert got["text"] == want and got["lines"] == 1501 and got["revision"] == made["revision"] != before
+    assert got["text"] == want and got["lines"] == 1501 and got["revision"] != before
     # An edit keeps what somebody saved after the agent read, and a whole save from before it is refused.
     agent("thread_edit", old="1499 grüße\n", new="", **at)
-    agent.refused("conflict", "thread_save", text=want, revision=made["revision"], **at)
+    agent.refused("conflict", "thread_save", text=want, revision=got["revision"], **at)
     agent("thread_edit", old="\nneun\nund\n", new="\n99 grüße\n", **at)
     assert agent("thread_file", **at)["text"] == long.replace("1499 grüße\n", "")
     print("A long file was read in parts and changed in pieces, and an edit that could go wrong saved nothing", flush=True)

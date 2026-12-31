@@ -160,7 +160,7 @@ let filesRefusals: [Int64: String] = [
     -301: "the person does not let agents edit this branch, or stopped it. They can allow it with Let Agents Edit on the branch's page. Say so in the conversation and stop",
     -302: "the branch is closed, here or on another device. Nothing can be saved there",
     -303: "there is no such file or folder",
-    -304: "conflict: the file changed after you read it, and nothing was saved. Read it again and save with its new revision",
+    -304: "conflict: somebody saved the file in the meantime, and nothing of yours was saved. An edit can be made again as it is. For a save, read the file again and use its new revision",
     -305: "a file with this name exists, and nothing was saved. Read it, then save with its revision",
     -306: "people saved this file while they were apart, so it has several versions. A person has to settle it first: the file's page in Home shows every version, to keep one or edit one. Say so in the conversation, and read the file again after that",
     -307: "that is a folder where a file is needed, or a file where a folder is",
@@ -216,9 +216,10 @@ func filePart(_ bytes: [UInt8], line: Int, count: Int?) throws -> (text: String,
     return (String(decoding: bytes[starts[line - 1]..<end], as: UTF8.self), starts.count)
 }
 
-// The file with new in place of old, which it has once: its new revision.
-// The save is over the revision that old was found in.
-func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new: String) throws -> String {
+// Save the file with new in place of old, which it has once. The save is
+// over the revision that old was found in. The new one is not given: an
+// agent that read only a part could save that over the whole file with it.
+func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new: String) throws {
     if old.isEmpty { throw Failure("old is empty: give the text to replace") }
     if Array(old.utf8) == Array(new.utf8) { throw Failure("old and new are the same: nothing was saved") }
     let read = try threadFile(c, thread: thread, path: path)
@@ -231,7 +232,7 @@ func threadEdit(_ c: Connection, thread: UInt32, path: String, old: String, new:
         throw Failure("\(oneLine(path)): old is in the file more than once, and nothing was saved. Give more of the text around it")
     }
     bytes.replaceSubrange(at, with: Data(new.utf8))
-    return try threadSave(c, thread: thread, path: path, bytes: Array(bytes), revision: read.revision)
+    _ = try threadSave(c, thread: thread, path: path, bytes: Array(bytes), revision: read.revision)
 }
 
 // The whole file saved over revision, or a new file with none: its new

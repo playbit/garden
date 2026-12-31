@@ -422,8 +422,8 @@ let tools: [Tool] = [
          required: ["thread", "path"], readOnly: true),
     Tool(name: "garden_thread_edit",
          description: "Replace one piece of a file of a project's branch, which the person sees at once. The rest of the file stays as it is "
-             + "at that moment, so no revision is needed. Refused, with nothing saved, when old is not in the file or is there more than "
-             + "once, and as a conflict when somebody saved the file at the same time.",
+             + "at that moment, so it takes no revision and gives none. Refused, with nothing saved, when old is not in the file or is there more than "
+             + "once, and as a conflict when somebody saved the file at the same time: make the same edit again.",
          properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
                       "old": prop("string", "the text to replace, exactly as the file has it, with enough around it to be there once"),
                       "new": prop("string", "the text to put there; empty to remove old")],
@@ -1358,8 +1358,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
         guard let old = try a.string("old") else { throw RPCError(-32602, "old: the text to replace") }
         guard let new = try a.string("new") else { throw RPCError(-32602, "new: the text to put there") }
-        let revision = try threadEdit(try connection(try a.instance), thread: UInt32(thread), path: path, old: old, new: new)
-        return ToolResult(lines: ["\(oneLine(path)): saved, revision \(revision)"], structured: ["path": path, "revision": revision])
+        try threadEdit(try connection(try a.instance), thread: UInt32(thread), path: path, old: old, new: new)
+        return ToolResult(lines: ["\(oneLine(path)): saved"], structured: ["path": path])
     case "garden_thread_save":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
