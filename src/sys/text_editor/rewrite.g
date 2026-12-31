@@ -166,7 +166,6 @@ fn begin = {
   say "Asking the model..."
   let _ = std.ui.set (ref field) text ""
   phase = Working
-  typing = false
   job.task = Some (spawn coro converse models)
 }
 
@@ -284,6 +283,7 @@ fn line -> str = {
 
 fn panel = {
   use std.ui
+  typing = false
   let now = phase
   if now == Closed then return
   ui.box { w = ui.FILL, gap = 8 } {
