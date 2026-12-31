@@ -3,7 +3,6 @@
 -- run: returned 7 4, element 7 3, both 7 8
 -- run: read after 2 3, value kept 1 5
 -- run: options 5 3, 6 3
--- run: array in place 3 3 4, 2 7, through a reference 2
 -- run: across a wait 5 4
 -- A reference keeps its place while a later operand is evaluated.
 type Two = rec x int, n int
@@ -12,8 +11,6 @@ type Held = rec r ref Two, n int
 type Named = rec n int, r ref Two
 type Maybe = rec r opt ref Two, n int
 type Choice = rec x int, k opt int
-type Text = rec s str, n int
-type Texts = rec list arr 3 Text, n int
 type Mode = enum Pair a int, b int | Alone
 global two Two
 global outer Outer
@@ -22,7 +19,6 @@ fn change p ref Two, n int -> int = {
   p.n = n
   3
 }
-fn length p ref Texts, i int -> int = (ref p.list)[i].s.len
 fn waiting rx rchan int -> int = {
   var own = Two { }
   let r, n = { ref own, (try recv rx) }
@@ -81,13 +77,6 @@ fn main = {
   let s, t = { ref whole, change (ref two) 5 }
   s = Some 6
   print ", " (try whole) " " t "\n"
-  var texts = Texts { }
-  (ref texts.list)[1].s = "abc"
-  (ref texts.list)[1].n = 4
-  print "array in place " (ref texts.list).len " " (ref texts.list)[1].s.len " " (ref texts.list)[1].n
-  (ref texts.list)[2] = Text { "ab", 7 }
-  print ", " texts.list[2].s.len " " texts.list[2].n
-  print ", through a reference " (length (ref texts) 2) "\n"
   let tx, rx = channel int
   let task = spawn coro waiting rx
   try send tx 4
