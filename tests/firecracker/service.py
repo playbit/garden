@@ -692,15 +692,18 @@ def hangup(bench):
         guest.guest(START, start(bench.program("cell_stop.main"), label))
     mine = {name: (i, n) for i, (n, name) in cells(agent).items()}
     agent.guest(4, struct.pack("<IIQ", mine["one"][0], 0, mine["one"][1]))
-    before, target = cells(agent), mine["two"]
-    check("a client that stays can stop a program", mine["one"][0] not in before and target[0] in before, before)
+    target = mine["two"]
+
+    def lives(i, n):  # the program may start a child meanwhile, so not the whole list
+        return cells(agent).get(i, (0,))[0] == n
+    check("a client that stays can stop a program", not lives(*mine["one"]) and lives(*target), mine)
     late = bench.give(a)
     os.kill(bench.service.pid, signal.SIGSTOP)
     late.s.sendall(hosting.record(4, struct.pack("<IIQ", target[0], 0, target[1])))
     late.close()
     os.kill(bench.service.pid, signal.SIGCONT)
     time.sleep(.3)
-    check("nor does one reach its guest", cells(agent) == before, cells(agent))
+    check("nor does one reach its guest", lives(*target), cells(agent))
     # The same while run.py holds it for the answer that another client waits for.
     late, vm = bench.give(a), boots.state(bench.run(a))["vm_pid"]
     os.kill(vm, signal.SIGSTOP)
@@ -714,7 +717,7 @@ def hangup(bench):
     while agent.read()[0] != 107:
         pass
     time.sleep(.5)
-    check("also with more behind it", cells(agent) == before, cells(agent))
+    check("also with more behind it", lives(*target), cells(agent))
     # More than the service holds, before the client reads an answer.
     late = bench.give(a)
     os.kill(vm, signal.SIGSTOP)
