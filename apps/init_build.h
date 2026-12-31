@@ -267,8 +267,10 @@ static int64_t mark_roots(struct kv* s, int64_t t) {
          * Refuse before the sweep writes anything. A v1-only store still collects. */
         if (c.key_len == COMPILED_KEY && !installation_granted)
             return INIT_E_COMPILER;
-        if (c.key_len == BINARY_KEY && rooted(c.key + 1))
-            r = mark_binary(s, t, c.key + 1, older_needs(c.key + 1));
+        if (c.key_len == BINARY_KEY && in_use(c.key + 1))
+            r = mark_key(c.key, c.key_len) ? 0 : SYS_E_FULL;
+        else if (c.key_len == BINARY_KEY && rooted(c.key + 1))
+            r = mark_binary(s, t, c.key + 1, true);
         struct build_metadata m;
         if (c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
             && rooted_row(c.key, &m) && !mark_key(c.key, c.key_len))
