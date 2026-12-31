@@ -3354,7 +3354,7 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     if (installed_panel && boot_again()) {
         /* vm_reap_previous has collected the old operator and presenter. */
         static const char* const paths[] = {
-            "/review/display", "/metrics/panel", "/metrics/presented"
+            "/review/display", "/review/started", "/metrics/panel", "/metrics/presented"
         };
         for (uint32_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
             int64_t r = linux_call6(

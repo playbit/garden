@@ -567,11 +567,14 @@ startup](measurements/pi5-protected-home.md#touch-recovery-on-the-glass).
 If Home appears, no row was selected. To reach Pi OS from a running
 standalone desktop, briefly press and release the board power button.
 
-For a confirmed desktop, Bedrock listens during startup while Home
-renders. A gesture stops the desktop and restarts Bedrock into the menu.
-For an unconfirmed or unreadable selection it listens for up to 2.5 seconds
-before charging an attempt or rejecting the selection. The menu takes input
-only from the built-in panel. The KVM and injected contacts cannot select a row.
+Bedrock gives the gesture up to 2.5 seconds, including retries if the
+touchscreen is missing from the first scan. Once the panel is present,
+a confirmed desktop starts immediately. The first modeset for Home ends
+gesture detection. The next page flip still confirms the foundation.
+An earlier gesture stops the desktop and restarts Bedrock into the menu.
+An unconfirmed or unreadable selection waits for the gesture before
+charging an attempt or rejecting the selection. Only the built-in panel
+can select a row.
 
 * **Start Garden** continues the ordinary boot. Waiting ten seconds
   does the same. Opening the menu spends no boot attempt.
