@@ -1,0 +1,606 @@
+-- Work on Playbit's machines for the account that is signed in. This
+-- coroutine alone talks to the hosting service and decides what is asked of
+-- it. A tool gets a std.compute.Grant, which is good for one worker.
+--
+-- A job is committed before each request that could start something. When
+-- an answer is lost, the job is looked up under the account that asked, and
+-- nothing is started again.
+
+const SIZE str = "small"
+const CPUS int = 1
+const MEMORY int = 512
+const MINUTES int = 10
+
+-- The worker's Garden, which holds the test by its full name.
+const SYSTEM str = "tests"
+
+const TEST str = "tests.hello.main"
+
+-- Granted waits for the tool to ask. Asked may have reached the service.
+-- Held has a worker. Over has none any more, and Refused never had.
+type Have = enum#u32 Granted#0 | Wanted#1 | Asked#2 | Held#3 | Over#4 | Refused#5
+
+-- Sent may have reached the worker. Never surely did not. Lost is what
+-- nobody can tell any more.
+type Ran = enum#u32 Unsent#0 | Sent#1 | Never#2 | Finished#3 | Lost#4
+
+-- request and launch are what the service knows these two by, whatever
+-- becomes of the conversation. before ends the person's permission to get
+-- a worker, in milliseconds since 1970.
+type Job = rec
+  account hosting.Id,
+  request hosting.Id,
+  launch hosting.Id,
+  before int,
+  have Have,
+  why std.compute.Refusal,
+  ran Ran,
+  release bool,
+  worker hosting.Allocation,
+  result std.compute.Result
+
+-- One unfinished job an account. The rest are for the page to show.
+const LIMIT int = 8
+
+persist jobs buffer LIMIT Job
+
+fn finished j ref Job -> bool = (j.have == Over || j.have == Refused) && j.ran != Sent
+
+-- The unfinished job of the account that is signed in, or -1. It stays the
+-- current one while the conversation is down.
+fn current -> int = {
+  for i in 0..jobs.len { if same jobs[i].account who && !finished (ref jobs[i]) then return i }
+  -1
+}
+
+fn find request hosting.Id -> int = {
+  for i in 0..jobs.len { if std.ap.equal jobs[i].request request then return i }
+  -1
+}
+
+fn pending -> bool = {
+  for i in 0..jobs.len { if !finished (ref jobs[i]) then return true }
+  false
+}
+
+-- ---- The conversation ----
+
+-- What the access point's client answers to a request for the service. The
+-- account is the one that the access point admitted.
+type Door = enum#u32 Opened#0 | Unavailable#1 | Denied#2 | Busy#3 | Unsupported#4 | Offline#5 | Changed#6
+
+type Conversation = rec
+  door Door,
+  account hosting.Id,
+  tx opt wchan arr byte,
+  rx opt rchan arr byte
+
+type Open = rec generation u64, reply wchan Conversation
+
+-- The keeper alone uses the ends in here and in line. Everybody else
+-- changes what it goes by and wakes it.
+type Shared = rec
+  door opt wchan Open,
+  wake opt wchan bool,
+  woken opt rchan bool,
+  asks opt rchan std.compute.Ask,
+  tool opt cell
+
+global shared Shared
+global line Conversation
+global reply hosting.Reply
+
+-- The account's generation in this boot, as Home last heard it, and the
+-- one that the keeper works for. Zero is signed out.
+global generation u64
+
+global serving u64
+
+-- The account of the serving generation once the access point said it.
+global who hosting.Id
+
+global connected bool
+
+-- The service's workers for this account. They are its inventory, which
+-- says nothing about which instances the access point sees.
+global rows buffer hosting.ROWS hosting.Allocation
+
+global listed bool
+global shown bool
+
+-- When the whole inventory was read last.
+global looked MonoTime
+
+-- The job whose tool holds the grant, and whether it asked for the run.
+global given bool
+
+global grant hosting.Id
+global running bool
+
+type Waiting = rec busy bool, op std.compute.Op, reply opt wchan std.compute.Answer
+
+global waiting arr 8 Waiting
+
+-- The worker that a person ended, and the boot that was on screen.
+type Doomed = rec some bool, worker hosting.Id, boot hosting.Id
+
+global doomed Doomed
+global stale bool
+
+const PATIENCE Duration = 10sec
+
+-- How long to wait before looking at a worker again. A test looks sooner.
+global pace Duration = 1sec
+
+fn now -> int = int (walltime () / 1000000)
+fn same a hosting.Id, b hosting.Id -> bool = std.ap.equal a b
+
+fn poke = {
+  select {
+    send shared.wake true _ => { }
+    default => { }
+  }
+}
+
+-- Another account, or none. What the last one was shown goes at once. Its
+-- job stays and waits for that account.
+fn account number u64 = {
+  if number == generation then return
+  generation = number
+  forget ()
+  poke ()
+  std.ui.again ()
+}
+
+fn forget = {
+  trim rows
+  listed = false
+  doomed = Doomed { }
+  stale = false
+}
+
+fn hangup = {
+  line = Conversation { door = Offline }
+  connected = false
+  listed = false
+}
+
+-- Take the grant back. The tool ends with its cell.
+fn revoke = {
+  shared.asks = None
+  shared.tool = None
+  given = false
+  running = false
+  for i in 0..waiting.len { waiting[i] = Waiting { } }
+}
+
+-- A conversation for the account of this moment, or why there is none.
+fn connect = {
+  let answer, opened = channel Conversation 1
+  let asked = select {
+    send shared.door Open { serving, answer } ok => ok
+    default => false
+  }
+  let deadline = monotime () + PATIENCE
+  hangup ()
+  while asked && serving == generation {
+    select {
+      recv opened conversation => {
+        if let c = conversation then line = c
+        break
+      }
+      recv shared.woken _ => { }
+      until deadline => break
+    }
+  }
+  let zero = arr 16 byte
+  if line.door != Opened then return
+  if serving != generation || same line.account zero || !same who zero && !same who line.account then {
+    hangup ()
+    line.door = Changed
+    return
+  }
+  who = line.account
+  connected = true
+}
+
+-- One request and its whole answer. False when the answer never came, and
+-- then nobody here knows whether the request arrived.
+fn exchange kind u32, request arr byte -> bool = {
+  let deadline = monotime () + PATIENCE
+  hosting.expect (ref reply) kind
+  var good = select {
+    send line.tx request ok => ok
+    until deadline => false
+  }
+  while good && !reply.over && serving == generation {
+    select {
+      recv line.rx bytes => good = if let some = bytes then hosting.take (ref reply) some else false
+      recv shared.woken _ => { }
+      until deadline => good = false
+    }
+  }
+  if good && reply.over && serving == generation then return true
+  hangup ()
+  false
+}
+
+-- ---- What comes next ----
+
+type Step = enum#u32 Nothing#0 | List#1 | Acquire#2 | Launch#3 | Collect#4 | Inspect#5 | Release#6 | End#7
+
+-- Outcome and worker are looked at in turn.
+global turn bool
+
+fn live a ref hosting.Allocation -> bool = a.state == hosting.Booting || a.state == hosting.Ready
+
+-- Without its tool a job is only brought to an end. A program that may be
+-- running gets to finish, because its outcome is what the job was for.
+fn leaving j ref Job -> bool = j.release || !(given && same grant j.request) && j.ran != Sent
+
+fn plan -> Step = {
+  if !listed then return List
+  if doomed.some then return End
+  let i = current ()
+  if i < 0 then return if shown then List else Nothing
+  let j = ref jobs[i]
+  match j.have {
+    Granted => if leaving j then Acquire else if shown then List else Nothing
+    Wanted | Asked => Acquire
+    Held => {
+      if !live (ref j.worker) then return Inspect
+      if leaving j then return Release
+      if j.worker.state == hosting.Booting then return Inspect
+      if j.ran == Unsent && running then return Launch
+      if shown && monotime () - looked > pace * 5 then return List
+      if j.ran == Sent && !turn then Collect else Inspect
+    }
+    Over | Refused => Collect
+  }
+}
+
+-- False when the conversation ended before the answer.
+fn act step Step -> bool = {
+  let i = current ()
+  match step {
+    List => {
+      if !exchange hosting.LIST (hosting.list ()) then return false
+      if reply.result != hosting.OK then {
+        hangup ()
+        return false
+      }
+      trim rows
+      for r in 0..reply.rows.len { learn (ref reply.rows[r]) }
+      listed = true
+      looked = monotime ()
+    }
+    Acquire => return acquire i
+    Launch => return launch i
+    Collect => return collect i
+    Inspect => {
+      turn = false
+      return inspect i
+    }
+    Release => {
+      let worker = jobs[i].worker.id
+      if !exchange hosting.RELEASE (hosting.release worker) then return false
+      return inspect i
+    }
+    End => return end ()
+    Nothing => { }
+  }
+  true
+}
+
+-- Commit before the request goes out. After a lost answer the inventory
+-- was read first, so what is asked for again here is not there. The same
+-- request never gets a second worker.
+fn acquire i int -> bool = {
+  use std.compute
+  let j = ref jobs[i]
+  if leaving j || now () > j.before then return refused i compute.Expired
+  if j.have == Wanted then {
+    j.have = Asked
+    commit jobs
+  }
+  let request = j.request
+  if !exchange hosting.ACQUIRE (hosting.acquire request SIZE SYSTEM (MINUTES * 60)) then return false
+  if reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].request request then {
+    learn (ref reply.rows[0])
+    return true
+  }
+  refused i (if reply.result == hosting.E_LIMIT then compute.Quota else if reply.result == hosting.E_BUSY then compute.Capacity else if reply.result == hosting.E_REFUSED then compute.Denied else compute.Failed)
+}
+
+fn refused i int, why std.compute.Refusal -> bool = {
+  jobs[i].have = Refused
+  jobs[i].why = why
+  commit jobs
+  true
+}
+
+-- Once, and never again. The commit comes first, so a launch that nobody
+-- answered for is asked after and not repeated.
+fn launch i int -> bool = {
+  let j = ref jobs[i]
+  j.ran = Sent
+  commit jobs
+  if !exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch TEST) then return false
+  if reply.result != hosting.OK then {
+    jobs[i].ran = Never
+    jobs[i].why = std.compute.Failed
+    jobs[i].release = true
+    commit jobs
+  } else settle i
+  true
+}
+
+-- The launch is not there. While the worker lives it could still be on
+-- its way, so only the end of the worker makes that certain.
+fn collect i int -> bool = {
+  turn = true
+  let j = ref jobs[i]
+  if !exchange hosting.OUTCOME (hosting.collect j.worker.id j.launch) then return false
+  if reply.result == hosting.OK then {
+    settle i
+    return true
+  }
+  if jobs[i].have == Over then {
+    jobs[i].ran = Never
+    jobs[i].why = std.compute.Failed
+  } else jobs[i].release = true
+  commit jobs
+  true
+}
+
+fn settle i int = {
+  let j = ref jobs[i]
+  let l = if let launched = reply.launched then launched else return
+  if !same l.request j.launch then return
+  match l.state {
+    hosting.Waiting | hosting.Pending => if j.have == Over && now () > j.worker.ended + 60000 then j.ran = Lost else return
+    hosting.Completed => {
+      j.ran = Finished
+      j.result.end = if l.code == -1 then std.compute.Stopped else if l.code == -2 then std.compute.Faulted else if l.flags % 2 == 0 then std.compute.Unstarted else std.compute.Exited
+      j.result.code = l.code
+      j.result.cut = reply.cut
+      j.result.output = reply.output
+    }
+    hosting.Unknown => j.ran = Lost
+    hosting.Refused | hosting.Never => j.ran = Never
+  }
+  commit jobs
+}
+
+-- The service has no such worker any more, and with it nothing to ask.
+fn inspect i int -> bool = {
+  let worker = jobs[i].worker.id
+  if !exchange hosting.INSPECT (hosting.inspect worker) then return false
+  if reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].id worker then {
+    learn (ref reply.rows[0])
+    return true
+  }
+  jobs[i].have = Over
+  if jobs[i].ran == Sent then jobs[i].ran = Lost
+  commit jobs
+  true
+}
+
+-- Only what was on screen. A worker that started again since is another
+-- boot, which nobody chose to end.
+fn end -> bool = {
+  let chosen = doomed
+  doomed = Doomed { }
+  if !exchange hosting.INSPECT (hosting.inspect chosen.worker) then return false
+  stale = reply.result != hosting.OK || reply.rows.len != 1 || !same reply.rows[0].id chosen.worker || !same reply.rows[0].boot chosen.boot || !live (ref reply.rows[0])
+  if !stale then {
+    let i = find reply.rows[0].request
+    if i >= 0 then {
+      jobs[i].release = true
+      commit jobs
+    }
+    if !exchange hosting.RELEASE (hosting.release chosen.worker) then return false
+  }
+  listed = false
+  true
+}
+
+-- What the service says of a worker goes into its job and its row. A
+-- worker that this Home had given up on is not left running.
+fn learn a ref hosting.Allocation = {
+  var r = 0
+  while r < rows.len && !same rows[r].id a.id { r = r + 1 }
+  if r < rows.len then rows[r] = copy a else if r < hosting.ROWS then push rows (copy a)
+  let i = find a.request
+  if i < 0 || !same jobs[i].account who then return
+  let j = ref jobs[i]
+  j.worker = copy a
+  if a.state != hosting.Ended then {
+    if j.have == Held then return
+    if j.have == Over || j.have == Refused then j.release = true
+    j.have = Held
+  } else {
+    if j.have == Over then return
+    j.why = if a.ready == 0 then std.compute.Failed else std.compute.Spent
+    j.have = Over
+  }
+  commit jobs
+}
+
+-- ---- The grant ----
+
+-- A question from the tool. It can wait for eight answers.
+fn hear question opt std.compute.Ask = {
+  use std.compute
+  let ask = if let q = question then q else {
+    revoke ()
+    return
+  }
+  let i = find grant
+  if i < 0 then return
+  if ask.op == compute.Acquire && jobs[i].have == Granted then jobs[i].have = Wanted
+  if ask.op == compute.Run && jobs[i].have != Granted then running = true
+  if ask.op == compute.Release && !jobs[i].release then {
+    jobs[i].release = true
+    commit jobs
+  }
+  let tx = clone ask.reply
+  var w = 0
+  while w < waiting.len && waiting[w].busy { w = w + 1 }
+  if w < waiting.len then waiting[w] = Waiting { true, ask.op, Some tx } else select {
+    send tx compute.Refused { compute.Busy } _ => { }
+    default => { }
+  }
+}
+
+fn verdict op std.compute.Op, j ref Job -> opt std.compute.Answer = {
+  use std.compute
+  match op {
+    compute.Acquire => {
+      if j.have == Refused then return Some compute.Refused { j.why }
+      if j.have == Over then return Some compute.Refused { j.why }
+      if j.release then return Some compute.Refused { compute.Spent }
+      if j.have == Held && j.worker.state == hosting.Ready then Some compute.Ready else None
+    }
+    compute.Run => {
+      if j.ran == Finished then return Some compute.Done { j.result }
+      if j.ran == Lost then return Some compute.Unknown
+      if j.have == Granted then return Some compute.Refused { compute.Denied }
+      if j.ran == Never || j.have == Refused || j.have == Over && j.ran == Unsent then return Some compute.Refused { j.why }
+      if j.release && j.ran == Unsent then Some compute.Refused { compute.Spent } else None
+    }
+    compute.Release => if finished j then Some compute.Released else None
+  }
+}
+
+fn answer = {
+  if !given then return
+  let i = find grant
+  if i < 0 then return
+  for w in 0..waiting.len {
+    if waiting[w].busy then if let said = verdict waiting[w].op (ref jobs[i]) then {
+      select {
+        send waiting[w].reply said _ => { }
+        default => { }
+      }
+      waiting[w] = Waiting { }
+    }
+  }
+}
+
+-- ---- The keeper ----
+
+-- Whether there is a reason to talk to the service. Another account's job
+-- is none, once it is known whose turn it is.
+fn wanted -> bool = {
+  if serving == 0 then return false
+  shown || doomed.some || (if same who (arr 16 byte) then pending () else current () >= 0)
+}
+
+-- The grant of an earlier run of Home went with its tool.
+fn recall = {
+  var changed = false
+  for i in 0..jobs.len {
+    if jobs[i].have == Granted || jobs[i].have == Wanted then {
+      jobs[i].have = Refused
+      jobs[i].why = std.compute.Expired
+      changed = true
+    }
+  }
+  if changed then commit jobs
+}
+
+fn keeper = {
+  recall ()
+  var delay = pace
+  var due = monotime ()
+  loop {
+    if serving != generation then {
+      serving = generation
+      who = arr 16 byte
+      hangup ()
+      revoke ()
+      delay = pace
+      due = monotime ()
+    }
+    answer ()
+    let active = wanted ()
+    if connected && !active then hangup ()
+    let step = if active && connected then plan () else Nothing
+    let idle = !active || connected && step == Nothing
+    if !idle && (due <= monotime () || hurried step) then {
+      let ok = if connected then act step else {
+        connect ()
+        connected
+      }
+      if !ok then {
+        due = monotime () + delay
+        delay = if delay < pace * 16 then delay * 2 else pace * 30
+      } else if step != Nothing then {
+        due = monotime () + (if step == List && current () < 0 then pace * 5 else pace)
+        delay = pace
+      }
+      std.ui.again ()
+      continue
+    }
+    select {
+      recv shared.woken _ => { }
+      recv shared.asks question => hear question
+      recv line.rx _ => hangup ()
+      until (if idle then None else Some due) => { }
+    }
+  }
+}
+
+-- What a person or the tool waits for is not held back by the pace of
+-- looking. Each of these changes the job, so none repeats by itself.
+fn hurried step Step -> bool = step == Acquire || step == Launch || step == End
+
+-- ---- What a person does ----
+
+-- Permission for one worker of the account that was on screen.
+fn issue seen u64 -> opt std.compute.Grant = {
+  if seen != generation || serving != generation || !connected || !listed || current () >= 0 then return None
+  var ids = arr 32 byte
+  if !randombytes ids then return None
+  var job = Job { account = who, before = now () + MINUTES * 60000 }
+  std.blit job.request[0..16] ids[0..16]
+  std.blit job.launch[0..16] ids[16..32]
+  let slot = place ()
+  if slot < 0 then return None
+  revoke ()
+  if slot == jobs.len then push jobs job else jobs[slot] = job
+  commit jobs
+  let asks, asked = channel std.compute.Ask 1
+  shared.asks = Some asked
+  grant = job.request
+  given = true
+  poke ()
+  Some std.compute.Grant { asks }
+}
+
+-- One tool with one grant.
+fn start seen u64 -> bool = {
+  if let permission = issue seen then {
+    shared.tool = spawn cell std.compute.once permission
+    return true
+  }
+  false
+}
+
+-- Where the next job goes: a place of its own, or that of the oldest one
+-- that is finished, or -1.
+fn place -> int = {
+  if jobs.len < LIMIT then return jobs.len
+  var oldest = -1
+  for i in 0..jobs.len {
+    if finished (ref jobs[i]) && (oldest < 0 || jobs[i].before < jobs[oldest].before) then oldest = i
+  }
+  oldest
+}
+
+fn stop worker hosting.Id, boot hosting.Id = {
+  doomed = Doomed { true, worker, boot }
+  stale = false
+  poke ()
+}

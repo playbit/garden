@@ -1,0 +1,210 @@
+-- A hosting service in memory, for tests. It speaks playbit.host/1 on the
+-- Channels that the access point's client would hand over, and it fails
+-- where it is told to.
+type Worker = rec
+  account sys.hosting.Id,
+  row sys.hosting.Allocation,
+  launch opt sys.hosting.Launched,
+  released bool
+
+type Wire = rec out wchan arr byte
+
+-- What goes wrong. before loses the next request of that kind and after
+-- loses its answer. Each ends the conversation once.
+type Fault = rec before u32, after u32, refuse int
+
+global workers buffer 8 Worker
+global fault Fault
+
+-- The account that is signed in, as the access point would say it.
+global account sys.hosting.Id
+
+-- Whether a worker gets ready and a program ends by itself.
+global boots bool = true
+
+global ends bool = true
+global fate sys.hosting.Progress = sys.hosting.Completed
+global code int
+
+const WORDS str = "hello from a worker\n"
+
+-- What was asked, by kind, and how many conversations there were.
+global asked arr 8 int
+
+global opened int
+
+fn reset = {
+  trim workers
+  fault = Fault { }
+  boots = true
+  ends = true
+  fate = sys.hosting.Completed
+  code = 0
+  asked = arr 8 int
+  opened = 0
+}
+
+fn stamp n int -> sys.hosting.Id = {
+  var id = arr 16 byte
+  if !randombytes id then panic "no random bytes\n"
+  id[0] = byte (n + 1)
+  id
+}
+
+-- One conversation after another, as the access point's client has them.
+fn serve doors rchan sys.home.workers.Open = {
+  loop {
+    let open = if let o = recv doors then o else return
+    opened = opened + 1
+    let tx, requests = channel arr byte 4
+    let answers, rx = channel arr byte 4
+    let mine = account
+    let _ = send open.reply sys.home.workers.Conversation { sys.home.workers.Opened, mine, Some tx, Some rx }
+    var wire = Wire { answers }
+    converse mine requests (ref wire)
+  }
+}
+
+fn converse mine sys.hosting.Id, requests rchan arr byte, answers ref Wire = {
+  loop {
+    let request = if let r = recv requests then r else return
+    let kind = load u32 request 0
+    if kind == 0 || kind > 6 || int (load u32 request 4) != request.len - 8 then return
+    asked[int kind] = asked[int kind] + 1
+    if fault.before == kind then {
+      fault.before = 0
+      return
+    }
+    let result = apply mine kind request answers (fault.after != kind)
+    if fault.after == kind then {
+      fault.after = 0
+      return
+    }
+    say answers sys.hosting.DONE (encode sys.hosting.Done { kind, i32 result })
+  }
+}
+
+-- A record in pieces that end where no field does.
+fn say answers ref Wire, kind u32, body str = {
+  var head = arr 8 byte
+  store head 0 kind
+  store head 4 (u32 body.len)
+  let _ = send answers.out (copy head[0..3])
+  let _ = send answers.out (copy head[3..8])
+  let half = body.len / 2 + 1
+  let _ = send answers.out (copy body[0..half])
+  if half < body.len then { let _ = send answers.out (copy body[half..body.len]) }
+}
+
+fn locate mine sys.hosting.Id, id str -> int = {
+  for i in 0..workers.len {
+    if std.ap.equal workers[i].row.id id && std.ap.equal workers[i].account mine then return i
+  }
+  -1
+}
+
+fn wall -> int = int (walltime () / 1000000)
+
+-- Time passes only when somebody looks, so a test does not wait for it.
+fn pass w ref Worker = {
+  use sys.hosting
+  if w.row.state == hosting.Booting && boots then {
+    w.row.state = hosting.Ready
+    w.row.boot = stamp 100
+    w.row.ready = wall ()
+  }
+  if let l = w.launch then {
+    var launched = l
+    if launched.state == hosting.Pending && ends then {
+      launched.state = fate
+      launched.code = code
+      launched.flags = 1
+      launched.ended = wall ()
+      w.launch = Some launched
+    }
+  }
+  if w.row.state == hosting.Stopping then w.row.state = hosting.Ended
+}
+
+fn close w ref Worker, why sys.hosting.Reason = {
+  use sys.hosting
+  if w.row.state == hosting.Stopping || w.row.state == hosting.Ended then return
+  w.row.state = hosting.Stopping
+  w.row.reason = why
+  w.row.ended = wall ()
+  if w.row.ready > 0 then {
+    w.row.cpums = int w.row.cpus * (w.row.ended - w.row.ready)
+    w.row.byteseconds = w.row.memory * (w.row.ended - w.row.ready) / 1000
+  }
+  if let l = w.launch then {
+    var launched = l
+    if launched.state == hosting.Pending then launched.state = hosting.Unknown
+    w.launch = Some launched
+  }
+}
+
+fn row answers ref Wire, w ref Worker, heard bool = if heard then say answers sys.hosting.ALLOCATION (encode w.row)
+
+fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard bool -> int = {
+  use sys.hosting std.ap
+  if kind == hosting.LIST then {
+    for i in 0..workers.len {
+      if ap.equal workers[i].account mine then {
+        pass (ref workers[i])
+        row answers (ref workers[i]) heard
+      }
+    }
+    return hosting.OK
+  }
+  if kind == hosting.ACQUIRE then {
+    let q = try decode hosting.Acquire request
+    for i in 0..workers.len {
+      if ap.equal workers[i].account mine && ap.equal workers[i].row.request q.request then {
+        row answers (ref workers[i]) heard
+        return hosting.OK
+      }
+    }
+    if fault.refuse != 0 then return fault.refuse
+    add mine q.request (int q.seconds)
+    row answers (ref workers[workers.len - 1]) heard
+    return hosting.OK
+  }
+  let i = locate mine request[8..24]
+  if i < 0 then return hosting.E_NONE
+  let w = ref workers[i]
+  pass w
+  if kind == hosting.INSPECT then {
+    row answers w heard
+    return hosting.OK
+  }
+  if kind == hosting.RELEASE then {
+    w.released = true
+    close w hosting.Released
+    row answers w heard
+    return hosting.OK
+  }
+  if kind == hosting.LAUNCH then {
+    let q = try decode hosting.Launch request
+    if w.row.state != hosting.Ready then return hosting.E_ENDED
+    if !ap.equal w.row.boot q.boot then return hosting.E_STALE
+    if let _ = w.launch then return hosting.E_SPENT
+    w.launch = Some hosting.Launched { allocation = q.allocation, boot = q.boot, request = q.request, state = hosting.Pending, accepted = wall () }
+  }
+  let l = if let launched = w.launch then launched else return hosting.E_NONE
+  if !ap.equal l.request request[request.len - (if kind == hosting.LAUNCH then 288 else 16)..request.len - (if kind == hosting.LAUNCH then 272 else 0)] then return hosting.E_NONE
+  if heard then {
+    say answers hosting.LAUNCHED (encode l)
+    if l.state == hosting.Completed && kind == hosting.OUTCOME then say answers hosting.OUTPUT WORDS
+  }
+  hosting.OK
+}
+
+fn add mine sys.hosting.Id, request sys.hosting.Id, seconds int = {
+  let begun = wall ()
+  var row = sys.hosting.Allocation { id = stamp workers.len, request = request, state = sys.hosting.Booting, cpus = 1, memory = 536870912 }
+  row.size = sys.hosting.text "small"
+  row.system = sys.hosting.text "tests"
+  row.created = begun
+  row.deadline = begun + seconds * 1000
+  push workers Worker { account = mine, row = row }
+}
