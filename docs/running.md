@@ -3643,8 +3643,12 @@ The canvas test draws three weights at two sizes from one bind group. It
 checks that pending quads keep their pixels across both the per-glyph weight
 limit and atlas wraparound, and that a change of the whole alphabet's weight
 fits in one submission. The panel test opens the
-sign-in dialog over a history with thousands of lines. Its emoji cases use
-the [offline font origin](#installed-ranges-with-an-offline-origin). The Home check above
+sign-in dialog over a history with thousands of lines. Its emoji cases need
+the color font from an [offline origin](#installed-ranges-with-an-offline-origin):
+place [the original](../tests/noto/README.md#run) at `_build/noto/Noto-COLRv1.ttf`,
+from which the last recipe builds the origin. A boot without it stops with `no color font`.
+The panel test ends with `a trial and its private base are both visible` and
+`cell 0: exit 0`. `run.sh` returns 0 even when a cell faults, so read both. The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
 checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
 [two-font renderer test](../tests/noto/README.md#runtime-cache) reads back
@@ -3654,6 +3658,8 @@ GPU pixels and checks glyph reuse across sizes.
 ./run.sh incognito=1 _build/tests/weight.g.bin > /tmp/garden-weight.log
 python3 tests/text_weight.py /tmp/garden-weight.log
 ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin
+tools/build-app.sh tests.home_panel.main
+python3 tests/installed-blobs/build.py _build/installed-blobs _build/noto/Noto-COLRv1.ttf
 ./run.sh incognito=1 fs=1 fsclient=2 _build/tests/home_panel.g.bin \
     _build/installed-blobs/fs.g.bin _build/installed-blobs/done.bin
 ```
