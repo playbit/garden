@@ -506,11 +506,11 @@ type ThreadFiles = rec
   path u32,
   reserved u32
 
-type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3
+type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3 | FilesRevision#4 | FilesBegin#5 | FilesPack#6 | FilesPublish#7
 
 const THREAD_PATH_MAX int = 512
 const THREAD_PIECE_MAX int = 3072
-const THREAD_FILE_MAX int = 262144
+const THREAD_FILE_MAX int = 4194304
 const FILES_ENTRIES int = 1024
 
 -- Why a request for files was refused (cell/agent.h, AGENT_FILES_*).
@@ -662,9 +662,9 @@ type TellFile = rec
   reserved u32,
   bytes arr THREAD_PIECE_MAX byte
 
-fn threadfile g ref Gateway, revision fs.Token, length int, folder bool, text str -> bool = {
+fn threadfile g ref Gateway, revision fs.Token, length int, folder u32, text str -> bool = {
   if text.len > THREAD_PIECE_MAX then return false
-  var a = TellFile { kind = MsgThreadFile, size = u32 (40 + text.len), revision = revision, length = length, folder = (if folder then 1 else 0) }
+  var a = TellFile { kind = MsgThreadFile, size = u32 (40 + text.len), revision = revision, length = length, folder = folder }
   blit a.bytes[0..text.len] text
   let b = encode a
   send g.out (copy b[0..48 + text.len])

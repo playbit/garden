@@ -56,7 +56,7 @@ type Event = rec
   made int,
   token std.fs.Token,
   size int,
-  folder bool,
+  folder u32,
   text buffer std.gateway.THREAD_PIECE_MAX byte,
   file int,
   window int,
@@ -85,13 +85,23 @@ fn main job Job = {
 fn work start Start = {
   var root = std.fs.Root { clone start.root.tx }
   if start.fresh then if !send start.events Event { project = start.project, kind = Begin, status = first.write (ref root) } then return
-  for order in start.orders {
+  var exact = edit.Exact { }
+  loop {
+    let next = select {
+      recv start.orders order => order
+      until exact.left => {
+        edit.leave (ref exact)
+        continue
+      }
+    }
+    let order = if let o = next then o else return
     if order.kind == Versions then {
       if !send start.events Event { project = start.project, kind = Versions, branch = order.branch, revision = order.revision, file = order.file, window = order.window, answer = apart.read (ref root) order } then return
       continue
     }
     if order.kind == Files then {
-      let made = edit.perform (ref root) order start.project (clone start.events)
+      let made = if order.ask.op >= u32 std.gateway.FilesBegin then seed.perform (ref root) order start.project (clone start.events) else edit.perform (ref root) (ref exact) order start.project (clone start.events)
+      edit.release ()
       if !send start.events Event { project = start.project, kind = Files, made = made } then return
       continue
     }
@@ -528,15 +538,25 @@ fn create pane ref files.Browser = {
   var k = Kept { next = 2 }
   if !randombytes k.id then return tell pane "Could not make a project. Try again."
   data.add (ref k.name) text
-  keep pane k
+  keep pane.window k
   pane.editing = files.Browse
   if frame.front () == pane.window then std.ui.letgo ()
 }
 
-fn keep pane ref files.Browser, k Kept = {
+-- A project that a directory will fill (seed) has no first files.
+fn fresh name str -> bool = {
+  if !valid name || named name || count + kept.len - mounted >= LIMIT then return false
+  var k = Kept { next = 2, begun = true }
+  if !randombytes k.id then return false
+  data.add (ref k.name) name
+  keep 0 k
+  true
+}
+
+fn keep window int, k Kept = {
   push kept k
   commit kept
-  maker = pane.window
+  maker = window
   soon 0
   std.ui.again ()
 }
@@ -594,7 +614,7 @@ fn join pane ref files.Browser, o link.Offer = {
     if !named k.name then break
     n = n + 1
   }
-  keep pane k
+  keep pane.window k
 }
 
 -- What the other Garden shares and this one does not have. Its Home says
