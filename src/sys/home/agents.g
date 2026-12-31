@@ -46,6 +46,7 @@ fn keep out Grant, closed bool = {
   if left.len == granted.len then return
   granted = left
   commit granted
+  tests.prune ()
 }
 
 -- Zero, or why an agent may not have the files of thread t's branch.

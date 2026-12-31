@@ -1514,6 +1514,8 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 `gmake firecracker` builds the media for a Linux arm64 host and
 `python3 tests/firecracker/test.py` checks the runner on the Mac.
 See [Garden on Firecracker](firecracker.md).
+`python3 tests/firecracker/service.py` checks the
+[service that hands out workers](hosting.md#run-it).
 
 ### Boot an arm64 virt disk
 
@@ -3234,6 +3236,16 @@ with the branch.
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
 
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
+
 ### Garden's own tree as a project
 
 After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
@@ -3713,7 +3725,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)

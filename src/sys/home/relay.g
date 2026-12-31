@@ -10,6 +10,7 @@ type Line = rec asks wchan Asked, answers rchan int, answer cap Memory
 
 const REVIEW int = 0
 const RUN int = 1
+const TEST int = 2
 
 -- The longest message that the gateway takes from Home. It would read the
 -- rest of a longer one as further requests.
@@ -87,8 +88,10 @@ fn pages size int -> int = (size + 4095) / 4096 * 4096
 
 -- ---- In Home ----
 
--- busy is from a question until its answer. cell and incarnation are of
--- the program that the last answer started.
+-- open is while the cell can ask. busy is from a question until its answer.
+-- part says that more pieces of one set of files are to come. cell and
+-- incarnation are of the program that the last answer started, and since is
+-- when it came.
 type Slot = rec
   asks opt rchan Asked,
   answers opt wchan int,
@@ -99,10 +102,13 @@ type Slot = rec
   full bool,
   owed bool,
   busy bool,
+  part bool,
+  open bool,
   cell int,
-  incarnation u64
+  incarnation u64,
+  since MonoTime
 
-global slots arr 2 Slot
+global slots arr 3 Slot
 
 -- A new cell in slot i. While the last cell's question is out there can be
 -- none, or it would get that answer.
@@ -112,25 +118,27 @@ fn connect i int -> opt Line = {
   let asks, asked = channel Asked 1
   let answers, answered = channel int 1
   let line = Line { asks, answered, clone answer }
-  slots[i] = Slot { asks = Some asked, answers = Some answers, answer = Some answer, cell = -1 }
+  slots[i] = Slot { asks = Some asked, answers = Some answers, answer = Some answer, cell = -1, open = true }
   Some line
 }
 
 -- One whole message of a kind that this cell is for. Both compare, which
 -- also names the programs that a set of files has. Run hands over the files
 -- that it read, in pieces, and starts one of them as any program with a
--- window. On a Garden whose Home manages applications the gateway would
--- take every other START too.
+-- window. A test's cell does the same without a window, and asks for no
+-- comparison. Home looks at the grant again before it starts one. On a
+-- Garden whose Home manages applications the gateway would take every other
+-- START too.
 fn allowed i int, message str -> bool = {
   use std.gateway
   if message.len < 8 + 272 + 8 || message.len > ASKED || 8 + int (load u32 message 4) != message.len then return false
   let kind = load u32 message 0
   let p = message[8..message.len]
-  if kind == u32 gateway.MsgSource && source p gateway.SourceReview 0 then return true
-  if i != RUN then return false
+  if i != TEST && kind == u32 gateway.MsgSource && source p gateway.SourceReview 0 then return true
+  if i == REVIEW then return false
   if kind == u32 gateway.MsgSource then return source p gateway.SourceDerive gateway.SOURCE_LINK
-  let start = encode gateway.AskStart { kind = gateway.MsgStart, flags = gateway.CLIENT }
-  kind == u32 gateway.MsgStart && std.ap.equal p[0..272] start[8..280] && source p[272..p.len] gateway.SourceDerive gateway.SOURCE_LINK
+  let start = encode (gateway.previewed (i == TEST))
+  (i != TEST || tests.admits ()) && kind == u32 gateway.MsgStart && std.ap.equal p[0..272] start[8..280] && source p[272..p.len] gateway.SourceDerive gateway.SOURCE_LINK
 }
 
 fn source p str, op std.gateway.SourceOp, flags u32 -> bool = {
@@ -141,6 +149,8 @@ fn source p str, op std.gateway.SourceOp, flags u32 -> bool = {
 fn take i int, event opt Asked = {
   let asked = if let e = event then e else {
     slots[i].asks = None
+    slots[i].open = false
+    slots[i].part = false
     return
   }
   if slots[i].busy then return
@@ -174,12 +184,35 @@ fn allowable i int -> bool = {
   allowed i bytes[0..slots[i].size]
 }
 
+-- Source gathers one set of files at a time, and the first piece of another
+-- drops it. So a cell whose set is under way goes before the others, for
+-- as long as it lives.
+fn next i int -> bool = {
+  for j in 0..slots.len { if j != i && slots[j].part then return false }
+  slots[i].owed
+}
+
+-- Whether more of the same files follow this message. The last piece for a
+-- program is in its START.
+fn unfinished message str -> bool = {
+  let p = message[8..message.len]
+  if load u32 message 0 != u32 std.gateway.MsgSource || load u32 p 4 & std.gateway.SOURCE_CHUNK == 0 then return false
+  let head = p.len - int (load u32 p 8)
+  if head < 0 || head + std.gateway.PIECE > p.len then return false
+  int (load u32 p head) + p.len - head - std.gateway.PIECE < int (load u32 p (head + 4))
+}
+
+-- A cell that ended after it asked sends no more pieces, so the others do
+-- not wait for them.
+fn begun i int, bytes str = { slots[i].part = slots[i].open && unfinished bytes }
+
 fn sendone g ref std.gateway.Gateway, i int -> bool = {
   slots[i].written = 0
   slots[i].full = false
   slots[i].cell = -1
   if let m = question i then {
     let bytes = map slice byte m
+    begun i bytes[0..slots[i].size]
     return std.gateway.forward g bytes[0..slots[i].size]
   }
   false
@@ -221,8 +254,10 @@ fn answered i int, result int, incarnation u64 = {
   let s = ref slots[i]
   s.cell = if incarnation == 0 then -1 else result
   s.incarnation = incarnation
+  s.since = monotime ()
   s.question = None
   s.busy = false
+  s.part = s.part && result == std.gateway.SOURCE_CONTINUE
   select {
     send s.answers status _ => { }
     default => { }
