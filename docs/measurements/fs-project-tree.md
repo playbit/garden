@@ -39,7 +39,7 @@ A project with 500 saves of a few files, mounted 12 times each way, in turns:
 
 The ranges overlap, so this shows no difference. The service's static
 memory, which Bedrock promises to each project whether it is used or not,
-went from 24.4 to 20.9 MB while the limit went from 4,096 to 16,384 files.
+went from 24.4 to 23.1 MB while the limit went from 4,096 to 16,384 files.
 The names and the copies' rows now take memory as a project needs it.
 
 ## Method and limits
