@@ -2,9 +2,10 @@
 """Change G in an installed Garden with garden mcp graph alone, offline.
 
 The owner's part installs a copy of the packaged Garden.app outside the
-checkout and starts and stops it. Everything else goes through one sandboxed
-garden mcp graph, which can read nothing of the checkout and start no shell,
-Python, Make or compiler. docs/running.md says what this does not cover yet.
+checkout and starts and stops it. Everything else goes through one garden mcp
+graph. Its sandbox lets it start no other program, use no network and read
+nothing of the checkout or the home folder. docs/running.md says what this does
+not cover yet.
 """
 import argparse
 import json
@@ -20,10 +21,14 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST = "tests.ui_edit.main"  # its words case covers std.text.wordy
 OTHER = "tests.ui_fields.main"  # double-clicks and moves by words in fields
 ENDED = "exited with 0", 0
-SANDBOX = f"""(version 1)
+# cat is there for the check that the rules hold.
+SANDBOX = """(version 1)
 (allow default)
-(deny file-read* file-write* (subpath "{ROOT}"))
-(deny process-exec (regex #"/(gmake|make|python3?|clang|cc|gcc|ld|git|sh|bash|zsh)$"))
+(deny file-read* file-write* (subpath "{root}") (subpath "{user}"))
+(deny process-exec)
+(allow process-exec (literal "{garden}") (literal "/bin/cat"))
+(deny network*)
+(allow network* (subpath "{home}"))
 """
 
 
@@ -53,18 +58,18 @@ class Owner:
                 env=self.env, cwd=self.profile, stdin=subprocess.DEVNULL, stdout=console, stderr=console)
         wait(lambda: self.vm.poll() is not None or self.garden("ping").returncode == 0, "the installed Garden", 60)
         assert self.vm.poll() is None, self.console()[-2000:]
-        assert "virtio_net" not in self.console()
 
     def console(self):
         return (self.profile / "garden.console").read_text(errors="replace")
 
     def halt(self):
         if self.vm and self.vm.poll() is None:
-            self.garden("halt")
             try:
+                self.garden("halt")
                 self.vm.wait(30)
             except subprocess.TimeoutExpired:
                 self.vm.kill()
+                self.vm.wait()
                 raise
 
 
@@ -73,11 +78,13 @@ class Agent:
 
     def __init__(self, owner, home):
         rules = home / "deny.sb"
-        rules.write_text(SANDBOX)
-        denied = subprocess.run(["/usr/bin/sandbox-exec", "-f", rules, "/bin/cat", ROOT / "AGENTS.md"], capture_output=True)
-        assert denied.returncode != 0, "the sandbox lets the agent read the checkout"
+        garden = owner.app / "MacOS/garden"
+        rules.write_text(SANDBOX.format(root=ROOT, user=Path.home(), garden=garden, home=home))
+        for allowed, *command in ((True, "/bin/cat", rules), (False, "/bin/cat", ROOT / "AGENTS.md"), (False, "/bin/echo")):
+            ended = subprocess.run(["/usr/bin/sandbox-exec", "-f", rules, *command], capture_output=True)
+            assert (ended.returncode == 0) == allowed, (command, ended)
         self.count = 0
-        self.p = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", rules, owner.app / "MacOS/garden", "mcp", "graph"],
+        self.p = subprocess.Popen(["/usr/bin/sandbox-exec", "-f", rules, garden, "mcp", "graph"],
                                   env=owner.env, cwd=home, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def call(self, tool, **arguments):
@@ -136,11 +143,14 @@ def exercise(package, home):
         broken = agent.src("commit", "work", "Count an emoji as a letter").split()[0]
         failed = agent.run(TEST, broken)
         assert failed[0] == "faulted", failed
-        assert "\nwords:" in owner.console(), "the fault is not the failed assert of the words case"
+        console = agent.call("console", lines=40)["content"][0]["text"]
+        assert "\nwords:" in console, console
 
         # A type error is reported and starts nothing.
         agent.src("put", "work", "std.text", text=head + brace + '  if cp == "," then return false\n' + rest)
         assert "E008" in agent.src("check", "work", status=1)
+        refused = agent.call("run", program=TEST, where="work", wait=100)
+        assert "E008" in json.dumps(refused) and "cell" not in refused.get("structuredContent", {}), refused
         agent.src("put", "work", "std.text", text=right)
         assert agent.src("diff", "main", "work") == ""
         assert agent.src("diff", "alone", "work") == "~ std.text.wordy"
@@ -151,6 +161,9 @@ def exercise(package, home):
         assert hashes[broken] != hashes[fixed] == agent.src("hash", "main", TEST)
         agent.end()
 
+        # A network's address comes some seconds after the boot.
+        assert "eth0" not in owner.console()
+
         # Both revisions are there after a restart and end as they did.
         owner.halt()
         owner.boot()
@@ -160,6 +173,7 @@ def exercise(package, home):
         assert agent.run(TEST, broken) == failed
         assert agent.run(TEST, fixed) == agent.run(OTHER, fixed) == ENDED
         agent.end()
+        assert "eth0" not in owner.console()
         print(f"PASS base {base[:12]}, broken {broken[:12]}, fixed {fixed[:12]}")
     except BaseException:
         if owner.vm:

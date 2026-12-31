@@ -3159,12 +3159,12 @@ key, and Garden then starts no program that it built.
 After `gmake` and `host/macos/package.sh`, run
 `python3 tests/garden-alone.py`. It installs the packaged Garden outside
 the checkout and boots it with no share, network or window. The rest goes
-through one `garden mcp graph` in a sandbox, which cannot read the
-checkout or start Make, Python, a compiler, Git or a shell.
+through one `garden mcp graph`. Its sandbox lets it start no other program,
+use no network and read nothing of the checkout or the home folder.
 
 It plants a bug in `std.text.wordy` on a ref of its own, and
 `tests.ui_edit.main` must fault at that revision. A type error must be
-reported and start nothing. With the definition restored, that test and
+reported, and a run with it must start nothing. With the definition restored, that test and
 `tests.ui_fields.main` must exit with 0. Then it restarts Garden and runs both
 revisions again, with the same source hashes and the same ends. No model
 takes part.
@@ -3174,12 +3174,17 @@ A person or a script outside Garden still does these:
 
 | Step | Why it is outside |
 |---|---|
-| Install, start, halt and restart | `garden mcp graph` cannot. The test starts the packaged runner itself, since Garden.app always has a network and a window. |
-| Read the design and the G primer | The graph holds `src/` and no docs. |
-| Read the change as text | `diff` names the definitions that differ. `show` prints each side. |
-| Read what a test printed | `garden_run` returns the end and the exit code. The text is in the console, which every cell shares. |
+| Install Garden, and start it when it is halted | An agent can halt the Garden it is served from, but not start it. The test starts the packaged runner itself, since Garden.app always has a network and a window. |
+| Hand the agent the design and the G primer | The graph holds `src/` and no docs. |
 | Change a shader, font or other file under `src/` | The graph holds G alone, and a blob is loaded from the Mac's files. |
 | Hand the change over for review | `export` writes to the Mac's files. The packaged graph also holds [generated G](source.md#c-content-leaves), which Git ignores. |
+
+These an agent does in a roundabout way:
+
+| Step | How |
+|---|---|
+| Read a change as text | `diff` names the definitions that differ, and `show` prints each side. |
+| Read what a test printed | `garden_run` returns the end and the exit code. The text is in `garden_console`, among every other cell's. |
 
 The agent also has the whole graph. A project conversation with one
 branch, a grant to run it, edits on a second branch and a review request
