@@ -756,7 +756,8 @@ static int64_t unit_evict(uint32_t u) {
 /* First a free unit, then a disposable shadow and finally a live
  * victim. Keep the preceding fault's frame for a crossing instruction.
  * Clean huge units can hold all the room there is while no small one is
- * left to evict. The last request for a small unit reclaims those. */
+ * left to evict. The last request for a small unit reclaims those that
+ * one window alone maps (space_reclaim). */
 static uint32_t unit_take(int small, uint32_t keep, int64_t* err) {
     *err = SYS_E_FULL;
     uint32_t spills = 0;
