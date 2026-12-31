@@ -384,7 +384,9 @@ catalog starts use it, so rolling back a system root restores its runtime
 offline. A [direct app start](running.md#replace-one-cells-runtime) can
 select a different runtime by the digest at `SYS_BINARY_RUNTIME`. Init
 reads the exact artifact from the byte cache and holds it frozen across
-the check, retirement of the old cell and start of the new one.
+the check, retirement of the old cell and start of the new one. A
+[selected program](system.md#executable-lifetime) linked against another
+runtime runs on the artifact its Image holds, and so do its children.
 
 ```mermaid
 flowchart LR

@@ -2411,6 +2411,9 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s, uint64_t*
         d.entry.runtime = &runtime;
     } else if (d.entry.program) {
         d.entry.runtime = program_runtime(d.entry.program, &runtime);
+        /* Before init retires the cell that this one replaces. */
+        if (d.entry.runtime && !vm_runtime_room(runtime.id))
+            return SYS_E_FULL;
     }
     if (a.flags & SYS_CELL_CHECK) {
         return root_check(c, &d);

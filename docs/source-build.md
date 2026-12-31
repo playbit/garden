@@ -800,9 +800,8 @@ attachments after it. Both drop the offered end on final refusal.
 Init authenticates each (P, T) row and builds missing programs with
 Source. It uses the [staging work list](../apps/init_build.h) to map
 direct edges to indexes. For each exact B, `PROGRAM_IMAGE` returns a live
-Image or asks init to supply frozen bytes, assets and the runtime artifact
-of a binary that is not linked against Bedrock's own. On a miss Bedrock
-checks the digests, executable and resource layout and takes its own hold
+Image or asks init to supply frozen bytes and assets. On a miss Bedrock
+checks the digest, executable and resource layout and takes its own hold
 on the pool object. Init releases the pool slot when it has no other user.
 An export of the same binary counts as one while its client reads. The slot
 then stays taken until the Image goes.

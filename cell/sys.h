@@ -130,8 +130,9 @@
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
 /* SHA-256 over the runtime target, exports and bytes (tools/cell-runtime.py).
- * A root supplied by init may select another exact build at CELL_SPAWN.
- * Otherwise the embedded version applies. A fork keeps its parent's. */
+ * A root supplied by init may select another exact build at CELL_SPAWN,
+ * and a selected program runs on the one its Image holds. Otherwise the
+ * embedded version applies. A fork keeps its parent's. */
 #define SYS_BINARY_RUNTIME 24
 /* The hashed artifact is packed little-endian. The tag with NUL, the
  * 4-byte ISA word and three 7-byte NUL-terminated names each followed
