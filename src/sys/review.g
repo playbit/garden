@@ -206,13 +206,40 @@ fn add out ref buffer byte, path str, bytes str = {
 -- Source reads G by definition and bindings by name.
 fn text path str -> bool = same path "bindings" || path.len > 2 && same path[path.len - 2..path.len] ".g"
 
--- Source compares no other bytes, so name those files alone.
+-- What stands in quotes after each word blob, with any space between. A
+-- comment can add a file that no program uses.
+fn quoted source str -> buffer Span = {
+  var found = buffer Span
+  for i in 1..source.len {
+    if source[i - 1] != 34 then continue
+    var word = i - 1
+    while word > 0 && (source[word - 1] == 32 || source[word - 1] >= 9 && source[word - 1] <= 13) {
+      word = word - 1
+    }
+    if word < 4 || !same source[word - 4..word] "blob" then continue
+    var end = i
+    while end < source.len && source[end] != 34 && source[end] != 10 { end = end + 1 }
+    push found Span { true, i, end }
+  }
+  found
+}
+
+fn mentioned source str, texts view Span, path str -> bool = {
+  for t in texts {
+    if t.end - t.start == path.len + 2 && same source[t.start..t.start + 2] "./" && same source[t.start + 2..t.end] path then return true
+  }
+  false
+}
+
+-- Source compares no other bytes. It needs the name of a file that a
+-- constant uses, and has no room for all the others that a project has.
 fn paths out ref buffer byte, set str = {
+  let texts = quoted set
   var pos = 0
   while pos < set.len {
     let f = try file set pos
     let path = set[f.path.start..f.path.end]
-    add out path (if text path then set[f.bytes.start..f.bytes.end] else "")
+    if text path then add out path set[f.bytes.start..f.bytes.end] else if mentioned set texts path then add out path ""
     pos = f.next
   }
 }
@@ -420,17 +447,34 @@ fn others every bool, planning bool = {
 
 const UNLIKE int = 6
 
--- Whether a side was given without a file in it. Source would plan in the
--- place of such a candidate, and refuses any other side like it.
+-- Whether a side was given without a file that Source reads. Source would
+-- plan in the place of such a candidate, and refuses any other side like it.
 fn bare -> bool = {
-  for s in sets { if s.present && s.start == s.end then return true }
+  for s in sets { if s.present && !read revisions[s.start..s.end] then return true }
+  false
+}
+
+-- Whether any side has a file that Source reads. Without one there is
+-- nothing that it could have checked.
+fn coded -> bool = {
+  for s in sets { if s.present && read revisions[s.start..s.end] then return true }
+  false
+}
+
+fn read set str -> bool = {
+  var pos = 0
+  while pos < set.len {
+    let f = try file set pos
+    if text set[f.path.start..f.path.end] then return true
+    pos = f.next
+  }
   false
 }
 
 -- What Source answered to the request with this digest, with the files it
 -- does not read. An answer about earlier inputs is dropped. Without a
 -- candidate, planned receives one. The plan is no candidate until it is a
--- revision of its own. A side without files is compared file by file.
+-- revision of its own. A side without G is compared file by file.
 fn compared digest Hash, status int = {
   let current = if let a = asked then same a digest else false
   if !current then return
@@ -451,7 +495,7 @@ fn compared digest Hash, status int = {
   }
   let files = items.len
   others (outcome == Files) planning
-  if outcome != Compared then unread planning
+  if outcome != Compared && coded () then unread planning
   if !planning then narrow files
   if planning then {
     drop CANDIDATE
