@@ -27,6 +27,7 @@ const COPY_EXPORT int = 19
 const COPY_PREPARE int = 20
 const COPY_IMPORT int = 21
 const COPY_SHALLOW int = 16
+const COPY_PLAIN int = 1
 const HEAD int = 31
 const SHARE_EXPORT int = 35
 const SHARE_FETCH int = 36

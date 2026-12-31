@@ -127,7 +127,7 @@ fn main = {{ trap {value} }}
 
 
 def tasks():
-    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
+    for name in ("child", "words", "owner_trim", "task_arrays", "task_move", "task_frames", "task_owners", "task_tuples", "scrub_task", "messages", "single", "link_arg", "child_args", "kept_channels", "followed_channels", "narrowed_handles", "global_record", "global_record_init", "held_arrays", "startup_tasks", "receivers", "cap_select"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
@@ -141,7 +141,7 @@ def tasks():
 
 
 def memory():
-    for name in ("memory", "releases", "moves", "records"):
+    for name in ("memory", "releases", "moves", "records", "held_references", "followed_links"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("memory." + name, (path,), markers(path, "run"))
     for name, code, error in [
@@ -399,12 +399,17 @@ def root_guard(expected):
     return expected and expected[0].startswith("root_limit: ") and expected[-1] == FAULT
 
 
+def limit(expected):
+    # 16,384 handshakes take about 45 s in C and two to four minutes in native G.
+    return 600 if expected and expected[0].startswith("pair_middle:") else 90
+
+
 def observe(elf, expected):
     fault = {FAULT: "BRK instruction", PANIC: "BRK instruction",
              WRITE_FAULT: "data abort, lower EL"}.get(expected[-1])
     log = hello.run(elf, "data abort, lower EL" if root_guard(expected) else fault,
                     faults=expected.count(FAULT) + int(expected[0] in ("cell_wait: ok", "lend: ok")),
-                    status=2 if expected[0] == "timer: slept" else 0)
+                    status=2 if expected[0] == "timer: slept" else 0, limit=limit(expected))
     elf.with_suffix(".log").write_text(log)
     bounds = None
     if expected[-1] == PANIC:
@@ -419,10 +424,12 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
+    # Bedrock logs a step of the host's clock whenever one comes (bedrock/time.c).
+    log = re.sub(r"^bedrock: time: stepped [+-]\d+\.\d{3} ms, round trip \d+ us\n", "", log, flags=re.M)
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
@@ -463,7 +470,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
         "begun": (9 if control else 12,),
-        "kept: true true 42": (2 if control else 6,),
+        "kept: true true 42": (2 if control else 11,),
         "typed_memory: ok": (2,),
         "pong: the pattern checks out": (2 if control else 3,),
         "lend ok": (2 if control else 3,),
@@ -477,6 +484,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         "moves closed open open closed": (4 if control else 23,),
         "home_link: ok": (10 if control else 29,),
         "llm_talk: a conversation grew": (2,),
+        "pair: two conversations match the independent Go program": (2 if control else 27,) * 4,
+        "pair_middle: changed messages refused": (2 if control else 46,) * 4,
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
     }.get(expected[0])
@@ -489,6 +498,8 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("sketch: concurrent writers"):
         starts = (2, 3, 3) if control else (7, 4, 4)
         expected = ["sketch: ignored invalid stroke", *expected]
+    if expected[0].startswith("scene_late:"):
+        expected = [*(f"compositor: client cell {i}, " for i in (1, 2, 3)), *expected]
     if expected[0] == "select_recv: ok":
         starts = (2, 5, 6, 7, 8) if control else (16, 10, 8, 20, 21)
     if expected[0] == "live_lifetimes: exits":

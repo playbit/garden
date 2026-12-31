@@ -192,7 +192,7 @@ and SHA-256 checks before publishing the local record.
 
 The [AP cell](../src/sys/ap/instances.g) joins one topic per signed-in
 instance, even without Home, a gateway or a selected store. Discovery's
-first Open also handles a restored account. The [five client streams](protocol.md#ap-session-garden-ap3)
+first Open also handles a restored account. [Five client streams](protocol.md#ap-session-garden-ap3)
 let this membership survive a concurrent Source fetch, store exchange and PUT.
 The relay must grant that credit before the guest can use it.
 
@@ -325,7 +325,7 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 a shared 32-byte rendezvous name and one local link port. Use a
 buffered Channel of depth one for the near port's ready writer. It uses
 `sys.ap.link.borrow` for a stream and its connection generation on the
-confirmed account. The link occupies one of the five local streams.
+confirmed account. The link occupies one stream.
 Stream 0 remains with the control reader. There is no new relay
 operation. The first caller is the two-instance test. Home does not
 open a link on sign-in.
@@ -414,20 +414,53 @@ direction alone through lease expiry. [Channel rules](../docs/concurrency.md#acr
 
 ## Opening a provider service
 
-**Proposed.** Use [service streams](protocol.md#proposed-service-streams)
-over the existing admitted connection. The AP cell borrows a stream
-through [the link owner](../src/sys/ap/link.g) for the confirmed account
-and connection generation. Check both again before delivering the
-opened stream to the trusted provider client. Retire outstanding opens
-on sign-out or account change. Do not expose arbitrary authenticated
-stream creation to a program given permission for one job.
+The AP cell offers the [named services](protocol.md#service-streams) feature
+in SignIn and in Resume. [service.g](../src/sys/ap/service.g) opens one
+conversation on a stream of the confirmed account's connection, through
+[the link owner](../src/sys/ap/link.g). It checks the account epoch before the
+open, before every write and once the answer is there.
+
+```mermaid
+sequenceDiagram
+  participant H as Home
+  participant A as AP cell
+  participant R as Garden AP
+  participant P as Provider
+  H->>A: Open, account generation
+  A->>R: OpenService playbit.host/1, on a new stream
+  R->>P: acting account
+  P-->>R: opened
+  R-->>A: ServiceOpened
+  A-->>H: Opened, account, tx, rx
+  H->>P: bytes on tx, until Home drops it
+  P-->>H: bytes on rx, until the reply or the connection ends
+```
+
+A program never gets a stream of the connection or picks a service. It gets a
+Channel of [std.service.Open](../src/std/service.g), and whoever grants the
+Channel has picked the service. The `hosting` slot of the AP cell's boot
+grants is for `playbit.host/1`.
+
+- **One at a time.** A second Open on a Channel waits for the first
+  conversation to end. A stalled reader holds back only its own conversation,
+  and loses what it has not read when the connection ends.
+- **The account.** An Open names the account generation it is meant for. The
+  answer is Changed when another account is current. A conversation ends with
+  its admission: on sign-out, account change, revocation or loss.
+- **Retries.** The AP cell repeats no conversation. Offline, or a closed `rx`,
+  says nothing about what the provider has accepted. Ask it before starting
+  something again.
+- **Unsupported.** The AP does not know the feature or has no services.
 
 The [hosting client](../docs/machines_plan.md#26-playbits-cloud) carries
-all initial service traffic here. Existing HTTP/3 reads from
-`blob.garden` remain independent. Use another service stream for an
-independent conversation. Reserve no permanent slot per service.
-Exercise [stream pressure](../docs/quic.md#stream-capacity) with an
-upload, instance discovery, store and Source active together.
+all initial service traffic here. HTTP/3 reads from `blob.garden` remain
+independent. The control and discovery streams leave 30 of the QUIC provider's
+[32 streams](../docs/quic.md#stream-capacity), which services, Source, the
+store and uploads share.
+
+[test-ap-service.py](../tools/sharing/test-ap-service.py) runs the AP cell
+against the test peer's services. [test-ap-store.py](../tools/sharing/test-ap-store.py)
+holds a conversation beside discovery, Source, the store and an upload.
 
 ## Account custody
 

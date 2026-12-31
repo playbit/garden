@@ -17,12 +17,12 @@ fn copied s ref std.fs.Session, k int, path str, n u64 = {
   assert (std.fs.close s top.file 0 { }).status == std.fs.Ok
 }
 
--- Trees of 1, 2, 4 and up to 2,048 files, each made of two of the one before.
+-- Trees of 1, 2, 4 and up to 8,192 files, each made of two of the one before.
 fn fill = {
   fs_local_branch.older ()
   var s = fs_project_branches.catalogue ()
-  for n in 0..SAVES - 22 { fs_client.save s "a" "x" (u64 (100 + n)) }
-  for k in 0..11 {
+  for n in 0..SAVES - 26 { fs_client.save s "a" "x" (u64 (100 + n)) }
+  for k in 0..13 {
     copied s k (tree (k + 1)) (u64 (2 + 2 * k))
     var inner = buffer byte
     for b in tree (k + 1) { push inner b }
@@ -30,7 +30,7 @@ fn fill = {
     for b in tree (k + 1) { push inner b }
     copied s k inner (u64 (3 + 2 * k))
   }
-  assert sys.fs.publication.rows.len == 4096 && sys.fs.history.len == SAVES
+  assert sys.fs.publication.rows.len == sys.fs.tree.FILES && sys.fs.history.len == SAVES
 }
 
 fn born -> std.fs.Token = sys.fs.publication.token sys.fs.publication.groups[0].edit.stamp
@@ -41,8 +41,8 @@ fn opened = {
   -- With Main closed, a branch takes none of its room and one more file on it
   -- is still refused.
   fs_project_branches.fork s "Extra" (sys.fs.revision.single sys.fs.history[sys.fs.history.len - 1].stamp) 1999
-  fs_branch_records.above = 8000
-  assert fs_branch_records.deliver 1 (fs_branch_records.small 1 9001 1 (fs_branch_records.none ()) "one more" "x" std.fs.MAIN 0 (fs_branch_records.one (born ())) 8) == std.fs.Full
+  fs_branch_records.above = 80000
+  assert fs_branch_records.deliver 1 (fs_branch_records.small 1 81001 1 (fs_branch_records.none ()) "one more" "x" std.fs.MAIN 0 (fs_branch_records.one (born ())) 8) == std.fs.Full
   var trunk = fs_project_branches.view std.fs.MAIN
   fs_client.body trunk "l/c/b" "x"
   fs_client.save trunk "l/c/b" "y" 2000
@@ -73,7 +73,7 @@ fn reopened = {
 
 fn main = {
   let stage = fs_project_branches.next 2
-  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-is-full!") sys.fs.MOUNT_COLLECTION stage 5000
+  let worker = fs_project_branches.mount (try decode arr 16 byte "weather-is-full!") sys.fs.MOUNT_COLLECTION stage 20000
   if stage == 0 then {
     unsaved ()
     fill ()

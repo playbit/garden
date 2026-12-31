@@ -36,7 +36,9 @@ type Group = rec
   count int,
   known slice u64
 
+-- The edges of one child are a chain. Its row has the first, plus one.
 type Edge = rec
+  next int,
   child int,
   parent int,
   name str,
@@ -402,9 +404,56 @@ fn admitted groups view Group, facts view Fact, status view Admission, work ref 
   }
 }
 
+-- A snapshot's rows and heads are in the order of their File IDs. The rows of
+-- several filesystems are too, one filesystem after another.
 fn rowof rows view Row, file File -> int = {
-  for i in 0..rows.len { if samefile rows[i].file file then return i }
-  -1
+  var low = 0
+  var high = rows.len
+  while low < high {
+    let mid = (low + high) / 2
+    let f = rows[mid].file
+    if f.fs < file.fs || f.fs == file.fs && f.id < file.id then low = mid + 1 else high = mid
+  }
+  if low < rows.len && samefile rows[low].file file then low else -1
+}
+
+fn headof heads view Head, id int -> int = {
+  var low = 0
+  var high = heads.len
+  while low < high {
+    let mid = (low + high) / 2
+    if heads[mid].id < id then low = mid + 1 else high = mid
+  }
+  low
+}
+
+-- The File IDs that these groups name, once each and in order. A project's
+-- births are nearly in that order already.
+fn named groups view Group, facts view Fact, status view Admission -> buffer int = {
+  var ids = buffer int
+  push ids 1
+  for j in 0..groups.len {
+    if status[j] != Ready then continue
+    for k in groups[j].start..groups[j].start + groups[j].count {
+      if facts[k].op == Delete then continue
+      let id = facts[k].id
+      var low = 0
+      var high = ids.len
+      while low < high {
+        let mid = (low + high) / 2
+        if ids[mid] < id then low = mid + 1 else high = mid
+      }
+      if low < ids.len && ids[low] == id then continue
+      push ids id
+      var i = ids.len - 1
+      while i > low {
+        ids[i] = ids[i - 1]
+        i = i - 1
+      }
+      ids[low] = id
+    }
+  }
+  ids
 }
 
 fn mergefields into ref Fields, f ref Fields = {
@@ -427,22 +476,28 @@ fn covered groups view Group, removals view Removal, id int, slot int, stamp Sta
 
 -- One candidate per distinct parent; idempotent even when the best fallback
 -- and the direct request were learned on different replicas.
-fn addedge edges ref buffer Edge, e ref Edge, work ref Work = {
-  for i in 0..edges.len {
+fn addedge edges ref buffer Edge, first ref int, e ref Edge, work ref Work = {
+  e.next = copy first
+  var link = copy first
+  while link != 0 {
     work.comparisons = work.comparisons + 1
-    let old = ref edges[i]
-    if old.child != e.child || old.parent != e.parent then continue
-    if e.rank > old.rank || e.rank == old.rank && later e.stamp old.stamp then edges[i] = copy e
-    return
+    let old = ref edges[link - 1]
+    if old.parent == e.parent then {
+      e.next = old.next
+      if e.rank > old.rank || e.rank == old.rank && later e.stamp old.stamp then edges[link - 1] = copy e
+      return
+    }
+    link = old.next
   }
   push edges (copy e)
+  first = edges.len
 }
 
 fn preferred a ref Edge, b ref Edge -> bool = a.rank > b.rank || a.rank == b.rank && (a.parent < b.parent || a.parent == b.parent && a.child < b.child)
 
 -- Grow the rooted component along preferred edges first. Only break a
 -- remaining cycle after exhausting every such path to the permanent root.
-fn parents rows view Row, edges view Edge, work ref Work -> bool = {
+fn parents rows view Row, edges view Edge, places view Place, work ref Work -> bool = {
   var choice = buffer int
   var rooted = buffer bool
   for _ in 0..rows.len {
@@ -451,9 +506,11 @@ fn parents rows view Row, edges view Edge, work ref Work -> bool = {
   }
   rooted[0] = true
   for i in 1..rows.len {
-    for k in 0..edges.len {
+    var link = places[i].first
+    while link != 0 {
       work.comparisons = work.comparisons + 1
-      if edges[k].child == rows[i].file.id && (choice[i] < 0 || preferred edges[k] edges[choice[i]]) then choice[i] = k
+      if choice[i] < 0 || preferred edges[link - 1] edges[choice[i]] then choice[i] = link - 1
+      link = edges[link - 1].next
     }
     if choice[i] < 0 then return false
   }
@@ -508,9 +565,9 @@ fn candidate heads ref buffer Head, groups view Group, slot int, id int, body re
   assert e >= 0
   var j = -1
   var several = false
-  for i in 0..heads.len {
+  for i in headof heads id..heads.len {
     let h = ref heads[i]
-    if h.id != id then continue
+    if h.id != id then break
     if same h.body.stamp body.stamp || sees (ref groups[h.group]) e body.stamp then return
     if sees (ref groups[e]) h.group h.body.stamp then {
       several = j >= 0
@@ -541,6 +598,9 @@ fn candidate heads ref buffer Head, groups view Group, slot int, id int, body re
   heads[j] = Head { id, copy body, e }
 }
 
+-- Whether a row is in the snapshot, and its first edge plus one.
+type Place = rec live bool, first int
+
 -- Use the same projection for the author's selected base and for the merged
 -- generation. Admission precedes both; constructing a snapshot never admits
 -- a group recursively. False leaves out and revisions as they were.
@@ -548,9 +608,11 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
   var rows = buffer Row
   var heads = buffer Head
   var edges = buffer Edge
-  var live = buffer bool
-  push rows Row { file = File { fs, 1 } }
-  push live true
+  var places = buffer Place
+  for id in named groups facts status {
+    push rows Row { file = File { fs, id } }
+    push places Place { id == 1, 0 }
+  }
   var removals = buffer Removal
   for j in 0..groups.len {
     if status[j] != Ready then continue
@@ -567,43 +629,37 @@ fn snapshot fs int, groups view Group, facts view Fact, status view Admission, o
       let f = ref facts[k]
       work.facts = work.facts + 1
       if f.op == Delete then continue
-      let file = File { fs, f.id }
-      var i = rowof rows file
-      if i < 0 then {
-        i = rows.len
-        push rows Row { file = file }
-        push live false
-      }
+      let i = rowof rows File { fs, f.id }
       if f.op == Birth || f.op == Move || f.op == Fallback then {
         if f.rank > rows[i].maxrank then rows[i].maxrank = f.rank
-        var edge = Edge { f.id, f.parent, f.name, f.rank, g.edit.stamp, f.origin }
-        addedge edges edge work
+        var edge = Edge { 0, f.id, f.parent, f.name, f.rank, g.edit.stamp, f.origin }
+        addedge edges places[i].first edge work
       }
       if f.op == Fallback || covered groups removals f.id j g.edit.stamp then continue
-      live[i] = true
+      places[i].live = true
       if later g.edit.stamp rows[i].direct then rows[i].direct = g.edit.stamp
       mergefields rows[i].fields f.fields
       candidate heads groups j f.id f.fields.body
     }
   }
   work.edges = edges.len
-  if !parents rows edges work then return false
+  if !parents rows edges places work then return false
   for j in 1..rows.len {
-    if !live[j] then continue
+    if !places[j].live then continue
     var i = j
     for _ in 0..rows.len {
       if rows[i].parent == 0 then break
       i = rowof rows File { fs, rows[i].parent }
-      if live[i] then break
-      live[i] = true
+      if places[i].live then break
+      places[i].live = true
     }
   }
   for i in 1..rows.len {
-    if live[i] then rows[rowof rows File { fs, rows[i].parent }].children = true
+    if places[i].live then rows[rowof rows File { fs, rows[i].parent }].children = true
   }
   trim out
   for i in 0..rows.len {
-    if !live[i] then continue
+    if !places[i].live then continue
     rows[i].active = rows[i].fields.alias.target.id > 0 && !rows[i].children
     push out rows[i]
   }

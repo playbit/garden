@@ -147,7 +147,12 @@ corresponding conversation. The precise offsets and limits live in
 | Stream | FIN | Ends local writes after the accepted bytes. Reads continue. |
 | Stream | RESET | Abandons both directions. A peer's reset of one direction is reported on that direction. |
 
-When all twelve stream endpoints are issued and a matching peer stream is
+OPEN and OPEN_UNI return AGAIN while a [limit on streams](#stream-capacity)
+is reached, and LOST once the connection is gone. They never return INVALID
+for lack of room. No message says when there is room again, so retry after
+releasing a stream or after a delay.
+
+When all 32 stream endpoints are issued and a matching peer stream is
 queued, ACCEPT_UNI returns INVALID during DRAIN. After peer closure, both
 ACCEPT and ACCEPT_UNI return INVALID under the same conditions, or LOST
 when no stream of the requested type is queued. The caller can release an
@@ -161,7 +166,7 @@ recovery state. Issued receive endpoints can still read their contiguous
 buffered bytes. They report EOF after all bytes through FIN, STREAM_RESET
 for a reset and LOST for incomplete input. A STOP_SENDING already processed
 remains observable through SEND_STATUS. A retained endpoint counts toward
-the same twelve-stream limit until its caller drops it.
+the same limit of 32 until its caller drops it.
 
 If incoming peer streams were awaiting ACCEPT or ACCEPT_UNI at connection
 loss, the connection keeps its slot until the caller accepts the last one
@@ -292,41 +297,57 @@ TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor
 
 ### Stream capacity
 
-The native provider holds four connection slots, [five locally initiated](../ap/protocol.md#ap-session-garden-ap3) and
-four peer-initiated stream slots per connection, and twelve
-simultaneously issued stream endpoints across its dispatcher. The stream
-service normally reports AGAIN at the admission limit. The [caller contract](#caller-contract)
-describes accept results during teardown. Each stream buffers 256 KiB of
-incoming data and 8 KiB waiting to send. Once the packet engine accepts a
-STREAM frame it retains the bytes for retransmission. Each stream can track
-128 frame acknowledgments, covering 128 KiB with 1,024-byte payloads.
-A full 2,048-byte write fits two STREAM frames when credit permits.
-The four connections each have 1 MiB of receive credit. Return credit
-every 16 KiB on a stream and every 16 KiB across streams. Return connection
-credit sooner when at most 256 KiB remains. The 36 receive rings and
-their bitmaps reserve 10.125 MiB outside the transport state. Only bytes
-marked in the current bitmap are readable when a slot is reused. The
-twelve issued endpoints reserve another 3 MiB to preserve unread data
-after a disconnect.
+Four things bound how many streams are open. The first to run out decides,
+and OPEN returns AGAIN for each of them.
 
-**Target.** Open as many streams as the provider's available memory
-and peer credit permit. Remove the fixed local five and the separate
-dispatcher ceiling together. Raising [LOCAL](../src/std/quic/streams.g)
-alone multiplies full receive rings even on idle connections. Measure
-descriptors, Channel ends, reorder storage, pending writes and
-[unread data after disconnect](../src/sys/quic.g). Share a bounded
-memory budget across active streams. Allocate payload storage as data
-arrives, accounting for credit already promised. Preserve room for
-control and forward progress under pressure.
+| Bound | Limit |
+| --- | --- |
+| The peer's stream credit | Whatever it advertises |
+| Descriptors | 128 streams of our own and four of the peer's, for each of four connections |
+| Memory | 6 MiB of [pages](../src/std/quic/pool.g) shared by all connections and unread data |
+| Endpoints | 32 issued streams across the provider |
 
-Keep concurrent stream credit separate from byte flow control.
-Respect the peer's advertised limits even when memory is plentiful.
-On exhaustion apply backpressure or report AGAIN before taking on
-work that cannot be served. Reclaim memory on close, reset and final
-reader release. Compare idle memory and throughput at 1, 5, 12 and
-128 streams where supported, including many quiet streams and a
-stalled reader alongside an active upload. Prove reuse after pressure
-and continued admission renewal. [AP workload](../ap/guest.md#opening-a-provider-service)
+The last is a temporary ceiling of the dispatcher, apart from the other
+three. An issued stream holds two Channels, a cell has 96, and the
+connections, dials and retry clock need the rest. One connection alone ran
+44 streams. Reaching more takes fewer Channels per stream or more per cell.
+
+Received bytes wait in 2 KiB pages taken when data arrives. Credit is a
+promise to store what the peer sends, so the provider reserves the pages
+before it advertises the credit. A connection starts with 1 MiB. A stream
+starts with a 16 KiB window, which doubles up to 256 KiB each time the peer
+fills it. A window grows into at most half of the credit that no stream has
+been promised.
+
+```mermaid
+flowchart LR
+    Pool["Page pool<br/>6 MiB"] -->|1 MiB reserved| Credit[Connection credit]
+    Credit -->|16 KiB promised| New[Each open stream]
+    Credit -->|half of what is left| Busy[A stream that fills its window]
+    Pool -->|16 KiB more| Extra[Another stream when credit is all promised]
+    Extra --> Credit
+    New & Busy -->|caller reads| Credit
+```
+
+Every open stream keeps 16 KiB of that credit, as does each stream the peer
+may still open. Streams whose callers stop reading therefore cannot use up
+what control and the others need. When the credit is all promised, another
+stream reserves 16 KiB more. The added credit stays with the connection
+until it closes, because QUIC cannot take it back.
+
+A stream accepts up to 8 KiB before it sends. It keeps two pages for this
+and borrows the others, so when memory is short a write still fits. A sent
+STREAM frame moves to the packet engine, which retains it until its ACK. A
+full 2,048-byte write fits two STREAM frames when credit permits.
+
+Return credit every 16 KiB on a stream and every 16 KiB across streams.
+Return connection credit sooner when at most 256 KiB remains. A connection
+that is lost gives back its credit and packet state at once. Its unread
+bytes stay in their pages, and in one of the 32 endpoints, until the caller
+reads or drops them. If too little memory is left for a connection's first
+1 MiB, CONNECT returns AGAIN.
+[Memory and throughput](measurements/quic-stream-memory.md) ·
+[AP workload](../ap/guest.md#opening-a-provider-service)
 
 ### Packet recovery
 

@@ -19,16 +19,16 @@ const ZERO MonoTime = 0
 
 type Stream = rec port Port, reply opt wchan arr byte, readdeadline MonoTime
 
--- A lost connection releases its packet engine immediately. An issued
--- receive endpoint can outlive it with at most one receive window of data.
-type Ended = rec
-  stream Stream,
-  bytes buffer std.quic.streams.RXWINDOW byte,
-  offset int,
-  last std.quic.Status,
-  stopped bool
+-- Streams issued to callers across all connections. Each holds two Channels
+-- and a reader coroutine here, and a cell has CO_CHANNELS_MAX (96) Channels.
+-- The dispatcher's own, four connections and eight dials leave room for 32.
+const ENDPOINTS int = 32
 
-global ended arr 12 Ended
+-- A lost connection releases its packet engine immediately. An issued
+-- receive endpoint can outlive it with the data it has not read.
+type Ended = rec stream Stream, tail std.quic.streams.Tail, stopped bool
+
+global ended arr ENDPOINTS Ended
 
 type Connection = rec
   live bool,
@@ -249,7 +249,7 @@ fn start connections ref arr 4 Connection, q ref std.quic.Request = {
       let result = quic.transport.start states[i] q.body[0..n] q.body[n..a] q.body[a..b] seed[0..seedsize] (monotime ()) (walltime () / 1000000000) cached q.body[offset..offset + size]
       cached = quic.handshake.Ticket { }
       erasebytes seed
-      if result != quic.Ok && result != quic.Again then {
+      if result != quic.Ok then {
         states[i] = quic.transport.State { }
         connectreply (clone q.reply) q.head.op result
         return
@@ -320,19 +320,19 @@ fn flush connections ref arr 4 Connection, g ref std.quic.device.Grants, c int, 
 }
 
 fn close connections ref arr 4 Connection, g ref std.quic.device.Grants, c int = {
-  for s in 0..connections[c].streams.len { release connections c s }
+  for s in 0..states[c].stream.span { release connections c s }
   std.quic.transport.close states[c]
   let _ = flush connections g c (monotime ())
+  std.quic.streams.clear states[c].stream
   states[c] = std.quic.transport.State { }
   connections[c] = Connection { }
 }
 
-fn readended d ref Ended -> std.quic.Result = {
-  use std.quic
-  if d.offset == d.bytes.len then return quic.Result { status = d.last }
-  let start = d.offset
-  d.offset = quic.streams.minimum d.bytes.len (start + 2048)
-  quic.Result { quic.Ok, copy d.bytes[start..d.offset] }
+fn retire i int = {
+  let d = ref ended[i]
+  std.quic.streams.droptail d.tail d.tail.end
+  d = Ended { }
+  count = count - 1
 }
 
 -- The reader can already be forwarding a command. Keep its generation
@@ -345,27 +345,18 @@ fn preserve connections ref arr 4 Connection, c int, s int = {
   for i in 0..ended.len {
     let d = ref ended[i]
     if d.stream.port.gen != 0 then continue
-    loop {
-      let r = quic.transport.read states[c] s
-      if r.status != quic.Ok then {
-        if !stopped && r.status != quic.Eof && r.status != quic.StreamReset && d.bytes.len == 0 then return
-        d.last = if r.status == quic.Again then quic.Lost else r.status
-        d.stopped = stopped
-        break
-      }
-      for b in r.bytes { push d.bytes b }
-    }
+    let tail = quic.streams.detach states[c].stream s
+    if !stopped && tail.base == tail.end && tail.last != quic.Eof && tail.last != quic.StreamReset then return
+    d.tail = tail
+    d.stopped = stopped
     if let job = p.port.reader then d.stream.port.reader = Some job
     if let reply = p.reply then d.stream.reply = Some reply
     d.stream.port.gen = p.port.gen
     let waiting = p.readdeadline != 0
     p = Stream { }
     if waiting then {
-      let r = readended d
-      if !respond d.stream quic.WaitRead r then {
-        ended[i] = Ended { }
-        count = count - 1
-      }
+      let r = quic.streams.readtail d.tail
+      if !respond d.stream quic.WaitRead r then retire i
     }
     return
   }
@@ -415,7 +406,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
           }
         } else if status != quic.Ok then {
           if !connections[c].peerclosed then {
-            for s in 0..connections[c].streams.len {
+            for s in 0..states[c].stream.span {
               preserve connections c s
               release connections c s
             }
@@ -452,7 +443,7 @@ fn pump connections ref arr 4 Connection, g ref std.quic.device.Grants, routed b
             }
           } else next = earlier next acceptby
         }
-        for s in 0..connections[c].streams.len {
+        for s in 0..states[c].stream.span {
           let until = connections[c].streams[s].readdeadline
           if until != 0 then {
             var r = transport.read states[c] s
@@ -477,12 +468,12 @@ fn open connections ref arr 4 Connection, c int, op std.quic.Op -> std.quic.Stat
   if connections[c].peerclosed then {
     if op != quic.Accept && op != quic.AcceptUni then return quic.Lost, 0
     if quic.streams.pendingfrom states[c].stream (if op == quic.Accept then 1 else 3) < 0 then return quic.Lost, 0
-    if count >= ended.len then return quic.Invalid, 0
+    if count >= ENDPOINTS then return quic.Invalid, 0
   } else if op == quic.AcceptUni && connections[c].draininput then {
     if quic.streams.pendingfrom states[c].stream 3 < 0 then return quic.Drained, 0
-    if count >= ended.len then return quic.Invalid, 0
+    if count >= ENDPOINTS then return quic.Invalid, 0
   }
-  if count >= ended.len then return quic.Again, 0
+  if count >= ENDPOINTS then return quic.Again, 0
   if op == quic.OpenUni || op == quic.AcceptUni then return quic.transport.unistream states[c] (op == quic.AcceptUni)
   if op == quic.Open then return quic.transport.open states[c]
   quic.transport.accept states[c]
@@ -527,7 +518,7 @@ fn control connections ref arr 4 Connection, c int, e ref Event, events wchan Ev
         return true
       }
       if status == quic.Ok then {
-        assert s >= 0 && s < connections[c].streams.len && connections[c].streams[s].port.gen == 0
+        assert s >= 0 && s < states[c].stream.span && connections[c].streams[s].port.gen == 0
         sent = streamoffer connections c s h.op (clone out) events
         if !sent then quic.transport.release states[c] s
       } else {
@@ -610,12 +601,11 @@ fn handle connections ref arr 4 Connection, g ref std.quic.device.Grants, e ref 
     if e.size >= 8 && e.size <= 2056 then if let h = decode quic.Header e.body[0..8] then {
       if h.op == quic.Interrupt && h.status == quic.Ok && e.size == 8 then return
       var r = quic.Result { status = quic.Lost }
-      if h.status == quic.Ok && e.size == 8 && (h.op == quic.Read || h.op == quic.WaitRead) then r = readended d
+      if h.status == quic.Ok && e.size == 8 && (h.op == quic.Read || h.op == quic.WaitRead) then r = quic.streams.readtail d.tail
       if h.status == quic.Ok && d.stopped && (e.size == 8 && (h.op == quic.SendStatus || h.op == quic.Fin) || e.size > 8 && h.op == quic.Write) then r.status = quic.StreamReset
       if respond d.stream h.op r then return
     }
-    ended[i] = Ended { }
-    count = count - 1
+    retire i
     return
   }
 }

@@ -308,6 +308,8 @@ fn graphemes = {
 
 -- A word is letters, digits and the low line, with an apostrophe or a
 -- full stop that has one on both sides, and a letter past ASCII is one;
+-- a full-width form counts as its ASCII character, and other full-width
+-- and half-width punctuation and signs are none;
 -- an emoji is none. The next word's end and the last word's start pass
 -- over what is between. The word at a place is its start and end, and
 -- at a place in no word the one grapheme there.
@@ -327,6 +329,31 @@ fn words = {
   edit.unbind (ref line)
   begin (ref line) text "a..b 'c' x."
   assert edit.wordend text 0 == 1 && edit.wordend text 1 == 4 && edit.wordend text 4 == 7 && edit.wordend text 7 == 10 && edit.wordstart text 11 == 9 && edit.wordstart text 9 == 6
+  edit.unbind (ref line)
+  begin (ref line) text "你好，世界！Ｇ＿１（ｘ）"
+  assert edit.ed.len == 36
+  assert edit.wordend text 0 == 6 && edit.wordend text 6 == 15 && edit.wordend text 15 == 27 && edit.wordend text 27 == 33 && edit.wordend text 33 == 36
+  assert edit.wordstart text 36 == 30 && edit.wordstart text 30 == 18 && edit.wordstart text 18 == 9 && edit.wordstart text 9 == 0
+  let l, m = edit.wordat text 3
+  let n, o = edit.wordat text 6
+  let p, q = edit.wordat text 21
+  assert l == 0 && m == 6 && n == 6 && o == 9 && p == 18 && q == 27
+  assert text.wordy 0xFF10 && text.wordy 0xFF19 && text.wordy 0xFF21 && text.wordy 0xFF3A && text.wordy 0xFF3F && text.wordy 0xFF41 && text.wordy 0xFF5A && text.wordy 0xFF66 && text.wordy 0xFFDC
+  assert !text.wordy 0xFF01 && !text.wordy 0xFF0F && !text.wordy 0xFF1A && !text.wordy 0xFF20 && !text.wordy 0xFF3B && !text.wordy 0xFF40 && !text.wordy 0xFF5B && !text.wordy 0xFF65 && !text.wordy 0xFFE0 && !text.wordy 0xFFEE
+  edit.unbind (ref line)
+  begin (ref line) text "１．５ ｄｏｎ＇ｔ"
+  assert edit.ed.len == 25
+  assert edit.wordend text 0 == 9 && edit.wordend text 9 == 25 && edit.wordstart text 25 == 10 && edit.wordstart text 10 == 0
+  let r, s = edit.wordat text 3
+  let u, v = edit.wordat text 19
+  assert r == 0 && s == 9 && u == 10 && v == 25
+  edit.unbind (ref line)
+  begin (ref line) text "ａ．．ｂ ＇ｃ＇ ｘ．"
+  assert edit.ed.len == 29
+  assert edit.wordend text 0 == 3 && edit.wordend text 3 == 12 && edit.wordend text 12 == 19 && edit.wordend text 19 == 26 && edit.wordstart text 29 == 23 && edit.wordstart text 23 == 16
+  let w, x = edit.wordat text 3
+  let y, z = edit.wordat text 13
+  assert w == 3 && x == 6 && y == 13 && z == 16
   edit.unbind (ref line)
   print "ui_edit: words were letters and digits with an apostrophe or a full stop between them, past ASCII too, an emoji was none, and a place in no word was its one grapheme\n"
 }
