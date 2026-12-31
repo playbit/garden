@@ -2380,6 +2380,12 @@ stays, and a save after it makes a conflict. A part comes without a
 revision and an edit gives none, so a part cannot be saved over the whole
 file by mistake.
 
+A read, also of a part, a save and an edit give the whole file's
+[Blob ID](lang.md#blobs). Edit `src/std/paint/blend.wgsl`, and `BLEND` in
+`src/std/paint.g` still names the old bytes, which the program then uses
+without a word. The agent finds the old ID there and puts the new one in
+its place. A constant that names a path needs no change.
+
 **Let Agents Run Tests** is a permission of its own. The page offers it once
 agents may edit the branch, and takes it only from a person. It lets an
 agent build the branch and run one program from it, 20 times in all. The
