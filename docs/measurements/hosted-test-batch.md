@@ -54,6 +54,8 @@ one vCPU of either machine.
 ## One test edited, and the rest of the cost
 
 Nine tests, medians. The build is the same work wherever the tests run then.
+A cold build has a new build directory and an empty program cache. A warm one
+has the same directory, unchanged.
 
 | | Cold | Warm | One test edited |
 |---|---:|---:|---:|
