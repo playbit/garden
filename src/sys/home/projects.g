@@ -441,7 +441,8 @@ fn asking name str = {
 -- own name, so its saves are in a store that no other program can open.
 -- next is the first File ID that no mount was given. begun says that the
 -- first files are in place. Once shared a project is never known to be this
--- computer's alone.
+-- computer's alone. Stopped is what an earlier Home stored for one that it no
+-- longer shared.
 type Sharing = enum#u32 Never#0 | On#1 | Stopped#2
 
 type Kept = rec
@@ -662,8 +663,10 @@ fn standing pane ref files.Browser, v int = {
   let w = who k
   var given = false
   for f in link.news.friends { if link.has w f.id then given = true }
+  var some = false
+  for f in w { if f != 0 && link.news.safe != link.Kept then some = true }
   ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
-    ui.para (if given then "Each of these Gardens can change this project. While two are connected each gets what is saved on the other." else if kept[k].sharing == Never then "This project is not shared with anyone." else "This project is no longer shared. A Garden that had it keeps what it got.") look.colors.quiet
+    ui.para (if given then "Each of these Gardens can change this project. While two are connected each gets what is saved on the other." else if some then "This project is shared, but Home does not know with whom right now. Nobody gets anything until it does." else if kept[k].sharing == Never then "This project is not shared with anyone." else "This project is no longer shared. A Garden that had it keeps what it got.") look.colors.quiet
     for i in 0..link.news.friends.len {
       let f = link.news.friends[i]
       let on = link.has w f.id

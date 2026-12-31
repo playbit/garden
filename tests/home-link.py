@@ -38,7 +38,8 @@ UNPAIRED = "home: only a person can pair Gardens"
 SHARED = '"Each of these Gardens can change this project[^"]*"'
 
 # From the heading of the pairing page to the left end of a button's label.
-WHERE = {"Pair with a Garden...": (29, 52), "choose": (29, 76), "choose again": (29, 116), "They Match": (29, 140)}
+WHERE = {"Pair with a Garden...": (29, 52), "choose": (29, 76), "Look Again": (29, 100), "They Match": (29, 140),
+         "Rename...": (324, 72)}
 LINE = 24  # and one more line above them says with whom she pairs again
 # With input= a Garden is no verified installation: the desktop on its disk gets
 # no vault, and nothing is built. So the person's comes from the Mac, with the
@@ -179,9 +180,16 @@ class Garden(project.Desktop):
         (x, y), (left, top) = self.corner(label), self.corner("Paired Gardens")
         assert (x - left, y - top - down) == WHERE[name], f"{name} is at {(x - left, y - top - down)}, not {WHERE[name]}"
 
+    def ignores(self, label):
+        """A press by an agent changes nothing."""
+        before = self.log().count(UNPAIRED)
+        self.click(label)
+        wait(lambda: self.log().count(UNPAIRED) > before, "the ignored press on " + label)
+        self.see(f'"{label}"')
+
     def rename(self, name):
-        self.click("Rename...")
-        self.see('"Your name for this Garden"')
+        """A person opened the question."""
+        self.see('"Your name for this Garden"', max(1, self.until - time.monotonic()) + 20)
         self.keys(name + "\n")
         self.see(f'"{name}"[\\s\\S]*"Connected"')
         self.gone('"Paired with[^"]*"')  # which asks for a name
@@ -278,35 +286,47 @@ def again(link, *gardens):
     link.join()
 
 
-def pair(anna, ben, link, first, doubt=False, down=0):
-    """Both open the page, Anna chooses Ben's Garden, and both agree. With doubt
-    Ben does not the first time."""
+def pair(anna, ben, link, first, names, doubt=False, down=0):
+    """Both open the page, Anna chooses Ben's Garden, both agree, and those in
+    names call the other so. With doubt Ben does not agree the first time."""
     link.part()
     for garden in (anna, ben):
         garden.halt()
     left, top = anna.heading
     at, his = ({name: (left + x + 5, top + y + d) for name, (x, y) in WHERE.items()} for d in (down, 0))
     start = time.monotonic() + 75
-    late = start + 40 if doubt else start + 10
-    chosen = [(start + 10, at["choose"]), (late, at["choose again"])] if doubt else [(late, at["choose"])]
-    for garden, presses in ((anna, [(start, first), *chosen, (late + 20, at["They Match"])]),
-                            (ben, [(start, his["Pair with a Garden..."]), (late + 20, his["They Match"])])):
+    late = start + 70 if doubt else start + 10
+    for garden, places, opens in ((anna, at, first), (ben, his, his["Pair with a Garden..."])):
+        presses = [(start, opens)]
+        if doubt:
+            presses += [(start + 25, places["choose"])] * (garden is anna) + [(start + 50, places["Look Again"])]
+        presses += [(late, places["choose"])] * (garden is anna) + [(late + 20, places["They Match"])]
+        if garden in names:
+            presses.append((late + 40, his["Rename..."]))
         garden.person(*((when - time.monotonic(), place) for when, place in presses))
     for garden in (anna, ben):
         garden.outline("Instances")
         garden.see('"Paired Gardens"')
     link.join()
-    names = [garden.called(max(1, start - time.monotonic()) + 20) for garden in (anna, ben)]
-    anna.see(f'"{names[1]} is here[^"]*"')
-    anna.button(f"Pair with {names[1]}", "choose", down)
+    there = [garden.called(max(1, start - time.monotonic()) + 20) for garden in (anna, ben)][1]
+    anna.see(f'"{there} is here[^"]*"')
+    anna.button(f"Pair with {there}", "choose", down)
     anna.shot("found")
     if doubt:
+        anna.ignores(f"Pair with {there}")
+        assert time.monotonic() < start + 25, "the person chose too early"
         for garden in (anna, ben):
-            garden.see('"Do both screens show[^"]*"')
+            garden.see('"Do both screens show[^"]*"', max(1, start + 25 - time.monotonic()) + 20)
+        anna.ignores("They Match")
         ben.click("They Don't")
         for garden in (anna, ben):
             garden.see('"This attempt ended without a pairing[^"]*"')
-        anna.button(f"Pair with {names[1]}", "choose again")
+            garden.button("Look Again", "Look Again")
+        anna.shot("ended")
+        anna.ignores("Look Again")
+        assert time.monotonic() < start + 50, "the person looked again too early"
+        anna.see(f'"{there} is here[^"]*"', max(1, start + 50 - time.monotonic()) + 20)
+        anna.button(f"Pair with {there}", "choose")
         assert time.monotonic() < late, "the person chose too early"
     symbols = []
     for garden in (anna, ben):
@@ -319,6 +339,11 @@ def pair(anna, ben, link, first, doubt=False, down=0):
     for garden in (anna, ben):
         garden.see('"Paired with[^"]*"', max(1, late + 20 - time.monotonic()) + 20)
         garden.see('"Connected"')
+        if garden in names:
+            garden.button("Rename...", "Rename...")
+    assert time.monotonic() < late + 40, "the person named the other too early"
+    for garden, name in names.items():
+        garden.rename(name)
 
 
 def meet(anna, ben, link):
@@ -335,13 +360,10 @@ def meet(anna, ben, link):
     assert ben.pairing() == anna.heading
     anna.button("Pair with a Garden...", "Pair with a Garden...")
     anna.shot("alone")
-    anna.click("Pair with a Garden...")
-    wait(lambda: UNPAIRED in anna.log(), "the ignored press")
+    anna.ignores("Pair with a Garden...")
     assert "Stop Looking" not in anna("tree"), "an agent looks for a Garden"
     x, y = anna.corner("Pair with a Garden...")
-    pair(anna, ben, link, (x + 5, y), doubt=True)
-    anna.rename("Ben")
-    ben.rename("Anna")
+    pair(anna, ben, link, (x + 5, y), {anna: "Ben", ben: "Anna"}, doubt=True)
     anna.shot("paired")
     at = anna.ask("Weather", "Ben")
     anna.shot("ask")
@@ -463,10 +485,9 @@ def lose(anna, ben, link):
     link.join()
     anna.pairing()
     x, y = anna.corner("Pair Again")
-    pair(anna, ben, link, (x + 5, y), down=LINE)
+    pair(anna, ben, link, (x + 5, y), {ben: "Anna"}, down=LINE)
     anna.pairing()
     assert len(re.findall('"Pair Again"', anna("tree"))) == 1, "Ben is there twice"
-    ben.rename("Anna")
     ben.accept("Weather", "Anna")
     ben.see('"Dawn"[\\s\\S]*"Noon"')
     again(link, anna, ben)

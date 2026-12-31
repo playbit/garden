@@ -2328,8 +2328,8 @@ takes any click.
 The **Share** that answers **Share with Ben...** is guarded in the same way. **Open
 Here** takes any click, since nothing that was in this Garden before leaves it.
 
-**Debt:** this guards two buttons. Such an agent can still change what is
-on screen before a person clicks. It can also move the pointer, which a
+**Debt:** this guards the buttons that give something away. Such an agent can
+still change what is on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
 Garden or replace its Home decides what it runs.
@@ -2356,8 +2356,9 @@ two people chooses the other. Then both screens show the same four words, each u
 its picture if the emoji font is there, and each person presses **They Match**. From
 then on the two Gardens
 [know each other](pairing.md) wherever they are linked, and each person can rename
-the other's. After three attempts without a pairing the page closes and says that
-somebody may be interfering. A Garden knows at most eight others.
+the other's. If one says that they don't match, both have to press **Look Again**
+before there are other words. After three attempts without a pairing the page closes
+and says that somebody may be interfering. A Garden knows at most eight others.
 
 **Share with Ben...** is on a project's page, once for each paired Garden. Home asks
 first. Ben's Garden can then have the whole project and change it. Say Anna shares
@@ -2373,8 +2374,9 @@ other by. **Pair Again** is for a Garden that lost that, say with its disk. It k
 its name and the projects shared with it. If Ben's disk is lost, he and Anna pair
 again, he opens Weather and has his own old saves back.
 
-Only a person's press opens the pairing page, chooses a Garden, says that the
-words match or shares a project. Home ignores an agent's.
+Only a person's press opens the pairing page, chooses a Garden, looks again, says
+that the words match, renames a Garden or shares a project. Home ignores an agent's.
+An agent can forget a Garden.
 
 The names of projects that are not shared stay on this computer. A project
 opened from another Garden gets another name if Home has one of that name.

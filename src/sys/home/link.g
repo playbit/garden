@@ -22,8 +22,9 @@ const NICK int = 24
 
 -- Carry says who has a project from now on, and volume takes its transports'
 -- channels. The rest is for the Pair page. Match and Choose are for a person's
--- press alone (docs/pairing.md, "What the carrier must do").
-type Act = enum#u32 Carry#0 | Enter#1 | Leave#2 | Choose#3 | Match#4 | Differ#5 | Rename#6 | Forget#7
+-- press alone (docs/pairing.md, "What the carrier must do"), and so is Look, which
+-- goes on after a meeting whose symbols somebody saw.
+type Act = enum#u32 Carry#0 | Enter#1 | Leave#2 | Choose#3 | Match#4 | Differ#5 | Rename#6 | Forget#7 | Look#8
 
 type Order = rec
   act Act,
@@ -35,8 +36,8 @@ type Order = rec
   volume opt wchan fs.peer.Ends
 
 type Safe = enum#u32 Unasked#0 | Kept#1 | Shut#2 | Broken#3
-type Page = enum#u32 Closed#0 | Waiting#1 | Calling#2 | Compare#3 | Pressed#4 | Met#5
-type Why = enum#u32 Fine#0 | Silent#1 | Ended#2 | TooMany#3 | Unkept#4 | NoRoom#5
+type Page = enum#u32 Closed#0 | Waiting#1 | Calling#2 | Compare#3 | Pressed#4 | Met#5 | Stopped#6
+type Why = enum#u32 Fine#0 | Silent#1 | Ended#2 | TooMany#3 | Unkept#4 | NoRoom#5 | Unforgotten#6
 type Friend = rec id u64, name buffer NAME byte
 
 -- All that Home shows. there is the made-up name of the Garden at the other
@@ -84,6 +85,14 @@ global saved Saved
 global keys arr std.pair.LIMIT std.pair.Pairing
 
 global safe Safe
+
+-- saved has something that the vault does not have yet, and what it is that a
+-- person has to hear of if the vault refuses it.
+global dirty bool
+
+global saving bool
+global adding bool
+global forgetting bool
 
 type Box = rec link opt std.vault.Link
 
@@ -215,12 +224,14 @@ global owename bool
 global owelist bool
 global oweping bool
 
--- speak, clock and tell each have a bell. A bell that rings already is enough.
-global bells arr 3 opt wchan int
+-- speak, clock, tell and keeper each have a bell. A bell that rings already is
+-- enough.
+global bells arr 4 opt wchan int
 
 const SPEAK int = 0
 const CLOCK int = 1
 const TELL int = 2
+const KEEP int = 3
 
 fn ring which int = {
   select {
@@ -236,7 +247,8 @@ fn show = {
 
 -- Each coroutine can wait for something that no other may wait for: obey for
 -- Home, speak for room in the port, tell for Home's attention, and this one
--- for bytes and for a project that takes them. clock ends what takes too long.
+-- for bytes and for a project that takes them. Only keeper waits for the vault.
+-- clock ends what takes too long.
 -- Bytes and a person's Stop therefore always get through.
 fn run boot Start = {
   var b = boot
@@ -250,9 +262,11 @@ fn run boot Start = {
   let s, spoken = channel int 1
   let c, ticks = channel int 1
   let t, news = channel int 1
+  let k, changes = channel int 1
   bells[SPEAK] = Some s
   bells[CLOCK] = Some c
   bells[TELL] = Some t
+  bells[KEEP] = Some k
   let _ = spawn coro speak spoken written (share way)
   let _ = spawn coro clock ticks
   let _ = spawn coro tell news (clone b.heard)
@@ -264,7 +278,7 @@ fn run boot Start = {
     vault.link = Some (std.vault.link tx rx)
     safe = Unasked
   }
-  let _ = spawn coro remember 2sec
+  let _ = spawn coro keeper changes
   var carriers = arr projects.LIMIT opt task int
   for i in 0..carriers.len {
     let load, loads = channel Cargo 1
@@ -309,8 +323,26 @@ fn safebox -> opt std.vault.Link = {
   None
 }
 
+-- The vault first says what it has. Then it gets every change, and what changed
+-- while it wrote goes next.
+fn keeper changes rchan int = {
+  remember 2sec
+  for _ in changes {
+    while dirty {
+      dirty = false
+      saving = true
+      if !write () then undo () else if !dirty then {
+        adding = false
+        forgetting = false
+      }
+      saving = false
+    }
+    confirm ()
+  }
+}
+
 -- A vault is locked until the computer has given it its secret, which can be
--- later than this.
+-- later than this. Without the list this Garden knows nobody.
 fn remember pause Duration = {
   if let link = safebox () then {
     var v = link
@@ -323,6 +355,11 @@ fn remember pause Duration = {
         continue
       }
       safe = if status == std.vault.Absent || status == std.vault.Ok && recall bytes then Kept else Broken
+      if status == std.vault.Absent || safe == Broken then {
+        saved = Saved { }
+        index ()
+      }
+      if safe == Broken && live.id != 0 then part ()
       show ()
       return
     }
@@ -348,8 +385,14 @@ fn index = {
 }
 
 -- What changes together is written together, in the order of the changes.
-fn save -> bool = {
+fn keep = {
   index ()
+  dirty = true
+  ring KEEP
+}
+
+fn write -> bool = {
+  if safe != Kept then return false
   saved.version = FORMAT
   let bytes = encode saved
   if let link = safebox () then {
@@ -357,6 +400,31 @@ fn save -> bool = {
     return std.vault.put (ref v) ITEM bytes == std.vault.Ok
   }
   false
+}
+
+-- The vault did not take a change. What it has counts, so the change is gone.
+fn undo = {
+  print "home: the vault did not keep a change of the pairings\n"
+  remember 2sec
+  if adding && page == Met then page = Closed
+  if forgetting then why = Unforgotten else if adding then why = Unkept
+  dirty = false
+  adding = false
+  forgetting = false
+  if live.id != 0 && !live.kept then part ()
+  show ()
+}
+
+-- Once the vault has everything, live may hear from this Garden. The other end
+-- takes the first message as a sign that the secret is kept here.
+fn confirm = {
+  if live.id == 0 || live.kept || dirty || saving then return
+  live.kept = true
+  wait = 1sec
+  owelist = true
+  arrange ()
+  ring SPEAK
+  show ()
 }
 
 fn find id u64 -> int = {
@@ -384,7 +452,7 @@ fn proved id u64 = {
   let i = find id
   if i < 0 || last i then return
   remove id Older
-  if !save () then print "home: the vault did not keep a pairing\n"
+  keep ()
 }
 
 -- ---- Out ----
@@ -616,8 +684,8 @@ fn call meet bool = {
 fn said = {
   use std.pair
   let ok = pair.take (ref fresh.p) keys[0..saved.entries.len] (willing ()) note[HEAD..note.len] reply
-  if fresh.called then fresh.meet = fresh.p.shown
-  if fresh.meet && !fresh.counted && (fresh.p.shown || fresh.p.stage == pair.ANSWERED) then {
+  if fresh.called && ok then fresh.meet = fresh.p.shown
+  if !fresh.counted && (fresh.p.shown || fresh.meet && fresh.p.stage == pair.ANSWERED) then {
     fresh.counted = true
     tries = tries + 1
   }
@@ -631,16 +699,18 @@ fn said = {
 
 -- The handshake is over without a connection. Say so to the other end if it
 -- should not have to wait. A call that came in and got nowhere is no news to
--- the person here.
+-- the person here. If the person has seen symbols, no others may come before a
+-- press. Somebody could end a meeting and put another in its place while a hand
+-- is on its way to They Match.
 fn over reason Why, bye bool = {
-  let meet = fresh.meet
-  let known = fresh.counted || !fresh.called
   if bye then post BYE fresh.id ""
+  let counted = fresh.counted
   std.pair.forget (ref fresh.p)
   fresh = Conn { }
-  if meet && page != Closed then {
-    if known then why = reason
-    page = Waiting
+  let seen = page == Compare || page == Pressed
+  if seen || page == Calling || page == Waiting && counted then {
+    why = reason
+    page = if seen then Stopped else Waiting
     if tries >= TRIES then {
       why = TooMany
       page = Closed
@@ -650,8 +720,6 @@ fn over reason Why, bye bool = {
 }
 
 -- Both ends are sure of each other. A connection that was there before is over.
--- Nothing is sent before a new secret is in the vault, since the other end
--- takes the first message as a sign that it is.
 fn ready = {
   let made = std.pair.pairing (ref fresh.p)
   for i in 0..tracks.len { halt i }
@@ -660,36 +728,22 @@ fn ready = {
   live = fresh
   live.heard = monotime ()
   live.counted = false
-  fresh = Conn { }
-  let id = live.id
   live.newest = true
+  fresh = Conn { }
   if let pairing = made then {
-    let before = saved.entries
     live.friend = add pairing
     met = live.friend
     page = Met
     why = Fine
-    if !save () then {
-      saved.entries = before
-      index ()
-      why = Unkept
-      page = Closed
-      if live.id == id then part ()
-      safe = Broken
-      show ()
-      return
-    }
+    adding = true
+    keep ()
   } else {
     let who = live.p.who
     live.friend = saved.entries[who].id
     live.newest = last who
+    confirm ()
     if live.newest then proved live.friend
   }
-  if live.id != id then return
-  live.kept = true
-  wait = 1sec
-  owelist = true
-  ring SPEAK
   show ()
 }
 
@@ -778,20 +832,21 @@ fn halt i int = {
 fn arrange = {
   for i in 0..tracks.len {
     let t = ref tracks[i]
-    var want = live.id != 0 && has t.who live.friend
+    var want = live.id != 0 && live.kept && has t.who live.friend
     if want then {
       want = false
       for o in theirs { if std.ap.equal o.filesystem t.offer.filesystem then want = true }
     }
-    let going = if let _ = t.running then true else false
+    var going = false
+    let held = t.running
+    if let running = held then {
+      t.running = Some running
+      going = true
+    }
     if going && !want then halt i
     if want && !going then {
-      let held = t.volume
-      if let volume = held then {
-        t.volume = Some (clone volume)
-        t.turn = t.turn + 1
-        t.running = Some (spawn coro tend i t.turn live.id volume)
-      }
+      t.turn = t.turn + 1
+      t.running = Some (spawn coro tend i t.turn live.id)
     }
   }
 }
@@ -802,25 +857,39 @@ type Wire = rec port fs.transport.Link, project fs.transport.Link
 fn transport w Wire = fs.transport.run fs.transport.Link { clone w.port.tx, clone w.port.rx } fs.transport.Link { clone w.project.tx, clone w.project.rx } fs.transport.SHARED
 
 -- A transport ends when its project's cell or it fails. Try another while
--- the project is there. Dropping this task ends its transport, but not a
--- coroutine that sleeps, so every wait is followed by a look at turn.
-fn tend i int, turn int, id u64, volume wchan fs.peer.Ends -> int = {
+-- the project is there, which can have a new cell by then. Dropping this task
+-- ends its transport, but not a coroutine that sleeps, so every wait is followed
+-- by a look at turn.
+fn tend i int, turn int, id u64 -> int = {
   while tracks[i].turn == turn {
     let tx, inbox = channel arr byte 16
     let outbox, sent = channel arr byte 4
     let asks, asked = channel arr byte 4
     let answers, answered = channel arr byte 4
-    if !send volume fs.peer.Ends { asked, answers } || tracks[i].turn != turn then return 0
-    tracks[i].tx = Some tx
-    select { send tracks[i].cargo Cargo { sent, id, turn } _ => { } }
-    let child = spawn cell transport Wire { fs.transport.Link { outbox, inbox }, fs.transport.Link { asks, answered } }
-    if let running = child then { let _ = await running }
+    let there = hand i fs.peer.Ends { asked, answers }
     if tracks[i].turn != turn then return 0
-    tracks[i].tx = None
+    if there then {
+      tracks[i].tx = Some tx
+      select { send tracks[i].cargo Cargo { sent, id, turn } _ => { } }
+      let child = spawn cell transport Wire { fs.transport.Link { outbox, inbox }, fs.transport.Link { asks, answered } }
+      if let running = child then { let _ = await running }
+      if tracks[i].turn != turn then return 0
+      tracks[i].tx = None
+    }
     let again = monotime () + 1sec
     select { until again => { } }
   }
   0
+}
+
+fn hand i int, ends fs.peer.Ends -> bool = {
+  let t = ref tracks[i]
+  let held = t.volume
+  if let volume = held then {
+    t.volume = Some (clone volume)
+    return send volume ends
+  }
+  false
 }
 
 -- What one transport says, on the connection it was started for.
@@ -919,20 +988,28 @@ fn obey orders rchan Order = {
       }
       Match => agree o.symbols
       Differ => if held () then over Ended true
-      Rename => {
+      Rename => if find o.friend >= 0 then {
         for i in 0..saved.entries.len {
           if saved.entries[i].id == o.friend then saved.entries[i].name = o.name
         }
         if page == Met && met == o.friend then page = Closed
-        let _ = save ()
+        keep ()
       }
-      Forget => {
+      Forget => if find o.friend >= 0 then {
         remove o.friend Every
-        let _ = save ()
+        forgetting = true
+        why = Fine
         if live.id != 0 && live.friend == o.friend then {
           post BYE live.id ""
           part ()
         }
+        keep ()
+      }
+      Look => if page == Stopped then {
+        page = Waiting
+        why = Fine
+        hereat = monotime ()
+        pageuntil = hereat + OPENED
       }
     }
     show ()
@@ -948,6 +1025,7 @@ fn enter friend u64 = {
   why = Fine
   if full >= std.pair.LIMIT then {
     why = NoRoom
+    page = Closed
     return
   }
   page = Waiting
@@ -971,8 +1049,8 @@ fn leave = {
   trim there
 }
 
--- The symbols are those that the person saw. Another meeting may have come
--- meanwhile.
+-- The symbols are those on the page at the press. No others can have been there
+-- before them without a press on Look (over).
 fn agree symbols arr 4 byte = {
   use std.pair
   if fresh.p.stage != pair.ASKING || page != Compare || !std.ap.equal symbols fresh.p.symbols then return
@@ -983,7 +1061,8 @@ fn agree symbols arr 4 byte = {
   if fresh.p.stage == pair.READY then ready ()
 }
 
--- Say who has a project. Whoever loses it loses it at once.
+-- Say who has a project. Whoever loses it loses it at once. A Garden that this
+-- does not concern must not notice it.
 fn change o ref Order = {
   var i = -1
   for k in 0..tracks.len {
@@ -991,14 +1070,16 @@ fn change o ref Order = {
     if i < 0 && std.ap.equal tracks[k].offer.filesystem (arr 16 byte) then i = k
   }
   if i < 0 then return
+  let before = list ()
   let t = ref tracks[i]
   t.offer = o.offer
   t.who = o.who
   t.volume = o.volume
-  halt i
   arrange ()
-  owelist = true
-  ring SPEAK
+  if live.id != 0 && !std.ap.equal before (list ()) then {
+    owelist = true
+    ring SPEAK
+  }
 }
 
 -- ---- Made-up names ----

@@ -2,7 +2,8 @@
 -- (docs/pairing.md). The cell with the port does the work (sys.home.link).
 --
 -- What gives another Garden something takes a person's press: to look for one,
--- to choose it and to say that the symbols match. An agent can press the rest.
+-- to choose it and to say that the symbols match. So does a name, since a person
+-- shares by it. An agent can press the rest.
 
 -- A picture and its word for each of the 64 symbols, so that two people can
 -- also compare them on the phone. Never reorder them, since both ends count.
@@ -74,7 +75,7 @@ fn list pane ref files.Browser = {
       ui.rect { w = ui.FILL }
       if pane.editing == files.Browse then {
         if person 1 "Pair Again" icons.Reload false then tell link.Enter f.id
-        if files.button 2 "Rename..." icons.Rename false then edit pane files.RenameGarden f.id f.name
+        if person 2 "Rename..." icons.Rename false then edit pane files.RenameGarden f.id f.name
         if files.button 3 "Forget..." icons.Cross false then edit pane files.ForgetGarden f.id ""
       }
     }
@@ -92,8 +93,9 @@ fn edit pane ref files.Browser, action files.Action, friend u64, name str = {
 fn reason why link.Why -> str = match why {
   link.TooMany => "Three attempts did not end in a pairing. Somebody may be interfering. Pair again when both of you are sure who is there."
   link.Silent => "The other Garden did not answer. Its page has to be open too."
-  link.Ended => "This attempt ended without a pairing. Nothing was kept. Choose the Garden again to try once more."
-  link.Unkept => "The vault could not keep the pairing. The other Garden may list this one, but it cannot get in."
+  link.Ended => "This attempt ended without a pairing. Nothing was kept."
+  link.Unkept => "The vault could not keep the new pairing. The other Garden may show it, but it does not work."
+  link.Unforgotten => "The vault could not forget that Garden, so it still knows this one. No project is shared with it. Try again."
   link.NoRoom => "This Garden knows as many others as it can. Forget one first."
   _ => ""
 }
@@ -103,7 +105,7 @@ fn reason why link.Why -> str = match why {
 -- Without a network the emoji may not have arrived. The words say the same.
 -- The height stays, so that a late font does not move the buttons.
 fn meeting = {
-  use std.ui
+  use std.ui std.ui.icons
   let n = ref link.news
   if n.again != 0 then ui.para (text "Pairing again with " (whose n.again) ".") look.colors.text
   ui.para (text "This is " n.name ". Open this page on the other Garden too.") look.colors.text
@@ -121,24 +123,31 @@ fn meeting = {
       }
     }
     ui.box { row = true, gap = 6 } {
-      if n.page == link.Compare && person 61 "They Match" ui.icons.Checkmark true then tell link.Match 0
-      if files.button 62 (if n.page == link.Compare then "They Don't" else "Cancel") ui.icons.Cross false then tell link.Differ 0
+      if n.page == link.Compare && person 61 "They Match" icons.Checkmark true then tell link.Match 0
+      if files.button 62 (if n.page == link.Compare then "They Don't" else "Cancel") icons.Cross false then tell link.Differ 0
+    }
+    return
+  }
+  if n.page == link.Stopped then {
+    ui.para "To try once more, press Look Again on both Gardens." look.colors.text
+    ui.box { row = true, gap = 6 } {
+      if person 65 "Look Again" icons.Reload true then tell link.Look 0
+      if files.button 64 "Stop Looking" icons.Cross false then tell link.Leave 0
     }
     return
   }
   if n.there.len == 0 then ui.para "Looking for another Garden..." look.colors.quiet else ui.para (text n.there " is here." (if n.page == link.Calling then " Connecting..." else " One of you has to choose the other.")) look.colors.text
   ui.box { row = true, gap = 6 } {
     if n.there.len > 0 && n.page == link.Waiting then {
-      if person 63 (text "Pair with " n.there "") ui.icons.CablePlug true then tell link.Choose 0
+      if person 63 (text "Pair with " n.there "") icons.CablePlug true then tell link.Choose 0
     }
-    if files.button 64 "Stop Looking" ui.icons.Cross false then tell link.Leave 0
+    if files.button 64 "Stop Looking" icons.Cross false then tell link.Leave 0
   }
 }
 
 -- What the dialogs over the page ask for.
 fn submit pane ref files.Browser = {
-  let i = link.friend pane.friend
-  if i >= 0 then {
+  if link.friend pane.friend < 0 then return projects.tell pane "Home does not know that Garden now. Try again." else {
     var order = link.Order { act = (if pane.editing == files.RenameGarden then link.Rename else link.Forget), friend = pane.friend }
     let name = pane.input[0..pane.field.len]
     if pane.editing == files.RenameGarden then {

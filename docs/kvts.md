@@ -432,7 +432,7 @@ kept while nobody was linked.
 **A sealed record** holds 0 to keep the connection up, 1 with the projects shared
 with the Garden at the other end, or 2 with a filesystem ID and what its transport
 says. The list always has room for eight, so its size tells nothing. A Garden sends
-it first of all and again when it changes.
+it first of all and again when it changes for the one at the other end.
 
 A Garden that knows others and has no connection calls after 1, 2, 4 seconds and so
 on up to every 32. If both call at once, the call of a person who pressed goes
@@ -442,9 +442,9 @@ seconds, and each end speaks at least every 5.
 
 A project that takes its bytes slowly holds up the ones behind it on the port,
 and whoever is at the other end may not read what is sent. Neither holds up a
-person who stops sharing. The link cell reads the port, writes to it and obeys
-Home in three coroutines, and a stop ends that project's transport at once. At most
-one record that was already on its way still goes out.
+person who stops sharing. The link cell reads the port, writes to it, obeys Home
+and waits for the vault in four coroutines, and a stop ends that project's
+transport at once. At most one record that was already on its way still goes out.
 
 If a transport ends, the link cell starts another a second later. The
 filesystem owner serves one at a time, and none for a project that it could

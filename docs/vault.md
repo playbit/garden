@@ -154,8 +154,11 @@ Home passes the Channel to its link cell when it starts that cell. **Home could 
 secrets, and doesn't.** The link cell keeps all eight pairings in one data item,
 `gardens`, so a change is stored whole or not at all. Each has a number that the Garden
 made up, the person's name for the other Garden, the secret, and which side this one
-was. Nobody else ever hears the number. If the vault is locked, absent or refuses to
-keep an item, this Garden pairs with nobody and connects to nobody.
+was. Nobody else ever hears the number. While the vault is absent, or locked since the
+start, or its item cannot be read, this Garden pairs with nobody and connects to
+nobody. If the vault refuses a change, the link cell reads the item again. What the
+vault has counts, and the page says that the new pairing was not kept or that the
+Garden was not forgotten.
 
 ### Retiring a program’s stored data
 

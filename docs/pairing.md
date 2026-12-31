@@ -189,6 +189,9 @@ these, and the chance above depends on the first four.
    This also keeps a Garden from meeting itself.
 3. **One press, one call to meet.** Never try again without a press.
 4. **Show symbols only at stage ASKING.** Only a person's press may approve. An agent's never does.
+   Once symbols were on the screen and that meeting ends, take no other before a person
+   presses, somewhere else than where they agree. Otherwise somebody in the middle can end
+   a meeting just before a press on **They Match** and put their own symbols there.
 5. **Set time limits** on an unproven connection and on symbols on a screen. Check a message's
    length before setting memory aside for it.
 6. **Pairing again adds.** Otherwise one lost APPROVE leaves two Gardens with different secrets.

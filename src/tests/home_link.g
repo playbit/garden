@@ -1,6 +1,8 @@
 -- run: home_link: met, and known again
 -- run: home_link: Carol gets nothing
 -- run: home_link: a lost approval undoes nothing
+-- run: home: the vault did not keep a change of the pairings
+-- run: home: the vault did not keep a change of the pairings
 -- run: home_link: no pairing without two people
 -- run: home_link: a stranger cannot hurry a meeting
 -- run: home_link: ok
@@ -32,9 +34,9 @@ global sides arr PEOPLE Side
 
 global peer arr PEOPLE int
 
--- Each one's vault holds one item. Full refuses to keep more, and Locked
--- answers nothing.
-type Mood = enum#u32 Well#0 | Locked#1 | Full#2
+-- Each one's vault holds one item. Full refuses to keep more, Locked answers
+-- nothing and Slow takes a second.
+type Mood = enum#u32 Well#0 | Locked#1 | Full#2 | Slow#3
 
 global items arr PEOPLE buffer 1024 byte
 global moods arr PEOPLE Mood
@@ -50,6 +52,9 @@ global seed u64 = 7
 -- Chunks on the wire, and those that had a word in them that anybody may read.
 global chunks int
 
+-- How often Anna said what she shares, which is as long for one as for eight.
+global lists int
+
 -- Anna's vault has a new secret and has not said yet that it cannot keep it.
 global deciding bool
 
@@ -64,6 +69,7 @@ fn main = {
   meets (ref anna) (ref ben)
   shares (ref anna) (ref ben)
   noisy (ref anna) (ref ben)
+  busy (ref anna) (ref ben)
   ben = again ben
   see (ref ben) Live
   see (ref ben) Offered
@@ -75,6 +81,7 @@ fn main = {
   see (ref anna) Live
   loses (ref anna) (ref ben)
   print "home_link: a lost approval undoes nothing\n"
+  refuses (ref anna)
   forgets (ref anna) (ref ben)
   declines (ref anna) (ref ben)
   print "home_link: no pairing without two people\n"
@@ -93,7 +100,7 @@ fn limit ends MonoTime = {
 
 -- ---- People ----
 
-type Want = enum#u32 Ready#0 | Here#1 | Compare#2 | Met#3 | Live#4 | Alone#5 | Offered#6 | Waits#7 | Shut#8 | Nobody#9
+type Want = enum#u32 Ready#0 | Here#1 | Compare#2 | Met#3 | Live#4 | Alone#5 | Offered#6 | Waits#7 | Shut#8 | Nobody#9 | Looks#10 | Bare#11
 
 fn is n ref sys.home.link.News, want Want -> bool = {
   use sys.home.link
@@ -105,7 +112,9 @@ fn is n ref sys.home.link.News, want Want -> bool = {
     Live => n.live != 0 && n.answered
     Alone => n.live == 0
     Offered => n.offers[0].name.len > 0 || n.offers[1].name.len > 0
-    Waits => n.page == link.Waiting && n.why == link.Ended
+    Waits => n.page == link.Stopped && n.why == link.Ended
+    Looks => n.page == link.Waiting
+    Bare => n.live != 0 && n.answered && n.offers[0].name.len == 0 && n.offers[1].name.len == 0
     Shut => n.page == link.Closed
     Nobody => n.friends.len == 0
   }
@@ -190,6 +199,17 @@ fn carry p ref Person, o sys.home.link.Offer, friend u64 -> rchan sys.fs.peer.En
   who[5] = friend
   assert send p.orders sys.home.link.Order { offer = o, who = who, volume = Some volume }
   links
+}
+
+-- The project's end of a transport that this test does not look at. A project
+-- that is there does not let go of it.
+type Idle = rec links rchan sys.fs.peer.Ends
+
+global idle buffer 32 Idle
+
+fn leave p ref Person, o sys.home.link.Offer, friend u64 = {
+  let links = carry p o friend
+  push idle Idle { links }
 }
 
 fn kept who int -> sys.home.link.Saved = if items[who].len == 0 then sys.home.link.Saved { } else try decode sys.home.link.Saved items[who]
@@ -280,7 +300,7 @@ fn shares a ref Person, b ref Person = {
     recv nosy _ => panic "a project that nobody shared started"
     until (monotime () + 300ms) => { }
   }
-  let _ = carry a (offer 1 "Weather") friend
+  leave a (offer 1 "Weather") friend
 }
 
 -- Bytes change on the way. Both go on, and know each other when it is over.
@@ -288,9 +308,62 @@ fn noisy a ref Person, b ref Person = {
   noise = 40
   std.time.sleep 3sec
   noise = 0
-  see a Live
-  see b Live
+  let hers = a.news.friends[0].id
+  let his = b.news.friends[0].id
+  leave a (offer 1 "Weather") 0
+  see b Bare
+  leave b (offer 60 "Diary") 0
+  leave b (offer 1 "Weather") 0
+  see a Bare
+  leave a (offer 1 "Weather") hers
+  see b Offered
+  leave b (offer 1 "Weather") his
+  see a Offered
   assert (kept ANNA).entries.len == 1 && (kept BEN).entries.len == 1
+}
+
+-- What does not concern Ben neither reaches him nor stops his transport, and
+-- Anna can stop while her vault is busy.
+fn busy a ref Person, b ref Person = {
+  let friend = a.news.friends[0].id
+  leave a (offer 1 "Weather") 0
+  let weather = carry a (offer 1 "Weather") friend
+  var ends = try recv weather
+  std.time.sleep 500ms
+  let before = lists
+  assert before > 0
+  for _ in 0..3 { leave a (offer 90 "Songs") 0 }
+  let volume, other = channel sys.fs.peer.Ends 1
+  var who = arr std.pair.LIMIT u64
+  who[0] = friend
+  who[1] = friend ^ 1
+  assert send a.orders sys.home.link.Order { offer = offer 1 "Weather", who = who, volume = Some volume }
+  assert goes (ref ends) 1500ms
+  select {
+    recv other _ => panic "home_link: sharing with another one started his again"
+    default => { }
+  }
+  assert lists == before
+  moods[ANNA] = Slow
+  ask a sys.home.link.Rename friend
+  std.time.sleep 100ms
+  leave a (offer 1 "Weather") 0
+  assert !goes (ref ends) 500ms
+  moods[ANNA] = Well
+  see b Bare
+  leave a (offer 1 "Weather") friend
+  see b Offered
+}
+
+-- Whether a transport is still there after this long.
+fn goes ends ref sys.fs.peer.Ends, time Duration -> bool = {
+  let quiet = monotime () + time
+  loop {
+    select {
+      recv ends.asks more => if let _ = more then { } else return false
+      until quiet => return true
+    }
+  }
 }
 
 -- Carol's Garden is on the same port now, and knows somebody else.
@@ -354,17 +427,47 @@ fn loses a ref Person, b ref Person = {
   assert ap.equal x.entries[0].secret (kept BEN).entries[0].secret
 }
 
+-- Her vault cannot forget him, so she hears that and he is still there.
+fn refuses a ref Person = {
+  use sys.home.link
+  moods[ANNA] = Full
+  ask a link.Forget a.news.friends[0].id
+  see a Nobody
+  let late = monotime () + 10sec
+  while a.news.why != link.Unforgotten {
+    select {
+      recv a.heard news => a.news = try news
+      until late => panic "home_link: she thinks that he is forgotten"
+    }
+  }
+  assert a.news.friends.len == 1 && (kept ANNA).entries.len == 1 && a.news.safe == link.Kept
+  see a Live
+  moods[ANNA] = Well
+}
+
 -- He still knows her, and calls. She lets nobody in.
 fn forgets a ref Person, b ref Person = {
   ask a sys.home.link.Forget a.news.friends[0].id
   see a Nobody
   see b Alone
-  assert (kept ANNA).entries.len == 0
   std.time.sleep 3sec
+  assert (kept ANNA).entries.len == 0
   latest b
   assert b.news.live == 0
   ask b sys.home.link.Forget b.news.friends[0].id
   see b Nobody
+}
+
+-- After symbols were on a screen both have to press before there are others.
+fn look a ref Person, b ref Person = {
+  see a Waits
+  see b Waits
+  ask a sys.home.link.Look 0
+  ask b sys.home.link.Look 0
+  see a Looks
+  see b Looks
+  hears a b
+  hears b a
 }
 
 -- The third time both agree, but one vault keeps nothing.
@@ -373,15 +476,13 @@ fn declines a ref Person, b ref Person = {
   compare a b false
   ask b link.Match 0
   ask a link.Differ 0
-  see a Waits
-  see b Waits
+  look a b
   ask b link.Choose 0
   see a Compare
   see b Compare
   ask a link.Match 0
   ask b link.Differ 0
-  see a Waits
-  see b Waits
+  look a b
   assert (kept ANNA).entries.len == 0 && (kept BEN).entries.len == 0
   moods[ANNA] = Full
   ask a link.Choose 0
@@ -391,7 +492,7 @@ fn declines a ref Person, b ref Person = {
   ask b link.Match 0
   see b Met
   see a Shut
-  assert a.news.why == link.Unkept && a.news.friends.len == 0 && (kept ANNA).entries.len == 0
+  assert a.news.why == link.Unkept && a.news.safe == link.Kept && a.news.friends.len == 0 && (kept ANNA).entries.len == 0
   see a Alone
   moods[ANNA] = Well
 }
@@ -412,6 +513,8 @@ fn call id u64 -> Call = {
 -- The newest of these gets an answer, and he takes it to the symbols.
 -- Now she takes no other call, however many he makes.
 -- He hangs up, as if the symbols were not the ones he wanted.
+-- Before she presses, his next symbols must not take the place of these.
+-- The first time she has seen nothing yet, but he knows the symbols.
 fn hurries a ref Person = {
   use sys.home.link
   let tx, inbox = channel arr byte 16
@@ -420,7 +523,8 @@ fn hurries a ref Person = {
   join ANNA MALLORY
   see a Ready
   ask a link.Enter 0
-  var next = u64 1
+  damaged a (ref ear) 1
+  var next = u64 2
   var meet = arr 1 byte
   meet[0] = 1
   for tried in 0..3 {
@@ -434,6 +538,11 @@ fn hurries a ref Person = {
     say (letter c.id c.out[0..c.p.reply])
     take (ref c) (ref ear)
     assert c.p.stage == std.pair.ASKING
+    if tried == 1 then {
+      say (letter c.id c.out[0..c.p.reply])
+      see a Compare
+      assert std.ap.equal a.news.symbols c.p.symbols
+    }
     trim calls
     for i in 0..5 { framed (ref calls) link.CALL (next + u64 i) meet }
     next = next + 5
@@ -451,23 +560,66 @@ fn hurries a ref Person = {
     var bye = buffer 4000 byte
     framed (ref bye) link.BYE c.id ""
     say bye
-    if tried < 2 then see a Waits
+    if tried == 0 then see a Looks
+    if tried != 1 then continue
+    trim calls
+    framed (ref calls) link.CALL next meet
+    next = next + 1
+    say calls
+    see a Waits
+    silent (ref ear) 1sec
+    latest a
+    assert is (ref a.news) Waits
+    ask a link.Look 0
+    see a Looks
   }
   see a Shut
   assert a.news.why == link.TooMany && (kept ANNA).entries.len == 0
   var last = buffer 4000 byte
   framed (ref last) link.CALL next meet
   say last
-  let quiet = monotime () + 1sec
+  silent (ref ear) 1sec
+}
+
+-- Anna answers nothing that Mallory sent.
+fn silent e ref Ear, time Duration = {
+  let quiet = monotime () + time
   loop {
     select {
-      recv ear.rx bytes => {
+      recv e.rx bytes => {
         let kind, _, _ = opened (try bytes)
-        assert kind != link.SAY
+        assert kind != sys.home.link.SAY
       }
       until quiet => break
     }
   }
+}
+
+-- She chose him, he calls too, and his answer is damaged. She can choose again.
+fn damaged a ref Person, e ref Ear, id u64 = {
+  use sys.home.link
+  var out = buffer 4000 byte
+  framed (ref out) link.NAMED 0 "Mallory"
+  say out
+  see a Here
+  ask a link.Choose 0
+  let late = monotime () + 10sec
+  while a.news.page != link.Calling {
+    select {
+      recv a.heard news => a.news = try news
+      until late => panic "home_link: she does not call"
+    }
+  }
+  var meet = arr 1 byte
+  meet[0] = 1
+  trim out
+  framed (ref out) link.CALL id meet
+  say out
+  var c = call id
+  take (ref c) e
+  say (letter c.id c.out[0..c.p.reply - 1])
+  see a Looks
+  assert a.news.why == link.Ended
 }
 
 fn take c ref Call, e ref Ear = {
@@ -548,6 +700,7 @@ fn wire who int, sent rchan arr byte -> int = {
     chunks = chunks + 1
     if holds bytes "Weather" || holds bytes "Diary" then panic "home_link: a project's name is on the wire"
     if holds bytes "Heron" || holds bytes "Owl" || holds bytes " " then readable = readable + 1
+    if who == ANNA && bytes.len > 700 && bytes[0] == 0x7e && bytes[bytes.len - 1] == 0x7e then lists = lists + 1
     if deciding && who == ANNA then {
       let kind, _, body = opened bytes
       if kind == sys.home.link.SAY && body.len > std.pair.FRAME then panic "home_link: she used a secret that she had not kept"
@@ -595,6 +748,7 @@ fn keeper who int, asked rchan arr byte, answer wchan arr byte -> int = {
         deciding = false
         reply.status = vault.Full
       } else {
+        if moods[who] == Slow then std.time.sleep 1sec
         trim items[who]
         for b in r.data { push items[who] b }
       }

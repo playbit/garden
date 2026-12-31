@@ -3170,11 +3170,13 @@ Home must ignore a press on Share or on the pairing page when the test makes it 
 agent. The person's presses come from an `input=` script. With one, the desktop on the
 disk gets no vault, so Garden starts again with Home from the Mac and the same data.
 The script is written before the page is there, so `WHERE` in the test has the places of
-the buttons. If the page changes, the test says where they are now. The test unlocks each vault as Garden.app does, which takes Node.
+the buttons. If the page changes, the test says where they are now. The test unlocks
+each vault as Garden.app does, which takes Node.
 
 [`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
 a port of its own. It loses the last message of a pairing, changes bytes on the way,
-makes many calls at once and refuses to keep a secret.
+makes many calls at once, ends a meeting to put another in its place, and has a vault
+that is slow, keeps nothing or cannot forget.
 
 ```sh
 ./run.sh incognito=1 _build/tests/home_link.g.bin

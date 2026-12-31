@@ -494,8 +494,8 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
     if expected[0] == "home_link: met, and known again":
-        link, transport = (5, 13) if control else (20, 165)
-        starts = (link, link, transport, transport, link, link, link, link)
+        link, transport = (5, 13) if control else (22, 175)
+        starts = (link,) * 6
         nested = {transport: link}
     if expected[0] == "llm_talk: a conversation grew":
         child_ends = (None,)
@@ -602,6 +602,9 @@ def output(log, expected, main_bounds=None, *, control=False):
             assert sorted(live) == sorted(stopped), rest
         else:
             assert not live, text
+        if expected[0].startswith("home_link:"):
+            # A connection that ends in the noise takes its transports with it.
+            seen = [tag for tag in seen if tag != transport]
         assert tuple(seen) == starts, text
         text = "".join(lines)
     if expected[-1] == WRITE_FAULT or root_guard(expected):
