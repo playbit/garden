@@ -341,7 +341,21 @@ fn words = {
   assert text.wordy 0xFF10 && text.wordy 0xFF19 && text.wordy 0xFF21 && text.wordy 0xFF3A && text.wordy 0xFF3F && text.wordy 0xFF41 && text.wordy 0xFF5A && text.wordy 0xFF66 && text.wordy 0xFFDC
   assert !text.wordy 0xFF01 && !text.wordy 0xFF0F && !text.wordy 0xFF1A && !text.wordy 0xFF20 && !text.wordy 0xFF3B && !text.wordy 0xFF40 && !text.wordy 0xFF5B && !text.wordy 0xFF65 && !text.wordy 0xFFE0 && !text.wordy 0xFFEE
   edit.unbind (ref line)
-  print "ui_edit: words were letters and digits with an apostrophe or a full stop between them, past ASCII too, full-width ones too, an emoji and full-width marks were none, and a place in no word was its one grapheme\n"
+  begin (ref line) text "１．５ ｄｏｎ＇ｔ"
+  assert edit.ed.len == 25
+  assert edit.wordend text 0 == 9 && edit.wordend text 9 == 25 && edit.wordstart text 25 == 10 && edit.wordstart text 10 == 0
+  let r, s = edit.wordat text 3
+  let u, v = edit.wordat text 19
+  assert r == 0 && s == 9 && u == 10 && v == 25
+  edit.unbind (ref line)
+  begin (ref line) text "ａ．．ｂ ＇ｃ＇ ｘ．"
+  assert edit.ed.len == 29
+  assert edit.wordend text 0 == 3 && edit.wordend text 3 == 12 && edit.wordend text 12 == 19 && edit.wordend text 19 == 26 && edit.wordstart text 29 == 23 && edit.wordstart text 23 == 16
+  let w, x = edit.wordat text 3
+  let y, z = edit.wordat text 13
+  assert w == 3 && x == 6 && y == 13 && z == 16
+  edit.unbind (ref line)
+  print "ui_edit: words were letters and digits with an apostrophe or a full stop between them, past ASCII too, an emoji was none, and a place in no word was its one grapheme\n"
 }
 
 -- A field's text is at most its array: a paste goes in as far as it

@@ -226,7 +226,7 @@ fn inword t str, i int, before int -> bool = {
   if i < 0 || i >= t.len then return false
   let cp, n = codepoint t i
   if wordy cp then return true
-  if cp != 39 && cp != 46 && cp != 0x2019 then return false
+  if cp != 39 && cp != 46 && cp != 0x2019 && cp != 0xFF07 && cp != 0xFF0E then return false
   if i == 0 || i + n >= t.len || before == -1 then return false
   let after, _ = codepoint t (i + n)
   var b = before
