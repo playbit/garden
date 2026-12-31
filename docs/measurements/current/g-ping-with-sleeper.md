@@ -6,3 +6,10 @@ one more doorbell a round trip is the clock's. `tests/hello` and the
 hand-off's round trip as before.
 
 - [Dec 9, a WAIT with a deadline lends](../wait-deadline-lend.md)
+
+M5 Max at a load of 4 to 8: 3,370 ns built by the native compiler, 3,336 ns
+before its scheduler gave turns in a busy cell and 3,086 ns through C. 24
+rounds in turn, with overlapping quartiles for the two native builds. Not
+comparable with the figures above.
+
+- [Dec 29, turns in a busy cell](../native-turns.md)
