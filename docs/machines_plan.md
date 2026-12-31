@@ -37,8 +37,8 @@ garden halt -n studio/dev
 Use `dev` locally or `playbit/dev` on a hosted machine. The same CLI
 and MCP operations should work wherever the system offers them.
 Our first [hosted workload](#hosted-garden-for-development) is building
-and testing Garden itself. Start the guest boot and the remote client
-in parallel. Neither requires cross-machine Channels or account sync.
+and testing Garden itself. Hosted management can proceed before
+cross-machine Channels or account sync.
 
 Remote management and [direct Channels](#25-paths) can proceed
 independently. Two running programs can talk before a G program can
@@ -59,7 +59,8 @@ the results into the permanent documents.
 - The [Mac CLI and MCP](m6.md#7-garden-on-the-mac) share the agent
   protocol. [Instance](../host/macos/cli/port.swift) derives local socket,
   PID, console and store paths from the name. Boot launches
-  [vzrun](vzrun.md). A name containing `/` is refused today.
+  [vzrun](vzrun.md). [Remote names](../host/macos/cli/remote.swift)
+  select a host and an instance there.
 - The [trusted G first cell](system.md#booting-a-staged-system-offline)
   can start a staged headless root and confirm it offline. A system can
   run without the desktop, Source or an agent gateway.
@@ -173,7 +174,8 @@ The studio instance owns the application. Disconnecting the laptop ends
 observation and leaves the application running. If the client loses the
 reply to a start, replacement, boot choice or restart, the outcome is unknown.
 Reconnect to inspect before deciding what to do. Never replay the
-request automatically on a new stream.
+request automatically on a new stream. A [provider allocation](#recording-usage)
+has a durable request ID of its own.
 
 ### Run where the source lives
 
@@ -409,102 +411,180 @@ The guest NIC uses NAT and today's QUIC cell only connects out.
 
 ### 2.6 Playbit's cloud
 
-A host can keep several named boot configurations even if the account
-can run only one at a time. Each has its own store and boot selection.
-A stopped entry in the host's `garden instances` inventory can be
-booted again. It has no row in Home's live list. Destroying a hosted
-configuration removes its local state and can lose unsynced changes.
-It must never issue deletes against shared refs or files.
+**Design.** I choose **Run tests → Playbit** inside Garden. Home shows
+the acting account, size and maximum duration. A worker appears in
+Instances. I can inspect it from another authorized client. Results stay
+in my project after the worker goes away. I can see my account's usage.
+Record it now. Collect no payment.
 
-For example, a person could resize a server between runs.
+Computing is a resource a program can be given. The provider supplies
+a machine, the account authorizes its use and the program runs by the
+same mechanisms as on a machine I own.
 
-```sh
-garden halt -n playbit/www
-garden boot -n playbit/www size=large
+```mermaid
+sequenceDiagram
+    participant D as Development tool
+    participant G as Trusted G launcher
+    participant A as AP
+    participant H as Playbit host service
+    participant W as Garden worker
+    D->>G: Request small worker for ten minutes
+    G->>A: OpenService playbit.host/1
+    A->>H: Open for authenticated account
+    H-->>G: Opened through AP
+    G->>H: Acquire with request ID through AP
+    H->>H: Reserve capacity and record owner
+    H->>W: Boot selected root
+    H-->>G: Allocation and ready boot
+    G-->>D: Scoped use of this worker
+    D->>G: Run test batch
+    G->>W: Existing program operations via AP and host
+    W-->>G: Output and exact completions via host and AP
+    G-->>D: Results
+    G->>H: Release through AP
+    H->>W: Stop and reclaim
+    H->>H: Finalize usage once
 ```
 
-Start a fresh VM with the same store and boot configuration. Require
-exclusive use of that store across concurrent boot requests. Preserve
-the source graph, labels and application data. Cell identities belong
-to one boot.
+**Who may spend.** Supply a bounded request Channel as an ordinary
+G argument. The [placer](#22-choosing-a-machine-is-a-service) can use
+a local machine, one already granted or a provider. A trusted launcher
+can give a tool one small worker for ten minutes. Limit each grant
+across requests so repeated calls cannot exceed it. Giving someone use
+of that worker grants no right to obtain another one. Settings can
+express preferences. They cannot grant spending authority. Check the
+account, grant, concurrency and duration at allocation and every wake.
+On account change retire the old route and its pending authorizations.
+Never charge a pending request to the newly signed-in account.
 
-Use aarch64 hosts. Isolate accounts at the VM boundary and enforce
-resource limits and meter use there. The guest can boot a root of its
-owner's choosing. Keep host size and billing independent of the memory
-share a supervisor grants one app.
+**One optional [AP service stream](../ap/protocol.md#proposed-service-streams).**
+Start with `playbit.host/1`. Carry all hosting traffic through the AP,
+including agent and compiler bytes. The service gets the canonical
+account from admission. No client-supplied payer, second login, guest
+account secret or customer SSH setup. The public AP protocol knows
+nothing about instances, prices, builds or AWS. Keep existing HTTP/3
+blob reads separate. Measure transfer before adding a direct path.
+
+**One provider.** Start with a provisioned Graviton parent for trusted
+internal workloads. The service owns available capacity. Accept a named
+size, an allowed system, a maximum duration and a request ID. Reserve
+or report busy. Return a stable allocation ID and the actual boot
+identity. Distinguish booting, ready and failed. Support account-scoped listing,
+inspection and idempotent release. Reuse [host operations](m6.md#an-instance-on-another-machine)
+and the guest's agent records once connected. That port grants full
+administration. Keep it with the trusted manager unless the caller owns
+the whole worker. Keep the compiler batch stream separate. No scheduler,
+remote testing API or provider policy in Bedrock.
+
+#### Recording usage
+
+Keep one durable record for each allocation. Use it for account inventory,
+quota, recovery and usage history. No separate billing pipeline.
+
+| When | Record and enforce |
+|---|---|
+| Before starting | In one transaction deduplicate by account and request ID, check limits, reserve and record the exact request, allocation ID, size, vCPUs, bytes of RAM and absolute deadline. |
+| On readiness | Bind the actual boot and start the usage interval. A repeated request returns the same allocation and its current state, including terminal outcomes. Refuse changed parameters under the same ID. |
+| On release, failure or expiry | Stop the worker, verify capacity returned and close the interval once. Keep the end time and reason. A failed provision consumes no user compute. |
+
+Record reserved vCPU-seconds and memory byte-seconds from readiness
+until the worker stops serving, including the idle grace period.
+Exclude parent provisioning, unused host capacity and provider cleanup
+from user usage. Cap the interval at the authorized deadline. Account
+for leaked capacity separately until actually reclaimed. Keep prices
+separate from usage. Counts refer to the VM reservation, independent
+of cell memory shares.
+
+Enforce expiry at the host even when the client or service disappears.
+A disconnect ends observation. Reauthorize a reconnect and look up the
+same request. Reconcile reservations with actual VMs by allocation ID
+after interruption, including a crash between boot and recording readiness.
+Resolve uncertainty before starting again or freeing capacity. A retry
+of allocation never replays a cell start. Release is safe to repeat.
+Test concurrent duplicates, lost replies, revocation and service
+restarts at each transition.
+
+#### Stopping an empty instance
+
+**Named instances.** Keep the configuration, selected system and exclusive
+store across boots. Allow more saved instances than running ones. I can
+stop a server and change its size on its next boot. Destroying its store
+is a separate explicit decision. Never propagate that as a deletion
+of shared files or refs. A disposable worker releases its
+temporary state when its job finishes, on explicit release or at expiry.
+
+For a named instance with automatic stop enabled, try **30 seconds**
+after the last workload cell exits. A sleeping, blocked or paused cell
+keeps the machine warm. Include pending starts and work still returning a result.
+Neither CPU utilization, a quiet console nor a disconnected client
+indicates idleness. A person who wants immediate response can leave
+their program running, consuming the reservation. Hard deadlines still
+apply.
+
+[Bedrock](../bedrock/main.c) already flushes and exits when the last
+cell exits. Let a finished root do that immediately. On a managed
+worker let the supervisor that admits work track the lifetime of
+workloads and their descendants. Its own management loop and gateway must not
+keep an empty machine running. Use existing completion and cleanup
+events. Avoid scanning all cells, guessing from labels or adding a
+Bedrock timer. An arbitrary root without a reliable empty signal needs
+explicit shutdown or expiry.
+
+```mermaid
+stateDiagram-v2
+    Stopped --> Starting: Authorized spawn and capacity
+    Starting --> Running: Boot ready and start admitted
+    Running --> Grace: Last workload ends
+    Grace --> Running: New start admitted
+    Grace --> Stopping: Still empty after 30 s
+    Stopping --> Stopped: Store flushed and VM gone
+    Starting --> Stopped: Boot failed and capacity reclaimed
+```
+
+Serialize the final empty check with closing admission to that boot.
+A racing start either cancels the timer or waits for shutdown and
+uses a fresh boot. Never issue it twice. Outside the stopped VM the
+provider accepts an authorized spawn, obtains a new metered allocation
+and boots the same configuration under the store lock. Coalesce
+concurrent wakes. Surface quota or capacity failure. An explicit stop
+disables automatic restart until the owner permits it. Listing and
+inspection never wake a machine.
+
+**Stopped means zero compute usage.** Retained storage is separate.
+Keep stopped configurations in provider inventory, outside live AP
+presence. Drop prior boot handles and reject stale actions on restart.
 
 ### Hosted Garden for development
 
-**Proposed, M6 and M14.** From a fresh checkout I choose `playbit/dev`,
-run `tests.hello.main`, see its output and exact Cell result, and inspect
-the machine from a second client. I write a value, halt the machine and
-read it after reboot. A second checkout can run a different foundation
-without touching my store. A local build still works offline.
+**Built.** [Two Macs](measurements/remote-instances.md) and
+[Garden on Firecracker](firecracker.md) use the same remote management
+interface. On [Graviton](measurements/hosted-graviton.md), three small
+VMs compiled 453 programs per minute versus 232 on one three-vCPU VM
+in the measured batch. Even idle VMs reserved their vCPUs and memory.
+The pilot uses direct and debug mode on a trusted Linux parent that can
+access guest memory. Keep it to our own trusted jobs. Qualify isolation,
+image verification and key delivery before private customer workloads.
 
-Use the same [boot composition](system.md#reusable-boot-media) everywhere.
-Start just the selected root with its required programs, assets and
-grants. A batch compiler needs its inputs. A managed test system needs
-the gateway. Neither needs Home, a desktop session, a personal Space
-or a mount of the developer's checkout.
+A bare root runs Hello. A compiler takes a batch of inputs. A managed
+worker runs init and a gateway. It accepts `push` and `start` by byte
+digest without Source, a desktop or an installation key. A source
+request requires a destination with [Source](#run-where-the-source-lives)
+and a checked build path. Never translate a refused source request
+into an implicit local build and upload. A future hosted
+[installation](system.md#approving-a-system-on-one-instance) needs its
+own private key outside images, shared blobs and CLI records. A clone
+needs its own approval. Detecting stale volumes requires independent
+trusted state.
 
-```mermaid
-flowchart LR
-    CLI["garden run • playbit/dev"] -->|authorized request| Host["EC2 parent • Firecracker"]
-    Host -->|selected foundation and root| A["Garden A • private store"]
-    Host -->|other selection| B["Garden B • private store"]
-    A -->|Cell result over agent stream| Host
-    Host -->|output and result| CLI
-    A -.->|verified reads| Cache["Optional public blob cache"]
-    B -.->|verified reads| Cache
-```
-
-**Start without an installation key.** Test three small boots. The
-batch compiler takes explicit inputs. A bare root runs the resulting
-Hello. A managed worker with init and the gateway accepts `garden push`
-and `garden start` by byte digest. Check the actual Cell result and
-verify that the upload created no trusted build association. These
-boots need neither Source nor an installation secret. Keeping a data
-volume between boots is independent of keeping trusted builds.
-
-Exercise the opening `garden run` example separately on a destination
-with [Source](#run-where-the-source-lives) and a checked build path.
-Require an explicit refusal on the minimal worker. Never change a source
-request into a local build and upload behind the caller's back.
-Keep [durable approval](source_plan.md#making-build-results-disposable)
-independent of the first hosted pilot. Never include an installation
-key in a reusable image.
-
-**First host to test.** Run Firecracker on one Graviton EC2 parent with
-[Nitro Sandboxes](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nitro-sandboxes.html).
-Nitro runs the guests alongside the parent. Linux on the parent manages
-the VMs. Each guest boots Garden's own Linux kernel with the task mapping
-interface, Bedrock as PID 1 and the cell launcher. The parent owns
-placement, exclusive disk attachment, accounting, shutdown and cleanup.
-Keep provider credentials and machine provisioning outside the guest.
-
-Start with direct mode for our own jobs on a trusted parent. It can
-read and change guest memory. Before offering private customer workloads,
-decide who must trust the operator and test the required isolation,
-image verification and key delivery. Confidential mode has additional
-[guest kernel and device requirements](https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/getting-started.md).
-Give each new installation its own identity. Never bake keys into a template.
-
-As of December 2026, [Lambda MicroVMs](https://docs.aws.amazon.com/lambda/latest/dg/microvms-images.html)
-default to Arm64 but build on a managed OS image. Reconsider them when
-we can boot our own kernel and initramfs. A direct Graviton AMI remains
-an option for dedicated machines. Defer another provider implementation
-until a workload needs it.
-
-**Measure capacity before buying more hosts.** Nitro reserves guest RAM
-up front and currently lacks [ballooning and snapshots](https://github.com/firecracker-microvm/firecracker/blob/main/docs/nitro-sandboxes/comparison-with-kvm.md).
-Measure the smallest working allocation for each root, including startup
-peaks. Compare it with [one small local boot](measurements/hosted-builds.md).
-Count parent overhead, idle CPU and wakeups, time to first result, peak
-RAM, persistent bytes, simultaneous successful jobs and cost per completed
-batch including idle time, transfer and retries. Compare with the same
-roots on a Mac. A stopped instance gives back its compute allocation.
-Keep its store and selection. Automatic halt requires an explicit policy
-for work that tolerates restart. A halt loses live cells and connections.
+**Next.** From inside Garden obtain a worker, build the misses from
+[checked inputs](native_compiler_plan.md#shortening-the-development-cycle)
+and run tests. Return diagnostics, required output and the
+[exact cell completion](m6.md#targeted-completion-and-live-inspection).
+A lost result is incomplete. A clean VM exit alone proves nothing
+about an individual test. Compare moving binaries back to the caller
+and uploading them again with building and running in one Garden.
+In the latter case only inputs, diagnostics and requested results need
+to cross the link. Preserve a local offline path.
 
 ### Sharing large public inputs
 
@@ -565,9 +645,10 @@ instance that needs it.
 
 ```mermaid
 flowchart LR
-  M["Agent operations over a remote connection"] --> T["Two Macs"]
   H["Headless Garden on Graviton"] --> P["Hosted development instance"]
-  T --> P
+  M["Remote agent operations"] --> P
+  A["Account service stream"] --> P
+  P --> G["Build and test from Garden"]
   S0["0 · Channel rules"] --> S1["1 · A sender waits for room"]
   S1 --> S2["2 · A link on one instance"]
   S2 --> S3["3 · A link through the AP"]
@@ -587,38 +668,35 @@ building and `tests/hello` running.
 
 ### Management first
 
-Start 1–2 alongside 3. Join them in 4. Use one disposable parent with
-a cost limit and automatic teardown for the first cloud trial.
+[Remote management](m6.md#an-instance-on-another-machine) and
+[headless Nitro boots](firecracker.md) work over SSH. Keep this path
+for private hosts and as the control. Start these four changes in
+parallel, using fixtures at the boundaries.
 
-1. **Exercise the agent protocol over a delayed stream.** Verify
-   [targeted completion](m6.md#targeted-completion-and-live-inspection)
-   and destination-side runs independently. Count turns and bytes on a
-   cold and a warm run. A second client can inspect while the first
-   awaits a test. Cover disconnect before the reply and restart during
-   a wait. Keep first-frame reporting separate from Cell completion.
-2. **Use two Macs.** [Built](m6.md#an-instance-on-another-machine). The
-   [test](../tests/remote-instances.py) runs the opening example on a second Mac over
-   `ssh`. The [measurements](measurements/remote-instances.md) count its round
-   trips and bytes. Let the hosted target show whether the five requests of
-   `garden host` are the right shared interface.
-3. **Boot headless on Graviton.** Supply an EFI kernel and minimal
-   initramfs for the sandbox's Enclave Image File (EIF). Verify ACPI
-   discovery, console, entropy, virtio PCI and shutdown. Run G Hello
-   before adding the gateway.
-   Boot a staged G root twice against one disposable virtio block store.
-   Observe visits 1 and 2. Refuse a missing or ambiguous disk. Distinguish
-   a failed boot from a running service without an agent. Try vsock for
-   the existing agent stream before adding a network dependency.
-   Keep the [compiler's batch stream](source-build.md#building-outside-garden)
-   separate. A host can drive that boot directly while the CLI work proceeds.
-4. **Run our builds remotely.** Repeat the two-Mac checks with a
-   hosted destination. Verify independent names, admission limits,
-   exclusive boot, resize across halt, persistence, disposal and host
-   accounting. Run a [native batch](native_compiler_plan.md#shortening-the-development-cycle)
-   and compare outputs and test results. Use a fresh boot of the exact
-   candidate for kernel, Bedrock, recovery and cold-start tests. Check
-   the previous good system still boots offline after a failed update.
-   Leave Mac display and physical device tests on their actual targets.
+1. **AP.** Open the [optional service](../ap/protocol.md#proposed-service-streams)
+   from G. Prove account attribution, revocation and isolated failure
+   while discovery, Source, replication and upload remain usable.
+2. **Provider.** Exercise [allocation and accounting](#recording-usage)
+   on one parent. Start with disposable workers and a hard deadline.
+   Test [automatic stop and wake](#stopping-an-empty-instance) on one
+   named fixture, including simultaneous starts, a held store, failed
+   boot, an idle live cell and zero compute use while stopped.
+3. **Garden.** From Home request, inspect and release a small worker.
+   A second client can see it. Switching account cannot retarget an
+   action. Grant a test tool just the work it needs. Show recorded
+   usage without payment.
+4. **Workload.** Compare the existing batch and gateway with a G test
+   supervisor on the compiler's instance. Measure edit to result, local
+   CPU, network bytes, peak RAM, VM starts and reserved time for cold,
+   warm and single-edit runs. Include failure and disconnection. Compare
+   against [local builds](measurements/hosted-builds.md). Keep tests of
+   boot, kernel, Bedrock and recovery on fresh candidate boots. Exercise
+   displays and devices on their actual targets.
+
+Join the four with one signed-in test run on a trusted parent. Verify
+the acting account has one completed usage record, the test produced
+its expected result and all capacity returned. Check the same request
+after a lost reply. No worker, usage interval or test should repeat.
 
 ### Boot media by target
 
@@ -707,8 +785,10 @@ flowchart LR
    set. Bedrock writes, flushes and verifies the inactive files without
    granting raw disk access to programs. Retain B's checked root and
    dependencies. Recheck the reviewed identities and choices before
-   arming a trial. Pin the reviewed build through confirmation. Keep A
-   bootable throughout.
+   arming a trial. Approve B's exact root and service bindings against
+   B's manifest. Reusing A's program bytes or sharing its store cannot
+   transfer A's approval to a different foundation. Pin the reviewed
+   build through confirmation. Keep A bootable throughout.
 2. **Try once.** Firmware or the runner consumes the one-shot choice
    durably before transfer. Leave A as default. If consumption fails,
    start A. A hang needs a reset. Test an independent watchdog for
@@ -767,8 +847,8 @@ and the display cannot write the map or open another subtree.
 
 ### One account across instances
 
-Test these independently of remote boot. Local VMs can stand in for
-hosted instances until the host is available.
+Test these independently of remote boot. A signed-in instance can
+join presence. A keyless hosted worker appears through provider inventory.
 
 1. **Membership.** Repeat the opening example. Every connected Home
    goes from two to five rows, then four when one signs out. Rejoin,
@@ -870,10 +950,11 @@ placement and hosted management.
    once within the lease and a fresh conversation after expiry or reboot.
    Compare direct and relayed round trips.
 8. **Place a worker on a hosted instance.** Let the placer request a
-   named size through the host service (2.6). Check the worker obeys
+   named size through the [host service](#26-playbits-cloud). Check the worker obeys
    the same lease and Channel rules as in step 5 and the host records
-   its use. Ending the lease ends the worker. It does not authorize
-   deletion of the host's stored replica.
+   its use. Ending the Channel lease ends that worker. The provider's
+   allocation deadline bounds the entire VM. Neither grants permission
+   to delete a named instance's stored replica.
 
 By need, after these: frozen Memory in a message, a third machine reached
 without the first, and credit from end to end for a program that must
@@ -881,10 +962,8 @@ have nothing in flight.
 
 ## 4) Open questions
 
-- How a client discovers hosts and obtains access without setting up
-  `ssh` by hand.
-- Which aarch64 hosting environment can run the headless image and
-  provide reliable console, shutdown and persistent storage.
+- When do measured transfer costs justify a separate connection for
+  hosted data alongside the existing HTTP/3 blob reader?
 - G's spelling for the place a `spawn prog` names.
 - A far machine that sleeps. The term's clock must count the sleep, and
   the cell must not run after a wake before the term is checked.

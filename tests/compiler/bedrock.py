@@ -17,6 +17,7 @@ LEAVES = [
     ("endpoint_teardown.g", "endpoint_teardown x"),
     ("lookup_index.g", "lookup_index 65537 128"),
     ("lookup_match.g", "lookup_match 1 1 0 1 1"),
+    ("mailbox_close.g", "mailbox_close 2 0 0 0 0 0"),
     ("mailbox_discard.g", "mailbox_discard x 0 0 0 0"),
     ("mailbox_finish.g", "mailbox_finish 1 0 0 0 0 0 1"),
     ("mailbox_reach.g", "mailbox_reach x"),
@@ -86,6 +87,9 @@ def compile_leaves(peer):
                     "h u32, i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
                     "fn endpoint_teardown x ref Teardown = { x.a = 1 }", "endpoint_teardown x")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("fn mailbox_close a u32, b u32, c u32, d u32, e u32, f u64 -> int = 0",
+                    "mailbox_close 2 0 0 0 0 0")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     wrong = checked("fn mailbox_finish a u32, b u32, c u32, d u32, e u32, f u32, g u64 -> int = 0",
                     "mailbox_finish 1 0 0 0 0 0 1")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
@@ -103,7 +107,7 @@ def instructions(elf, name, tail=None):
                     "--disassemble-symbols=" + name, elf)
     lines = re.findall(r"^\s*[0-9a-f]+:\s+(.+)$", code, re.M)
     ops = [" ".join(line.split("//")[0].split()) for line in lines]
-    # Only two C helpers end with a tail call. Check its sole target.
+    # Check the sole target of a declared tail call.
     assert ops and (tail or "ret" in ops), code
     for op in ops:
         mnemonic = op.split()[0]
@@ -165,18 +169,21 @@ def inspect_record(ops, name, start, restore):
 
 def inspect(elf, name):
     # Recheck the linked functions independently of the encoder's frame
-    # estimate. Discard and finish also save x19 and x20.
+    # estimate. Close saves x19. Discard and finish save x19 and x20.
     ops = instructions(elf, name)
     assert not any(op.split()[0] in ("bl", "blr", "br", "brk", "svc", "udf") for op in ops), ops
     frame = [op for op in ops if "sp" in op or "[" in op or op == "ret"]
     size = 0
     save, restore = [], ["ret"]
-    if name in ("g_mailbox_discard", "g_mailbox_finish"):
+    if name in ("g_mailbox_close", "g_mailbox_discard", "g_mailbox_finish"):
         size = 32
-        save = ["sub sp, sp, #32", "str x19, [sp]", "str x20, [sp, #8]",
-                "str x29, [sp, #16]", "str x30, [sp, #24]", "add x29, sp, #16"]
-        restore = ["ldr x19, [sp]", "ldr x20, [sp, #8]", "ldr x29, [sp, #16]",
-                   "ldr x30, [sp, #24]", "add sp, sp, #32", "ret"]
+        save = ["sub sp, sp, #32", "str x19, [sp]"]
+        restore = ["ldr x19, [sp]"]
+        if name != "g_mailbox_close":
+            save.append("str x20, [sp, #8]")
+            restore.append("ldr x20, [sp, #8]")
+        save += ["str x29, [sp, #16]", "str x30, [sp, #24]", "add x29, sp, #16"]
+        restore += ["ldr x29, [sp, #16]", "ldr x30, [sp, #24]", "add sp, sp, #32", "ret"]
     elif frame[0] != "ret":
         size = 16
         save = ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"]
@@ -217,50 +224,50 @@ def inspect_frame(elf, name, limit, expected, tail=None):
     print(name, len(ops) * 4, "code bytes,", size, "stack bytes")
 
 
-def inspect_reserve(elf):
-    # The two growth paths share the same helpers, called in sequence.
-    # At most 48 + 64 + 64 bytes for C and 80 + 64 for the shell and G.
-    helpers = ["share_chain_left", "share_own_fits", "cap_table_grow", "chain_add"]
+def inspect_install(elf):
+    helpers = ["share_chain_left", "share_own_fits"]
     leaves = ["g_lookup_index", "g_lookup_match", "g_clone_rights", "g_clone_reserve"]
-    inspect_frame(elf, "c_attempt", 48, ["cell_cap_grow"])
-    inspect_frame(elf, "cell_cap_grow", 64, helpers)
-    inspect_frame(elf, "shell_attempt", 80, leaves + helpers[:2] + ["g_clone_reserve"] * 2 + helpers[2:])
-    # Admission adds 80 bytes above either reservation path. The budget
-    # read and any reclaim check follow it and use at most 48 more.
-    inspect_frame(elf, "c_admit", 80, ["c_attempt"] + helpers[:2])
-    inspect_frame(elf, "shell_admit", 80, ["shell_attempt", "g_clone_admit", "share_chain_left",
-                                           "g_clone_admit"] + helpers[:2])
-    inspect(elf, "g_clone_admit")
-    # Complete clone. C goes directly through op_cap_clone. The shell
-    # keeps a private record across admission. Both paths use the same
-    # mailbox hooks after slot allocation.
     enter = ["endpoint_enter", "holder_enter", "cell_holder_enter"]
-    inspect_frame(elf, "c_install", 16, ["op_cap_clone"])
     inspect_frame(elf, "op_cap_clone", 80,
                   ["cell_cap_grow", "cell_share", "share_room", "cap_alloc"] + enter
                   + ["object_hold", "cell_share", "cap_charge"])
-    inspect_frame(elf, "share_room", 48, helpers[:2])
+    inspect_frame(elf, "share_room", 48, helpers)
     inspect_frame(elf, "cap_charge", 32, ["chain_add"])
-    for name in enter + ["cell_share", "cap_alloc", "object_hold"]:
+    for name in enter + ["cell_share", "cap_alloc", "object_hold", "share_chain_left", "chain_add"]:
         inspect_frame(elf, name, 16, [])
+    inspect_frame(elf, "share_own_fits", 48, [])
+    for name in leaves + ["g_clone_admit", "g_clone_install"]:
+        inspect(elf, name)
+
+    if elf.name == "discard":
+        # One table step. A room probe terminates the trial before growth.
+        inspect_frame(elf, "cell_cap_grow", 48, helpers)
+        inspect_frame(elf, "c_clone", 16, ["op_cap_clone"])
+        inspect_frame(elf, "shell_clone", 176,
+                      leaves + ["g_clone_admit", "share_chain_left", "g_clone_admit"]
+                      + helpers * 2 + ["g_clone_reserve", "g_clone_install"] + enter + ["chain_add"])
+        for prefix in ("c_", "shell_"):
+            inspect_frame(elf, prefix + "sequence", 32,
+                          [prefix + "clone", prefix + "close"], tail=prefix + "close")
+        return
+
+    # The two growth paths share the same helpers, called in sequence.
+    growth = ["cap_table_grow", "chain_add"]
+    inspect_frame(elf, "c_attempt", 48, ["cell_cap_grow"])
+    inspect_frame(elf, "cell_cap_grow", 64, helpers + growth)
+    inspect_frame(elf, "shell_attempt", 80, leaves + helpers + ["g_clone_reserve"] * 2 + growth)
+    inspect_frame(elf, "c_admit", 80, ["c_attempt"] + helpers)
+    inspect_frame(elf, "shell_admit", 80, ["shell_attempt", "g_clone_admit", "share_chain_left",
+                                           "g_clone_admit"] + helpers)
+    inspect_frame(elf, "c_install", 16, ["op_cap_clone"])
     inspect_frame(elf, "shell_install", 128,
                   ["shell_admit", "g_clone_install"] + enter + ["chain_add"])
-    inspect(elf, "g_clone_install")
-    # Drop can go through drop_detach and endpoint_leave on both paths.
     inspect_frame(elf, "c_drop", 64, ["drop_detach", "share_sub", "cap_drop", "object_release"])
     inspect_frame(elf, "shell_drop", 128, leaves[:2] + ["g_cap_drop", "drop_detach"])
-    inspect_frame(elf, "drop_detach", 32, ["endpoint_leave"])
-    inspect_frame(elf, "endpoint_leave", 32, ["memset"])
-    for name in ("share_sub", "cap_drop", "object_release"):
-        inspect_frame(elf, name, 16, [])
-    inspect(elf, "g_cap_drop")
-    inspect_frame(elf, "share_own_fits", 48, [])
-    for name in ("share_chain_left", "chain_add"):
+    for name in ("share_sub", "object_release"):
         inspect_frame(elf, name, 16, [])
     inspect_frame(elf, "cap_table_grow", 64, ["memset", "memset"])
     inspect_frame(elf, "memset", 0, [])
-    for name in leaves:
-        inspect(elf, name)
 
 
 def compare(name):
@@ -272,7 +279,19 @@ def compare(name):
         inspect_frame(elf, "shell_reach", 176, ["memset", "g_mailbox_reach"])
         inspect_frame(elf, "memset", 0, [])
         inspect(elf, "g_mailbox_reach")
+    if name in ("discard", "reserve"):
+        inspect_install(elf)
+        inspect_frame(elf, "drop_detach", 32, ["endpoint_leave"])
+        inspect_frame(elf, "endpoint_leave", 32, ["memset"])
+        inspect_frame(elf, "cap_drop", 16, [])
+        inspect(elf, "g_cap_drop")
     if name == "discard":
+        inspect_frame(elf, "c_close", 48,
+                      ["drop_detach", "share_sub", "cap_drop", "object_release", "c_released", "c_finish"])
+        inspect_frame(elf, "shell_close", 144,
+                      ["g_lookup_index", "g_lookup_match", "g_cap_drop", "drop_detach",
+                       "g_mailbox_close", "shell_released", "shell_finish"])
+        inspect(elf, "g_mailbox_close")
         inspect_frame(elf, "c_collect", 32, ["reach_unreached", "c_finish", "c_discard"])
         inspect_frame(elf, "shell_collect", 16, ["shell_reach", "shell_handoff"])
         inspect_frame(elf, "shell_handoff", 160,
@@ -320,8 +339,6 @@ def compare(name):
     if name == "release":
         inspect_frame(elf, "c_release", 16, ["endpoint_pair_free", "object_free"])
         inspect_frame(elf, "memset", 0, [])
-    elif name == "reserve":
-        inspect_reserve(elf)
     elif name in ("lookup", "clone_check"):
         leaves = ["g_lookup_index", "g_lookup_match"]
         if name == "lookup":
@@ -349,7 +366,7 @@ def compare(name):
         labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
         labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain ",
-                  "sweep ", "mixed "]
+                  "sweep ", "mixed ", "drop_chain ", "drop_mixed ", "clone_chain ", "clone_mixed "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
     if name == "unbind":

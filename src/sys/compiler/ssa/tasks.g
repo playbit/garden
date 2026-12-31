@@ -285,6 +285,25 @@ fn attachments f ref Func, s ref Builder, slots ref arr input.MESSAGE_FIELDS int
   }
 }
 
+-- The expected type of a mailbox packet, as in lang/native/coro.c.
+const PACKET int = 0xffffffff
+
+-- Tell the select what the arm just offered will demand of a message
+-- from another cell. A schema or table of zero is absent. The slot
+-- stays in the frame, so it outlives the wait.
+fn expect f ref Func, s ref Builder, symbol int, size int, slots ref arr input.MESSAGE_FIELDS int, schema int, length int, table int, ty int -> bool = {
+  put s (aggregate.slot f s 48)
+  put s (aggregate.literal f s size)
+  attachments f s slots
+  if schema != 0 then putwide s schema length else {
+    put s (aggregate.literal f s 0)
+    put s (aggregate.literal f s 0)
+  }
+  put s (if table != 0 then table else aggregate.literal f s 0)
+  put s (aggregate.literal f s ty)
+  invoke f s symbol (if schema != 0 then 7 else 8) input.UNIT
+}
+
 -- Pack the checked arguments into the fixed twelve-word admission
 -- block. The callee may clear options in place, but only on success.
 -- Program admission borrows the selector. Only a raw start has a
@@ -387,6 +406,8 @@ fn offer_array f ref Func, s ref Builder, symbol int, stride int, selecting bool
   true
 }
 
+-- A select may have filled the array's place from a deep private
+-- channel, so a receive activates it without clearing.
 fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   let ty = op.imm % input.TYPE_RADIX
   if op.id == input.SEND_ARRAY || op.id == input.SELECT_ARRAY then {
@@ -394,7 +415,11 @@ fn transfer f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   }
   let schema = take s
   let length = s.extra[s.count]
-  if !aggregate.stack f s p op.ty (op.imm / input.TYPE_RADIX % input.TYPE_RADIX) (-1) then return false
+  let home = op.imm / input.TYPE_RADIX % input.TYPE_RADIX
+  if op.id == input.RECV_ARRAY then {
+    put s (aggregate.home f s (home - 1))
+    if !aggregate.claim f s p.stack 1 op.ty then return false
+  } else if !aggregate.stack f s p op.ty home (-1) then return false
   let dst = take s
   let result = p.table.types[op.ty]
   let direct = op.ty == ty
@@ -520,6 +545,27 @@ fn mailbox f ref Func, s ref Builder, symbol int, unpack int, op int -> bool = {
   invoke f s symbol count (if op == input.MAIL_MANY then BOOL else INT)
 }
 
+-- The immediate holds the payload, then 1 for a schema before it or 2
+-- for a mailbox packet, then the attachments.
+fn expected f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
+  let ty = op.imm % input.TYPE_RADIX
+  let roles = op.imm / input.TYPE_RADIX / input.TYPE_RADIX
+  let item = p.table.types[ty]
+  let form = op.imm / input.TYPE_RADIX % input.TYPE_RADIX
+  var schema = 0
+  var length = 0
+  if form == 1 then {
+    schema = take s
+    length = s.extra[s.count]
+  }
+  var slots = arr input.MESSAGE_FIELDS int
+  if roles != 0 && !input.tasks.fields p.table { id = input.SELECT_EXPECT, imm = roles * input.TYPE_RADIX + ty } slots then return false
+  if item.kind == layout.SIZED then return expect f s p.builtin[op.id] 0 slots schema length 0 p.table.types[layout.element p.table ty].size
+  if item.shape == 2 then return expect f s p.builtin[op.id] 0 slots schema length (emit f s { op = DATA, ty = PTR, imm = p.desc }) ty
+  if form == 2 then return expect f s p.builtin[op.id] 0 slots 0 0 0 PACKET
+  expect f s p.builtin[op.id] item.size slots schema length 0 0
+}
+
 fn receive_packet f ref Func, s ref Builder, symbol int, size int, offset int -> bool = {
   let packet = aggregate.slot f s size
   put s (aggregate.address f s packet offset)
@@ -572,6 +618,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
     put s (if op.imm == 1 then aggregate.literal f s (-1) else aggregate.home f s (op.imm - 2))
     return aggregate.claim f s symbol 2 input.UNIT
   }
+  if op.id == input.SELECT_EXPECT then return expected f s p op
   if op.id == input.SELECT_CELL || op.id == input.SELECT_CAP || op.id >= input.SELECT_START && op.id <= input.SELECT_WAIT then return invoke f s symbol op.imm op.ty
   if op.id == input.YIELD_TASK then return invoke f s symbol op.imm op.ty
   if op.id == input.SEND_WORD then {

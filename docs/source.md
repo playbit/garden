@@ -647,10 +647,13 @@ executable alone cannot identify the declaration.
 Source keeps these facts with the live pin's checked blob IDs. The
 parameter's resolved token selects the declaration when Source verifies
 the closure. Distinct source hashes keep separate pins even if they
-compile to identical code. Dropping the pin discards its facts. After
-restart the first filesystem hold refresh or pinned query checks the
-closure again. The store format is unchanged. No executable or file
-grant is held by the source pin.
+compile to identical code. Dropping the pin discards its facts.
+
+After restart an unchanged run-only pin can use its [saved blob IDs](store.md)
+to renew filesystem holds. The first typed query or launch still checks
+the closure to recover the entry and argument facts. For other pins or
+an unusable record, the first hold refresh or pinned query checks the
+closure. The source pin holds no executable or file grant.
 
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop
@@ -732,8 +735,8 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 9 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 9 MiB |
-  | a tree's tokens | 2,359,296 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
+  | a tree's text, as full forms | 10 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 10 MiB |
+  | a tree's tokens | 2,621,440 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -1255,7 +1258,8 @@ Init delivers restricted grants directly to the recipient.
 ### Desktop recovery
 
 On the [packaged desktop](store.md#the-boot-space) C init supervises
-the owner and collects both loans. On the [source desktop](../src/sys/desktop/root.g)
+the owner and collects both loans. An owner that ends before init has
+sent its grants is handled like one that ends just after. On the [source desktop](../src/sys/desktop/root.g)
 the **G root owns Display and scene Memory and supervises Home**.
 C init still manages the GPU stream, restricted grants and independently
 funded clients.
