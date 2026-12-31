@@ -19,11 +19,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS allocations (
     id BLOB PRIMARY KEY, account BLOB NOT NULL, request BLOB NOT NULL,
     size TEXT NOT NULL, system TEXT NOT NULL, seconds INTEGER NOT NULL,
+    port TEXT NOT NULL, -- the system's, agent or peer. The configuration may change.
+    idle INTEGER,    -- of a named instance: it stops after so many ms without work
     vcpus INTEGER NOT NULL, memory INTEGER NOT NULL,
     created INTEGER NOT NULL, deadline INTEGER NOT NULL,
     state INTEGER NOT NULL, reason INTEGER NOT NULL DEFAULT 0,
     boot BLOB,       -- the guest's present life, once it was ready
     ready INTEGER,   -- usage starts
+    seen INTEGER,    -- it still ran then
     ended INTEGER,   -- it stopped serving and usage ends, at the deadline at the latest
     management BLOB, -- of a named instance: the struct agent_targets that are not work
     freed INTEGER    -- its VM is gone and its capacity is back
@@ -54,8 +57,9 @@ class Ledger:
         self.config = config
         self.db = sqlite3.connect(path, isolation_level=None)
         self.db.row_factory = sqlite3.Row
-        # A reply goes out after its commit, so the commit has to last.
-        self.db.execute("PRAGMA synchronous = FULL")
+        # A reply goes out after its commit, so the commit has to last. FULL
+        # leaves the directory out, and with it the last commit before a power loss.
+        self.db.execute("PRAGMA synchronous = EXTRA")
         self.db.executescript(SCHEMA)
 
     def one(self, sql, *values):
@@ -104,9 +108,10 @@ class Ledger:
                 return E_BUSY, None, False
             allocation, created = os.urandom(16), now()
             self.db.execute(
-                "INSERT INTO allocations (id, account, request, size, system, seconds, vcpus, memory, created, deadline,"
-                " state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (allocation, account, request, size, system, seconds, shape["vcpus"], shape["memory"], created,
+                "INSERT INTO allocations (id, account, request, size, system, seconds, port, idle, vcpus, memory,"
+                " created, deadline, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (allocation, account, request, size, system, seconds, self.config["systems"][system]["port"],
+                 int(named["idle"] * 1000) if named else None, shape["vcpus"], shape["memory"], created,
                  created + seconds * 1000, BOOTING))
             ask(allocation)
             return OK, self.get(allocation), True
@@ -115,9 +120,6 @@ class Ledger:
     def holder(self, system):
         """What has the store of a named instance, also when it stops. None is stopped."""
         return self.one("SELECT * FROM allocations WHERE system = ? AND freed IS NULL", system)
-
-    def asked(self, account, request):
-        return self.one("SELECT 1 FROM requests WHERE account = ? AND request = ?", account, request)
 
     def owned(self, account, allocation):
         return self.one("SELECT * FROM allocations WHERE id = ? AND account = ?", allocation, account)
@@ -136,7 +138,7 @@ class Ledger:
             launch = self.launched(allocation, request)
             if launch:
                 return (OK if (launch["boot"], launch["start"]) == (boot, start) else E_CHANGED), False
-            if self.config["systems"][row["system"]]["port"] != "agent":
+            if row["port"] != "agent":
                 return E_REFUSED, False
             if row["state"] == BOOTING:
                 return E_BOOTING, False
@@ -144,7 +146,7 @@ class Ledger:
                 return E_ENDED, False
             if row["boot"] != boot:
                 return E_STALE, False
-            if "instance" not in self.config["systems"][row["system"]] and self.launches(allocation):
+            if row["idle"] is None and self.launches(allocation):
                 return E_SPENT, False  # a disposable worker does one thing
             if self.work(allocation)[0] >= LAUNCHES_MAX:
                 return E_LIMIT, False
@@ -163,8 +165,11 @@ class Ledger:
         return self.db.execute("SELECT * FROM allocations WHERE freed IS NULL").fetchall()
 
     def ready(self, allocation, boot, management):
-        self.db.execute("UPDATE allocations SET state = ?, boot = ?, ready = ?, management = ? WHERE id = ? AND state = ?",
-                        (READY, boot, now(), management, allocation, BOOTING))
+        self.db.execute("UPDATE allocations SET state = ?, boot = ?, ready = ?, seen = ?, management = ?"
+                        " WHERE id = ? AND state = ?", (READY, boot, at := now(), at, management, allocation, BOOTING))
+
+    def seen(self, allocation):
+        self.db.execute("UPDATE allocations SET seen = ? WHERE id = ?", (now(), allocation))
 
     def restarted(self, allocation, boot, management):
         """The same VM, another life of the guest. Nothing of the last one is known any more."""

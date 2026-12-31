@@ -6,7 +6,7 @@ it has no work and wakes with what it stored. This is the service behind that, o
 machine is there already. It counts use and takes no payment. Nothing runs it
 in production.
 
-The [AP](../ap/protocol.md#service-streams) signs the account in and carries
+The [AP](../ap/protocol.md#proposed-service-streams) signs the account in and carries
 its streams. The service owns the workers. What runs in a worker is an ordinary
 Garden program, sent over the [agent stream](../cell/agent.h) or the compiler's
 [peer stream](firecracker.md#a-batch-of-programs). The service knows neither builds nor tests.
@@ -48,6 +48,9 @@ each effect. The end of what a client sends means that the client is gone, so
 **a client keeps its sending side open while it wants answers**. Closing a
 stream ends that stream and nothing else.
 
+The service reads up to 16 MiB ahead of what the guest takes, so a batch for the
+compiler can be sent at once. A client with more waits.
+
 ## Records
 
 Every record is `u32 type, u32 size` and `size` bytes, little endian, as in
@@ -75,7 +78,7 @@ request had no effect.
 | 2 | no such allocation or launch of this account | 8 | the worker is over |
 | 3 | the request ID was used with other values | 9 | the worker had its one launch |
 | 4 | the parent is full | 10 | the worker is not ready |
-| 5 | the account has all its workers, or the allocation all its launches | | |
+| 5 | the account has all its workers, the allocation all its launches, or the peer stream its one client | | |
 
 Another account's allocation gets 2, like one that never was.
 
@@ -218,6 +221,7 @@ program with more to say hands it over on a stream of its own.
 | The service | The workers go on to their deadline. A new service reads the ledger, finds the units and goes on. |
 | The runner | Systemd kills what is left of the unit. The allocation is lost and its capacity comes back. |
 | Runner and service | The same, when a service is back. |
+| The parent | Its workers are lost. A new service counts their use up to when the last one saw them, at most 10 seconds before the end if it was running. |
 | Nothing, at the deadline | Systemd stops the unit: the guest halts, and what is left after 15 seconds is killed. |
 
 The deadline is the unit's `RuntimeMaxSec`, so it needs neither the service nor
@@ -253,5 +257,5 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 | `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer`. A named instance also has `instance`. |
 | `instance` | its `account`, `size` and `store`, the names of the cells that manage it as `management`, and `idle` in seconds, 30 to begin with |
 | `accounts` | account in hex: `workers` at once and `seconds` at most |
-| `retain` | seconds to keep outputs and consoles |
+| `retain` | seconds to keep outputs, and the last 64 KiB of a console |
 | `run` | more words for run.py |

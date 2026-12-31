@@ -32,8 +32,8 @@ from agentport import E_LATE, PING, PONG, RECORD_MAX, START, START_WATCH, STARTE
 from boots import orphan, running, state
 import hosting
 from hosting import (
-    ACQUIRE, AGENT, ALLOCATION, BOOTING, COMPLETED, CONNECT, DONE, E_BOOTING, E_ENDED, E_MALFORMED, E_NONE, E_REFUSED,
-    E_STALE, EXPIRED, FAILED, GUEST, IDLE, INSPECT, INSPECTED, LAUNCH, LAUNCHED, LIST, LOST, NEVER, OK, OUTPUT,
+    ACQUIRE, AGENT, ALLOCATION, BOOTING, COMPLETED, CONNECT, DONE, E_BOOTING, E_BUSY, E_ENDED, E_MALFORMED, E_NONE,
+    E_REFUSED, E_STALE, EXPIRED, FAILED, GUEST, IDLE, INSPECT, INSPECTED, LAUNCH, LAUNCHED, LIST, LOST, NEVER, OK, OUTPUT,
     PEER, PENDING, READY, REFUSED, RELEASE, RELEASED, REQUESTS, STOPPING, UNKNOWN, WAITING, WATCHED, record)
 from ledger import WAIT, Ledger, now, usage
 
@@ -41,8 +41,13 @@ HERE = Path(__file__).resolve().parent
 BOUNDARY = 1  # what the AP says first, before the account
 OPENED, DENIED, BUSY = b"\x41", b"\x43", b"\x44"
 STREAMS_MAX = 8  # open streams of one account
-UNREAD_MAX = 8 << 20  # what a client sent and nobody took. The AP ends a stream that is not read for 5 s.
+# What a client sent and nobody took: a whole batch for the compiler, whose
+# source comes at once. Past it the client waits, and the AP ends a stream
+# that is not read for 5 s.
+UNREAD_MAX = 16 << 20
 BOOT_SECONDS, STOP_SECONDS = 60, 15  # run.py gives the guest 10 to halt
+SEEN_SECONDS = 10  # how much of its use a parent that loses power can forget
+CONSOLE_KEPT = 64 << 10  # of a worker that is gone. While it runs, run.py keeps 64 MiB.
 STORE = 256 << 20  # run.py's STORE_MIN. A disposable worker's is sparse and goes with it.
 # What a client may ask the worker's gateway itself. A start is a LAUNCH and an
 # end a RELEASE, or this service would not know of them. The boot space, pins
@@ -69,7 +74,7 @@ async def tool(*words):
 
 
 class Incoming:
-    """A client's bytes. They are always read, so the AP never waits for us and
+    """A client's bytes. They are read ahead, so the AP does not wait for us and
     the end of the stream is known at once, whatever else goes on."""
 
     def __init__(self, reader, writer):
@@ -81,7 +86,9 @@ class Incoming:
 
     async def pump(self, reader):
         try:
-            while len(self.data) <= UNREAD_MAX:
+            while True:
+                while len(self.data) >= UNREAD_MAX and not self.hung_up():
+                    await asyncio.sleep(.05)
                 data = await reader.read(65536)
                 if not data:
                     break
@@ -118,7 +125,10 @@ class Incoming:
     def left(self):
         """The AP closes a stream whose account is no longer admitted. What it
         had sent before may still be here, and must not have an effect."""
-        return self.end or self.writer.is_closing() or bool(self.poll.poll(0))
+        return self.end or self.writer.is_closing() or self.hung_up()
+
+    def hung_up(self):
+        return bool(self.poll.poll(0))
 
 
 class Guest:
@@ -263,7 +273,7 @@ class Service:
         this service it starts from the same two things, record and VM."""
         name, run = allocation.hex(), self.run(allocation)
         row = self.ledger.get(allocation)
-        port = self.config["systems"][row["system"]]["port"]
+        port = row["port"]
         if row["state"] == BOOTING and not (fresh and await self.boot(row)) and self.fence(allocation):
             self.close(allocation, FAILED)
         booted = now()
@@ -288,8 +298,11 @@ class Service:
                     self.notify()
                 elif row["state"] == BOOTING:
                     await asyncio.sleep(.1)
-                elif not row["management"] or not await self.idle(row):
-                    await asyncio.sleep(.25)
+                else:
+                    if now() - row["seen"] >= SEEN_SECONDS * 1000:
+                        self.ledger.seen(allocation)
+                    if not row["management"] or not await self.idle(row):
+                        await asyncio.sleep(.25)
                 continue
             if row["state"] == STOPPING:
                 self.fence(allocation)
@@ -300,6 +313,7 @@ class Service:
                     continue
                 await tool("systemctl", "reset-failed", self.unit(allocation))
                 (self.home / name / "store").unlink(missing_ok=True)
+                self.shorten(run / "console.log")
                 self.ledger.freed(allocation)
                 self.quiet.pop(allocation, None)
                 self.notify()
@@ -332,19 +346,20 @@ class Service:
     async def answers(self, row, life):
         """None until the guest serves. Then the cells that are not work, of an
         instance that can stop by itself, and nothing of any other."""
-        system = self.config["systems"][row["system"]]
-        if system["port"] != "agent":
+        if row["port"] != "agent":
             return b""  # the guest opened it, and its first client is the one to speak
         if not await self.ask(row, life, Guest.ping):
             return None
-        if "instance" not in system:
+        # The configuration is the only one to know what manages it, and may have changed.
+        instance = self.config["systems"].get(row["system"], {}).get("instance")
+        if row["idle"] is None or not instance:
             return b""
         cells = await self.ask(row, life, Guest.cells)
         if cells is None:
             return None
         # No client reached it yet. If more runs than manages it, some of that
         # is work, and nobody here knows when it ends.
-        if sorted(cells.values()) != sorted(system["instance"]["management"]):
+        if sorted(cells.values()) != sorted(instance["management"]):
             say(f"{row['id'].hex()}: stays up, it has {sorted(cells.values())}")
             return b""
         return b"".join(cells)
@@ -362,7 +377,7 @@ class Service:
         this, (last, since) = (row["boot"], launched), self.quiet.pop(row["id"], (None, 0))
         if unsettled:
             return False
-        if this != last or now() - since >= self.config["systems"][row["system"]]["instance"]["idle"] * 1000:
+        if this != last or now() - since >= row["idle"]:
             if not await self.empty(row):
                 await asyncio.sleep(.75)
                 return False
@@ -405,12 +420,24 @@ class Service:
             return False
         return True
 
+    @staticmethod
+    def shorten(console):
+        with contextlib.suppress(FileNotFoundError), open(console, "r+b") as f:
+            size = f.seek(0, 2)
+            f.seek(max(0, size - CONSOLE_KEPT))
+            end = f.read()
+            f.seek(0)
+            f.write(end)
+            f.truncate()
+
     def why(self, row, run, at):
         """(reason, when) of a worker that ended without being told to by us."""
         said = state(run)
         if ended := said.get("stages", {}).get("ended"):
             at = int((said["began"] + ended) * 1000)
-        at = at or now()
+        # Neither systemd nor run.py knows of its end: the parent itself went
+        # down, some time after this service last saw the worker.
+        at = at or row["seen"] or row["created"]
         if at >= row["deadline"] - 1000:
             return EXPIRED, at
         if row["state"] == BOOTING:
@@ -625,8 +652,10 @@ class Service:
                 return E_BOOTING if now_["state"] == BOOTING else E_ENDED
             if now_["boot"] != boot:
                 return E_STALE
-            return OK if self.config["systems"][row["system"]]["port"] == {AGENT: "agent", PEER: "peer"}.get(port) \
-                else E_REFUSED
+            if row["port"] != {AGENT: "agent", PEER: "peer"}.get(port):
+                return E_REFUSED
+            # The guest's peer stream is one conversation.
+            return E_BUSY if port == PEER and self.clients.get(row["id"]) else OK
 
         if refusal():
             return done(refusal())
@@ -644,37 +673,47 @@ class Service:
             clients = self.clients.setdefault(row["id"], set())
             clients.add(writer)
             done(OK)
-            both = [asyncio.ensure_future(work) for work in (
-                (self.records_up(incoming, guest, writer), self.records_down(guest, writer)) if port == AGENT else
-                (self.bytes_up(incoming, guest), self.bytes_down(guest, writer)))]
-            ended, _ = await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
-            for work in both:
+            answered = asyncio.Event()
+            works = [asyncio.ensure_future(work) for work in (incoming.ended.wait(), *(
+                (self.records_up(incoming, guest, writer, answered), self.records_down(guest, writer, answered))
+                if port == AGENT else (self.bytes_up(incoming, guest), self.bytes_down(guest, writer))))]
+            await asyncio.wait(works, return_when=asyncio.FIRST_COMPLETED)
+            for work in works:
                 work.cancel()
-            await asyncio.gather(*both, return_exceptions=True)
+            await asyncio.gather(*works, return_exceptions=True)
             return False
         finally:
             guest.close()
             if clients:
                 clients.discard(writer)
 
-    async def records_up(self, incoming, guest, writer):
+    async def records_up(self, incoming, guest, writer, answered):
+        """One request at a time. What run.py has of a client it drops when the
+        client goes, but only if it reads that far: more requests behind the
+        first would keep it from that, and the first would still be done."""
         while True:
             kind, payload = await incoming.record(RECORD_MAX)
             if incoming.left():
                 return
             if kind in PASSED:
+                answered.clear()
                 guest.send(kind, payload)
                 await guest.writer.drain()
+                with contextlib.suppress(asyncio.TimeoutError):
+                    # run.py gives a PING up after 5 s and says nothing.
+                    await asyncio.wait_for(answered.wait(), 6 if kind == PING else None)
             else:
                 writer.write(record(AGENT_ERROR, struct.pack("<IIII", kind, len(payload), AGENT_E_TYPE, 0)))
                 await writer.drain()
 
-    async def records_down(self, guest, writer):
+    async def records_down(self, guest, writer, answered):
         while True:  # whole, so a refusal never lands inside one
-            _, data = await read_record(guest.reader)
+            kind, data = await read_record(guest.reader)
             if data is None:
                 return
             writer.write(data)
+            if kind in (AGENT_DONE, AGENT_ERROR, PONG):
+                answered.set()
             await writer.drain()
 
     async def bytes_up(self, incoming, guest):
