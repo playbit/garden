@@ -3979,7 +3979,7 @@ static bool choice(struct writer* w, const struct node* e, enum kind type, uint3
             op = wire_type(w, received[count]) == CAP ? SELECT_CAP : SELECT_TYPED;
         uint32_t meta = ends[count] ? ends[count] : until || a->b ? 2 : 1;
         if (op == SELECT_TYPED
-            && (sized_message(w, received[count]) || byte_message(ck, received[count])))
+            && (sized_message(w, received[count]) || ck->types[received[count]].kind == TY_ARR))
         {
             uint32_t dest = destination(w, a->d);
             if (!dest)

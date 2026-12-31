@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 import catalog
+import exits
 import hello
 import lex
 import linker
@@ -2286,6 +2287,9 @@ def qualify(model_dir, scanners):
         ("fn main = { var a = arr 2 opt wchan int; let _ = a; drop a }", 27, 3),
         (page_source + "fn main = { push rows[0].a 42; let p = page 0; trim (page 0).a; assert p.a.len == 0 }", 22, 3),
         (page_source + "fn main = { push rows[0].a 42; let v = rows[0].a[0..1]; trim (page 0).a; assert v[0] == 42 }", 22, 3),
+        # The value is built in x after what x held is closed.
+        ('type Own = rec n int, name str, tx wchan int\nfn next o ref opt Own, tx wchan int -> opt Own = Some Own { 1, "abc", tx }\n'
+         'fn main = { let a, _ = channel int; let b, _ = channel int; var x = Some Own { 0, "abc", a }; x = next (ref x) b }', 27, 4),
         ("global a arr byte\nfn main = { a = encode 5; let v = a[0..3]; a = encode 6; assert v[0] == 5 }", 22, 3),
         ("global a arr byte\nfn set = { a = encode 6 }\n"
          "fn main = { a = encode 5; let v = a[0..3]; set (); assert v[0] == 5 }", 22, 3),
@@ -2495,6 +2499,15 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                   'global g opt C\nfn main = { for i in 0..20 { var x = make 2; x = C { i, "wxyz" }; g = C { i, "wxyz" }; '
                   'if let c = x then assert c.n == i && c.text.len == 4 else panic "none"; '
                   'if let c = g then assert c.n == i && c.text.len == 4 else panic "none" } }'))
+    # An option built in its place is None if its value leaves. The C build
+    # leaks the next owner there, or closes the last one twice.
+    tasks.append(("option_leaves", Path("tests/compiler/option_leaves.g").read_text()))
+    # The C build leaks most of the owners in these.
+    tasks.append(("exits_calls", exits.program(exits.CALLS)))
+    tasks.append(("exits_computed", exits.program(exits.COMPUTED)))
+    tasks.append(("exits_fields", exits.program(exits.FIELDS)))
+    tasks.append(("exits_renewed", exits.program(exits.RENEWED)))
+    tasks.append(("exits_unreached", exits.program(exits.UNREACHED)))
     # Match lowers the channel placement differently and the checked
     # exporter cannot describe a byte enum in a packed record. The routes
     # describe different types for a record that goes to a program. The
@@ -2549,6 +2562,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
+        ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
+        ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
+        ("field_order", Path("tests/compiler/field_order.g").read_text()),
         ("turns", Path("tests/compiler/turns.g").read_text()),
         ("closed_readers", Path("tests/compiler/closed_readers.g").read_text()),
         ("closed_writers", Path("tests/compiler/closed_writers.g").read_text()),
@@ -2642,12 +2658,13 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
     # Run the C build of each. The native image built from source has to
-    # print the same lines below. The exporter has no form for the first three.
+    # print the same lines below. The exporter has no form for the first three
+    # or for deep_arrays.
     controls = {}
     for name in ("packet_channel", "child_records", "closed_readers", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
-                 "replaced_arrays", "rebuilt_records"):
+                 "replaced_arrays", "rebuilt_records", "deep_arrays", "operand_owners", "field_order"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2829,7 +2846,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
-                          "kept_channels": b"kept: true true 42\n",
+                          "kept_channels": b"kept: true true 42\nawaited: 1 2 3\n",
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "one_stack": b"one stack\n", "source_stacks": b"source stacks\n", "all_stacks": b"012",

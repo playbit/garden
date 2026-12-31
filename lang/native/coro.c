@@ -2033,8 +2033,7 @@ int64_t app_select_array(
         return -1;
     struct channel* ch = channel_of(h, TX);
     if (ch && ch->size == SIZED_SIZE) {
-        cell_assert(stride == 1);
-        *pending = (struct sized){ src, 8 + *src };
+        *pending = (struct sized){ src, 8 + *src * stride };
         offer(h, (uintptr_t)pending);
         return 0;
     }
@@ -3722,6 +3721,12 @@ int64_t app_send_array(
     int64_t h, const uint64_t* src, uint32_t stride, const uint8_t* shape, uint32_t len) {
     if (!app_check_array(src, stride, shape, len))
         return -1;
+    struct channel* ch = channel_of(h, TX);
+    if (ch && ch->size == SIZED_SIZE) {
+        /* A local-only queue holds the array as it is, count and all. */
+        struct sized msg = { src, 8 + *src * stride };
+        return app_fixed_send(h, &msg, SIZED_SIZE);
+    }
     if (*src > SYS_MSG_MAX / stride)
         return 0;
     uint64_t packet[1 + SYS_MSG_MAX / 8];
@@ -3731,6 +3736,9 @@ int64_t app_send_array(
 
 int64_t app_recv_array(
     int64_t h, uint64_t* dst, uint32_t stride, const uint8_t* shape, uint32_t len) {
+    struct channel* ch = channel_of(h, RX);
+    if (ch && ch->size == SIZED_SIZE)
+        return app_recv_sized(h, dst, 8);
     while (app_recv_bytes(h, dst)) {
         if (*dst % stride == 0) {
             *dst /= stride;
