@@ -145,8 +145,8 @@ does so without them, and other bytes get 3.
 
 The watch is the service's. When a client's stream ends, the watch goes on. When
 the watch is lost, because the service ended or its connection broke, the guest
-can still tell how that very cell ended until another cell takes its slot. If it
-cannot, the launch is unknown. A worker that ended well does not make it a
+can still tell how that very cell ended. It [keeps the logs](m6.md#6-the-inspector) of the last 32
+such cells whose slots were taken by others. If it cannot, the launch is unknown. A worker that ended well does not make it a
 success, and nothing sends it again.
 
 `OUTPUT` is `struct sys_log_header` and up to 32 of `struct sys_log_chunk`: the
