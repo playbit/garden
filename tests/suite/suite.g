@@ -687,6 +687,7 @@ type State = rec
   live bool,
   watched bool,
   target Target,
+  fresh bool,
   starts arr 128 u64 -- a slot's incarnation when last looked at
 
 fn emit out wchan arr byte, kind u32, payload str = {
@@ -785,6 +786,7 @@ fn start s ref State, payload str = {
     return
   }
   s.live = true
+  s.fresh = true
   s.watched = load u32 payload 32 & WATCH != 0
   s.target = Target { u32 index, 0, incarnation }
   -- A client that lost its link before STARTED looks for its batch here, as
@@ -875,7 +877,9 @@ fn begin s ref State, given Ask = {
   number label ask.place
   let opened, heap, data = std.instance.spaces s.authority label[0..label.len]
   var grants = Grants { None, heap, data }
-  let _ = others s
+  -- What started before a batch's first test compiled for it.
+  if s.fresh then { let _ = others s }
+  s.fresh = false
   s.began = monotime ()
   let index, incarnation, child = std.instance.start0 s.authority label[0..label.len] ask.image ask.size grants.assets ask.budget grants.heap grants.data
   if index < 0 then {
@@ -898,6 +902,7 @@ fn end s ref State, expired bool = {
 -- alone. A slot keeps the words and the end of its last cell only, so what the
 -- others did cannot be told for sure, and the result says how many there were.
 -- Bedrock gives the lowest free slot, so the first one never used is the end.
+-- One that took more than 256 starts since the last look passes for that.
 fn others s ref State -> int = {
   var page = arr 8720 byte
   var count = 0
@@ -905,8 +910,8 @@ fn others s ref State -> int = {
     let was = s.starts[i]
     if was != 0 && std.instance.inspect s.authority std.instance.LOG (u64 i) was page >= 0 then continue
     var now = was + 1
-    while now <= was + 4096 && std.instance.inspect s.authority std.instance.LOG (u64 i) now page < 0 { now = now + 1 }
-    if now > was + 4096 then return count
+    while now <= was + 256 && std.instance.inspect s.authority std.instance.LOG (u64 i) now page < 0 { now = now + 1 }
+    if now > was + 256 then return count
     s.starts[i] = now
     count = count + int (now - was)
   }

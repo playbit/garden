@@ -137,7 +137,9 @@ def failures(trial, tree):
         assert line in said, said
     said = trial.batch("a test that does not end", tree, [slow, good], 1, ["failed", "passed"], range(2), "--wait", "2")["said"]
     assert "slow.main failed: it was still running at its deadline\nslow: began\n" in said, said
-    said = trial.batch("a program with an error", tree, [broken, good], 1, ["failed", "passed"], [1])["said"]
+    report = trial.batch("a program with an error", tree, [broken, good], 1, ["failed", "passed"], [1])
+    said = report["said"]
+    assert report["tests"][1]["others"] == 0, report
     assert "broken.main refused: " in said and "E008 batch.broken.main" in said, said
     # What is incomplete comes before what failed.
     said = trial.batch("more output than the log holds", tree, [loud, code], 2, ["unknown", "failed"], range(2))["said"]
