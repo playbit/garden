@@ -428,6 +428,8 @@ LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", 
 
 
 def output(log, expected, main_bounds=None, *, control=False):
+    # Bedrock logs a step of the host's clock whenever one comes (bedrock/time.c).
+    log = re.sub(r"^bedrock: time: stepped [+-]\d+\.\d{3} ms, round trip \d+ us\n", "", log, flags=re.M)
     if not expected:
         assert re.search(r"^bedrock: cell 0: /garden/.* shared(, started by cell 11)?\nbedrock: cell 0: exit 0:", log, re.M), log
         return ""
