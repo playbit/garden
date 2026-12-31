@@ -162,6 +162,7 @@ class Run:
         self.meter = dict.fromkeys(("sent", "received", "round trips", "connections"), 0)
         self.label = "suite/" + os.urandom(8).hex()
         self.link = self.target = self.code = None
+        self.refused = False  # the worker said that it does not start this
         self.log = b""
 
     def submit(self, job, memory):
@@ -176,9 +177,11 @@ class Run:
             for number in range(len(pieces)):
                 result = self.link.answer(BINARY)[1]
                 if result != (0 if number == len(pieces) - 1 else 2):
+                    self.refused = True
                     raise Incomplete(f"the job was refused with {result}")
             rows, result = self.link.answer(STARTED)
             if result < 0:
+                self.refused = True
                 raise Incomplete(f"the start was refused with {result}")
             self.target = rows[0]
         except Lost:
@@ -187,7 +190,8 @@ class Run:
 
     def find(self):
         """The cell of this batch. The worker's first cell logs the label of
-        each batch it starts, and no other batch has this one's."""
+        each batch it starts, and no other batch has this one's. Its log has 32
+        lines, so a label that is not there says nothing."""
         self.link.send((CELLS, b""))
         first = [row for row in self.link.answer(CELL)[0] if row[40:232].split(b"\0")[0] == b"/root"]
         if first:
@@ -197,7 +201,7 @@ class Run:
             if found:
                 self.target = struct.pack("<IIQ", int(found[1]), 0, int(found[2]))
                 return
-        raise Incomplete("the connection was lost at the start, and the worker has no such batch")
+        raise Incomplete("the connection was lost at the start, and the worker does not name this batch: it may have run")
 
     def collect(self, patience=5):
         """Wait for the end and read the log. A lost connection is made again."""
@@ -243,16 +247,17 @@ class Run:
         return b"".join(line.removesuffix(b"\n") for line in lines).replace(b"\v", b"\n").decode(errors="replace")
 
 
-def outcome(text, code, count, source):
+def outcome(text, code, count, source, nonce):
     """What the supervisor's last lines say of each test, or None."""
-    found = re.search(r"^suite: source (\w+) support (\w+) compiler (\w+)\nsuite: tests\n((?:\d+ [npfu] .*\n)*)suite: us (.*)\nsuite: end (\d)\n", text, re.M)
-    # The result names what it is of. One of another source is not this batch's.
-    if not found or found[1] != source.hex() or int(found[6]) != code:
+    found = re.search(r"^suite: source (\w+) support (\w+) compiler (\w+) job (\w+)\nsuite: tests\n((?:\d+ [npfu] .*\n)*)suite: us (.*)\nsuite: end (\d)\n", text, re.M)
+    # The result names its source and its job. A worker that booted again can
+    # use the same cell and incarnation for another batch.
+    if not found or found[1] != source.hex() or found[4] != nonce.hex() or int(found[7]) != code:
         return None
-    rows = [line.split() for line in found[4].splitlines()]
+    rows = [line.split() for line in found[5].splitlines()]
     if [int(row[0]) for row in rows] != list(range(count)):
         return None
-    words = found[5].split()
+    words = found[6].split()
     times = {key: int(value) for key, value in zip(words[::2], words[1::2])}
     return [{"state": STATES[r[1]], "code": int(r[2]), "cell": r[3], "us": int(r[4]), "binary": r[5], "sha256": r[6]} for r in rows], times, dict(zip(("source", "support", "compiler"), found.groups()))
 
@@ -277,6 +282,7 @@ def run(args, connect=Link):
         raise SystemExit("suite: name each test once, and at most 64")
     with tempfile.TemporaryDirectory(prefix="suite-") as tmp:
         tree = programs.freeze(args.tree, Path(tmp) / "source")
+        frozen = time.monotonic()
         checked = [argparse.Namespace(root=root) for root in roots]
         programs.check(checked, tree, Path(tmp))
         wants = []
@@ -310,7 +316,7 @@ def run(args, connect=Link):
     ended = time.monotonic()
     status, found = 2, None
     if not report["lost"]:
-        found = outcome(said, batch.code, len(roots), hashlib.sha256(b"src/" + source).digest())
+        found = outcome(said, batch.code, len(roots), hashlib.sha256(b"src/" + source).digest(), job[104:120])
         if found:
             status = batch.code
             for test, row in zip(report["tests"], found[0]):
@@ -325,8 +331,8 @@ def run(args, connect=Link):
                 test["state"] = "unknown"
         report["said"] = said
         report["target"] = batch.target and "%d:%d" % struct.unpack("<IxxxxQ", batch.target)
-        report["seconds"] = {"check": round(prepared - began, 3), "submit": round(submitted - prepared, 3), "result": round(ended - submitted, 3)}
-    elif batch.target or batch.code is not None:
+        report["seconds"] = {"freeze": round(frozen - began, 3), "check": round(prepared - frozen, 3), "submit": round(submitted - prepared, 3), "result": round(ended - submitted, 3)}
+    elif not batch.refused:
         for test in report["tests"]:
             test["state"] = "unknown"
     report |= {"status": status, "total": round(time.monotonic() - began, 3), "job": len(job)}

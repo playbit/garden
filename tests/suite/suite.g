@@ -17,7 +17,8 @@ const COMPILE_SECONDS int = 24
 const TEST_MS int = 28
 const BUDGET_MIB int = 32
 const TREE_HASH int = 40 -- of the path and the source, once changed
-const SUPPORT_HASH int = 72 -- the nonce follows, so that no two jobs have one hash
+const SUPPORT_HASH int = 72
+const NONCE int = 104 -- 16 bytes, so that no two jobs have one hash
 const HEADER int = 120
 
 -- A test is the code and boot hashes lang found, then its name.
@@ -492,7 +493,7 @@ fn fold text str = {
 
 -- Details of what did not pass, cut to 16 lines, then the tests, which take 14
 -- when there are 64. So the tests are always there.
-fn summary run ref Run, compiler str, disk str, notes str, status int, times str = {
+fn summary run ref Run, compiler str, nonce str, disk str, notes str, status int, times str = {
   var out = buffer byte
   say out "suite: source "
   hex out disk[HELD_TREE..HELD_TREE + 32]
@@ -500,6 +501,8 @@ fn summary run ref Run, compiler str, disk str, notes str, status int, times str
   hex out disk[HELD_SUPPORT..HELD_SUPPORT + 8]
   say out " compiler "
   hex out compiler[0..8]
+  say out " job "
+  hex out nonce
   say out "\nsuite: tests\n"
   for i in 0..run.count {
     let test = run.tests[i]
@@ -603,7 +606,7 @@ fn work job ref Job, input str, source cap Memory, tree view byte, disk view byt
   say times " compiled "
   number times run.compiled
   push times 10
-  summary run job.compiler disk notes[0..notes.len] status times[0..times.len]
+  summary run job.compiler input[NONCE..HEADER] disk notes[0..notes.len] status times[0..times.len]
   status
 }
 
@@ -761,8 +764,8 @@ fn start s ref State, payload str = {
   s.live = true
   s.watched = load u32 payload 32 & WATCH != 0
   s.target = Target { u32 index, 0, incarnation }
-  -- A client that lost its link before STARTED finds its batch here, also
-  -- when that has ended: an ended cell has no name any more.
+  -- A client that lost its link before STARTED looks for its batch here, as
+  -- an ended cell has no name. Not to be found says nothing: the log is short.
   print "suite: batch " label " " index " " incarnation "\n"
   s.batching = Some (spawn coro watch (try child) (clone s.ended))
   emit (clone s.out) STARTED (encode s.target)
@@ -839,9 +842,9 @@ fn completed s ref State = {
 
 type Grants = rec assets opt cap Memory, heap opt cap Space, data opt cap Space
 
--- A test's label is its place in the batch. It gets the heap and data of that
--- place, and none writes the data: a program that commits is refused before
--- it is sent.
+-- A test's label is its place in the batch, so all batches use the same few
+-- heaps and stores. That is right only for programs that commit nothing. The
+-- client refuses the others, by the writer flag lang gives.
 fn begin s ref State, given Ask = {
   var ask = given
   var label = buffer byte

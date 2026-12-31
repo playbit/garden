@@ -192,6 +192,18 @@ def interruptions(trial, tree):
     report = trial.batch("a link cut before its answers", tree, [good, "tests.names.main"], 0, ["passed"] * 2, range(2), connect=Deaf)
     assert report["connections"] == 2, report
 
+    class Fresh(Deaf):
+        """And the worker boots again before the client is back."""
+        def __init__(self, *args):
+            if Fresh.cut:
+                worker.garden("halt", ok=False)
+                worker.boot()
+            super().__init__(*args)
+
+    Deaf.cut = False
+    report = trial.batch("a worker booted again before the answers", tree, [good], 2, ["unknown"], range(1), connect=Fresh)
+    assert "may have run" in report["lost"], report
+
     def stop():
         """The client gives up. Another ends the batch."""
         link = suite.Link(worker.instance, dict.fromkeys(("sent", "received", "round trips", "connections"), 0))
