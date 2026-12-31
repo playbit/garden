@@ -288,7 +288,7 @@ def parts(agent, thread, long):
     made = agent("thread_edit", old="\n99 grüße\n", new="\nneun\nund\n", **at)
     assert "revision" not in made, "with it a part could be saved over the whole file"
     ids = {name: base58(blob_id(text.encode())) for name, text in (("old", long), ("new", long.replace("\n99 grüße\n", "\nneun\nund\n")))}
-    assert first["blob"] == ids["old"] != ids["new"] == made["blob"], (first["blob"], made, ids)
+    assert first["blob"] == part["blob"] == ids["old"] != ids["new"] == made["blob"], (first["blob"], part, made, ids)
     want = long.replace("\n99 grüße\n", "\nneun\nund\n")
     got = agent("thread_file", **at)
     assert got["text"] == want and got["lines"] == 1501 and got["revision"] != before

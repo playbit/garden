@@ -2334,10 +2334,11 @@ stays, and a save after it makes a conflict. A part comes without a
 revision and an edit gives none, so a part cannot be saved over the whole
 file by mistake.
 
-A whole read, a save and an edit also give the file's
+A read, also of a part, a save and an edit give the whole file's
 [Blob ID](lang.md#blobs). Edit `src/std/paint/blend.wgsl`, and `BLEND` in
 `src/std/paint.g` still names the old bytes, which the program then uses
-without a word. The agent puts the new ID there.
+without a word. The agent finds the old ID there and puts the new one in
+its place. A constant that names a path needs no change.
 
 An agent that the service starts for such a conversation has these four
 tools, the conversation's own and `garden_src`, which only reads

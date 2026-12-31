@@ -415,7 +415,7 @@ let tools: [Tool] = [
     Tool(name: "garden_thread_file",
          description: "Read a text file of a project's branch: its text, at most \(THREAD_FILE_MAX) bytes, its number of lines, its "
              + "revision, which garden_thread_save takes, and its Blob ID, by which a blob constant in G names an asset. Read a file of more than about 40 KB in parts, with line and count. A part comes "
-             + "without a revision, so that it cannot be saved over the whole file: change that one with garden_thread_edit.",
+             + "with the whole file's Blob ID but without a revision, so that it cannot be saved over the whole file: change that one with garden_thread_edit.",
          properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as app.g"),
                       "line": prop("integer", "the first line of a part, from 1"),
                       "count": prop("integer", "how many lines the part has; to the end of the file by default")],
@@ -1346,14 +1346,14 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
             throw Failure("\(oneLine(path)): \(r.bytes.count) bytes that are not text")
         }
         let first = try a.int("line"), count = try a.int("count")
+        let blob = blobID(length: r.bytes.count, sha256: Array(SHA256.hash(data: r.bytes)))
         if first == nil && count == nil {
-            let blob = blobID(length: r.bytes.count, sha256: Array(SHA256.hash(data: r.bytes)))
             return ToolResult(lines: ["revision \(r.revision), blob \(blob)", text],
                               structured: ["path": path, "revision": r.revision, "blob": blob, "lines": fileLines(r.bytes).count, "text": text])
         }
         let part = try filePart(r.bytes, line: first ?? 1, count: count)
-        return ToolResult(lines: ["from line \(first ?? 1) of \(part.lines)", part.text],
-                          structured: ["path": path, "line": first ?? 1, "lines": part.lines, "text": part.text])
+        return ToolResult(lines: ["from line \(first ?? 1) of \(part.lines), blob \(blob) for the whole file", part.text],
+                          structured: ["path": path, "blob": blob, "line": first ?? 1, "lines": part.lines, "text": part.text])
     case "garden_thread_edit":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let path = try a.string("path") else { throw RPCError(-32602, "path: the file in the branch") }
