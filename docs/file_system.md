@@ -1543,7 +1543,8 @@ sequenceDiagram
   `std.fs.late(catalogue, after)` returns the first closed branch with such
   saves whose File ID follows `after`, and the revision they make up. Read it with
   `exact`. Create an entry with that body to go on from it, which also ends its place
-  in this list. More than three concurrent saves come in parts, one after another.
+  in this list. More than three concurrent saves come in parts, one after another,
+  and so do saves that have more files together than a branch can.
   `exact` returns `Missing` where a full disk has given back files that the
   save follows. Its author's device still has them. To give it up, close that entry too.
   A device that has yet to hear of the close can get the branch without files

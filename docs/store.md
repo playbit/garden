@@ -1261,9 +1261,9 @@ not decide what is a branch.
 A delete in the catalogue is final for its File ID. Records whose authors
 had not seen it are still admitted, in any order, and leave the entry
 closed. An edit that follows a delete can give the same File ID no body,
-kind or alias. An assignment that no close had seen is **late**. It stays
-late until an event that has seen it assigns a body with the same saves,
-as a fork of them does. Nothing more is stored for this. A replay finds
+kind or alias. The saves of an assignment that no close had seen are **late**.
+Each stays late until an event that has seen the assignment assigns a body
+with that save, as a fork of it does. Nothing more is stored for this. A replay finds
 the same late saves. A deleted folder that still has children stays as a
 folder.
 

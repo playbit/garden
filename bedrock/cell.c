@@ -533,6 +533,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->assets = 0;
     c->page_reply = 0;
     c->client = 0;
+    c->group = false;
     c->exit_count = 0;
     c->exit_code = 0;
     c->ready = false;
@@ -1021,6 +1022,25 @@ static void cells_changed(bool client) {
     }
 }
 
+/* The end of a root started with SYS_CELL_GROUP, under the lock. No cell
+ * started later can be charged to this share: a stopping cell is served no
+ * further op (serve_range), and a root passes over the slot while one of
+ * these lives (bedrock/main.c, slot_share_held). */
+static void group_stop(const struct cell* root) {
+    if (root->charged != root->index || root->state != CELL_DONE) {
+        bedrock_die("bug: a group stopped before its root ended");
+    }
+    for (uint32_t i = 0; i < bedrock_cell_count; i++) { /* Bound: the slots in use */
+        const struct cell* k = bedrock_cell(i);
+        if (k != root && k->charged == root->index
+            && (k->state == CELL_RUNNABLE || k->state == CELL_WAITING) && !k->stopping
+            && bedrock_cell_stop(i) < 0)
+        {
+            bedrock_die("bug: a live cell of a group refused its stop");
+        }
+    }
+}
+
 /* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
@@ -1051,6 +1071,9 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     stop_diagnostic(c);
     c->stopping = 0;
     bedrock_cell_state_set(c, CELL_DONE);
+    if (c->group) {
+        group_stop(c);
+    }
     if (c == bedrock_replicator_cell) {
         c->spaces = SPACES_IDLE;
         store_replicator_end();
@@ -2254,7 +2277,8 @@ static int64_t root_read(
         return SYS_E_INVALID;
     if ((instance->rights & SYS_RIGHT_WRITE) == 0)
         return SYS_E_RIGHTS;
-    uint64_t flags = SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_CHECK;
+    uint64_t flags =
+        SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_CHECK | SYS_CELL_GROUP;
     if (a->names || a->names_count || a->name[0] == 0 || (a->flags & ~flags) != 0
         || (a->slot != SYS_CELL_ANY && a->slot >= SYS_CELL_INDEX_LIMIT)
         || a->ram_share % SYS_BLOCK_SIZE != 0 || a->ram_share > SYS_CELL_RAM_SIZE)

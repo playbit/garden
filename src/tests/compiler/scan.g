@@ -207,12 +207,13 @@ fn inspect input str, op u32, tx wchan arr byte = {
   var layouts = buffer compiler.placement.Value
   var reads = buffer u32
   var pending = buffer u32
+  var stores = buffer instance.Store
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map compiler.fold.Entry storage
   var operands = buffer instance.Operand
   var parents = buffer u32
   var projections = buffer compiler.routes.Field
-  var types = compiler.types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var types = compiler.types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending, stores = ref stores }
   push types.items compiler.types.Type { }
   scope.with_children = op == 0xfffffffa || op == 0xfffffffb || op == 0xfffffffc
   if issue.len == 0 then issue = compiler.resolve.stored types scope bindings args sites s parser tree.input

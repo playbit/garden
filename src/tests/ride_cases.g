@@ -60,38 +60,28 @@ fn spinner done rchan bool -> int = {
   }
 }
 
--- The peer answers after 60 ms. The sibling's timers end the wait first.
+-- The peer answers once the sibling's timers have all gone off. A wait that
+-- sleeps past them never ends.
 fn timed = {
   let q, qr = channel int
   let r, rr = channel int
-  let _ = try spawn cell slow qr r
-  let t, tr = channel int 8
-  let ticks = spawn coro ticker (clone t)
+  let due, rung = channel int
+  let _ = try spawn cell slow qr rung r
+  let ticks = spawn coro ticker due
   yield ()
   try send q 21
   assert try recv rr == 42
-  var n = 0
-  loop {
-    select {
-      recv tr v => n = try v
-      default => break
-    }
-  }
-  assert n >= 2
   try await ticks
-  drop t
 }
 
-fn ticker t wchan int = {
-  for i in 0..3 {
-    std.time.sleep 5ms
-    try send t (i + 1)
-  }
+fn ticker due wchan int = {
+  for _ in 0..3 { std.time.sleep 5ms }
+  try send due 1
 }
 
-fn slow q rchan int, r wchan int = {
+fn slow q rchan int, rung rchan int, r wchan int = {
   let v = try recv q
-  pause 60
+  let _ = try recv rung
   try send r (v * 2)
 }
 
@@ -123,13 +113,15 @@ fn ask q wchan int, r rchan int, v int -> int = {
   -1
 }
 
--- The send is pending when the last receiver goes.
+-- The send is pending when the last receiver goes. The peer starts to count
+-- only when the first send is in, however late that is.
 fn closed = {
   let q, qr = channel int 1
   let r, rr = channel int
   let gate, open = channel int
   let _ = try spawn cell leaver qr r open
   try send q 1
+  try send gate 0
   assert ask q rr 2 == -1
   try send gate 1
 }
@@ -200,6 +192,7 @@ fn ends q rchan int, r wchan End = {
 fn letters q rchan int, r wchan arr byte = { for v in q { try send r (copy "abcdefghi"[0..v]) } }
 
 fn leaver q rchan int, r wchan int, open rchan int = {
+  let _ = try recv open
   pause 30
   drop q
   let _ = try recv open

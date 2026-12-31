@@ -1,27 +1,42 @@
 -- One version of a project, run from exactly its files. The cell reads
 -- them, asks Source for the programs among them, and starts one. Nothing
--- is saved, published or installed.
+-- is saved, published or installed. A test is a named program that gets no
+-- window.
 type Start = rec
   root std.fs.Root,
   revision std.fs.Digest,
   program buffer 128 byte,
+  test bool,
+  expected opt cap Memory,
   line relay.Line,
   reports wchan Report
 
 -- status is of reading the files, stopped names the one that stopped it and
--- file is its ID. programs has the program that ran, or a full name a line when a
--- person has to choose.
+-- file is its ID. rejected says that Source could not build the files.
+-- programs has the program that ran, or a full name a line when a person has
+-- to choose. said is why none ran. input names the files that Source was
+-- given. For a test base is what this version and Main share. Once it runs
+-- size bytes of the memory in Start are the lines that its source says it
+-- prints, and more says that they are not all there. cut says that said is
+-- only the start of what there was to say.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
   file int,
   ran bool,
+  rejected bool,
   programs buffer 1024 byte,
-  said buffer 1024 byte
+  said buffer std.gateway.TEST_OUTPUT_MAX byte,
+  input std.fs.Digest,
+  base std.fs.Digest,
+  size int,
+  more bool,
+  cut bool
 
 fn main start Start = {
   var s = start
-  let _ = send s.reports (run (ref s))
+  let report = run (ref s)
+  let _ = send s.reports report
 }
 
 fn run start ref Start -> Report = {
@@ -45,22 +60,31 @@ fn run start ref Start -> Report = {
     program = buffer 128 byte
     for b in found.programs[0..line] { push program b }
   }
-  var r = Report { }
   let digest = sha256 files
+  var r = Report { input = digest }
+  if start.test then { r.base = shared (ref start.root) (ref s) }
   var sent = 0
   loop {
-    let answer = relay.ask (ref port) (std.gateway.preview program files digest sent)
+    let answer = relay.ask (ref port) (std.gateway.preview program files digest sent start.test)
     sent = std.gateway.next sent files.len
     if sent == files.len then {
       r.ran = answer >= 0
-      if r.ran then for b in program {
-        push r.programs b
-      } else note (ref r) (if sys.review.said.len > 0 then sys.review.said else refused answer)
+      r.rejected = answer == REJECTED
+      if r.ran then {
+        for b in program { push r.programs b }
+        if start.test then expect (ref r) start files program
+      } else note (ref r) (if sys.review.said.len > 0 then sys.review.said else if start.test then untested answer else refused answer)
       return r
     }
-    if answer != std.gateway.SOURCE_CONTINUE then return Report { status = fs.Unavailable }
+    if answer != std.gateway.SOURCE_CONTINUE then return Report { status = fs.Unavailable, input = digest }
   }
 }
+
+-- What the gateway answers when Source refused the build (INIT_E_BUILD),
+-- also when the compiler took too long. What it said tells them apart.
+const REJECTED int = -37
+
+fn untested answer int -> str = if answer == REJECTED then "This could not be built." else if answer == -5 then "There is no room to run a test now." else "This was built, but it could not be started. A test gets no window, no files and no other access."
 
 -- The files were built and the program was not started. A desktop whose
 -- gateway cannot start programs answers INVALID.
@@ -76,7 +100,11 @@ fn stopped status std.fs.Status -> Report = {
   r
 }
 
-fn note r ref Report, text str = { for b in text[0..look.fit text 1024] { push r.said b } }
+fn note r ref Report, text str = {
+  let end = look.fit text std.gateway.TEST_OUTPUT_MAX
+  for b in text[0..end] { push r.said b }
+  r.cut = end < text.len
+}
 
 fn first names str -> int = {
   for i in 0..names.len { if names[i] == 10 then return if i <= 128 then i else 0 }
@@ -101,4 +129,28 @@ fn programs port ref relay.Port, files str -> Report = {
     if r.programs.len == 0 then note (ref r) "This version has no program that opens a window."
   } else note (ref r) review.said
   r
+}
+
+fn expect r ref Report, start ref Start, files str, program str = {
+  var want = buffer byte
+  r.more = !lines.expected files program (ref want)
+  if r.more || want.len == 0 then return
+  r.size = want.len
+  let held = start.expected
+  r.more = if let m = held then !memwrite m 0 want[0..want.len] else true
+}
+
+-- The revision that this version and Main have in common, or zeros when the
+-- project cannot say.
+fn shared root ref std.fs.Root, s ref std.fs.Session -> std.fs.Digest = {
+  use std.fs
+  let none = arr 32 byte
+  let read, mine = fs.revision s
+  let status, grant = fs.readonly root 1
+  if read != fs.Ok || status != fs.Ok then return none
+  var c = try grant
+  let known, main = fs.selected (ref c) fs.MAIN
+  if known != fs.Ok then return none
+  let both, bytes = fs.common (ref c) main mine
+  if both == fs.Ok then sha256 bytes else none
 }

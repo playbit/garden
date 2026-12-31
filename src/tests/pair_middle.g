@@ -1,6 +1,7 @@
 -- run: pair_middle: changed messages refused
 -- run: pair_middle: old and misdirected messages refused
 -- run: pair_middle: ends that cheat refused
+-- run: pair_middle: the middle won <n> of 16384, and 256 of 256 after seeing a key early
 -- run: pair_middle: ok
 
 -- Somebody between two Gardens, or at one end, who doesn't keep to

@@ -87,6 +87,7 @@ struct cell {
     bool            receiver_full; /* terminal delivery diagnostic owed by this slot's thread */
     const char*     fault_reason;  /* first protocol fault, a static string, until reported */
     uint32_t        client;        /* 1: started a client of the compositor (inspector) */
+    bool            group;         /* a root whose end stops all charged to it (SYS_CELL_GROUP) */
     uint32_t        vm_made;       /* its sealed Linux task exists */
     uint32_t        has_thread;    /* 1: the slot's thread exists */
     bool            ready;         /* it rang CELL_READY: its start is done (cell/sys.h) */
