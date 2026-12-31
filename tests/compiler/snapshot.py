@@ -1070,7 +1070,7 @@ fn tick = helper (monotime ())
         yield "independent_arguments", "probe.main", freeze(tree, "probe.main")
         # More than lex.MAX call/print pairs, but only one printer.
         prints = "; ".join(["print x"] * 1536)
-        calls = "; ".join(["helper true"] * 1537)
+        calls = "; ".join(["helper true"] * ((3072 << 10) // 1536 + 1))
         (tree / "probe.g").write_text(f"""fn helper x T = {{ {prints} }}
 fn main = {{ {calls} }}
 fn draft = {{ let _ = sourceof main }}
