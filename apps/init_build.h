@@ -161,7 +161,7 @@ static const uint8_t* runtime_digest(const uint8_t* image, uint64_t size) {
  * slot nor the compiler. Keep the verified frozen copy authoritative
  * while a live cell, fork or desktop restart holds it. A positive result
  * is the byte count of the whole artifact. */
-static int64_t cache_prefix(
+static int64_t entry_prefix(
     struct kv* s, int64_t t, const uint8_t key[BINARY_KEY], uint8_t prefix[CACHE_PREFIX]) {
     /* An unused object may outlive its entry after a sweep. Only a
      * stored artifact counts as something the next sweep can free. */
@@ -190,6 +190,20 @@ static int64_t cache_prefix(
         memcpy(prefix, (const uint8_t*)(uintptr_t)va, CACHE_PREFIX);
     cell_assert(cell_space_close(h) == 0);
     return r < 0 ? r : (int64_t)e.size;
+}
+
+/* Both entries of a binary hold the same bytes, so a block that cannot be
+ * read in the one is read in the other: damage to a copy, which a start or
+ * a push mends, stops no collection. */
+static int64_t cache_prefix(
+    struct kv* s, int64_t t, const uint8_t key[BINARY_KEY], uint8_t prefix[CACHE_PREFIX]) {
+    int64_t size = entry_prefix(s, t, key, prefix);
+    if (size != SYS_E_IO)
+        return size;
+    uint8_t other[BINARY_KEY];
+    cache_key(other, key[0] == SAVED_ENTRY ? BINARY_ENTRY : SAVED_ENTRY, key + 1);
+    int64_t again = entry_prefix(s, t, other, prefix);
+    return again > 0 ? again : size;
 }
 
 /* The entry of a binary. An older init finds only a BINARY_ENTRY, so what
