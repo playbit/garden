@@ -12,10 +12,13 @@ RUN is a new directory, private to this boot:
   state.json    when the guest reached each stage, then the outcome
   agent.sock    the guest's agent stream, raw cell/agent.h records
   peer.sock     the guest's peer stream, bytes the cells frame themselves
+  <life>.sock   the same two, each for one life of the guest alone. A guest
+                that starts itself again gets others, named in state.json.
   lock          held while this runner lives
 The agent stream is shared by up to 32 clients (agentport.py), the peer stream
 has one at a time. Both go with the boot, so a client of an earlier boot
-cannot reach a later one.
+cannot reach a later one. Who must not reach a later life of the same boot
+either connects to <life>.sock.
 
 STORE is an existing raw file or block device. It stays locked while any
 process of this boot lives. LINE is Bedrock's options, then -- and binaries,
@@ -35,6 +38,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import stat
 import sys
 import time
@@ -205,7 +209,7 @@ def configuration(args, run):
 class Boot:
     def __init__(self, args):
         self.args, self.run = args, args.dir.resolve()
-        self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}}
+        self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}, "lives": {}}
         self.vm = None
         self.stopping = None
         self.end = None  # Bedrock's last word, one of BEDROCK_END's, or reset for the kernel's
@@ -216,6 +220,25 @@ class Boot:
         if name not in stages:
             stages[name] = round(time.monotonic() - self.began, 4)
             self.save()
+
+    def opened(self, name, stream):
+        """The guest opened a port, so this is a life of its own. The socket
+        accepts for this one stream: when that ends, it reaches nobody."""
+        guest, life = stream.guest, os.urandom(16).hex()
+
+        async def client(reader, writer):
+            if stream.guest is guest:
+                await stream.from_client(reader, writer)
+            else:
+                writer.close()
+
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(self.run / f"{life}.sock"))
+        listener.listen()
+        asyncio.ensure_future(asyncio.start_unix_server(client, sock=listener))
+        self.state["lives"][name] = life
+        self.save()
+        self.stage(name)
 
     def save(self):
         part = self.run / ".state.json"
@@ -285,7 +308,7 @@ class Boot:
 
     async def start(self):
         args, run = self.args, self.run
-        if len(str(run / f"v.sock_{AGENT}")) > 100:
+        if len(str(run / f"{'0' * 32}.sock")) > 100:
             raise Failure(f"--dir: {run} is too long for a Unix socket")
         for path in (args.kernel, args.initramfs):
             if not path.is_file():
@@ -302,13 +325,13 @@ class Boot:
         fcntl.flock(self.lock, fcntl.LOCK_EX)
         config = run / "config.json"
         config.write_text(json.dumps(configuration(args, run), indent=1) + "\n")
-        self.agent = AgentPort(lambda: self.stage("agent"))
-        self.peer = PeerPort(lambda: self.stage("peer"))
+        self.agent = AgentPort(lambda: self.opened("agent", self.agent))
+        self.peer = PeerPort(lambda: self.opened("peer", self.peer))
         # The guest finds these when it opens its ports, so they come first.
         for port, name, stream in ((AGENT, "agent", self.agent), (PEER, "peer", self.peer)):
             await asyncio.start_unix_server(stream.from_guest, run / f"v.sock_{port}")
             await asyncio.start_unix_server(stream.from_client, run / f"{name}.sock")
-        self.began = time.monotonic()
+        self.began, self.state["began"] = time.monotonic(), time.time()
         try:
             self.vm = await asyncio.create_subprocess_exec(
                 # The kernel's virtio is on PCI, which a sandbox always has.
