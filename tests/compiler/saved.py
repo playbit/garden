@@ -572,6 +572,76 @@ def spare(build):
         assert g.listing() == ({}, {}) and not g.spaces()[cache], (g.listing(), g.garden("spaces"))
 
 
+def unread(build):
+    """A collection before a start has read a damaged copy leaves the other, whichever it is. No pin names the encoder."""
+    for copy in (0, 1):
+        source.image(build, MAC, "frozen")
+        with fresh(build) as g:
+            g.boot()
+            seed(g)
+            saved, encoded = g.save("trip"), g.export("encoder.main", "trip")
+            g.garden("src", "abort", "trip")
+            g.halt()
+            assert g.damage(encoded, copy=copy) == 2, "not on disk twice"
+            g.boot()
+            for _ in range(2):
+                g.garden("collect")
+            g.halt()
+            g.offline()
+            assert g.start(saved) == "60", copy
+            g.halt()
+            g.boot()
+            g.garden("collect")
+            assert len(g.listing()[0]) == 3, "the damaged start left other than the two programs and their runtime"
+            g.garden("unpin", "app/" + LABEL)
+            g.garden("collect")
+            assert g.listing() == ({}, {})
+
+
+def blobs(build):
+    """A save of the same program again reads the copy of its blobs, which nothing had."""
+    source.image(build, MAC, "frozen")
+    shader = (ROOT / "src/std/paint.wgsl").read_bytes()
+    name = re.search('SHADER str = blob "([^"]+)"', (ROOT / "src/std/paint.g").read_text())[1]
+    with fresh(build) as g:
+        g.boot()
+        seed(g, {"album": f'const TEXT str = blob "{name}"\n' + ALBUM.replace("saved == 0", "saved == 0 && TEXT.len > 0")})
+        saved = g.save("trip")
+        g.garden("collect")
+        g.halt()
+        g.damage(shader)
+        g.boot()
+        assert g.save("trip", "60") == saved
+        g.halt()
+        g.offline()
+        assert g.start(saved) == "60", "a save left the damaged blobs"
+
+
+def capped(build):
+    """Without room for the copy that an older Garden reads, a push of what a saved program has is no failure."""
+    source.image(build, MAC, "frozen")
+    with fresh(build) as g:
+        os.truncate(g.disk, 4 << 30)
+        g.boot()
+        seed(g)
+        saved, encoded = g.save("trip"), g.export("encoder.main", "trip")
+        g.garden("src", "abort", "trip")
+        g.garden("collect")
+        parts = set(g.listing()[0])
+        g.fill(CACHE_MAX - len(encoded) // 2)
+        for n, junk in enumerate(set(g.listing()[0]) - parts):
+            g.garden("pin", f"junk{n}", junk)
+        push = g.profile / "encoder.bin"
+        push.write_bytes(encoded)
+        assert "held already" in g.garden("push", push)
+        g.halt()
+        g.damage(encoded)
+        g.boot()
+        g.refused(saved)
+        assert "stored" in g.garden("push", push)
+        assert g.start(saved) == "60"
+
+
 def slots(build):
     """An older Garden's root starts the encoder too. It still boots after Album was saved, and after its release."""
     source.image(build, MAC, "frozen")
@@ -621,6 +691,17 @@ def runtime(build):
         g.garden("pin", "late", saved)
         g.garden("collect")
         assert g.spaces()[cache] == before + 2, "the pin has no binary and runtime that an older Garden finds"
+        artifact = (MAC.parent / "linker/runtime.bin").read_bytes()
+        for copy in range(3):  # Two are in use. A deleted one can still be on the disk.
+            g.halt()
+            g.damage(artifact, copy=copy)
+            g.boot()
+            g.garden("unpin", "late")
+            g.garden("collect")
+            assert g.start(saved) == "60", copy
+            g.garden("collect")
+            assert g.spaces()[cache] == before
+            g.garden("pin", "late", saved)
         g.garden("unpin", "late")
         g.garden("collect")
         assert g.spaces()[cache] == before
@@ -633,7 +714,6 @@ def runtime(build):
         assert g.start(saved) == "60"
         g.halt()
         # Damage to the runtime shows on the Garden that has to read it.
-        artifact = (MAC.parent / "linker/runtime.bin").read_bytes()
         push = g.profile / "runtime.bin"
         push.write_bytes(artifact)
         for mend in ("save", "push", "run"):
@@ -670,7 +750,7 @@ def runtime(build):
             g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, slots, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, unread, blobs, capped, slots, runtime)}
 
 
 def main():

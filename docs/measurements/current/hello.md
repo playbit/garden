@@ -1,8 +1,8 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
 M5 Max, [Dec 30, saving all that a named program can start](../saved-programs.md#what-it-costs).
-Five alternating pairs on a busy Mac measured 1,166 → 1,159 ns synchronous
-and 6 → 6 ns batched, medians.
+Five alternating pairs on a busy Mac measured 1,141 → 1,145 ns synchronous
+and 5 → 6 ns batched, medians.
 
 Graviton4 `m8g.xlarge`, a Nitro Sandbox in direct mode,
 [Dec 29, the first hosted run](../hosted-graviton.md#start-ram-and-idle).
