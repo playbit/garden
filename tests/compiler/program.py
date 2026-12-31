@@ -137,6 +137,19 @@ def choices(compile):
         compile(bad, "bad select")
     assert compile(data) == compile(data)
 
+    # What a message must satisfy follows one offer, and describes a type.
+    subprocess.run([BUILD / "export", "--program", "tests/compiler/cap_select.g", path], check=True)
+    data = path.read_bytes()
+    i = next(i for i in range(8, len(data), 16) if data[i] == 37 and data[i + 4] == 123)
+    bad = bytearray(data[:i] + data[i:i + 16] + data[i:])
+    struct.pack_into("<I", bad, 4, (len(bad) - 8) // 16)
+    compile(bad, "bad select")
+    # A type out of range, a missing schema, and a role past the third.
+    for offset, value in ((8, 255), (10, 1), (12, 4)):
+        bad = bytearray(data)
+        bad[i + offset] = value
+        compile(bad, "bad builtin")
+
 
 def tasks(compile):
     path = BUILD / "tasks.in"
