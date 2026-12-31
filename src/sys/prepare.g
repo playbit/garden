@@ -6,13 +6,7 @@ type Hash = arr 32 byte
 type Request = rec source Hash, declaration Hash
 type Reply T = rec source Hash, status int, program opt cap prog T
 
-fn ask service wchan arr byte, source Hash, declaration Hash -> int, opt cap prog T = {
-  let writer, answers = channel (Reply T) 1
-  let status, program = call service (encode Request { source, declaration }) source writer answers
-  if status != 0 then return status, None
-  if let p = program then return 0, Some p
-  -1, None
-}
+fn ask service wchan arr byte, source Hash, declaration Hash -> int, opt cap prog T = call service (encode Request { source, declaration }) source
 
 -- Init can hold every binary that a revision needs, whatever a collection,
 -- a restart or another toolchain does. Hold answers 0 once that is durable.
@@ -25,14 +19,19 @@ type Keep = rec
   op Op,
   zero u32
 
-fn keep service wchan arr byte, source Hash, declaration Hash, op Op -> int, opt cap prog T = {
-  let writer, answers = channel (Reply T) 1
-  call service (encode Keep { source, declaration, op, 0 }) source writer answers
+fn keep service wchan arr byte, source Hash, declaration Hash, op Op -> int, opt cap prog T = call service (encode Keep { source, declaration, op, 0 }) source
+
+-- Init is busy while it builds or starts something else. Ask again until
+-- it answers.
+fn call service wchan arr byte, message arr byte, source Hash -> int, opt cap prog T = {
+  loop {
+    let writer, answers = channel (Reply T) 1
+    if !sendraw service message writer then return -8, None
+    var answer = if let a = recv answers then a else { return -8, None }
+    for i in 0..32 { if answer.source[i] != source[i] then return -1, None }
+    if answer.status != BUSY then return answer.status, answer.program
+    std.time.sleep 250ms
+  }
 }
 
-fn call service wchan arr byte, message arr byte, source Hash, writer wchan Reply T, answers rchan Reply T -> int, opt cap prog T = {
-  if !sendraw service message writer then return -8, None
-  var answer = if let a = recv answers then a else { return -8, None }
-  for i in 0..32 { if answer.source[i] != source[i] then return -1, None }
-  answer.status, answer.program
-}
+const BUSY int = -7

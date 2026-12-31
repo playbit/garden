@@ -51,16 +51,10 @@ fn ask op prepare.Op, request int, hash arr 32 byte -> bool = {
   false
 }
 
--- Init is busy while it builds something else. Ask again until it answers.
 fn work service wchan arr byte, reply wchan Held, held Held -> bool = {
-  loop {
-    let status, _ = home.drawings.hold (clone service) held.hash held.op
-    if status != BUSY then return send reply Held { held.op, held.request, held.hash, status }
-    std.time.sleep 500ms
-  }
+  let status, _ = home.drawings.hold service held.hash held.op
+  send reply Held { held.op, held.request, held.hash, status }
 }
-
-const BUSY int = -7
 
 fn answered report opt Held = {
   let held = try report
