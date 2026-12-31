@@ -211,10 +211,14 @@ fn paragraphspan s str, i int -> int, int = {
 }
 
 -- Word navigation and pointer selection use the same grapheme classification.
+-- A full-width form, U+FF00 to U+FF5E, counts as its ASCII character;
+-- other full-width and half-width punctuation and signs are not in a word.
 fn wordy cp u32 -> bool = {
-  if cp < 128 then return cp >= 48 && cp <= 57 || cp >= 65 && cp <= 90 || cp >= 97 && cp <= 122 || cp == 95
+  let c = if cp >= 0xFF00 && cp <= 0xFF5E then cp - 0xFEE0 else cp
+  if c < 128 then return c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122 || c == 95
   if cp < 0xC0 || cp == 0xD7 || cp == 0xF7 then return false
   if cp >= 0x2000 && cp <= 0x206F || cp >= 0x3000 && cp <= 0x303F || cp == 0xFEFF then return false
+  if cp >= 0xFF5F && cp <= 0xFF65 || cp >= 0xFFE0 && cp <= 0xFFEF then return false
   unicode.properties cp & unicode.PICTOGRAPH == 0
 }
 
