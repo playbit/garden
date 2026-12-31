@@ -757,7 +757,8 @@ reference or view, and evaluation of the destination of an assignment or `push`.
 A later variable-size field can assign
 to the binding once the handle has been stored. A block or choice that moves
 its result into a temporary also lets a later operand reinitialize the source
-binding. A call takes fixed-size arguments as it captures them. A spawn holds
+binding. A call takes fixed-size arguments, and records that hold handles, as it
+captures them. A spawn holds
 the source binding of a captured handle until all arguments have been evaluated.
 Zero omitted fields individually. Build variable-size fields and fields holding slices in their
 destination after the other operands. A record's `buffer` or `arr` field can
@@ -1592,7 +1593,7 @@ The suspension points are `yield`, `await`, `recv`, `send`, `spawn cell`,
 `default`, `for` over a channel and calls that transitively suspend,
 `std.time.sleep` among them. A
 function’s signature does not declare suspension. Each coroutine runs on one
-vCPU until it waits or returns. Its frame contains the resume point,
+vCPU until it suspends or returns. Its frame contains the resume point,
 fixed-size values and the record of the data stacks its values hold.
 Variable-size arguments are copied when it starts. Every value can live
 across suspension. `await` [takes over a variable-size result](stacks.md#5-which-stack-a-value-takes)
@@ -1631,7 +1632,9 @@ single owners. Assignment to another binding, passing by value, returning,
 storing and sending transfer ownership. A moved or dropped binding is
 unusable (`E027`). Scope exit drops remaining owned values in reverse
 binding order. `drop h` drops a named local that owns handles early. Overwriting a place
-drops the handles it held.
+drops the handles it held. If an operand leaves its form with `return`, `break`
+or `continue`, the values that the form's earlier operands own are dropped,
+whether or not they had a name.
 
 | Operation | Ownership effect |
 |---|---|
@@ -2261,9 +2264,14 @@ flowchart LR
   its channels and its deadline. It runs the `until` case no sooner than
   `t`. It runs it later by what the host takes to wake a cell
   ([measured](measurements/wait-deadline.md)) and by what the cell's other
-  coroutines take: the scheduler reads the clock after each `WAIT`, at each
-  `yield ()` and when it hands out events without waiting, and never
-  between two coroutines that keep one another running. Selects found due
+  coroutines take. The scheduler reads the clock after each `WAIT` and at
+  each `yield ()`. While others keep the cell busy a program can count on
+  no more. Native G reads it once in 64 turns, so a timer beside a
+  coroutine that reads a stream without a pause can come some milliseconds
+  late ([measured](measurements/native-turns.md)). The C backend reads it
+  when it hands out events without waiting, and never between two
+  coroutines that keep one another running. A coroutine that keeps its cell
+  busy calls `yield ()` if a timer beside it matters. Selects found due
   at one reading run in the order of their deadlines. A cell with a
   coroutine waiting until a deadline is not deadlocked.
 - **No deadline.** `until None` leaves the cell's wait untimed. An empty
@@ -2315,6 +2323,18 @@ end has been passed on. The scheduler first submits any queued pulls
 and checks for completions. Bedrock reports inter-cell deadlock. A `print`
 formats and writes after all its arguments have evaluated, without
 interleaving other coroutines’ output in the same cell.
+
+A coroutine reading from another cell may find a message each time it
+asks. A `recv` then still lets the coroutines that are ready run first,
+once for each message, or once for each batch of at most 16 that
+`std.mailbox.prefetch` has fetched. So does a `select` without `default`
+whose last case has the message. Native G does the same for every case of
+such a `select`. The C backend does not, so there a busy channel written before
+another case can keep the other coroutines waiting. A `select` with a
+`default` never suspends, and a `send` with room at the receiver need not.
+A loop of only those calls `yield ()`. The same goes for two coroutines
+that keep one another running: the C backend takes no message from another
+cell in between, and native G does.
 
 ## 5) What the compiler proves and says
 
