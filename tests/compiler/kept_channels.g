@@ -1,4 +1,5 @@
 -- run: kept: true true 42
+-- run: awaited: 1 2 3
 type Feed = rec tx opt wchan int
 global feed Feed
 global ports arr 2 opt wchan int
@@ -25,4 +26,29 @@ fn main = {
   tell (ref feed)
   let told = try recv rx
   print "kept: " first " " second " " (told + 2) "\n"
+  let out, _ = channel int
+  let a = awaited (clone out) 1
+  let b, c = both (clone out) out
+  print "awaited: " a " " b " " c "\n"
+}
+
+-- A record that a coroutine gives back holds the channel it was given. Bedrock
+-- carries the record on, so it has to know that channel.
+type Port = rec n int, out wchan int
+fn port n int, out wchan int -> Port = { yield (); Port { n, out } }
+fn sent p Port -> int = {
+  let tx, rx = channel Port 1
+  assert send tx p
+  let got = try recv rx
+  got.n
+}
+fn awaited out wchan int, n int -> int = {
+  let run = spawn coro port n out
+  sent (try await run)
+}
+fn both a wchan int, b wchan int -> int, int = {
+  let first = spawn coro port 2 a
+  let second = spawn coro port 3 b
+  let x, y = await first, second
+  return sent (try x), sent (try y)
 }
