@@ -349,7 +349,7 @@ flowchart TD
 - **Trust** stays within one person's account. The directory is closed to others
   and is refused if it is not. A receipt is a development build's. It gives an
   installed Garden no reason to run a program, which init still
-  [checks and publishes](#compiling-without-a-linux-service) by itself.
+  [checks and publishes](#verified-installations) by itself.
 
 Set `GARDEN_PROGRAM_CACHE` to a directory to use that one, or to nothing for a
 build from this tree alone. CI does this. `tools/programs.py` then builds the
