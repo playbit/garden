@@ -146,8 +146,9 @@ After an edit, in the same round:
 The simpler change: today's build and driver, but the compiler's VM stays up and takes
 one build after the other. [It](https://github.com/playbit/garden/blob/4fd9c175aead88b596f7f651c10646b23c191be9/tests/suite-keep.py) is a loop in the VM's
 first cell and a process here that holds the connection, 130 lines. The VM has 1 vCPU
-and 512 MiB, as the supervisor. A run of its own on 2026-12-31, eight rounds of nine tests at load 115
-to 179 and four of 48 at 96 to 138, so compare within this table only.
+and 512 MiB, as the supervisor. This was a run of its own on 2026-12-31, eight rounds of
+nine tests at load 115 to 179 and four of 48 at 96 to 138, so compare within this table
+only.
 
 | Seconds | 9: cold | 9: unchanged | 9: one edited | 48: one edited |
 |---|---:|---:|---:|---:|
@@ -159,8 +160,8 @@ to 179 and four of 48 at 96 to 138, so compare within this table only.
 After an edit to one of nine, in the same round, the kept VM was 1.3 s sooner than a VM a
 build, in 8 of 8, and the supervisor here 1.7 s, in 8 of 8. The supervisor was 0.2 s
 sooner than the kept VM, in 5 of 8, and 0.2 s with 48 tests, in 2 of 4. So **on one Mac
-keeping the VM has most of the gain**. With 48 the
-kept VM was 1.3 s sooner than a VM a build, in 3 of 4, and 2.0 s later in the fourth.
+keeping the VM has most of the gain**. With 48 the kept VM was 1.3 s sooner than a VM a
+build, in 3 of 4, and 2.0 s later in the fourth.
 
 With the tests on the other Mac, the supervisor there was 1.7 s sooner than building in
 the kept VM here and running there, in 8 of 8, and 2.0 s with 48, in 4 of 4. A kept VM

@@ -105,10 +105,10 @@ explicit build and in CI.
    [Compiling and testing in one Garden](measurements/combined-test-batch.md) did
    after an edit, by about a second here and more on another Mac. Here a
    compiler VM that stays up between builds has most of that for a tenth
-   of the code, so do that first. The entry
-   lists the 48 tests that qualify and what an ordinary supervisor still
-   lacks: a program from new bytes, a budget and fresh data for each
-   test, and its output.
+   of the code. Do that first, with the VM bound to its compiler's digest.
+   The entry lists the 48 tests that qualify and what an ordinary
+   supervisor still lacks: a program from new bytes, a budget and fresh
+   data for each test, and its output.
 
 Compare clean, unchanged, second-worktree and single-edit runs with
 the [local baseline](measurements/hosted-builds.md). Count generated
