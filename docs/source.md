@@ -647,10 +647,13 @@ executable alone cannot identify the declaration.
 Source keeps these facts with the live pin's checked blob IDs. The
 parameter's resolved token selects the declaration when Source verifies
 the closure. Distinct source hashes keep separate pins even if they
-compile to identical code. Dropping the pin discards its facts. After
-restart the first filesystem hold refresh or pinned query checks the
-closure again. The store format is unchanged. No executable or file
-grant is held by the source pin.
+compile to identical code. Dropping the pin discards its facts.
+
+After restart an unchanged run-only pin can use its [saved blob IDs](store.md)
+to renew filesystem holds. The first typed query or launch still checks
+the closure to recover the entry and argument facts. For other pins or
+an unusable record, the first hold refresh or pinned query checks the
+closure. The source pin holds no executable or file grant.
 
 A local G system is selected by the source hash of its root function.
 Changing a child named by `prog` changes that hash. The packaged desktop
@@ -1256,7 +1259,8 @@ Init delivers restricted grants directly to the recipient.
 ### Desktop recovery
 
 On the [packaged desktop](store.md#the-boot-space) C init supervises
-the owner and collects both loans. On the [source desktop](../src/sys/desktop/root.g)
+the owner and collects both loans. An owner that ends before init has
+sent its grants is handled like one that ends just after. On the [source desktop](../src/sys/desktop/root.g)
 the **G root owns Display and scene Memory and supervises Home**.
 C init still manages the GPU stream, restricted grants and independently
 funded clients.
