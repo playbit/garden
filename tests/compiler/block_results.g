@@ -98,7 +98,7 @@ fn tag n int -> Tag = Tag { n, if n == 1 then "one" else "two, past fifteen byte
 fn both a str, b str, c str = print a "/" b "/" c "\n"
 fn slices n int = {
   let kept = tag 2
-  both (if n == 1 then (tag 1).text else "none") (match n { 1 => (tag 2).text; _ => "none" }) { let m = n + 2; (Tag { m, if m == 3 then "three" else "none" }).text }
+  both (if n == 1 then (tag 1).text else "none") (match n { 1 => (tag 2).text; _ => "none" }) (if n == 1 then { let m = n + 2; Tag { m, if m == 3 then "three" else "none" }.text } else "none")
   both (if n == 1 then (try (Some kept)).text else "none") (if n == 1 then (tag 2).text[0..3] else "none") (if n == 2 then "none" else Tag { 4, kept.text[5..9] }.text)
 }
 
