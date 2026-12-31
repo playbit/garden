@@ -37,7 +37,7 @@ type Order = rec
 
 type Safe = enum#u32 Unasked#0 | Kept#1 | Shut#2 | Broken#3
 type Page = enum#u32 Closed#0 | Waiting#1 | Calling#2 | Compare#3 | Pressed#4 | Met#5 | Stopped#6
-type Why = enum#u32 Fine#0 | Silent#1 | Ended#2 | TooMany#3 | Unkept#4 | NoRoom#5 | Unforgotten#6
+type Why = enum#u32 Fine#0 | Silent#1 | Ended#2 | TooMany#3 | NoRoom#4 | Unchanged#5 | Unkept#6 | Unforgotten#7
 type Friend = rec id u64, name buffer NAME byte
 
 -- All that Home shows. there is the made-up name of the Garden at the other
@@ -91,8 +91,7 @@ global safe Safe
 global dirty bool
 
 global saving bool
-global adding bool
-global forgetting bool
+global refused Why
 
 type Box = rec link opt std.vault.Link
 
@@ -329,15 +328,15 @@ fn keeper changes rchan int = {
   remember 2sec
   for _ in changes {
     while dirty {
+      let lost = refused
       dirty = false
+      refused = Fine
       saving = true
-      if !write () then undo () else if !dirty then {
-        adding = false
-        forgetting = false
-      }
+      if !write () then undo lost
       saving = false
     }
     confirm ()
+    ring CLOCK
   }
 }
 
@@ -384,12 +383,18 @@ fn index = {
   }
 }
 
--- What changes together is written together, in the order of the changes.
-fn keep = {
+-- What changes together is written together, in the order of the changes. If
+-- the vault takes none of it, the page gives the gravest reason.
+fn keep reason Why = {
+  if u32 reason > u32 refused then refused = reason
   index ()
   dirty = true
   ring KEEP
 }
+
+-- Until the vault has everything, nobody begins to prove a pairing here. The other end
+-- would forget the secret before a new one, which this end may have to go back to.
+fn unsaved -> bool = dirty || saving
 
 fn write -> bool = {
   if safe != Kept then return false
@@ -402,15 +407,15 @@ fn write -> bool = {
   false
 }
 
--- The vault did not take a change. What it has counts, so the change is gone.
-fn undo = {
+-- The vault did not take a change. What it has counts, so the change is gone,
+-- and a meeting that began with the change can no longer rely on it.
+fn undo lost Why = {
   print "home: the vault did not keep a change of the pairings\n"
   remember 2sec
-  if adding && page == Met then page = Closed
-  if forgetting then why = Unforgotten else if adding then why = Unkept
+  leave ()
+  why = if u32 refused > u32 lost then refused else lost
   dirty = false
-  adding = false
-  forgetting = false
+  refused = Fine
   if live.id != 0 && !live.kept then part ()
   show ()
 }
@@ -418,7 +423,7 @@ fn undo = {
 -- Once the vault has everything, live may hear from this Garden. The other end
 -- takes the first message as a sign that the secret is kept here.
 fn confirm = {
-  if live.id == 0 || live.kept || dirty || saving then return
+  if live.id == 0 || live.kept || unsaved () then return
   live.kept = true
   wait = 1sec
   owelist = true
@@ -452,7 +457,7 @@ fn proved id u64 = {
   let i = find id
   if i < 0 || last i then return
   remove id Older
-  keep ()
+  keep Unchanged
 }
 
 -- ---- Out ----
@@ -571,10 +576,17 @@ fn settle mail ref Mail, w ref Way -> bool = {
   true
 }
 
--- What live may have. A project that is not shared with it is never named.
+-- What live may have. A project that is not shared with it is never named, and
+-- leaves no gap.
 fn list -> buffer byte = {
   var offers = arr projects.LIMIT Offer
-  for i in 0..tracks.len { if has tracks[i].who live.friend then offers[i] = tracks[i].offer }
+  var n = 0
+  for i in 0..tracks.len {
+    if has tracks[i].who live.friend then {
+      offers[n] = tracks[i].offer
+      n = n + 1
+    }
+  }
   var body = buffer byte
   push body LIST
   for b in encode offers { push body b }
@@ -658,7 +670,7 @@ fn called = {
   let id = asked
   let meet = askedmeet
   asked = 0
-  if held () || (if meet then !willing () else saved.entries.len == 0) then return
+  if held () || (if meet then !willing () else unsaved () || saved.entries.len == 0) then return
   if fresh.id != 0 && fresh.meet && !meet || fresh.p.stage == pair.CALLING && fresh.meet == meet && fresh.id < id then {
     owecall = true
     ring SPEAK
@@ -735,8 +747,7 @@ fn ready = {
     met = live.friend
     page = Met
     why = Fine
-    adding = true
-    keep ()
+    keep Unkept
   } else {
     let who = live.p.who
     live.friend = saved.entries[who].id
@@ -961,7 +972,7 @@ fn due now MonoTime -> MonoTime = {
       } else next = sooner next thereuntil
     }
   }
-  if safe == Kept && live.id == 0 && fresh.id == 0 && saved.entries.len > 0 then {
+  if safe == Kept && !unsaved () && live.id == 0 && fresh.id == 0 && saved.entries.len > 0 then {
     if now >= callat then {
       call false
       callat = now + wait
@@ -993,17 +1004,16 @@ fn obey orders rchan Order = {
           if saved.entries[i].id == o.friend then saved.entries[i].name = o.name
         }
         if page == Met && met == o.friend then page = Closed
-        keep ()
+        keep Unchanged
       }
       Forget => if find o.friend >= 0 then {
         remove o.friend Every
-        forgetting = true
         why = Fine
         if live.id != 0 && live.friend == o.friend then {
           post BYE live.id ""
           part ()
         }
-        keep ()
+        keep Unforgotten
       }
       Look => if page == Stopped then {
         page = Waiting

@@ -94,6 +94,7 @@ fn reason why link.Why -> str = match why {
   link.TooMany => "Three attempts did not end in a pairing. Somebody may be interfering. Pair again when both of you are sure who is there."
   link.Silent => "The other Garden did not answer. Its page has to be open too."
   link.Ended => "This attempt ended without a pairing. Nothing was kept."
+  link.Unchanged => "The vault could not keep the last change. The Gardens below are as they were."
   link.Unkept => "The vault could not keep the new pairing. The other Garden may show it, but it does not work."
   link.Unforgotten => "The vault could not forget that Garden, so it still knows this one. No project is shared with it. Try again."
   link.NoRoom => "This Garden knows as many others as it can. Forget one first."

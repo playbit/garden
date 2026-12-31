@@ -4,6 +4,10 @@
 -- run: home: the vault did not keep a change of the pairings
 -- run: home: the vault did not keep a change of the pairings
 -- run: home_link: no pairing without two people
+-- run: home: the vault did not keep a change of the pairings
+-- run: home: the vault did not keep a change of the pairings
+-- run: home: the vault did not keep a change of the pairings
+-- run: home_link: what the vault refuses never was
 -- run: home_link: a stranger cannot hurry a meeting
 -- run: home_link: ok
 
@@ -85,6 +89,15 @@ fn main = {
   forgets (ref anna) (ref ben)
   declines (ref anna) (ref ben)
   print "home_link: no pairing without two people\n"
+  full ()
+  join ANNA MALLORY
+  anna = again anna
+  crowded (ref anna)
+  anna = again anna
+  var ear = attach ()
+  early (ref anna) (ref ear)
+  print "home_link: what the vault refuses never was\n"
+  trim items[ANNA]
   anna = again anna
   hurries (ref anna)
   print "home_link: a stranger cannot hurry a meeting\n"
@@ -275,6 +288,7 @@ fn shares a ref Person, b ref Person = {
   let diary = carry a (offer 60 "Diary") 0
   let weather = carry a (offer 1 "Weather") friend
   see b Offered
+  assert b.news.offers[0].name.len > 0
   var names = 0
   for o in b.news.offers { if o.name.len > 0 then names = names + 1 }
   assert names == 1
@@ -497,9 +511,108 @@ fn declines a ref Person, b ref Person = {
   moods[ANNA] = Well
 }
 
+-- She knows as many as she can, and her vault takes and refuses changes while
+-- others are made.
+fn full = {
+  use sys.home.link
+  var s = link.Saved { version = link.FORMAT }
+  for i in 1..std.pair.LIMIT + 1 {
+    var e = link.Entry { id = u64 i, side = 1 }
+    e.secret[0] = byte i
+    push e.name (byte (64 + i))
+    push s.entries e
+  }
+  trim items[ANNA]
+  for b in encode s { push items[ANNA] b }
+}
+
+-- The page that she opened with room for one more must not outlive the room.
+-- The vault takes the first change and refuses the second.
+fn crowded a ref Person = {
+  use sys.home.link std.pair
+  see a Ready
+  assert a.news.friends.len == pair.LIMIT
+  moods[ANNA] = Full
+  ask a link.Forget 1
+  ask a link.Enter 0
+  see a Looks
+  told a link.Unforgotten
+  assert a.news.page == link.Closed && a.news.friends.len == pair.LIMIT
+  ask a link.Rename 2
+  told a link.Unchanged
+  assert a.news.friends[1].name.len == 1
+  moods[ANNA] = Slow
+  ask a link.Forget 1
+  told a link.Fine
+  std.time.sleep 300ms
+  ask a link.Rename 2
+  std.time.sleep 100ms
+  moods[ANNA] = Full
+  told a link.Unchanged
+  assert a.news.friends.len == pair.LIMIT - 1 && (kept ANNA).entries.len == pair.LIMIT - 1
+  moods[ANNA] = Well
+}
+
+-- She has just called, and would again after a second. She neither calls nor
+-- answers while her vault has not kept two changes, and does then.
+fn early a ref Person, e ref Ear = {
+  use sys.home.link
+  heard e link.CALL
+  moods[ANNA] = Slow
+  ask a link.Rename 2
+  std.time.sleep 200ms
+  ask a link.Rename 3
+  var out = buffer 4000 byte
+  let meet = arr 1 byte
+  framed (ref out) link.CALL 1 meet
+  say out
+  let quiet = monotime () + 1500ms
+  loop {
+    select {
+      recv e.rx _ => panic "home_link: she speaks before her vault has it"
+      until quiet => break
+    }
+  }
+  heard e link.CALL
+  say out
+  heard e link.SAY
+  moods[ANNA] = Well
+}
+
+fn heard e ref Ear, wanted byte = {
+  let late = monotime () + 10sec
+  loop {
+    select {
+      recv e.rx bytes => {
+        let kind, _, _ = opened (try bytes)
+        if kind == wanted then return
+      }
+      until late => panic "home_link: she says nothing"
+    }
+  }
+}
+
+fn told p ref Person, why sys.home.link.Why = {
+  let late = monotime () + 10sec
+  while p.news.why != why {
+    select {
+      recv p.heard news => p.news = try news
+      until late => panic "home_link: she does not hear what the vault refused"
+    }
+  }
+}
+
 -- ---- Somebody else on the port ----
 
 type Ear = rec rx rchan arr byte
+
+fn attach -> Ear = {
+  let tx, rx = channel arr byte 16
+  sides[MALLORY].tx = Some tx
+  join ANNA MALLORY
+  Ear { rx }
+}
+
 type Call = rec id u64, p std.pair.Pair, out arr std.pair.REVEAL byte
 
 fn call id u64 -> Call = {
@@ -517,10 +630,7 @@ fn call id u64 -> Call = {
 -- The first time she has seen nothing yet, but he knows the symbols.
 fn hurries a ref Person = {
   use sys.home.link
-  let tx, inbox = channel arr byte 16
-  sides[MALLORY].tx = Some tx
-  var ear = Ear { inbox }
-  join ANNA MALLORY
+  var ear = attach ()
   see a Ready
   ask a link.Enter 0
   damaged a (ref ear) 1
