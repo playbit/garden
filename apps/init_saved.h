@@ -606,6 +606,8 @@ static int64_t hold_make(const struct build_choice* choice) {
     }
     if (r == 0)
         r = finish_pin(prepare_pin(name.at, name.len, c->slot->binding), 0);
+    if (r < 0 && collected_held)
+        garbage = 1; /* the copies of a save that failed after it */
     saving = NULL;
     held = NULL;
     return r;
