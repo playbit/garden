@@ -3428,7 +3428,7 @@ static int import_fixture(struct unit* u, void* original) {
     if (original == NULL) {
         for (unsigned i = 0; i < 480; i++) {
             len += (size_t)snprintf(bytes + len, room - len, "fn f%u -> int = {\n var n = 0\n", i);
-            for (unsigned j = 0; j < 250; j++) {
+            for (unsigned j = 0; j < 340; j++) {
                 const char call[] = " n = n + token ()\n";
                 memcpy(bytes + len, call, sizeof call - 1);
                 len += sizeof call - 1;
