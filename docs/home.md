@@ -2314,14 +2314,24 @@ keeps 64.
 
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
-read, and with none it makes a new file. A new name that Source would
-refuse the whole project for is refused here, and so is the 61st file
-that is not G, since nobody could take the file away again. It arrives
-in pieces, is held in memory and replaces the file at once after the
-last piece, so one that is cut off changes nothing. A file is at most
-256 KiB. An agent cannot read a file with several versions until a person
-settles it on its page. An agent that may edit cannot run anything. It
-cannot delete a file, or make, close, review or merge a branch.
+read, and with none it makes a new file. A new name of a G file that Source
+would refuse every build for is refused here, since nobody could take the
+file away again. A save arrives in pieces, is held in memory and replaces the
+file at once after the last piece, so one that is cut off changes nothing. A
+file is at most 4 MiB, which Garden's longest text needs. An agent cannot
+read a file with several versions until a person settles it on its page. An
+agent that may edit cannot run anything. It cannot delete a file, or make,
+close, review or merge a branch.
+
+A harness takes only so much text in one answer, 25,000 tokens in Claude
+Code, and `src/tests/ui_edit.g` with its 64 KB is more. So an agent can
+read some lines of a file and replace one piece of it. `garden mcp`
+does both on the Mac, over the requests above. It reads the whole file,
+finds the old text, which must be there exactly once, and saves the file
+over the revision it just read. What somebody saved before that read
+stays, and a save after it makes a conflict. A part comes without a
+revision and an edit gives none, so a part cannot be saved over the whole
+file by mistake.
 
 **Let Agents Run Tests** is a permission of its own. The page offers it once
 agents may edit the branch, and takes it only from a person. It lets an
@@ -2436,6 +2446,55 @@ on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
 Garden or replace its Home decides what it runs.
+
+`garden thread export <thread> <directory> [<revision>]` writes all of the
+branch's files to a new directory, and says which revision they are. With a
+revision it writes exactly that one, whatever was saved since. The branch must
+show that revision or have grown from it, so what Main had when the branch was
+made can be read, and what another branch or a later Main has cannot. The
+directory appears when it is whole. What devices saved apart on a branch has
+no revision of its own until the next save there, and an export waits for it.
+
+**A project keeps more than a build needs.** Its G files are in the folder
+that has its `bindings`, which is `src` in a project laid out as Garden is
+and otherwise the whole project. **Run** gives Source those files and each
+other file under that folder that a constant names, by path or by
+[Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
+neither their names nor their number can stop a build. Source takes
+1,025 G files, 60 such other files and 20 MiB in one build. A review gives
+Source the same choice of files, and compares the others itself.
+
+```mermaid
+flowchart LR
+  P["One exact revision<br/>docs, tools, tests, src"] -->|"src has bindings"| R["G files under src"]
+  R -->|"blob &quot;./logo.svg&quot;"| A["src/logo.svg"]
+  R --> S["Source"]
+  A --> S
+  S --> B["The program that was asked for"]
+```
+
+**A directory can become a project.** `garden project import <name> <directory>`
+makes a new project whose Main has exactly the directory's files, such as
+Garden's own tree at one commit. What a project cannot keep, or an export could
+not write back, stops it by name before anything is sent: links, special
+files, empty folders, Git's own data, a file over 4 MiB, a folder with more than
+1,024 entries, or an entry at the top with more than 16 MiB or 4,096 files. The
+files arrive a folder at a time on a branch that Home does not list. Main shows
+all of them in one last step, so an import that is cut off leaves an empty
+project, which the same command fills. Of two imports into one project, the
+one that began last goes on and the other fails. A project with files takes no
+import. This needs no **Let Agents Edit**, since it reads and changes nothing
+that anybody has. File modes and the commit are not kept. Whoever made the
+directory from Git keeps those.
+
+[Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
+Three limits show at that size. **Run** without a program's name checks every
+program, and Garden's first one needs the [generated](source.md#c-content-leaves)
+`sys.platform`, which is no tracked file. **Review...** reads the whole project
+and stops at 1,085 files. It can be finished in a project with its `bindings`
+at the top, or in one with no G at all. Source cannot check a result with its
+G in `src/`, and Home asks about that without a way to answer. The Text Editor holds
+4,096 bytes, so a person cannot change most of these files in Garden yet.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and

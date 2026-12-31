@@ -3266,7 +3266,9 @@ holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
-an open Text Editor, and moves files of one piece and of 256 KiB. The
+an open Text Editor, and moves files of one piece and of 4 MiB. It
+reads a long file in parts and changes pieces of it, and an edit whose old
+text is not there exactly once must save nothing. The
 grant must outlive a rename and a restart, and end with Stop Agents and
 with the branch.
 
@@ -3282,6 +3284,25 @@ result with the revision that was run. The agent, the owner, the clock and
 the end of the permission each stop a program that never ends. A run
 whose Home ended must be lost, and a new branch of the same name must have no
 permission.
+
+### Garden's own tree as a project
+
+After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
+about three minutes and 1 GB of disk. It installs Garden as above and
+[imports](home.md#agents-in-a-projects-branch) the tracked files of `HEAD`
+with `garden project import`. Before that a link, an empty folder and `.git`
+must each be refused by name, with no project made. Two branches then change
+the same source and document in different ways, and one also an asset. Garden
+is powered off and starts with no network. Each branch is exported and
+compared with the Mac's files byte for byte. A revision from before a later
+save must still come back exactly, and one of another branch must be refused.
+The test prints [how long each step took](measurements/project-import.md).
+
+Two small projects are then built. One has the shape of Garden's tree
+([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
+beside its program. A project of notes alone goes through a review. At the end
+two imports into one project start together, and Main must show the files of
+one of them alone.
 
 ### Editing a supplied text file
 

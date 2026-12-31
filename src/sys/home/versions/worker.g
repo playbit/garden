@@ -45,13 +45,13 @@ fn run start ref Start -> Report = {
   if status != fs.Ok then return Report { status = status }
   var s = try grant
   var files = buffer byte
-  let read = project.read (ref s) true (ref files)
+  let read = project.inputs (ref s) true (ref files)
   if read != fs.Ok then return stopped read
   var port = if let p = relay.open (ref start.line) then p else return Report { status = fs.Full }
   var program = start.program
   if program.len == 0 then {
     var plain = buffer byte
-    let again = project.read (ref s) false (ref plain)
+    let again = project.inputs (ref s) false (ref plain)
     if again != fs.Ok then return stopped again
     let found = programs (ref port) plain
     if found.programs.len == 0 then return found
@@ -114,6 +114,11 @@ fn first names str -> int = {
 -- A version against itself has no questions, and Source names its programs.
 fn programs port ref relay.Port, files str -> Report = {
   use sys.review
+  if files.len == 0 then {
+    var none = Report { }
+    note (ref none) "This version has no G files."
+    return none
+  }
   review.reset ()
   for side in 0..4 { review.give side files }
   if !relay.compare port { } then return Report { status = std.fs.Unavailable }
