@@ -27,7 +27,10 @@ const FILES int = 1085
 
 const MOST int = 16384
 const PATHS int = 1024
-const BYTES int = 16777216
+
+-- The files go to Source, which takes this much: SOURCE_IMPORT_MAX in
+-- lang/mirror_format.h.
+const BYTES int = 20 * 1024 * 1024
 
 fn say path str = { for c in path { if stopped.len < PATHS then push stopped c } }
 
