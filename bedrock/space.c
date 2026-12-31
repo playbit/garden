@@ -58,7 +58,8 @@ struct unit {
     uint32_t          space;  /* the store's index; NONE when the unit is free */
     uint32_t          index;  /* the block in that space */
     uint32_t          maps;   /* windows onto it, over every cell */
-    uint16_t          busy;   /* scratch during victim selection under the lock */
+    uint16_t          busy;   /* not to be taken: scratch during victim selection, and the
+                                 unit a write is being admitted for (unit_dirty) */
     bool              cached; /* free huge unit with backing left for reuse */
     struct space_pin* pin;    /* reload from this leaf when set */
     uint32_t          shadow; /* the unit holding this one's committed content, taken while it
@@ -1159,8 +1160,9 @@ uint64_t space_capacity(void) {
 /* A scan of a large blob can leave almost the whole pool resident.
  * Prefer unused backing, then disposable shadows. Walk the windows
  * once for clean blocks with a single grant so the work under the lock
- * is linear. Skip deferred revokes and the last fill of a crossing
- * instruction. Never spill or change a snapshot's saved leaf. */
+ * is linear. Skip deferred revokes, the last fill of a crossing
+ * instruction and the unit whose write is asking for the room. Never
+ * spill or change a snapshot's saved leaf. */
 bool space_reclaim(uint64_t shortfall) {
     locked();
     if (!shortfall || shortfall > space_capacity())
@@ -1187,7 +1189,7 @@ bool space_reclaim(uint64_t shortfall) {
         for (uint32_t w = 0; w < c->space_window_top && freed < shortfall; w++) {
             uint32_t u = c->windows[w].unit;
             if (u >= units_huge || units[u].maps != 1 || units[u].list != LIST_BLOCKS
-                || c->space_keep == w + 1 || unit_marked(u))
+                || c->space_keep == w + 1 || units[u].busy || unit_marked(u))
                 continue;
             window_detach(c, w);
             unit_release(u);
@@ -2004,7 +2006,9 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
     after[index / 64] |= SYS_U64(1) << (index % 64);
+    units[u].busy = true; /* the edit's record can reclaim clean units */
     int64_t r = store_try_admit(space, index, groups_of(after));
+    units[u].busy = false;
     if (r == SYS_E_IO)
         return SPACE_ACCESS_UNREADABLE;
     if (r == SYS_E_FULL)

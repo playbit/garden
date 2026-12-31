@@ -2714,7 +2714,7 @@ static void world_make(void) {
         cap_table_place(&c->caps, i);
     }
 #ifndef RING_FUZZ
-    startup_room = 100 * room_page();
+    startup_room = 200 * room_page(); /* two pages of edits (edit_room) */
 #endif
     store_open("model", 0);
     m.binary = cell_binary_load("model", &m.binary_size);
@@ -6068,12 +6068,19 @@ static void metadata_growth(void) {
     }
 }
 
+static void reclaim_all(void) {
+    CHECK(space_reclaim(SYS_BLOCK_POOL_LEAST));
+}
+
 /* No descriptor for the last block. Rewriting an existing block still
- * works, and discarding it makes its descriptor available immediately. */
+ * works, and discarding it makes its descriptor available immediately.
+ * The second page of descriptors comes from reclaiming clean frames. The
+ * block being written is one, read before and not the last fill. */
 static void edit_room(void) {
+    static bool  backed;
     struct cell* a = bedrock_cell(0);
     uint64_t     h = (uint64_t)space_paid(a, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
-    uint64_t     n = room_page() / sizeof(struct store_edit);
+    uint64_t     n = 2 * room_page() / sizeof(struct store_edit);
     CHECK(n > 1 && n < SYS_SPACE_BLOCKS_MAX);
     CHECK(
         mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_GROW, .a = h, .b = n - 1 })
@@ -6089,14 +6096,21 @@ static void edit_room(void) {
     struct sys_slot prepare = {
         .op = SYS_OP_SPACE_PREPARE, .flags = SYS_REPORT_DISK_FULL, .a = map.f
     };
+    struct sys_slot read = { .op = SYS_OP_SPACE_PREPARE, .a = map.f, .b = SYS_RIGHT_READ };
+    CHECK(mail_op(0, read) == 0);
+    host_store_short = backed ? NULL : reclaim_all;
     for (uint64_t i = 0; i < n; i++) {
+        read.a += SYS_BLOCK_SIZE;
+        CHECK(mail_op(0, read) == 0 && grant_at(0, prepare.a));
         CHECK(mail_op(0, prepare) == 0);
         ((uint8_t*)mapped_block(0, prepare.a, 3))[0] = 57;
         prepare.a += SYS_BLOCK_SIZE;
     }
-    uint64_t available = store_available();
-    CHECK(mail_op(0, prepare) == SYS_E_FULL && !grant_at(0, prepare.a));
-    CHECK(store_test()->pages == OSTORE_DEVICE_MIN);
+    CHECK(!host_store_short);
+    backed = true;
+    uint64_t available = store_available(), pages = store_test()->pages;
+    CHECK(mail_op(0, prepare) == SYS_E_FULL && mapped_block(0, prepare.a, 1)[0] == 0);
+    CHECK(store_test()->pages == pages);
     CHECK(store_available() == available && mapped_block(0, map.f, 3)[0] == 57);
     CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_SPACE_PREPARE, .a = map.f }) == 0);
     struct sys_block_range first = { 0, 1 };

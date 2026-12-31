@@ -4,6 +4,10 @@ Graviton4 `m8g.xlarge`, a Nitro Sandbox in direct mode,
 [Dec 29, the first hosted run](../hosted-graviton.md#start-ram-and-idle).
 Five boots measured 1,754 ns synchronous and 12 ns batched, medians.
 
+M5 Max, [Dec 31, pool frames given back for store records](../store-record-reclaim.md#doorbell-control).
+Six alternating pairs on a busy Mac measured 1,258 → 1,240 ns synchronous
+and 7 → 6 ns batched, medians.
+
 M4 Pro, [Dec 29, an installation's key without a Linux service](../installation-grant.md#hello).
 Ten alternating pairs on a busy Mac measured 1,315 → 1,294.5 ns synchronous
 and 6 → 6 ns batched, medians.

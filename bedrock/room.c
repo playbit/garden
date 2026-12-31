@@ -461,15 +461,15 @@ static uint64_t room_check(uint64_t least, uint64_t bytes, enum room_use use, ui
     bedrock_unmap_now();
     uint64_t owe = owed_recount();
     have = available();
-    /* The store and the pool can be in the middle of a fill or a spill.
+    /* The pool evicts for its own units (bedrock/space.c, unit_take).
      * Only an operation that can start over may release the lock. */
-    if (!holds(have, owe, least) && use != ROOM_UNIT && use != ROOM_STORE) {
+    if (!holds(have, owe, least) && use != ROOM_UNIT) {
         if (retry && !*retry) {
             *retry = least;
             return 0;
         }
-        /* A table step or a small allocation can be part of a larger
-         * operation. Stay under the lock and limit the work here. */
+        /* A table step, a snapshot pin or an edit's record can be part of
+         * a larger operation. Stay under the lock and limit the work here. */
         if (!retry) {
             uint64_t need = owe + ROOM_KEPT + least - have;
             if (need <= space_capacity()
