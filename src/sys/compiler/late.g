@@ -733,18 +733,18 @@ fn arguments t ref types.Table, tree ref types.Source, w ref Walk, step Step = {
   add w { op = Arguments, node = arg.next, want = t.items[int step.want].b }
 }
 
-fn spawn_site out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, b ref bind.Bindings, q ref instance.Queue, fields ref buffer u32, inferred view u32, targets view u32, w ref Walk, node u32 = {
+fn spawn_site out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, b ref bind.Bindings, q ref instance.Queue, fields ref buffer u32, edges slice instance.Call, inferred view u32, targets view u32, w ref Walk, node u32 = {
   let n = tree.nodes[int node]
   let call = resolve.invocation tree.nodes n
-  if n.flags >= 2 then {
-    var line = buffer byte
-    let named = validate.spawn_site line tree b n tree.definitions[int t.member]
-    if line.len != 0 then finish out line true
-    if !named && n.flags == 2 then return
-  }
   if n.flags != 3 then {
     let target = targets[int node]
     if target == 0 then return
+    if n.flags == 2 then {
+      var line = buffer byte
+      let named = validate.spawn_site line t tree b s q edges n tree.definitions[int t.member] (int q.functions[int target - 1].vertex - 1)
+      if line.len != 0 then finish out line true
+      if !named then return
+    }
     enqueue q w target
     let signature = plain t tree q.functions[int target - 1].signature
     add w { op = Spawned, node = call.b, want = t.items[int signature].a, in_place = n.flags == 1 }
@@ -798,7 +798,7 @@ fn lands tree ref types.Source, node u32 -> bool = {
 -- The parts of a node, whose own value has a place.
 -- a try hands its place on, but for a slice message, whose opt has a
 -- stack of its own unless it is received
-fn expression out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, b ref bind.Bindings, q ref instance.Queue, fields ref buffer u32, inferred view u32, targets view u32, w ref Walk, node u32, sunk bool = {
+fn expression out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, b ref bind.Bindings, q ref instance.Queue, fields ref buffer u32, edges slice instance.Call, inferred view u32, targets view u32, w ref Walk, node u32, sunk bool = {
   let n = types.operand tree node
   match n.kind {
     parse.String => string out t tree n
@@ -812,7 +812,7 @@ fn expression out ref buffer byte, t ref types.Table, tree ref types.Source, s r
     }
     parse.Prefix => {
       if n.flags != 0 then {
-        spawn_site out t tree s b q fields inferred targets w node
+        spawn_site out t tree s b q fields edges inferred targets w node
         return
       }
       var passes = sunk && token tree n == lex.Try
@@ -843,7 +843,7 @@ fn expression out ref buffer byte, t ref types.Table, tree ref types.Source, s r
 }
 
 -- T where opt T is wanted
-fn place out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, b ref bind.Bindings, q ref instance.Queue, fields ref buffer u32, inferred view u32, targets view u32, w ref Walk, node u32, wanted u32 = {
+fn place out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snapshot.Snapshot, b ref bind.Bindings, q ref instance.Queue, fields ref buffer u32, edges slice instance.Call, inferred view u32, targets view u32, w ref Walk, node u32, wanted u32 = {
   let id = type_of t tree inferred node
   if id == 0 || wanted == 0 then return
   var want = wanted
@@ -855,7 +855,7 @@ fn place out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
   let source = if tried then n.a else node
   if lands tree source then {
     let origin = tree.nodes[int source]
-    if origin.kind == parse.Await then value w origin.a 0 false else expression out t tree s b q fields inferred targets w source false
+    if origin.kind == parse.Await then value w origin.a 0 false else expression out t tree s b q fields edges inferred targets w source false
     if !tried then on_type w Lay id
     return
   }
@@ -867,7 +867,7 @@ fn place out ref buffer byte, t ref types.Table, tree ref types.Source, s ref sn
     parse.If | parse.IfLet | parse.Match | parse.Select | parse.Block => add w { op = Statement, node = node, want = want, in_place = true, sunk = true }
     _ => {
       if makes tree node then {
-        expression out t tree s b q fields inferred targets w node false
+        expression out t tree s b q fields edges inferred targets w node false
         on_type w Lay id
       } else value w node 0 true
     }
@@ -1071,12 +1071,12 @@ fn act out ref buffer byte, t ref types.Table, tree ref types.Source, s ref snap
   Value => {
     let id = type_of t tree inferred step.node
     if makes tree step.node then stacked out t tree s fields w id step.sunk ""
-    expression out t tree s b q fields inferred targets w step.node step.sunk
+    expression out t tree s b q fields edges inferred targets w step.node step.sunk
     on_type w Lay id
     if step.want != 0 && step.want != id then add w { op = Convert, node = id, want = step.want }
   }
   Convert => convert out t tree s fields w step.node step.want
-  Place => place out t tree s b q fields inferred targets w step.node step.want
+  Place => place out t tree s b q fields edges inferred targets w step.node step.want
   Statement => statement out t tree s fields inferred w step
   Line => t.statement = u32 step.count
   Close => {

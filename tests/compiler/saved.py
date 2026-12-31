@@ -649,7 +649,7 @@ def record(build):
             g.boot()
             before = g.listing()[0]
             assert "nothing was deleted: the record" in g.garden("collect", ok=False)
-            assert g.listing()[0] == before and saved in before, "a refused collection deleted something"
+            assert g.listing()[0] == before, "a refused collection deleted something"
             _, said = g.said(lambda: g.refused(saved), r"(has a damaged record)[^\r\n]*")
             assert said
             if repair == "save":

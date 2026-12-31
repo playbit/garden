@@ -3192,6 +3192,43 @@ Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
 
+### A G change through garden mcp graph alone
+
+After `gmake` and `host/macos/package.sh`, run
+`python3 tests/garden-alone.py`. It installs the packaged Garden outside
+the checkout and boots it with no share, network or window. The rest goes
+through one `garden mcp graph`. Its sandbox lets it start no other program,
+use no network and read nothing of the checkout or the home folder.
+
+It plants a bug in `std.text.wordy` on a ref of its own, and
+`tests.ui_edit.main` must fault at that revision. A type error must be
+reported, and a run with it must start nothing. With the definition restored, that test and
+`tests.ui_fields.main` must exit with 0. Then it restarts Garden and runs both
+revisions again, with the same source hashes and the same ends. No model
+takes part.
+
+This is the graph's part of [D0](system.md#d0-one-change-through-garden-alone).
+A person or a script outside Garden still does these:
+
+| Step | Why it is outside |
+|---|---|
+| Install Garden, and start it when it is halted | An agent can halt the Garden it is served from, but not start it. The test starts the packaged runner itself, since Garden.app always has a network and a window. |
+| Hand the agent the design and the G primer | The graph holds `src/` and no docs. |
+| Change a shader, font or other file under `src/` | The graph holds G alone, and a blob is loaded from the Mac's files. |
+| Hand the change over for review | `export` writes to the Mac's files. The packaged graph also holds [generated G](source.md#c-content-leaves), which Git ignores. |
+
+These an agent does in a roundabout way:
+
+| Step | How |
+|---|---|
+| Read a change as text | `diff` names the definitions that differ, and `show` prints each side. |
+| Read what a test printed | `garden_run` returns the end and the exit code. The text is in `garden_console`, among every other cell's. |
+| Edit the comment of a namespace | `put` edits definitions. `replace-all` takes the comment with the text of the whole namespace. |
+
+The agent also has the whole graph. A project conversation with one
+branch, a grant to run it, edits on a second branch and a review request
+are not in this test.
+
 ### Projects shared between two Gardens
 
 After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
@@ -3739,7 +3776,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)

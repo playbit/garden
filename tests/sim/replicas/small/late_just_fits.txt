@@ -1,0 +1,16 @@
+# Devices 1 and 2 save on Anna after device 0 closed it. Both together have as
+# many files as a branch can, and one that is deleted again. So they are offered
+# as one.
+0 save Main a 0
+0 save Main b 0
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+2 sync 0 0
+0 close Anna
+1 save Anna c 0
+1 remove Anna c
+1 save Anna d/a 0
+1 save Anna d/b 0
+2 save Anna d/a 0
+2 save Anna d/b 0

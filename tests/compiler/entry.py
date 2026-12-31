@@ -2104,6 +2104,12 @@ def qualify(model_dir, scanners):
     frozen("guest", Path("src"), "tests.compiler.guest.main")
     frozen("worker", Path("src"), "tests.entry.worker")
 
+    # A frozen definition that prints refers to every printer. A spawned
+    # cell still has just what the printers that it calls store.
+    printing = Path("lang/test/tree_bound_print")
+    for name in ("bound", "generic", "program"):
+        frozen("printing." + name, printing, "app." + name)
+
     # Compare both the real pin and a complete, offline byte vocabulary.
     fixture = models.prepare(model_dir, model_dir)
     for program in models.MAINS:
@@ -2130,6 +2136,11 @@ def qualify(model_dir, scanners):
     # Both block results hold their element places until the assertion ends.
     live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
+    for name, why in (("missing", "app.missing:1 Persistent chess needs"), ("writer", "app.writer:1 Persistent chess writes"),
+                      ("unbound", "app.unbound:1 Persistent app needs"), ("marks", "app.marks:1 Persistent chess writes"),
+                      ("starts", "app.starts:1 Persistent chess needs"), ("nested", "app.starts:1 Persistent chess needs")):
+        root, pack, _ = snapshot.source(printing, "app." + name)
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E030 {why} shared"))
     # A scalar result releases argument borrows only after the
     # call. Returning a view keeps its source live in the caller.
     buffer = b"  var b = buffer int\n  push b 1\n"
@@ -2418,7 +2429,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
 
     # The source and checked paths number some descriptors of these
     # differently. Compare whole images across stages.
-    source_cases = {}
+    # Native G links the calls that read a root for one that only an unused
+    # printer reads, and C does not.
+    root, pack, _, _ = snapshot.freeze(printing, "app.plain")
+    source_cases = {"printing.plain": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
     for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main"),
                           ("rebuild", "tests.compiler.rebuild.main")):
         root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -2657,6 +2671,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         print(len(images), "complete application images,", len(RELEASES | DIFFERENT), "that differ on purpose")
 
     scanners(check)
+    for name in ("bound", "generic", "program"):
+        del cases["printing." + name]
+    del source_cases["printing.plain"]
     # Each sequence keeps the same program path on its own disk.
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
