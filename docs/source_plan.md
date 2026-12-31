@@ -257,6 +257,27 @@ the caller and reviewing again. Changed binary leaves require a file-level
 decision first. Show [changes saved together](file_system_plan.md#what-must-stay-together)
 as context. A storage transaction alone cannot decide which edits to take.
 
+### Develop Garden as a project
+
+For [D0](system.md#d0-one-change-through-garden-alone), seed the Garden
+project once. Include the tracked source, documentation, assets, fixtures
+and build definitions. Exclude credentials, host build products and
+personal state. Bind the G source root, language, dependencies and asset
+paths to one directory revision. Keep the distinction between the review
+revision, the [selected inputs](source.md#a-directory-selection) and
+the program's source hash. A test result stays with the revision it ran
+even if an agent saves again. Run the reviewed revision before accepting
+it if the merge changed the inputs.
+
+Use a single integration checkout while GitHub holds upstream. Import
+a known commit as the project base. Edit only the Garden branch. Export
+the reviewed changes against that base as a patch or commit for a PR.
+Verify exact paths, bytes, file modes, additions and deletions. Refuse
+unrepresentable entries before losing information. If upstream moved,
+preserve the proposal, review the merge and test the result. No live
+two-way mirror or Git credentials in a test. Prove the round trip in a
+temporary repository, including an untouched binary and a conflicting edit.
+
 ### Acceptance and retirement
 
 - Review Weather on two installed Gardens. Interrupt the review, resume
@@ -604,6 +625,13 @@ First installation uses management.
 
 #### The installed development Garden
 
+Use the installed compiler and target inputs for the
+[daily development loop](system.md#d0-one-change-through-garden-alone).
+First exercise an isolated source draft through [MCP](m6.md#developing-through-garden).
+Then run the same edit on an [assigned project branch](#develop-garden-as-a-project).
+Restart offline with the checkout unavailable. Reopen both the unfinished
+change and the working system. Trying a revision must never choose a boot.
+
 1. **Ship a real root.** [`sys.garden.main`](../src/sys/garden.g) is editable
    source in the distributed graph. The build supplies [two native
    identities](source.md#c-content-leaves). The entry selects
@@ -700,8 +728,8 @@ a host-supplied installer. Test incompatible data on an isolated copy.
 #### Making build results disposable
 
 **Decision for G4.** Keep persistent build reuse, the installation key
-and the current collector. Move privileged service admission off the
-compiler lookup first. A cache miss may cost a build. It must never
+and the current collector. Privileged service admission reads no
+compiler lookup. A cache miss may cost a build. It must never
 decide which services a selected system receives.
 
 | Evidence | Consequence |
@@ -711,8 +739,10 @@ decide which services a selected system receives.
 | [Approval](measurements/approval-study.md) | Authenticating the whole choice survived empty compiler rows and caught a changed child. An external digest required a second durable write and crash ordering. Reuse the installation key. The Pi and hosted installation were simulated. |
 
 **1. Authenticate the [owner's choice](system.md#approving-a-system-on-one-instance).**
-This changes cell authority and needs human review. Keep the current
-manifest, recipient checks and authenticated rows as the control.
+Init admits the gateway, clipboard and vault by a tag over the whole
+selection, *prepared* at stage and *chosen* at `CHOOSE` or `ACTIVATE`. It
+reads no compiler row to do so. Activation and `system=` refuse a source
+hash that names two builds.
 
 ```mermaid
 flowchart LR
@@ -724,35 +754,20 @@ flowchart LR
     C -->|attempts exhausted| F["Recheck good A"]
 ```
 
-- Flush and retain the complete result before publishing it. Commit the
-  prepared tag with the trial and the chosen tag with current. Distinguish
-  their purposes even for identical bytes. On refusal undo all pending
-  writes so a later sync cannot publish a stray approval. Bound tag
-  lifetime by the slots and return choices that still need them.
-- Use the exact comparison in `choose`. Today's [activate](../apps/init.c)
-  takes the first match by source hash. A hash can name several builds.
-  Require the same reviewed result for privilege there or route the
-  caller through `choose`. Apply the same rule to trial grants when
-  `system=HASH` is ambiguous. No approval from a ref move, ordinary
-  preview, panel repair, confirmation or automatic fallback.
-- Recheck the launched choice against the running foundation and current
-  grants before handing out endpoints. With a key, withhold privileged
-  grants and refuse promotion on invalid evidence. Without a key, keep
-  offline recovery and intentional return usable without privileged
-  grants. Preserve the last verified fallback across repeated keyless
-  boots. A later verified boot checks the original evidence again, even
-  if local readiness was recorded.
-- Exercise lost replies, refused commits followed by unrelated syncs,
-  interruption on both sides of each commit, changed edges, recipients
-  and manifest, missing keys, older backups and copied stores. Check
-  service delivery and the actual confirmed build. Prove recovery for
-  packaged and older slots without inventing approval. Test both banks
-  on a shared Pi store, including panel recovery. A VM kill alone does
-  not exercise loss of a device flush.
+[Live staging](../tests/live-stage.py) covers changed edges and children,
+deleted rows, refused commits, interrupted choices, missing keys and older
+slots in a VM on a Mac. Still open:
 
-Once these pass, delete the compiler-row read in `verified_service`
-and its dependency on the active toolchain. Do not add a fallback
-that grants access on a cache hit. Preserve the [stored-data contract](store.md#the-boot-space).
+- Test both banks on a shared Pi store, including panel recovery.
+- Test loss of a device flush, which killing a VM does not exercise.
+- Decide what may admit a [packaged root](system.md#approving-a-system-on-one-instance),
+  which has no approval.
+- Preserve the last verified fallback across two different builds
+  activated in a row without the key. Today the owner stages and activates
+  again with the key.
+
+Do not add a fallback that grants access on a cache hit. Preserve the
+[stored-data contract](store.md#the-boot-space).
 
 **2. Make retained choices self-contained.** In parallel, prove that a
 named app and a saved drawing reopen their exact programs and delayed

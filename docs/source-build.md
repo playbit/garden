@@ -86,13 +86,14 @@ leaf of a G desktop. A Source that differs gets no job Channel. Init says so
 on the console, and an attempted build names it among the possible causes.
 Restart and fallback repeat the checks.
 
-For a source slot init looks up the manifest's gateway, vault and clipboard
-with the active toolchain and authenticates the cached build. Only a match
-with the slot's exact executable object qualifies for the application
-management channel, vault unlock port or native clipboard device. This
-lookup never invokes the compiler. Collection retains those build records
-while a slot names the corresponding services. Across VM launches this
-requires the same persistent profile key.
+For a source slot init authenticates the owner's
+[approval of the whole selection](system.md#approving-a-system-on-one-instance)
+and compares each service's code with the manifest's gateway, vault and
+clipboard. Only then does a service receive the application management
+channel, vault unlock port or native clipboard device. This reads no build
+record. Collection still retains those records while a slot names the
+corresponding services. Across VM launches the approval requires the same
+persistent profile key.
 [Boot-slot selection](../bedrock/boot.c)
 · [Root binaries and role wiring](../apps/init.c)
 
@@ -603,12 +604,12 @@ a compositor client drew Clicker's first frame and exited 0.
    results can publish or launch. A retry checks the cache afresh.
 
 **Scope of the installation key.** Keep authenticated persistent hits.
-A build row records which compiler result was accepted. Today collection
-and privileged service admission also read these rows. [G4](source_plan.md#making-build-results-disposable)
-moves service admission to a [separate statement](system.md#approving-a-system-on-one-instance)
-under the same key. Distinguish a build, a prepared candidate and an
-owner's choice even when they name identical bytes. Keep every row
-check below for as long as its reader remains.
+The key authenticates two separate statements. A build row records which
+compiler result was accepted, for reuse and collection. A slot's
+[approval](store.md#the-boot-space) records which whole selection init
+prepared or the owner chose, and [admits its services](system.md#approving-a-system-on-one-instance)
+without reading a row. Keep every row check below for as long as its
+[reader remains](source_plan.md#making-build-results-disposable).
 
 **Verifying a persisted build.** A writer that moves a whole value
 from (P, old T) to (P, current T) preserves both its B and its program
