@@ -598,6 +598,7 @@ static int64_t hold_make(const struct build_choice* choice) {
     struct saved_name     name = hold_name(choice);
     struct staging_roots* c = candidate_begin();
     held = key.code;
+    collected_held = 0;
     saving = c;
     r = prepare_target(&key, choice, &c->selection);
     if (r > 0) {
