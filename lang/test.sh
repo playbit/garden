@@ -62,6 +62,8 @@
 #                        one that defines main also builds, to C that
 #                        compiles, unless build refuses it with nothing but
 #                        the refusals of a later step
+#   src/sys/home/llm.g (--docs only)
+#                        the code of WINDOW_API checks clean beside src/std
 #
 # Why two markers: "-- expect:" is what `lang check` does with a program,
 # the parser's errors included, since check parses first. The renderer's
@@ -345,8 +347,29 @@ docs_examples() {
     done
 }
 
+# The code Home's own model is shown for a window app, beside the library it
+# calls. A changed signature there would teach the model a call that fails.
+home_example() {
+    say "the window app in Home's instructions"
+    rm -rf "$OUT/home"
+    mkdir -p "$OUT/home"
+    cp -R src/std src/std.g src/sys.g src/prelude.g "$OUT/home/"
+    text="$(sed -n 's/^const WINDOW_API str = "\(.*\)"$/\1/p' src/sys/home/llm.g | sed 's/\\"/"/g')"
+    printf '%b' "$text" | awk '/^```/ { on = $0 == "```g"; next } on' > "$OUT/home/window_app.g"
+    for name in main heading; do
+        if grep -q "^fn $name " "$OUT/home/window_app.g" &&
+            "$lang" check "$OUT/home" "window_app.$name" > /dev/null 2> "$OUT/home.err" && [ ! -s "$OUT/home.err" ]; then
+            passed=$((passed + 1))
+        else
+            cat "$OUT/home.err" >&2
+            fail "home_example" "expected window_app.$name of WINDOW_API to check clean"
+        fi
+    done
+}
+
 if [ "${1-}" = --docs ]; then
     docs_examples
+    home_example
     finish
     exit 0
 fi
