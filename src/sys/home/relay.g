@@ -87,8 +87,9 @@ fn pages size int -> int = (size + 4095) / 4096 * 4096
 
 -- ---- In Home ----
 
--- busy is from a question until its answer. cell and incarnation are of
--- the program that the last answer started.
+-- busy is from a question until its answer. part says that more pieces of
+-- one set of files are to come. cell and incarnation are of the program
+-- that the last answer started, and since is when it came.
 type Slot = rec
   asks opt rchan Asked,
   answers opt wchan int,
@@ -99,8 +100,10 @@ type Slot = rec
   full bool,
   owed bool,
   busy bool,
+  part bool,
   cell int,
-  incarnation u64
+  incarnation u64,
+  since MonoTime
 
 global slots arr 3 Slot
 
@@ -143,6 +146,7 @@ fn source p str, op std.gateway.SourceOp, flags u32 -> bool = {
 fn take i int, event opt Asked = {
   let asked = if let e = event then e else {
     slots[i].asks = None
+    slots[i].part = false
     return
   }
   if slots[i].busy then return
@@ -176,12 +180,31 @@ fn allowable i int -> bool = {
   allowed i bytes[0..slots[i].size]
 }
 
+-- Source gathers one set of files at a time, and the first piece of another
+-- drops it. So a cell whose set is under way goes before the others, for
+-- as long as it lives.
+fn next i int -> bool = {
+  for j in 0..slots.len { if j != i && slots[j].part then return false }
+  slots[i].owed
+}
+
+-- Whether more of the same files follow this message. The last piece for a
+-- program is in its START.
+fn unfinished message str -> bool = {
+  let p = message[8..message.len]
+  if load u32 message 0 != u32 std.gateway.MsgSource || load u32 p 4 & std.gateway.SOURCE_CHUNK == 0 then return false
+  let head = p.len - int (load u32 p 8)
+  if head < 0 || head + std.gateway.PIECE > p.len then return false
+  int (load u32 p head) + p.len - head - std.gateway.PIECE < int (load u32 p (head + 4))
+}
+
 fn sendone g ref std.gateway.Gateway, i int -> bool = {
   slots[i].written = 0
   slots[i].full = false
   slots[i].cell = -1
   if let m = question i then {
     let bytes = map slice byte m
+    slots[i].part = unfinished bytes[0..slots[i].size]
     return std.gateway.forward g bytes[0..slots[i].size]
   }
   false
@@ -223,8 +246,10 @@ fn answered i int, result int, incarnation u64 = {
   let s = ref slots[i]
   s.cell = if incarnation == 0 then -1 else result
   s.incarnation = incarnation
+  s.since = monotime ()
   s.question = None
   s.busy = false
+  s.part = s.part && result == std.gateway.SOURCE_CONTINUE
   select {
     send s.answers status _ => { }
     default => { }

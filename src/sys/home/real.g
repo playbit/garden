@@ -149,14 +149,22 @@ fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || 
 -- The requests that wait, sent while fewer than OUT are out.
 -- A namespace can span more messages than the inbox holds. Drain
 -- earlier replies before sending its text, and finish its reply first.
+-- A permission can have been taken back while this waited here.
 fn pump g ref std.gateway.Gateway = {
   refreshcells ()
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
   for i in 0..relay.slots.len {
-    if relay.slots[i].owed && ask AskRelay i "" then relay.slots[i].owed = false
+    if relay.next i && ask AskRelay i "" then relay.slots[i].owed = false
   }
   while nsent < nasks && nsent < OUT {
     if nsent > 0 && (exclusive asks[nsent].kind || exclusive asks[0].kind) then return
+    if asks[nsent].kind == AskRelay && !relay.allowable asks[nsent].cell then {
+      let slot = asks[nsent].cell
+      for j in nsent + 1..nasks { asks[j - 1] = asks[j] }
+      nasks = nasks - 1
+      relay.answered slot relay.FAILED 0
+      continue
+    }
     if asks[nsent].kind == AskBody || asks[nsent].kind == AskTree then asks[nsent].sent = monotime ()
     if !sendone g nsent then {
       if !unsent then print "home: a request to the gateway was not sent: asked again later\n"

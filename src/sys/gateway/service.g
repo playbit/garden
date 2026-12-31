@@ -119,6 +119,7 @@ fn waiting home bool -> opt MonoTime = if home then Some (monotime () + 500ms) e
 fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packet, source bool -> opt std.mailbox.Packet = {
   var port = Output { channel = operator out }
   var notice = waiting (out.homeGeneration != 0)
+  var stopping = false
   loop {
     select {
       recv state.boots message => {
@@ -127,13 +128,31 @@ fn waitreply state ref gateway.State, out ref Output, rx rchan std.mailbox.Packe
       }
       recv rx reply => {
         if let packet = reply then {
-          if source || packet.size != 4 then return Some packet else notify (ref state.service) packet
+          if source || packet.size != 4 then {
+            if stopping then settle (ref state.service)
+            return Some packet
+          } else notify (ref state.service) packet
         } else return None
       }
-      until notice => {
-        emit port 200 ""
-        notice = Some (monotime () + 500ms)
+      until (if source then bounded.sooner notice else notice) => {
+        if source && bounded.due () then stopping = bounded.halt (ref state.service) else {
+          emit port 200 ""
+          notice = Some (monotime () + 500ms)
+        }
       }
+    }
+  }
+}
+
+-- Take init's answer to the STOP that bounded.halt sent.
+fn settle state ref State = {
+  if let rx = state.initRx then {
+    var input = clone rx
+    state.initRx = Some rx
+    loop {
+      let packet = try recv input
+      if packet.size != 4 then return
+      notify state packet
     }
   }
 }

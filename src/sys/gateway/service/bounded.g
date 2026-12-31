@@ -25,11 +25,31 @@ fn names payload str -> bool = {
 
 fn deadline -> opt MonoTime = if let _ = running then Some ends else None
 
+fn sooner other opt MonoTime -> opt MonoTime = {
+  let mine = if let t = deadline () then t else return other
+  if let t = other then if t < mine then return other
+  Some mine
+}
+
 -- Home's link ended. The main loop stops the test, since init may be
 -- answering something else now.
 fn expire = { ends = monotime () }
 
 fn due -> bool = if let t = deadline () then t <= monotime () else false
+
+-- For a wait on Source, which can take longer than a test may. Init is
+-- idle then. Its answer comes on its own Channel (waitreply).
+fn halt service ref State -> bool = {
+  let t = if let t = running then t else return false
+  running = None
+  let q = Request { kind = INIT_STOP, cell = u64 t.cell, incarnation = t.incarnation }
+  if let tx = service.initTx then {
+    let status = submit service false (clone tx) (encode q) ""
+    service.initTx = Some tx
+    return status >= 0
+  }
+  false
+}
 
 -- Init refuses this when the test has ended by itself.
 fn stop state ref gateway.State, out ref Output = {
