@@ -2578,6 +2578,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
         ("replaced_owners", Path("tests/compiler/replaced_owners.g").read_text()),
         ("tried_records", Path("tests/compiler/tried_records.g").read_text()),
+        ("held_references", Path("tests/compiler/held_references.g").read_text()),
+        ("followed_links", Path("tests/compiler/followed_links.g").read_text()),
+        ("borrowed_arrays", Path("tests/compiler/borrowed_arrays.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2664,7 +2667,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     for name in ("packet_channel", "child_records", "closed_readers", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
-                 "replaced_arrays", "rebuilt_records", "deep_arrays", "operand_owners", "field_order"):
+                 "replaced_arrays", "rebuilt_records", "deep_arrays", "operand_owners", "field_order",
+                 "held_references", "followed_links", "borrowed_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
