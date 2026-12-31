@@ -282,13 +282,13 @@ Each service gets only its subgraph. Its Images must already be held
 by the running selection. Init keeps restart handles for the display
 and filesystem. The native Source leaf remains separate. Its measured
 identity and the installation's manifest still control the build
-port. An authenticated local row for the exact service P, B and size
-is additionally required for privileged gateway, clipboard and vault
-grants. An ordinary child consults only its selection. G4 will move the three
-service decisions to [the approved choice](#approving-a-system-on-one-instance).
+port. Privileged gateway, clipboard and vault grants additionally need
+the owner's [approval of the whole selection](#approving-a-system-on-one-instance)
+and the image's own service P. An ordinary child consults only its
+selection.
 
 An archived v3 owner runs its original list without reconstructing
-edges. Both new paths use v4.
+edges. Both new paths use the v4 selection, which v5 keeps and approves.
 
 ### Use the existing storage
 
@@ -542,9 +542,8 @@ Never turn the latter into a request for a different build.
 
 ### Approving a system on one instance
 
-**G4 design.** A system is a prepared program with resources. Choosing
-a system authorizes that exact program to receive those resources on
-one instance. I choose the new Facility Map on Lobby. It may use Lobby's
+A system is a prepared program with resources. Choosing a system
+authorizes that exact program to receive those resources on one instance. I choose the new Facility Map on Lobby. It may use Lobby's
 display and touch input and read the Maps directory. My laptop stays
 as it was. Editing the map program tomorrow does not update either
 machine. Revoking access to Maps takes effect even if Lobby falls back.
@@ -552,7 +551,7 @@ machine. Revoking access to Maps takes effect even if Lobby falls back.
 The installation owner records **what may be supplied to whom**.
 Bind the installation, the permitted foundation, the exact selection
 and each authorized recipient, resource identity and rights. Use the
-[slot binding](../cell/boot.h) for what it already covers in v4, including
+[slot binding](../cell/boot.h) for what it already covers, including
 the source root, Bedrock, first cell, ordered programs, catalog flag and
 direct edges. Bind any required inputs outside that digest separately.
 Verify the declared entry, bytes, runtimes and assets. Two builds with
@@ -566,36 +565,66 @@ no live handles. The root can delegate its ordinary arguments. Keep
 installation credentials, recovery and reserved service endpoints with
 their owners. A new recipient needs a new decision.
 
-**Proposed first change.** Start with the three existing manifest roles
-for gateway, clipboard and vault. Keep their exact code checks and the
-independent checks on Source. No general resource description language
-is needed. Authenticate the selection and permitted roles with the
-existing installation key, once for each of two distinct decisions.
+**Today** this covers the three manifest roles for gateway, clipboard and
+vault. Their exact code checks and the independent checks on Source remain.
+No general resource description language is needed. Init writes a keyed
+[approval](store.md#the-boot-space) into the slot, in the slot's own commit.
+It covers the whole selection under the installation key.
 
 | Evidence | Who can create it | What it permits |
 |---|---|---|
-| Prepared | The trusted installer after checking the complete result | Review and a separately authorized, non-promoting trial |
-| Chosen | The installed boot owner after checking the prepared result and the reviewed choice | Reopening that choice with eligible local grants, including after fallback |
+| Prepared | Init at `STAGE`, after checking the complete result | Review, and services in a trial that the boot line names. It never promotes |
+| Chosen | Init at the owner's `CHOOSE` or `ACTIVATE` of that exact build | Reopening that choice with its services, including after fallback |
 
-Keep the evidence with the selection through collection and eviction
-of build rows. Write each tag with its slot in the same commit. Only
-an explicit request by the owner to try that exact candidate can allow
-trial grants. A prepared tag by itself cannot authorize a normal boot.
-Check the evidence for the selection that actually started, including
-on recovery. Confirmation records readiness. It never creates approval.
+```mermaid
+flowchart LR
+  S["STAGE<br/>a source hash"] -->|prepared| T[Trial slot]
+  T -->|"CHOOSE or ACTIVATE<br/>writes chosen"| C[Current]
+  C -->|"readiness copies it"| G[Good]
+  G -->|"next confirmation<br/>keeps the header"| P[Previous]
+  P -->|"system=previous<br/>copies it back"| C
+  C -->|"chosen, and the image's own service"| V["Gateway, clipboard, vault"]
+```
 
-**Limits.** An editable slot's own checksum proves no owner decision.
-The [approval study](measurements/approval-study.md) found that today's
-[service checks](../apps/init.c) can still admit all three services
-after another child changes, yet lose them when compiler rows disappear.
-The proposed tags address both cases. They authorize a choice previously
-made under this key. They cannot distinguish an old genuine disk from
-an intentional return. A whole profile copied with its key carries that
+| Boot | Services | Becomes good |
+|---|---|---|
+| Current or good, chosen | yes | yes |
+| Explicit trial, prepared | yes | no |
+| Current without a valid approval, good approved for another build | no | no. After two attempts good runs |
+| No approved good under this key, or no key | no | as before, since nothing approved is at risk or can be checked |
+
+Recovery and a return copy the approval a slot already has. They never
+make one. A disk outside a persistent profile gets a
+[new key at every boot](source-build.md#verified-installations).
+A choice there lasts until that VM ends, and the last row applies afterwards.
+
+The approval names a build, so activating the build that current already
+holds keeps its approval, with or without the key. It also restores
+current's bytes from another slot that holds the build. If only
+current's approval is damaged, that build runs without services until it is
+activated again with the key.
+
+**The approval guards source selections alone.** A packaged root
+(v2) is wired from its own role line, as before there were approvals.
+Someone who can write the disk can put one in current with a gateway of
+their own. That gateway can ask init to stage and activate, so it can
+obtain a chosen approval that the owner never gave.
+
+Without services the desktop and its files still open. Its gateway can
+still list cells and halt, but not inspect slots, stage or choose.
+Approve a store that lost its key by staging and activating again on a
+management boot.
+
+**Limits.** An editable slot's own checksum proves no owner decision. The
+approval authorizes a choice previously made under this key. It cannot
+distinguish an old genuine disk from an intentional return. A whole profile copied with its key carries that
 trust with it. A disk alone conveys no such authority to a new installation.
 Protecting against replacement of the key or foundation, or requiring
 freshness across restores, needs trust outside the replaced state.
 Do not add a second mutable boot record just to reopen a choice.
 
+The [approval study](measurements/approval-study.md) compares this
+with the build rows it replaced and with a digest kept outside the store.
 The [cutover plan](source_plan.md#making-build-results-disposable)
 keeps authenticated compiler rows for reuse and collection. Device
 identity, vault protection, membership and foundation approval remain
