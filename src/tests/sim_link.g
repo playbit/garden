@@ -32,7 +32,7 @@ fn setup id int, now int = {
   s.loss.confirmed = true
   s.loss.validated = true
   streams.init s.stream
-  streams.configure s.stream streams.RXDATA streams.RXWINDOW streams.RXWINDOW 1
+  streams.configure s.stream streams.RXDATA streams.INITIAL streams.INITIAL 1
   assert streams.open s.stream == 0
 }
 

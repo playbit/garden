@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time recordread as an archive's index grows, count the blocks it loads, and time a project's mount."""
+"""Time recordread as an index grows, in an archive and in the default store, count the blocks it loads, and time a project's mount."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
@@ -22,8 +22,8 @@ def boot(disk, words, programs):
     return lines
 
 
-def lookups(disk):
-    words = "fs=0 first=1 fsids=2-100"
+def lookups(disk, last=100):
+    words = f"fs=0 first=1 fsids=2-{last}"
     lines = boot(disk, words, "/garden/_build/tests/record_lookup.g.bin")
     cold = boot(disk, words, "/garden/_build/tests/record_lookup.g.bin")
     # Init starts the program again when it ends. Each run looks up 64 records,
@@ -32,6 +32,10 @@ def lookups(disk):
     loads = int(re.search(r"(\d+) blocks were loaded into a unit", cold[-1])[1])
     print("\n".join(lines + cold))
     assert 0 < loads < runs * 128, "a lookup loads the index again"
+
+
+def default_store(disk):
+    lookups(disk, 101)
 
 
 def project(disk):
@@ -46,7 +50,7 @@ def project(disk):
 def main():
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="lookup-") as temp, ThreadPoolExecutor() as pool:
         runs = []
-        for run in (lookups, project):
+        for run in (lookups, default_store, project):
             disk = Path(temp) / f"{run.__name__}.img"
             with disk.open("wb") as out:
                 out.truncate(256 << 20)
