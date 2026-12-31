@@ -2154,9 +2154,9 @@ stop at any point leaves the previous pin whole. What was written before
 that commit is garbage for the next collection.
 
 **A missing part.** A start with a part gone, damaged or of another size
-answers `INIT_E_INCOMPLETE` (-45). The console names each part. A damaged
-one is dropped. The pin stays and a push of the same bytes completes the
-program again. Nothing is ever started in place of a missing part. A
+answers `INIT_E_INCOMPLETE` (-45). The console names each binary and runtime it lacks. A damaged
+one is dropped. The pin stays, and a push of the same bytes or saving the
+program anew completes it. Nothing is ever started in place of a missing part. A
 damaged record cannot say what it kept, so it refuses the collection until
 its label is unpinned or started anew.
 

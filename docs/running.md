@@ -2344,7 +2344,6 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Explicit preparation | After `gmake full`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
 | Builds kept across a halt | After `gmake`, `python3 -B tests/kept-build.py` boots a desktop whose edited gateway asks for a program nothing has built. The next boot must compile nothing. |
 | Retained boot | `python3 -B tests/start/retained.py` after `gmake` exercises two worker choices, collection, offline return and refusal of altered edges on disposable disks. Add `--measure` for [device traffic and verification](measurements/retained-boot.md). |
-| Collection from selections | `python3 -u tools/retention-study/exercise.py` after `gmake` compares [a prototype](../tools/retention-study/README.md) that reads exact selections with today's collector, on disposable disks. Add `--measure` for [keys, bytes and store pages](measurements/retained-selections.md), or name groups to run only those. |
 | Prepared programs | `python3 -B tests/start/programs.py` after `gmake` starts independently funded Music Box roots from borrowed Programs. Its [G receiver](../tests/start/typed.g) transfers optional Programs, opens two files, retries a refused start and cancels a suspended argument. It checks shared private assets, readiness, the actual worker Memory objects and delayed spawn after dropping the Program. It also forwards a Program to a caller with another binding and checks the child's name and funding. Run the [managed lifetime workloads](../tools/lifetime-study/README.md#managed-spawns) for collection, cycles and repeated starts. |
 | Owned entry arguments | Run `python3 tests/entry.py` for the same worker in all three placements, ordinary ownership, entry validation and cancellation. Run `sh tests/funded/run.sh` for independent admission and retry. Use `python3 tests/entry-pinned.py "$base" _build/old-pin` with a built pre-change checkout to stage there and boot its pinned system offline here. Repeat with the same directory to check persistent visits. |
 | G program spawn | `tools/build-app.sh tests.prog_spawn.main` also builds the two programs it starts. The bare launcher reads their checked requirements and binds both children to this parent. Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. The caller prints the committed 41 and checks refusal of a missing binding, unknown hash and wrong argument type and reversed direction. Run `./run.sh incognito=1 "$(python3 tools/selection.py 0 _build/tests/proggrant.bin --fixture _build/tests/proggrant.bin)" _build/tests/proggrant.bin` for raw endpoint rights and heap ownership. |
@@ -2516,11 +2515,14 @@ cases named on the command line can run beside each other.
 | `interrupted` | A power-off around a save leaves the whole program or none. |
 | `full` | A full device refuses a new save, keeps the old one and takes a repair after a collection. |
 | `rollback` | An older Garden starts its own pins and collects twice between runs of a newer one. |
-| `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime. |
+| `slots` | An older Garden boots its own root, which starts the same encoder, after Album was saved and after it was released. |
+| `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime, and a damaged runtime is named and mended by a push or a new save. |
 
-The last two need another built checkout in `GARDEN_OLDER` and
-`GARDEN_RUNTIME`. For the second, change the code of
-`cell/runtime/mem.c` in a copy and build that.
+The last three need another built checkout. `GARDEN_OLDER` is one with
+the init to go back to and the same compiler, or the two would share no
+bytes and prove nothing. For `GARDEN_RUNTIME` add
+`__asm__ volatile("mov x9, x9");` to a function of `cell/runtime/mem.c` in
+a copy and build that. The linker refuses a runtime with a `nop` in it.
 [What is stored](store.md#saved-programs)
 
 #### Measuring what a restart forgets

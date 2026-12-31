@@ -4958,7 +4958,7 @@ static int64_t draft_commit(struct draft* d, uint8_t kind, const uint8_t hash[SH
  * the hash is dropped first, so that a push repairs, and the draft
  * committed (draft_commit) when the caps have room for it (room): 0. Or
  * the error with the cache as it was. */
-static uint8_t repair_kind(const uint8_t hash[32]);
+static uint8_t repair_kind(const uint8_t hash[32], uint64_t size);
 static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e;
     int64_t             r = d->space != 0 && d->at == d->size ? entry_get(hash, &e) : SYS_E_INVALID;
@@ -4981,7 +4981,7 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
         draft_kept_runtime = false;
         r = room(d->size);
         if (r == 0)
-            r = draft_commit(d, repair_kind(hash), hash);
+            r = draft_commit(d, repair_kind(hash, d->size), hash);
         /* A refused draft never installs the edge that just protected
          * this runtime. Let the next write reclaim it under pressure. */
         if (r < 0 && draft_kept_runtime)
