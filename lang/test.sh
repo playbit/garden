@@ -356,6 +356,7 @@ home_example() {
     cp -R src/std src/std.g src/sys.g src/prelude.g "$OUT/home/"
     text="$(sed -n 's/^const WINDOW_API str = "\(.*\)"$/\1/p' src/sys/home/llm.g | sed 's/\\"/"/g')"
     printf '%b' "$text" | awk '/^```/ { on = $0 == "```g"; next } on' > "$OUT/home/window_app.g"
+    : > "$OUT/home.err"
     for name in main heading; do
         if grep -q "^fn $name " "$OUT/home/window_app.g" &&
             "$lang" check "$OUT/home" "window_app.$name" > /dev/null 2> "$OUT/home.err" && [ ! -s "$OUT/home.err" ]; then
