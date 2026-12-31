@@ -1226,8 +1226,17 @@ For Home, use its [sample and live runs](home.md#8-trying-it) and the
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
 
-To check Home’s Show Source action with an older source graph, run
-`./run.sh incognito=1 _build/tests/home_source.g.bin`. The test exercises a
+To check Home’s Show Source action with an older source graph, load the
+test into an instance with a gateway and Source, since its program has both
+children and assets:
+
+```sh
+_build/garden boot -n home offscreen=1 incognito=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
+_build/garden load -n home _build/tests/home_source.g.bin
+_build/garden halt -n home
+```
+
+The console names each part it passed and `exit 0`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
@@ -3018,7 +3027,8 @@ python3 tests/home-offline.py --origin _build/installed-blobs/fs.g.bin
 
 Each case works on its own clone of one installed disk, two at a time.
 Name the cases to run fewer. `--base` keeps the installed disk for the next
-run, in a folder outside the checkout, and `--out` writes screenshots.
+run of the same build, in a folder outside the checkout, and `--out` writes
+screenshots.
 
 | Case | What happens between keeping and reopening |
 |---|---|

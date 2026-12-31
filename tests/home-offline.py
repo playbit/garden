@@ -14,6 +14,7 @@ disk in a process of its own.
 """
 import argparse
 import contextlib
+import hashlib
 import importlib.util
 import json
 import mmap
@@ -201,8 +202,9 @@ def install(profile, origin):
         d.home.name("New Drawing", "Blank")
         d.home.wait('"Radius 3"', 60)
         d.home.close_drawing()
-        sketch = sorted(d.programs() - desktop)
-        assert len(sketch) == 2, sketch  # the editor and the view it starts
+        added = d.programs() - desktop
+        assert len(added) == 2 and code in added, added
+        sketch = [code, *(added - {code})]  # the editor and the view it starts
         d.halt()
         d.garden("boot", *OPTIONS, "gateway=0", "source=1", "fs=2", *SERVICES[2:], origin)
         assert "installed" in d.garden("src", "add", pin)
@@ -263,7 +265,7 @@ def offline(d, facts, out):
     result["boot_s"] = round(d.boot(), 2)
     result["says"] = d.available("Cove")
     d.shot(out, "offline")
-    assert d.available("Reed") == result["says"]  # one hold for both
+    assert result["says"] == d.available("Reed") == "Available offline"  # one hold for both
     result["first_ms"] = round(d.open("Cove"))
     assert d.page("cove") == saved(d.profile, "Cove")
     d.shot(out, "reopened")
@@ -441,6 +443,7 @@ def uncollected(d, facts, out):
     d.relink()
     d.boot()
     result = {"says": d.available("Cove"), "first_ms": round(d.open("Cove")), "jobs": len(d.jobs())}
+    assert result["says"] == "Available offline" and result["jobs"] == 0
     assert d.page("cove") == saved(d.profile, "Cove")
     d.halt()
     return result
@@ -453,6 +456,7 @@ def collected(d, facts, out):
     result = {"says": d.available("Cove"), "first_ms": round(d.open("Cove"))}
     assert d.page("cove") == saved(d.profile, "Cove")
     result["jobs"] = len(d.jobs())
+    assert result["says"] == "Available offline" and result["jobs"] == 0
     d.halt()
     return result
 
@@ -460,13 +464,9 @@ def collected(d, facts, out):
 def keyless(d, facts, out):
     """Restart without the installation's key, as buildport=0 does, and without a collection."""
     d.boot("buildport=0")
-    result = {"says": d.available("Cove")}
-    before = d.pages()
-    d.garden("input", "key 28 down", "key 28 up")
-    until = time.monotonic() + 15
-    while time.monotonic() < until and not d.pages() - before and "The saved program is unavailable." not in d.texts():
-        time.sleep(.05)
-    result["opened"] = bool(d.pages() - before)
+    result = {"says": d.available("Cove"), "first_ms": round(d.open("Cove"))}
+    assert result["says"] == "Available offline"
+    assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
     d.shot(out, "keyless")
     d.halt()
     return result
@@ -498,6 +498,7 @@ def case(name, base, image, out):
             print(json.dumps({"case": name, "s": round(time.monotonic() - begin), **result}), flush=True)
         except BaseException:
             with contextlib.suppress(Exception):
+                d.shot(out, name + "-failed")
                 print(name, "FAILED", d.texts()[-40:], d.log()[-1500:], file=sys.stderr, flush=True)
             raise
         finally:
@@ -509,8 +510,13 @@ def fixture(base, origin, out):
     (base / "kept").mkdir()
     facts = install(base / "kept", origin)
     draw(base / "kept", facts, out)
+    facts["home"] = home_digest()
     (base / "facts.json").write_text(json.dumps(facts))
     print(json.dumps({"case": "fixture", **facts}), flush=True)
+
+
+def home_digest():
+    return hashlib.sha256((BUILD / "apps/home.g.bin").read_bytes()).hexdigest()
 
 
 def main():
@@ -534,6 +540,8 @@ def main():
         base = (args.base or Path(tmp) / "base").resolve()
         if not base.exists():
             fixture(base, args.origin, args.out)
+        # The disk runs the Home that was installed on it, not this build's.
+        assert json.loads((base / "facts.json").read_text())["home"] == home_digest(), "another build made --base"
         image = Path(private) / "_build"
         without_compiler(image)
         waiting, running, failed = list(args.cases or CASES), {}, []
