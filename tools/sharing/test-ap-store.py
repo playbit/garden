@@ -135,6 +135,16 @@ def run(host):
             outsiders = [line.split()[2] for line in (private / "routes").read_text().splitlines()
                          if line.startswith("bob ")]
             assert len(outsiders) == 1
+            # A service conversation has run beside all of this on both Gardens.
+            # B's is from its second boot. A's ends with its account.
+            conversing = re.compile(r"fixture service \d+ ended after")
+
+            def console(guest):
+                return (pong.BUILD / (guest + ".console")).read_text(errors="replace")
+
+            for guest in (a, b):
+                adapter.wait_log(guest, b"fixture service 0 echoed")
+                assert not conversing.search(console(guest))
             profile(a, "bob", True)
             adapter.wait_log(a, b"fixture End 2")
             adapter.wait_log(a, b"Garden AP enrolled", count=2)
@@ -148,13 +158,9 @@ def run(host):
             assert not re.search(r"\bfault:", observer) and "assert failed" not in observer
             subprocess.run(["node", Path(__file__).with_name("check-store-capture.mjs"),
                             private / "capture", outsiders[0], aid, bid, fresh], check=True)
-            # The service conversation ran beside all of this on both Gardens.
-            # B's is from its second boot.
             for guest, lost in ((a, 1), (b, 0)):
-                adapter.wait_log(guest, b"fixture service 0 echoed")
-                log = (pong.BUILD / (guest + ".console")).read_text(errors="replace")
-                ends = re.findall(r"fixture service \d+ ended after (\d+) (.*)", log)
-                assert len(ends) == lost and all("with its account" in end for _, end in ends), ends
+                log = console(guest)
+                assert len(conversing.findall(log)) == lost
                 print(re.findall(r"fixture service 0 echoed.*", log)[-1], flush=True)
                 assert not re.search(r"\bfault:|assert failed|panic:", log)
             adapter.wait_log(a, b"fixture service 1 opened")

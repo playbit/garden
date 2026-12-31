@@ -93,7 +93,6 @@ fn converse = {
   while !sys.ap.serving || !sys.ap.active.enrolled { std.time.sleep 100ms }
   var number = 0
   loop {
-    let version = sys.ap.epoch
     let door, talk = sys.ap.service.open "fixture.echo/1"
     if door == service.Unsupported then return
     if let opened = talk then {
@@ -114,7 +113,7 @@ fn converse = {
         if count % 100 == 0 then print "fixture service " number " echoed " count ", slowest " (int (worst / 1us)) " us\n"
         std.time.sleep 20ms
       }
-      print "fixture service " number " ended after " count (if version == sys.ap.epoch then " under its account\n" else " with its account\n")
+      print "fixture service " number " ended after " count "\n"
       number = number + 1
     }
     std.time.sleep 250ms
