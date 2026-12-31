@@ -248,7 +248,7 @@ func bootLate(cmd *exec.Cmd, console, link string) error {
 }
 
 func main() {
-	test := flag.String("case", "all", "echo, late, latename, gecho, p256, p384, ed25519, pin, pinca, bulk, stream, upload, mixed, verify, loss, reorder, connections, streams, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
+	test := flag.String("case", "all", "echo, late, latename, gecho, p256, p384, ed25519, pin, pinca, bulk, stream, upload, mixed, verify, loss, reorder, connections, streams, capacity, implicit, receive, drain, disconnect, restart, restartlong, retry, cleanup, pqc or all")
 	provider := flag.String("provider", "_build/apps/quicprovider.g.bin", "Garden provider binary")
 	address := flag.String("host", "", "local IPv4 address reachable by the VM")
 	override := flag.String("mac", "", "locally administered MAC of this test VM")
@@ -289,7 +289,7 @@ func main() {
 		fmt.Println("quic pqc: PASS")
 		return
 	}
-	tests := []string{"echo", "late", "latename", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "stream", "verify", "loss", "reorder", "connections", "streams", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
+	tests := []string{"echo", "late", "latename", "gecho", "p256", "p384", "ed25519", "pin", "pinca", "bulk", "stream", "verify", "loss", "reorder", "connections", "streams", "capacity", "implicit", "receive", "drain", "disconnect", "restart", "restartlong", "retry", "cleanup"}
 	if *test == "upload" || *test == "mixed" {
 		tests = []string{*test}
 	}

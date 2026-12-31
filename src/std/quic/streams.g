@@ -1,30 +1,45 @@
--- RFC 9000 sections 2-4 and 19. The AP needs control, three topics and an upload.
--- HTTP/3 reserves the four peer slots for unidirectional streams.
-const LOCAL int = 5
+-- RFC 9000 sections 2-4 and 19. A connection has room to describe this many
+-- streams of its own. Memory and the peer's limit decide how many open.
+const LOCAL int = 128
 
-const SLOTS int = LOCAL + 4
+-- The peer may open four, bidirectional or, on HTTP/3, unidirectional.
+const PEERS int = 4
 
--- Receive bytes stay in the reorder ring until the caller reads them.
--- Unsent bytes stay in tx until next copies them into a recovery frame.
--- Each sent frame keeps one end offset until the contiguous ACK passes it.
--- The ring matches recovery's 128 packet slots, with 1024 stream bytes per frame.
+const SLOTS int = LOCAL + PEERS
+
+-- Receive bytes stay in pool pages until the caller reads them. Unsent
+-- bytes stay in pool pages until next copies them into a recovery frame,
+-- which then owns them until its ACK.
 -- STREAM type, largest id and offset, two-byte length and half a full Write.
 const FRAME_MAX int = 1 + 8 + 8 + 2 + 1024
 
--- Keep the receive rings out of State. Opening and closing a connection
--- copies State on the native stack. Only bytes marked in the stream's
--- fresh bitmap are readable when a connection or stream slot is reused.
 const CONNECTIONS int = 4
 
-const RXWINDOW int = 262144
-const RXDATA int = 4 * RXWINDOW
-const BITMAP int = RXWINDOW / 8
+-- The credit a connection starts with. Opening more streams than it can
+-- promise INITIAL to raises it, while the pool has room.
+const RXDATA int = 1048576
+
+-- Every stream starts with INITIAL, and its window doubles up to WINDOW
+-- each time the peer fills it.
+const INITIAL int = 16384
+
+const WINDOW int = 262144
 const CREDIT int = 16384
 
-type Receive = rec bytes arr RXWINDOW byte, seen arr BITMAP byte
+-- Limits are page aligned, so a window spans at most one page more than
+-- its own size, and the two ends never share a place in rx.
+const RXPAGES int = WINDOW / pool.PAGE
 
-global received arr CONNECTIONS arr SLOTS Receive
+-- What a stream takes before it has sent any, at any offset in a page.
+const UNSENT int = 8192
 
+const TXPAGES int = UNSENT / pool.PAGE + 1
+
+-- Two pages take any one write from an empty stream. A stream keeps that
+-- many reserved and borrows the others.
+const TXKEEP int = 2
+
+const STREAMPAGES int = TXKEEP + 1
 const MAXIMUM int = 0x3fffffffffffffff
 const MAXSTREAMS int = 0x1000000000000000
 
@@ -36,15 +51,16 @@ type Stream = rec
   base int,
   highest int,
   rxlimit int,
+  window int,
+  filled bool,
   final int,
   canceled bool,
   peerreset bool,
   stopsent bool,
-  tx arr 8192 byte,
-  ends arr 128 int,
-  firstframe int,
-  nframes int,
-  acked int,
+  rx arr RXPAGES u16,
+  tx arr TXPAGES u16,
+  txheld int,
+  inflight int,
   offered int,
   written int,
   txlimit int,
@@ -56,9 +72,21 @@ type Stream = rec
   resetacked bool,
   error int
 
+-- Kept out of State, which opening and closing a connection copies on the
+-- native stack.
+global table arr CONNECTIONS arr SLOTS Stream
+
+-- budget is the receive credit the connection's pages can hold. promised is
+-- the part of it given out: for every open stream, and every one the peer
+-- may still open, its unread window or INITIAL, whichever is more. The rest
+-- can go to a stream that needs it, so no stream waits for another's bytes.
 type State = rec
   bank int,
-  slots arr SLOTS Stream,
+  span int,
+  locals int,
+  reserved int,
+  budget int,
+  promised int,
   uniopened int,
   unireceived int,
   unipeerlimit int,
@@ -80,17 +108,37 @@ type State = rec
   cursor int
 
 fn init s ref State = {
-  s = State { bank = s.bank }
-  limits s
+  clear s
+  assert limits s
 }
 
--- A new transport already cleared the slots. Initializing them again
--- would put another full stream table on the native stack during dial.
-fn limits s ref State = {
-  s.remotemax = 4
-  s.remotecredit = 4
+-- Give every page back. Nothing of the connection is left to read.
+fn clear s ref State = {
+  for i in 0..s.span {
+    let p = ref table[s.bank][i]
+    if p.used then {
+      forget p.rx p.base p.highest
+      droptx s p
+      p.used = false
+    }
+  }
+  pool.unreserve s.reserved
+  s = State { bank = s.bank }
+}
+
+-- False when the pool cannot back another connection now.
+fn limits s ref State -> bool = {
+  assert s.reserved == 0 && s.span == 0
+  let need = RXDATA / pool.PAGE + PEERS * STREAMPAGES
+  if !pool.reserve need then return false
+  s.reserved = need
+  s.budget = RXDATA
+  s.promised = PEERS * INITIAL
+  s.remotemax = PEERS
+  s.remotecredit = PEERS
   s.recvlimit = RXDATA
   s.recvcredit = RXDATA
+  true
 }
 
 fn configure s ref State, maxdata int, bidilocal int, bidiremote int, maxstreams int = {
@@ -105,40 +153,52 @@ fn minimum a int, b int -> int = if a < b then a else b
 fn maximum a int, b int -> int = if a > b then a else b
 
 fn allocate s ref State, id int -> int = {
-  let first = if id % 2 == 0 then 0 else LOCAL
-  let end = if first == 0 then LOCAL else s.slots.len
-  for i in first..end {
-    if !s.slots[i].used then {
-      received[s.bank][i].seen = arr BITMAP byte
-      s.slots[i] = Stream { used = true, attached = id % 2 == 0, id = id, final = (if id % 4 == 2 then 0 else -1), finacked = id % 4 == 3, finsent = id % 4 == 3, fin = id % 4 == 3, rxlimit = RXWINDOW, txlimit = (if id % 4 == 2 then s.unidata else if first == 0 then s.bidiremote else s.bidilocal) }
+  for i in 0..SLOTS {
+    if i == s.span || !table[s.bank][i].used then {
+      if i == s.span then s.span = i + 1
+      table[s.bank][i] = Stream { used = true, attached = id % 2 == 0, id = id, final = (if id % 4 == 2 then 0 else -1), finacked = id % 4 == 3, finsent = id % 4 == 3, fin = id % 4 == 3, rxlimit = INITIAL, window = INITIAL, txlimit = (if id % 4 == 2 then s.unidata else if id % 2 == 0 then s.bidiremote else s.bidilocal) }
       return i
     }
   }
   -1
 }
 
+-- Back one more stream of ours. The peer's four were backed at the start.
+fn admit s ref State -> bool = {
+  if s.locals == LOCAL then return false
+  let short = s.promised + INITIAL > s.budget
+  let need = STREAMPAGES + (if short then INITIAL / pool.PAGE else 0)
+  if !pool.reserve need then return false
+  s.reserved = s.reserved + need
+  if short then {
+    s.budget = s.budget + INITIAL
+    s.recvcredit = minimum MAXIMUM (s.recvcredit + INITIAL)
+  }
+  s.promised = s.promised + INITIAL
+  s.locals = s.locals + 1
+  true
+}
+
 fn open s ref State -> int = {
-  if s.localopen >= s.peerstreams then return -1
-  let i = allocate s (s.localopen * 4)
-  if i >= 0 then s.localopen = s.localopen + 1
-  i
+  if s.localopen >= s.peerstreams || !admit s then return -1
+  s.localopen = s.localopen + 1
+  allocate s ((s.localopen - 1) * 4)
 }
 
 fn openuni s ref State -> int = {
-  if s.uniopened >= s.unipeerlimit then return -1
-  let index = allocate s (s.uniopened * 4 + 2)
-  if index >= 0 then s.uniopened = s.uniopened + 1
-  index
+  if s.uniopened >= s.unipeerlimit || !admit s then return -1
+  s.uniopened = s.uniopened + 1
+  allocate s ((s.uniopened - 1) * 4 + 2)
 }
 
 fn accept s ref State -> int = acceptfrom s 1
 
 fn pendingfrom s ref State, kind int -> int = {
   var index = -1
-  for i in LOCAL..s.slots.len {
-    let p = ref s.slots[i]
+  for i in 0..s.span {
+    let p = ref table[s.bank][i]
     if p.used && p.id % 4 == kind && !p.attached && !p.detached then {
-      if index < 0 || p.id < s.slots[index].id then index = i
+      if index < 0 || p.id < table[s.bank][index].id then index = i
     }
   }
   index
@@ -146,12 +206,12 @@ fn pendingfrom s ref State, kind int -> int = {
 
 fn acceptfrom s ref State, kind int -> int = {
   let index = pendingfrom s kind
-  if index >= 0 then s.slots[index].attached = true
+  if index >= 0 then table[s.bank][index].attached = true
   index
 }
 
 fn locate s ref State, id int -> int = {
-  for i in 0..s.slots.len { if s.slots[i].used && s.slots[i].id == id then return i }
+  for i in 0..s.span { if table[s.bank][i].used && table[s.bank][i].id == id then return i }
   -1
 }
 
@@ -184,33 +244,88 @@ fn inbound s ref State, kind int, id int -> int = {
   locate s id
 }
 
-fn active s ref State, index int -> bool = index >= 0 && index < s.slots.len && s.slots[index].used && s.slots[index].attached
+fn active s ref State, index int -> bool = index >= 0 && index < s.span && table[s.bank][index].used && table[s.bank][index].attached
 
-fn present bitmap str, off int -> bool = {
-  let n = off % RXWINDOW
-  bitmap[n / 8] & byte 1 << byte (n % 8) != 0
+-- The first missing byte in start..end, or end.
+fn contiguous rx ref arr RXPAGES u16, start int, end int -> int = {
+  var pos = start
+  while pos < end {
+    let page = rx[pos / pool.PAGE % RXPAGES]
+    if page == 0 then return pos
+    let seen = ref pool.pages[int page - 1].seen
+    let stop = minimum end ((pos / pool.PAGE + 1) * pool.PAGE)
+    while pos < stop {
+      let n = pos % pool.PAGE
+      if n % 8 == 0 && seen[n / 8] == 255 then pos = pos + 8 else if seen[n / 8] & byte 1 << byte (n % 8) != 0 then pos = pos + 1 else return pos
+    }
+  }
+  end
 }
 
-fn mark bitmap view byte, off int, value bool = {
-  let n = off % RXWINDOW
-  let bit = byte 1 << byte (n % 8)
-  if value then bitmap[n / 8] = bitmap[n / 8] | bit else bitmap[n / 8] = bitmap[n / 8] & (255 ^ bit)
+fn fetch rx ref arr RXPAGES u16, start int, end int -> arr byte = {
+  assert start <= end && end - start <= 2048
+  var b = arr 2048 byte
+  var pos = start
+  while pos < end {
+    let n = pos % pool.PAGE
+    let count = minimum (end - pos) (pool.PAGE - n)
+    blit b[pos - start..pos - start + count] pool.pages[int rx[pos / pool.PAGE % RXPAGES] - 1].bytes[n..n + count]
+    pos = pos + count
+  }
+  copy b[0..end - start]
 }
 
-fn senddone p ref Stream -> bool = p.resetacked || p.finacked && p.acked == p.written
+-- Free the pages that hold any of start..end.
+fn forget rx ref arr RXPAGES u16, start int, end int = {
+  if start >= end then return
+  for i in start / pool.PAGE..(end - 1) / pool.PAGE + 1 {
+    let place = i % RXPAGES
+    if rx[place] != 0 then {
+      pool.give rx[place]
+      rx[place] = 0
+    }
+  }
+}
+
+fn droptx s ref State, p ref Stream = { for i in 0..TXPAGES { if p.tx[i] != 0 then freetx s p i } }
+
+fn freetx s ref State, p ref Stream, place int = {
+  pool.give p.tx[place]
+  p.tx[place] = 0
+  if p.txheld > TXKEEP then {
+    pool.unreserve 1
+    s.reserved = s.reserved - 1
+  }
+  p.txheld = p.txheld - 1
+}
+
+fn interrupt s ref State, p ref Stream = {
+  p.resetting = true
+  droptx s p
+}
+
+fn senddone p ref Stream -> bool = p.resetacked || p.finacked && p.inflight == 0
 
 fn collect s ref State, index int = {
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if p.detached && senddone p && p.final >= 0 && p.base == p.final then {
     if p.id % 4 == 1 then s.remotecredit = minimum MAXSTREAMS (s.remotecredit + 1)
     if p.id % 4 == 3 then s.unicredit = minimum MAXSTREAMS (s.unicredit + 1)
+    droptx s p
     p.used = false
+    if p.id % 2 == 0 then {
+      s.promised = s.promised - INITIAL
+      s.locals = s.locals - 1
+      s.reserved = s.reserved - STREAMPAGES
+      pool.unreserve STREAMPAGES
+    }
+    while s.span > 0 && !table[s.bank][s.span - 1].used { s.span = s.span - 1 }
   }
 }
 
 fn sendstatus s ref State, index int -> Status = {
   if !active s index then return Invalid
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if p.id % 4 == 3 then return Invalid
   if p.resetting then return StreamReset
   if p.fin then return Eof
@@ -221,19 +336,49 @@ fn write s ref State, index int, data str -> Status = {
   if data.len == 0 || data.len > 2048 then return Invalid
   let state = sendstatus s index
   if state != Ok then return state
-  let p = ref s.slots[index]
-  if data.len > p.tx.len - (p.written - p.offered) || data.len > MAXIMUM - p.written then return Again
-  let start = p.written % p.tx.len
-  let first = minimum data.len (p.tx.len - start)
-  blit p.tx[start..start + first] data[0..first]
-  if first < data.len then blit p.tx[0..data.len - first] data[first..data.len]
-  p.written = p.written + data.len
+  let p = ref table[s.bank][index]
+  if data.len > MAXIMUM - p.written then return Again
+  let end = p.written + data.len
+  if end - p.offered > UNSENT then return Again
+  let first = p.written / pool.PAGE
+  let last = (end - 1) / pool.PAGE
+  for i in first..last + 1 {
+    if p.tx[i % TXPAGES] != 0 then continue
+    if p.txheld >= TXKEEP then {
+      if !pool.reserve 1 then return Again
+      s.reserved = s.reserved + 1
+    }
+    p.tx[i % TXPAGES] = pool.take ()
+    p.txheld = p.txheld + 1
+  }
+  var pos = 0
+  while pos < data.len {
+    let n = (p.written + pos) % pool.PAGE
+    let count = minimum (data.len - pos) (pool.PAGE - n)
+    blit pool.pages[int p.tx[(p.written + pos) / pool.PAGE % TXPAGES] - 1].bytes[n..n + count] data[pos..pos + count]
+    pos = pos + count
+  }
+  p.written = end
   Ok
+}
+
+-- Move count unsent bytes to a frame and free the pages they leave.
+fn unload s ref State, p ref Stream, out view byte = {
+  var pos = 0
+  while pos < out.len {
+    let place = p.offered / pool.PAGE % TXPAGES
+    let n = p.offered % pool.PAGE
+    let count = minimum (out.len - pos) (pool.PAGE - n)
+    blit out[pos..pos + count] pool.pages[int p.tx[place] - 1].bytes[n..n + count]
+    pos = pos + count
+    p.offered = p.offered + count
+    if p.offered % pool.PAGE == 0 || p.offered == p.written then freetx s p place
+  }
 }
 
 fn finish s ref State, index int -> Status = {
   if !active s index then return Invalid
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if p.id % 4 == 3 then return Invalid
   if p.resetting then return StreamReset
   p.fin = true
@@ -242,39 +387,76 @@ fn finish s ref State, index int -> Status = {
 
 -- Consumed bytes return connection credit, including bytes discarded
 -- after local cancellation and unused gaps covered by RESET's final size.
-fn consume s ref State, index int, end int = {
-  let p = ref s.slots[index]
+-- A stream with nothing unread holds no page.
+fn consume s ref State, p ref Stream, end int = {
   let count = end - p.base
   assert count >= 0
+  let before = share p
+  if p.highest > p.rxlimit - 1024 then p.filled = true
+  forget p.rx p.base (if end == p.highest then end else end / pool.PAGE * pool.PAGE)
   s.recvcredit = minimum MAXIMUM (s.recvcredit + count)
   p.base = end
+  s.promised = s.promised + share p - before
 }
+
+-- What a stream may still cost its connection.
+fn share p ref Stream -> int = maximum INITIAL (p.rxlimit - p.base)
 
 fn read s ref State, index int -> Result = {
   if !active s index then return Result { status = Invalid }
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if p.id % 4 == 2 then return Result { status = Invalid }
   if p.canceled || p.peerreset then return Result { status = StreamReset }
-  let rx = ref received[s.bank][index]
-  var b = arr 2048 byte
-  var n = 0
-  while n < b.len && p.base + n < p.highest && present rx.seen (p.base + n) {
-    b[n] = rx.bytes[(p.base + n) % RXWINDOW]
-    mark rx.seen (p.base + n) false
-    n = n + 1
-  }
-  if n > 0 then {
-    consume s index (p.base + n)
-    return Result { Ok, copy b[0..n] }
+  let end = contiguous p.rx p.base (minimum p.highest (p.base + 2048))
+  if end > p.base then {
+    let bytes = fetch p.rx p.base end
+    consume s p end
+    return Result { Ok, bytes }
   }
   Result { status = (if p.final == p.base then Eof else Again) }
 }
 
+-- What a reader can still take after its connection is gone. The pages stay
+-- where they are, reserved by the tail in place of the connection.
+type Tail = rec
+  rx arr RXPAGES u16,
+  base int,
+  end int,
+  last Status
+
+fn detach s ref State, index int -> Tail = {
+  let p = ref table[s.bank][index]
+  if p.canceled || p.peerreset || p.id % 4 == 2 then return Tail { last = (if p.id % 4 == 2 then Invalid else StreamReset) }
+  let end = contiguous p.rx p.base p.highest
+  forget p.rx (if end == p.base then end else ((end - 1) / pool.PAGE + 1) * pool.PAGE) p.highest
+  let tail = Tail { rx = p.rx, base = p.base, end = end, last = (if p.final == end then Eof else Lost) }
+  for page in tail.rx { if page != 0 then s.reserved = s.reserved - 1 }
+  p.rx = arr RXPAGES u16
+  consume s p p.highest
+  tail
+}
+
+fn readtail t ref Tail -> Result = {
+  if t.base == t.end then return Result { status = t.last }
+  let end = minimum t.end (t.base + 2048)
+  let bytes = fetch t.rx t.base end
+  droptail t end
+  Result { Ok, bytes }
+}
+
+-- Free the tail up to end and return its reservation.
+fn droptail t ref Tail, end int = {
+  let before = pool.held
+  forget t.rx t.base (if end == t.end then end else end / pool.PAGE * pool.PAGE)
+  pool.unreserve (before - pool.held)
+  t.base = end
+}
+
 fn abandon s ref State, index int = {
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   p.canceled = true
-  if !senddone p then p.resetting = true
-  consume s index p.highest
+  if !senddone p then interrupt s p
+  consume s p p.highest
 }
 
 fn reset s ref State, index int -> Status = {
@@ -285,51 +467,80 @@ fn reset s ref State, index int -> Status = {
 
 fn release s ref State, index int = {
   if !active s index then return
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   p.attached = false
   p.detached = true
   p.canceled = true
-  if !p.finsent && !senddone p then p.resetting = true
-  consume s index p.highest
+  if !p.finsent && !senddone p then interrupt s p
+  consume s p p.highest
   collect s index
 }
 
 -- Take STREAM data, or a RESET's final size. A reset after every byte up
 -- to the final size is consumed has nothing left to interrupt, so it is
 -- ignored: RFC 9000 section 3.2, "Data Read".
+-- Bytes at or past highest are new. Only earlier ones can disagree.
 fn incoming s ref State, index int, offset int, data str, fin bool, reset bool -> int = {
   if offset < 0 || data.len > MAXIMUM - offset then return errors.FRAME_ENCODING
   let end = offset + data.len
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if p.final >= 0 && (end > p.final || fin && end != p.final) || fin && end < p.highest then return errors.FINAL_SIZE
   if end > p.rxlimit then return errors.FLOW_CONTROL
   let growth = maximum 0 (end - p.highest)
   if growth > s.recvlimit - s.recvbytes then return errors.FLOW_CONTROL
   if reset && p.final == p.base then return 0
-  let rx = ref received[s.bank][index]
-  let start = minimum data.len (maximum 0 (p.base - offset))
-  if !reset && !p.canceled && !p.peerreset then {
-    for i in start..data.len {
-      let pos = offset + i
-      if present rx.seen pos && rx.bytes[pos % RXWINDOW] != data[i] then return errors.PROTOCOL_VIOLATION
-    }
-  }
-  if fin then p.final = end
+  let start = offset + minimum data.len (maximum 0 (p.base - offset))
+  let keep = !reset && !p.canceled && !p.peerreset
+  if keep && start < p.highest && !agrees p.rx start data[start - offset..data.len] then return errors.PROTOCOL_VIOLATION
   s.recvbytes = s.recvbytes + growth
   p.highest = p.highest + growth
+  if fin then {
+    let before = share p
+    p.final = end
+    p.rxlimit = (end + pool.PAGE - 1) / pool.PAGE * pool.PAGE
+    s.promised = s.promised + share p - before
+  }
   if reset then p.peerreset = true
-  if p.canceled || p.peerreset then {
-    consume s index p.highest
+  if !keep || reset then {
+    consume s p p.highest
     collect s index
     return 0
   }
-  for i in start..data.len {
-    let pos = offset + i
-    let slot = pos % RXWINDOW
-    rx.bytes[slot] = data[i]
-    mark rx.seen pos true
-  }
+  insert p.rx start data[start - offset..data.len]
   0
+}
+
+fn agrees rx ref arr RXPAGES u16, start int, data str -> bool = {
+  for i in 0..data.len {
+    let pos = start + i
+    let page = rx[pos / pool.PAGE % RXPAGES]
+    let n = pos % pool.PAGE
+    if page != 0 && pool.pages[int page - 1].seen[n / 8] & byte 1 << byte (n % 8) != 0 && pool.pages[int page - 1].bytes[n] != data[i] then return false
+  }
+  true
+}
+
+fn insert rx ref arr RXPAGES u16, start int, data str = {
+  var done = 0
+  while done < data.len {
+    let pos = start + done
+    let place = pos / pool.PAGE % RXPAGES
+    if rx[place] == 0 then rx[place] = pool.take ()
+    let page = ref pool.pages[int rx[place] - 1]
+    var n = pos % pool.PAGE
+    let stop = minimum pool.PAGE (n + data.len - done)
+    blit page.bytes[n..stop] data[done..done + stop - n]
+    done = done + stop - n
+    while n < stop {
+      if n % 8 == 0 && stop - n >= 8 then {
+        page.seen[n / 8] = 255
+        n = n + 8
+      } else {
+        page.seen[n / 8] = page.seen[n / 8] | byte 1 << byte (n % 8)
+        n = n + 1
+      }
+    }
+  }
 }
 
 -- cursor points immediately after the frame type in the decrypted
@@ -369,13 +580,36 @@ fn frame s ref State, kind int, body str, cursor ref int -> int = {
     return incoming s index end "" true true
   }
   if index < 0 then return 0
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if kind == 5 && !p.resetting && !senddone p then {
-    p.resetting = true
+    interrupt s p
     p.error = value
   }
   if kind == 17 then p.txlimit = maximum p.txlimit value
   0
+}
+
+-- The limit this stream should have now, or its present one while the change
+-- is not worth a frame. A peer that filled the window gets twice as much.
+-- A stream takes at most half of the unpromised budget past INITIAL, so
+-- streams which stop reading leave the others a share.
+fn extended s ref State, p ref Stream -> int = {
+  if p.canceled || p.final >= 0 then return p.rxlimit
+  let floor = p.base / pool.PAGE * pool.PAGE
+  let want = if p.filled then minimum WINDOW (2 * p.window) else p.window
+  if floor + want == p.rxlimit then return p.rxlimit
+  let most = (p.base + share p + (s.budget - s.promised) / 2) / pool.PAGE * pool.PAGE
+  let limit = maximum (floor + INITIAL) (minimum (floor + want) most)
+  if limit > MAXIMUM || limit - p.rxlimit < minimum CREDIT ((limit - floor) / 4) then p.rxlimit else limit
+}
+
+fn extend s ref State, p ref Stream, limit int = {
+  let before = share p
+  p.rxlimit = limit
+  p.window = limit - p.base / pool.PAGE * pool.PAGE
+  p.filled = false
+  s.promised = s.promised + share p - before
+  assert s.promised <= s.budget
 }
 
 -- The packet engine retains exactly this encoding until ACK, loss or a
@@ -399,16 +633,17 @@ fn next s ref State -> arr byte = {
     return copy b[0..pos]
   }
   let credit = s.recvcredit - s.recvlimit
-  if credit >= CREDIT || credit > 0 && s.recvlimit - s.recvbytes <= RXWINDOW then {
+  if credit >= CREDIT || credit > 0 && s.recvlimit - s.recvbytes <= WINDOW then {
     s.recvlimit = s.recvcredit
     packet.put b pos 16
     packet.put b pos s.recvlimit
     return copy b[0..pos]
   }
-  for step in 0..s.slots.len {
-    let i = (s.cursor + step) % s.slots.len
-    let p = ref s.slots[i]
+  for step in 0..s.span {
+    let i = (s.cursor + step) % s.span
+    let p = ref table[s.bank][i]
     if p.used then {
+      let limit = extended s p
       if p.resetting && !p.resetsent then {
         packet.put b pos 4
         packet.put b pos p.id
@@ -420,36 +655,28 @@ fn next s ref State -> arr byte = {
         packet.put b pos p.id
         packet.put b pos 0
         p.stopsent = true
-      } else if !p.canceled && p.final < 0 && minimum MAXIMUM (p.base + RXWINDOW) - p.rxlimit >= CREDIT then {
-        p.rxlimit = minimum MAXIMUM (p.base + RXWINDOW)
+      } else if limit > p.rxlimit then {
+        extend s p limit
         packet.put b pos 17
         packet.put b pos p.id
         packet.put b pos p.rxlimit
       } else if !p.resetting && !p.finsent then {
-        let room = if p.nframes < p.ends.len then 1024 else 0
-        let count = minimum room (minimum (p.written - p.offered) (minimum (p.txlimit - p.offered) (s.sendlimit - s.sentbytes)))
+        let count = minimum 1024 (minimum (p.written - p.offered) (minimum (p.txlimit - p.offered) (s.sendlimit - s.sentbytes)))
         let fin = p.fin && p.offered + count == p.written
         if count > 0 || fin then {
           packet.put b pos (if fin then 15 else 14)
           packet.put b pos p.id
           packet.put b pos p.offered
           packet.put b pos count
-          let start = p.offered % p.tx.len
-          let first = minimum count (p.tx.len - start)
-          blit b[pos..pos + first] p.tx[start..start + first]
-          if first < count then blit b[pos + first..pos + count] p.tx[0..count - first]
+          unload s p b[pos..pos + count]
           pos = pos + count
-          p.offered = p.offered + count
-          if count > 0 then {
-            p.ends[(p.firstframe + p.nframes) % p.ends.len] = p.offered
-            p.nframes = p.nframes + 1
-          }
+          p.inflight = p.inflight + 1
           s.sentbytes = s.sentbytes + count
           p.finsent = fin
         }
       }
       if pos > 0 then {
-        s.cursor = (i + 1) % s.slots.len
+        s.cursor = i + 1
         return copy b[0..pos]
       }
     }
@@ -457,26 +684,7 @@ fn next s ref State -> arr byte = {
   copy ""
 }
 
--- The absolute end offsets are ordered in send order. A negative entry
--- marks a frame ACKed ahead of a gap. Its absolute value identifies the
--- same frame across retransmissions and wrap of the physical slots.
-fn frameend p ref Stream, n int -> int = {
-  let end = p.ends[(p.firstframe + n) % p.ends.len]
-  if end < 0 then -end else end
-}
-
-fn frameslot p ref Stream, off int, end int -> int = {
-  if p.nframes == 0 || off < p.acked || end <= off || end > p.offered then return -1
-  var lo = 0
-  var hi = p.nframes
-  while lo < hi {
-    let mid = (lo + hi) / 2
-    if frameend p mid < end then lo = mid + 1 else hi = mid
-  }
-  if lo == p.nframes || frameend p lo != end || (if lo == 0 then p.acked else frameend p (lo - 1)) != off then return -1
-  (p.firstframe + lo) % p.ends.len
-}
-
+-- The packet engine reports each frame it sent once.
 fn acknowledge s ref State, frame str = {
   if frame.len == 0 then return
   let kind = int frame[0]
@@ -484,18 +692,10 @@ fn acknowledge s ref State, frame str = {
   var pos = 1
   let index = locate s (packet.number frame pos)
   if index < 0 then return
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if kind == 4 then p.resetacked = true else {
-    let off = packet.number frame pos
-    let count = packet.number frame pos
-    if pos < 0 || count != frame.len - pos || off > p.offered - count then return
-    let slot = frameslot p off (off + count)
-    if slot >= 0 then p.ends[slot] = -(off + count)
-    while p.nframes > 0 && p.ends[p.firstframe] < 0 {
-      p.acked = -p.ends[p.firstframe]
-      p.firstframe = (p.firstframe + 1) % p.ends.len
-      p.nframes = p.nframes - 1
-    }
+    p.inflight = p.inflight - 1
+    assert p.inflight >= 0
     if kind == 15 then p.finacked = true
   }
   collect s index
@@ -512,15 +712,9 @@ fn needed s ref State, frame str -> bool = {
   if kind == 18 then return id == s.remotemax
   let index = locate s id
   if index < 0 then return false
-  let p = ref s.slots[index]
+  let p = ref table[s.bank][index]
   if kind == 4 then return !senddone p
   if kind == 5 then return p.final < 0 && !p.peerreset
   if kind == 17 then return p.final < 0 && !p.canceled && packet.number frame pos == p.rxlimit
-  if p.resetting then return false
-  let off = packet.number frame pos
-  let count = packet.number frame pos
-  if pos < 0 || count != frame.len - pos || off > p.offered - count then return false
-  if kind == 15 && !p.finacked then return true
-  let slot = frameslot p off (off + count)
-  slot >= 0 && p.ends[slot] > 0
+  !p.resetting && !senddone p
 }
