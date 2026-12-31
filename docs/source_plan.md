@@ -708,7 +708,7 @@ decide which services a selected system receives.
 | Evidence | Consequence |
 |---|---|
 | [Restart trace](measurements/build-reuse.md) | In one edit trace, confining reuse to a boot cost six extra jobs and a median 4.4 s per restart. A kept app lost its encoder after its draft was discarded. Keep persistent hits. |
-| [Collection](measurements/retained-selections.md) | Exact selections kept the right bytes through compiler replacement. The prototype added code and saved no reads or memory. Fix ownership before changing the sweep. |
+| [Collection](measurements/retained-selections.md) | Exact selections kept the right bytes through compiler replacement. The prototype added code and saved no reads or memory. [Saved programs](store.md#saved-programs) replaced it. |
 | [Approval](measurements/approval-study.md) | Authenticating the whole choice survived empty compiler rows and caught a changed child. An external digest required a second durable write and crash ordering. Reuse the installation key. The Pi and hosted installation were simulated. |
 
 **1. Authenticate the [owner's choice](system.md#approving-a-system-on-one-instance).**
