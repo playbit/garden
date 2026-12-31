@@ -49,6 +49,7 @@ fn offer pane ref files.Browser = {
       if p.clicked then {
         if p.written then print "home: only a person can press Run Test\n" else if !files.locked () then {
           let i = target ()
+          problem = 0
           workers.start workers.generation (if i < 0 then arr 16 byte else projects.all[i].filesystem)
         }
       }
@@ -103,7 +104,7 @@ fn job j ref workers.Job = {
     if over && j.have == workers.Over then {
       ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
         ui.para (saved j) look.colors.quiet
-        if j.saving == workers.Unsaved && files.button 72 "Save Again" ui.icons.File false then {
+        if problem != 0 && j.saving == workers.Unsaved && !std.ap.equal j.project (arr 16 byte) && files.button 72 "Save Again" ui.icons.File false then {
           problem = 0
           ui.again ()
         }

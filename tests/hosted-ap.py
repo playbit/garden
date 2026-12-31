@@ -44,13 +44,13 @@ def source(name, tree):
 
 
 def click(name, label):
-    """Press the last place where Home drew this label."""
+    """Press the first place where Home drew this label, its outline."""
     end = time.monotonic() + 20
     while not (hits := re.findall(r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "'
                                   + re.escape(label) + '"', garden(name, "tree"))):
         assert time.monotonic() < end, label
         time.sleep(.1)
-    x, y, w, h = map(float, hits[-1])
+    x, y, w, h = map(float, hits[0])
     garden(name, "input", f"move {round(x + w / 2)} {round(y + h / 2)}", "down left", "up left")
     time.sleep(.2)
 
@@ -99,11 +99,12 @@ def main():
             ap.wait_log(name, b"DHCP: eth0 address and route ready", seconds=60)
             profile("alice")
             click(name, "Instances")
-            click(name, "Run tests on Playbit")
+            click(name, "Playbit Workers")
             ap.wait_log(name, b"placed: a run: ran 3 code 0", seconds=60)
             ap.wait_log(name, b"placed: a run whose connection drops: launched", seconds=40)
             (private / "disconnect").touch()
             ap.wait_log(name, b"placed: a run whose connection drops: ran 3 code 0", seconds=60)
+            ap.wait_log(name, b"placed: the service lists two workers", seconds=30)
             assert (private / "disconnected").exists(), "the connection never dropped"
             if args.shot:
                 garden(name, "shot", "-f", str(args.shot))
@@ -117,14 +118,14 @@ def main():
             print("\n".join(line for line in log.splitlines() if re.search(r"placed:|fault:|assert|refused a request", line)))
             if not done:
                 print(log[-2500:])
+                if args.shot and live:
+                    garden(name, "shot", "-f", str(args.shot))
             if relay:
                 relay.terminate()
                 relay.wait(timeout=10)
             ap.halt_guests(live)
             host.terminate()
-            said = host.communicate(timeout=60)[0]
-        workers = len(re.findall(r": ready, life", said))
-        assert workers == 2, said
+            host.wait(60)
         for left in BUILD.glob(name + ".*"):
             left.unlink()
         print("hosted-ap: ok")

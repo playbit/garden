@@ -3,7 +3,7 @@
 -- tests/hosted-ap.py supplies everything else.
 fn main boot rchan std.gateway.Boot = {
   let _ = spawn coro person
-  sys.home.main boot
+  sys.home.drawings.main boot
 }
 
 fn person = {
@@ -12,6 +12,11 @@ fn person = {
   let first = home.workers.generation
   press "a run"
   press "a run whose connection drops"
+  -- The service's own list, asked for after both.
+  let after = monotime ()
+  while !home.workers.listed || home.workers.looked < after { std.time.sleep 100ms }
+  assert home.workers.rows.len == 2
+  print "placed: the service lists two workers\n"
   while home.workers.generation == first || home.sign_in.name.len == 0 { std.time.sleep 100ms }
   while !home.workers.listed { std.time.sleep 100ms }
   assert home.workers.rows.len == 0 && home.workers.current () < 0
