@@ -172,6 +172,10 @@ func listen(sock net.PacketConn, cert []tls.Certificate, alpn string, mode strin
 	if mode == "bulk" || mode == "stream" {
 		qconf.Tracer = keys.trace
 	}
+	if mode == "capacity" {
+		qconf.MaxIncomingStreams = 128
+		qconf.InitialConnectionReceiveWindow, qconf.MaxConnectionReceiveWindow = 1<<20, 1<<20
+	}
 	if mode == "drain" {
 		qconf.MaxIncomingStreams = 1
 		qconf.MaxIncomingUniStreams = 1
@@ -203,6 +207,51 @@ func echo(ctx context.Context, s *quic.Stream) error {
 		return fmt.Errorf("echo exceeded %d bytes", limit)
 	}
 	return s.Close()
+}
+
+// Echo every stream. The caller sends 65 single bytes on its last one, and
+// the last of them asks for the close.
+func capacity(ctx context.Context, l *quic.Listener, c *quic.Conn) error {
+	go func() {
+		for range 3 {
+			l.Accept(ctx)
+		}
+	}()
+	const streams = 1 + 5 + 12 + 33 + 33 + 32
+	for i := range streams {
+		s, err := c.AcceptStream(ctx)
+		if err != nil {
+			return err
+		}
+		if i == streams-1 {
+			if _, err := io.CopyN(s, s, 64); err != nil {
+				return err
+			}
+			if _, err := io.ReadFull(s, make([]byte, 1)); err != nil {
+				return err
+			}
+			if err := c.CloseWithError(42, "end of test"); err != nil {
+				return err
+			}
+			break
+		}
+		go echo(ctx, s)
+	}
+	// The caller comes back while it still holds unread streams, then leaves.
+	c, err := l.Accept(ctx)
+	if err != nil {
+		return err
+	}
+	for {
+		s, err := c.AcceptStream(ctx)
+		if c.Context().Err() != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		go echo(ctx, s)
+	}
 }
 
 // The client issues no READ on first until the peer reports a blocked
@@ -377,6 +426,9 @@ func serve(ctx context.Context, l *quic.Listener, test string, restart *restartS
 	}
 	if test == "implicit" {
 		return implicit(ctx, c)
+	}
+	if test == "capacity" {
+		return capacity(ctx, l, c)
 	}
 	s, err := c.AcceptStream(ctx)
 	if err != nil {

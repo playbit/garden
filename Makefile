@@ -338,33 +338,45 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 # Channels that could leave the cell are the cell's own here and still carry
 # memory, Mach-O has no section for the binary's flags, and the C is built
 # again only if it changed.
-REPLICA_TREE := $(B)/replica-src
+#
+# replicas-small has room for little, so that a scenario of some operations comes
+# to every limit of a project. It is compiled from a copy with other constants.
+REPLICAS := $(B)/replicas $(B)/replicas-small
+REPLICA_STAMPS := $(REPLICAS:$(B)/%=$(B)/obj/%.c.stamp)
+$(B)/obj/replicas-small.c.stamp: REPLICA_LIMITS := GENERATIONS=48 FILES=9 WITNESSES=28
 REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
-$(B)/obj/replica.c.stamp: tests/sim/replica.g _build/lang Makefile | $(FORMAT_G)
-	@mkdir -p $(@D) $(REPLICA_TREE)/tests
-	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(REPLICA_TREE)/; done
-	@ln -sfn "$(CURDIR)/$<" $(REPLICA_TREE)/tests/replica.g
-	@_build/lang build $(REPLICA_TREE) tests.replica.main > $(@D)/replica.cell.c
+$(REPLICA_STAMPS): $(B)/obj/%.c.stamp: tests/sim/replica.g _build/lang Makefile | $(FORMAT_G)
+	@mkdir -p $(@D) $(B)/replica-src/$*/tests
+	@for path in prelude.g std std.g sys.g $(if $(REPLICA_LIMITS),,sys); do \
+		ln -sfn "$(CURDIR)/src/$$path" $(B)/replica-src/$*/ || exit 1; done
+	@ln -sfn "$(CURDIR)/$<" $(B)/replica-src/$*/tests/replica.g
+	@$(if $(REPLICA_LIMITS),cp -RL src/sys $(B)/replica-src/$*/)
+	@for limit in $(REPLICA_LIMITS); do \
+		line="^const $${limit%=*} int = "; file=$$(grep -rl "$$line" src/sys/fs.g src/sys/fs) || { echo "sys.fs has no $${limit%=*}"; exit 1; }; \
+		sed "s/$$line.*/const $${limit%=*} int = $${limit#*=}/" $$file > $(B)/replica-src/$*/$${file#src/} || exit 1; done
+	@_build/lang build $(B)/replica-src/$* tests.replica.main > $(@D)/$*.cell.c
 	@sed -e 's/^\(G_RT int64_t g_chan_new(.*int bedrock) {\)$$/\1 bedrock = 0;/' \
-		-e '/d->kind != G_K_W && d->kind != G_K_R)$$/{n;s/goto refuse;/continue;/;}' $(@D)/replica.cell.c > $(@D)/replica.tmp
-	@grep -q 'int bedrock) { bedrock = 0;$$' $(@D)/replica.tmp
-	@grep -A1 'd->kind != G_K_W && d->kind != G_K_R)$$' $(@D)/replica.tmp | grep -q 'continue;'
-	@if cmp -s $(@D)/replica.tmp $(@D)/replica.c; then rm $(@D)/replica.tmp; else mv $(@D)/replica.tmp $(@D)/replica.c; fi
+		-e '/d->kind != G_K_W && d->kind != G_K_R)$$/{n;s/goto refuse;/continue;/;}' $(@D)/$*.cell.c > $(@D)/$*.tmp
+	@grep -q 'int bedrock) { bedrock = 0;$$' $(@D)/$*.tmp
+	@grep -A1 'd->kind != G_K_W && d->kind != G_K_R)$$' $(@D)/$*.tmp | grep -q 'continue;'
+	@if cmp -s $(@D)/$*.tmp $(@D)/$*.c; then rm $(@D)/$*.tmp; else mv $(@D)/$*.tmp $(@D)/$*.c; fi
 	@touch $@
-$(B)/obj/replica.c: $(B)/obj/replica.c.stamp ;
+$(REPLICA_STAMPS:.stamp=): %: %.stamp ;
 
-$(B)/obj/replica.o: $(B)/obj/replica.c $(wildcard cell/*.h lib/*.h) Makefile
+$(REPLICAS:$(B)/%=$(B)/obj/%.o): %.o: %.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "cc $<"
 	@$(REPLICA_CC) -O0 -w '-Dsection(x)=' -c $< -o $@
 
-$(B)/replicas: $(B)/obj/replica.o tests/sim/replicas.c tests/sim/replica_cell.c tests/sim/replicas.h lib/sha256.c lib/aes.c $(wildcard cell/*.h lib/*.h) Makefile
+$(REPLICAS): $(B)/%: $(B)/obj/%.o tests/sim/replicas.c tests/sim/replica_cell.c tests/sim/replicas.h lib/sha256.c lib/aes.c $(wildcard cell/*.h lib/*.h) Makefile
 	@echo "build $@"
 	@$(REPLICA_CC) -O2 -D_FORTIFY_SOURCE=0 -Wall -Wextra -Werror -Wl,-dead_strip $(filter %.c %.o,$^) -o $@
 
-$(B)/replicas.ok: $(B)/replicas $(wildcard tests/sim/replicas/*.txt)
+$(B)/replicas.ok: $(wildcard tests/sim/replicas/*.txt)
+$(B)/replicas-small.ok: $(wildcard tests/sim/replicas/small/*.txt)
+$(REPLICAS:=.ok): %.ok: %
 	@echo "test $<"
-	@$< check $(filter %.txt,$^) > $(B)/replicas.log || { cat $(B)/replicas.log; exit 1; }
-	@$< explore 1 1000 > $(B)/replicas.log || { cat $(B)/replicas.log; exit 1; }
+	@$< check $(filter %.txt,$^) > $<.log || { cat $<.log; exit 1; }
+	@$< explore 1 1000 > $<.log || { cat $<.log; exit 1; }
 	@touch $@
 
 $(B)/ostoretest.ok: $(B)/ostoretest
@@ -464,7 +476,7 @@ SRC_TREE := $(shell find -L src -path 'src/c' -prune -o -name '.*' -prune -o \( 
 SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 # The replica explorer's rule comes before this list. The filesystem doesn't
 # reach platform.g, which would build an image first.
-$(B)/obj/replica.c.stamp: $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
+$(REPLICA_STAMPS): $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
 ifneq ($(filter build pi5-display pi5-kms test test-host test-programs $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
@@ -979,7 +991,7 @@ else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
 # Tests compile their own G programs with tools/programs.py.
 build: native-seed
-test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(B)/replicas.ok
+test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(REPLICAS:=.ok)
 
 # Boot from RAM on a Pi 5 with the same arm64 binaries.
 .PHONY: pi5-hello
