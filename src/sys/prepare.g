@@ -35,3 +35,6 @@ fn call service wchan arr byte, message arr byte, source Hash -> int, opt cap pr
 }
 
 const BUSY int = -7
+
+-- Nothing is kept for this choice, and this boot can build nothing.
+const NOCOMPILER int = -36

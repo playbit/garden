@@ -412,8 +412,9 @@ fn matches a std.session.Record, b std.session.Record -> bool = a.target.file ==
 -- resolution and competing assignments, before granting access.
 -- Check the file to grant, then the chosen source of a nonblank trial.
 -- The ordinary Open may be through an alias, so retain its lookup ID.
--- A managed Home cannot start an arbitrary program by its code hash.
--- Only a packaged boot without preparation uses its preloaded opener.
+-- Init opens a saved program. When it keeps none and can build none, the
+-- opener may have come with the boot. Nothing stands in for a program that
+-- init refused for any other reason.
 -- Preparation is complete. An edited opener might never answer
 -- either half of the handshake. Do not strand the file worker.
 -- The picker can move to a different branch while this sheet is open.
@@ -453,10 +454,15 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
     if binding.missing then files.offer = Some files.Offer { view, selected }
     if !ap.equal binding.argument (sourceof open_file.OpenFile) then return fs.Unavailable
   }
-  let managed = if preparer.tx then true else false
-  let program = if tested then take (ref preparer) else if created then files.takeprogram (ref files.prepared) else if managed then prepare selected.entry else None
-  let prepared = if program then true else false
-  if !prepared && (managed || tested || created) then return fs.Unavailable
+  var program = if tested then take (ref preparer) else if created then files.takeprogram (ref files.prepared) else None
+  if !tested && !created then {
+    let status, kept = prepare selected.entry
+    if status != 0 && status != sys.prepare.NOCOMPILER then return fs.Unavailable
+    program = kept
+  } else {
+    let ready = if program then true else false
+    if !ready then return fs.Unavailable
+  }
   let count = if testing && trial.origin.id != 0 then 2 else 1
   for n in 0..count {
     let row = trial.origin
@@ -878,11 +884,9 @@ fn snapshot s ref std.fs.Session -> std.fs.Status, std.session.Record = {
 fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.open_file.OpenFile = sys.prepare.ask service entry (sourceof std.open_file.OpenFile)
 fn hold service wchan arr byte, entry arr 32 byte, op sys.prepare.Op -> int, opt cap prog std.open_file.OpenFile = sys.prepare.keep service entry (sourceof std.open_file.OpenFile) op
 
-fn prepare hash arr 32 byte -> opt cap prog std.open_file.OpenFile = {
-  let service = if let tx = writer (ref preparer) then tx else return None
-  let status, program = request service hash
-  if status != 0 then return None
-  program
+fn prepare hash arr 32 byte -> int, opt cap prog std.open_file.OpenFile = {
+  let service = if let tx = writer (ref preparer) then tx else return sys.prepare.NOCOMPILER, None
+  request service hash
 }
 
 fn take value ref Service -> opt cap prog std.open_file.OpenFile = {

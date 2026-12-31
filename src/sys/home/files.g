@@ -159,7 +159,10 @@ fn takeprogram value ref Prepared -> opt cap prog std.open_file.OpenFile = {
   program
 }
 
-fn prepare entry arr 32 byte, reply wchan Prepared -> bool = send reply Prepared { drawings.prepare entry }
+fn prepare entry arr 32 byte, reply wchan Prepared -> bool = {
+  let _, program = drawings.prepare entry
+  send reply Prepared { program }
+}
 
 fn built result opt Prepared = {
   preparation = None

@@ -291,6 +291,22 @@ def offline(d, facts, out):
     return result
 
 
+def unkept(d, facts, out):
+    """Without Keep Offline a collection takes the programs. Home promises nothing, and nothing else opens the drawing."""
+    d.manage("collect")
+    d.build = d.bare
+    d.relink()
+    d.boot()
+    d.refused("Cove", "The saved program is unavailable.")
+    result = {"says": d.available("Cove")}
+    assert result["says"] == "On demand" and d.jobs() == []
+    d.halt()
+    return result
+
+
+unkept.fixture = "unkept"
+
+
 def released(d, facts, out):
     """Drop the installed revision. Its programs go with the next collection, and Home says so."""
     d.garden("boot", *OPTIONS, *SERVICES)
@@ -478,7 +494,7 @@ def keyless(d, facts, out):
     return result
 
 
-CASES = {f.__name__: f for f in (offline, warm, uncollected, collected, released, damaged, full, replaced, keyless)}
+CASES = {f.__name__: f for f in (offline, warm, uncollected, collected, unkept, released, damaged, full, replaced, keyless)}
 
 
 def relink(d):

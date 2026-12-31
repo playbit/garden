@@ -3053,6 +3053,7 @@ screenshots.
 |---|---|
 | `offline` | collection, no compiler, an edit, another restart, the alias |
 | `warm`, `uncollected`, `collected` | the same with less taken away, for its first frame |
+| `unkept` | the same as `offline` without choosing **Keep Offline**. The drawing stays closed |
 | `keyless` | `buildport=0`, which removes the compiler and the installation's key |
 | `released` | `garden src drop`, twice, and a collection |
 | `damaged` | one byte of the view's program changed on the disk, then repaired |
