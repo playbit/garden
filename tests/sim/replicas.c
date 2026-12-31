@@ -35,20 +35,20 @@
 #include "cell/sys.h"
 #include "lib/sha256.h"
 
-#define DEVICES   3
-#define OPS_MAX   96
-#define SAVES_MAX 512 /* the records of a scenario */
-#define SETS      (SAVES_MAX / 64)
-#define BRANCHES  64
-#define REGISTERS 4
+#define DEVICES    3
+#define OPS_MAX    96
+#define SAVES_MAX  512 /* the records of a scenario */
+#define SETS       (SAVES_MAX / 64)
+#define BRANCHES   64
+#define REGISTERS  4
 #define ORDERS_MAX 10000 /* of a kept scenario, for a minute at most */
-#define SLOTS     2
-#define MAIN      INT64_MAX /* std.fs.MAIN */
-#define PARTS_MAX 8         /* processes that share the work */
-#define BAD_MAX   5         /* failures after which a process stops */
-#define FACTS_MAX 4096      /* the revisions seen in a scenario */
-#define LACKS_MAX 64        /* contents that a device heard were given up */
-#define ADDED     720       /* a stop from here on is explore_stops', at write 0 to 23 */
+#define SLOTS      2
+#define MAIN       INT64_MAX /* std.fs.MAIN */
+#define PARTS_MAX  8         /* processes that share the work */
+#define BAD_MAX    5         /* failures after which a process stops */
+#define FACTS_MAX  4096      /* the revisions seen in a scenario */
+#define LACKS_MAX  64        /* contents that a device heard were given up */
+#define ADDED      720       /* a stop from here on is explore_stops', at write 0 to 23 */
 
 /* ---- scenarios ---- */
 
@@ -3109,8 +3109,8 @@ static void plan(struct maker* m, const struct replica* r, struct op o) {
  * its work there then comes late. A sweep gives back what nothing needs, or
  * so it seems. */
 static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
-    int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES,
-            third = DEVICES - dev - other, kept = (int32_t)roll(REGISTERS);
+    int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES, third = DEVICES - dev - other,
+            kept = (int32_t)roll(REGISTERS);
     bool    late = roll(3), both = late && roll(3) == 0;
     if (!late && roll(2)) {
         /* Or it gets a save whose contents are gone before it hears of the close. */

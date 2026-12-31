@@ -236,8 +236,8 @@ fn lateat group int, f ref resolver.Fact -> opt Tips = {
 }
 
 -- Add a token unless the revision has as many members as one can hold, or
--- no view could show all their files. The first needs no check, since its
--- author had it open.
+-- no view could show all their files. The first is not checked, since an
+-- honest author had it open.
 fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token -> bool = {
   var more = buffer std.fs.Token
   for p in part { push more p }
