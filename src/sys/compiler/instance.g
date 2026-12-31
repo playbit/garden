@@ -4135,7 +4135,7 @@ fn accept_field t ref types.Table, tree ref types.Source, frame ref Frame, value
     copy_use t value target access frame.arg 0
     if t.recording_body then {
       let owner = mapping_owner tree frame locals
-      if types.recovering t then frame.mapping_slot = owner
+      frame.mapping_slot = owner
       let site = loan t { source = stored_loan t tree value access, statement = t.statement, stored = true, mapping_owner = owner, caller_name = frame.call.signature, token = frame.subject }
       push t.uses (use_site site value LoanCheck)
     }
@@ -5434,9 +5434,11 @@ fn read_name q ref Queue, t ref types.Table, tree ref types.Source, frame ref Fr
     types.detail t 27 "handle already moved or dropped" locals[slot].token 0 locals[slot].moved_with_owner
     return 0, Temporary
   }
+  let gone = locals[slot].effect.moved
   moves.use_handle t tree stack locals[slot] slot frame.node
-  if locals[slot].effect.moved && ((outer t locals[slot].ty).kind == types.Opened || contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
-  if types.recovering t && locals[slot].effect.moved && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
+  let taken = locals[slot].effect.moved && !gone
+  if taken && ((outer t locals[slot].ty).kind == types.Opened || contains t tree locals[slot].ty Mapping && invalidates tree stack frame.node) then shrink t tree locals (slot + 1) 0 0 frame.held 0 0
+  if types.recovering t && taken && frame.held != 0 then holds.event t frame.node 0 (u16 (slot + 1)) frame.held false
   if peer && (slot == 0 || locals[slot].endpoint != 0) then {
     let index = locals[slot].endpoint
     reads[int index] = reads[int index] + 1
@@ -5502,6 +5504,25 @@ fn arm_places t ref types.Table, frame ref Frame, held int, last bool -> int = {
 fn temporary_stack t ref types.Table, value u32, first int = {
   let _ = open_binding t value first
   push t.uses (use_site 0 value HoldStack)
+}
+
+-- Whether an in clause names the field being built. What is mapped from
+-- its handle goes into the record with it.
+fn owns_field tree ref types.Source, stack slice Frame -> bool = {
+  var depth = stack.len
+  while depth != 0 && tree.nodes[int stack[depth - 1].node].kind != parse.Construct {
+    depth = depth - 1
+  }
+  if depth == 0 then return false
+  let frame = stack[depth - 1]
+  let name = parse.spelling tree.input (int frame.subject)
+  var field = frame.fields
+  while field != 0 {
+    let f = tree.nodes[int field]
+    if f.b != 0 && lex.same name (parse.spelling tree.input (int f.b)) then return true
+    field = f.next
+  }
+  false
 }
 
 -- A borrowed handle needs a binding for the duration of the operation.

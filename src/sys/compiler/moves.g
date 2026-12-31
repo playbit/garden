@@ -158,6 +158,7 @@ fn use_handle t ref types.Table, tree ref types.Source, stack slice instance.Fra
     depth = depth - 1
     let n = tree.nodes[int stack[depth].node]
     if n.kind == parse.Construct then {
+      if !instance.owns_field tree stack then break
       local.pending_move = stack[depth].node
       local.effect.consumed = t.statement
       return
@@ -207,8 +208,8 @@ fn apply q ref Trace, t ref types.Table, frame ref instance.Frame, locals view i
   q.paths = frame.paths
 }
 
--- Later fields can borrow an earlier handle. Transfer the captured
--- owner only after evaluating the last field.
+-- A later field can borrow the handle that its in clause names. Transfer
+-- the captured owner only after evaluating the last field.
 fn constructed id u32, locals view instance.Local = {
   for i in 0..locals.len {
     if locals[i].pending_move == id then {

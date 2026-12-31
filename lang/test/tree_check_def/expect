@@ -13,5 +13,15 @@ $ check lib.apart
 = 0
 fn lib.apart none
 suspends fn lib.apart
+$ check lib.refill
+= 0
+fn lib.refill none
+fn lib.stepper none
+fn lib.fresh 1 tmp=0
+fn lib.step none
+suspends fn lib.refill
+suspends fn lib.stepper
+suspends fn lib.fresh
+coro fn lib.step
 $ fmt
 = 0

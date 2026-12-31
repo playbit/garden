@@ -1322,7 +1322,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "handle already moved or dropped" && t.actual != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out (if t.actual >= 0x80000000 then " dropped at " else " moved at ")
-    parse.put out tree.input.source[d.name..d.end]
+    parse.put out (parse.spelling tree.input (int tree.nodes[int d.node].token))
     push out 58
     parse.decimal out (int (t.actual & 0x7fffffff))
   } else if lex.same message "expected a string constant" then {

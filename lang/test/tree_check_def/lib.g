@@ -42,3 +42,19 @@ fn apart = {
   let _ = try spawn prog stepper ()
   assert v.len == 1
 }
+
+type Doc = rec n int, items buffer int
+
+persist doc Doc
+
+fn fresh -> buffer int = {
+  yield ()
+  buffer int
+}
+
+-- The value of an assignment is made before its place is found, so it may
+-- suspend. A place under an index is found first.
+fn refill = {
+  stepper ()
+  doc.items = fresh ()
+}
