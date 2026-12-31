@@ -3198,26 +3198,38 @@ are not in this test.
 
 ### Projects shared between two Gardens
 
-After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
-have an installed Garden each, and `garden link` joins the two. Anna shares
-Weather and Ben opens it, and the other way round with Clock. Diary, which
-she does not share, must not be named at his end. Each edits a branch of the
-other's project and runs what the other wrote. Both lose power after working
-apart, and must have each other's work when they meet again. Nothing may
-pass either way while she has stopped sharing. At last Ben's disk is replaced by an
-empty one. He opens Weather again and finds his own old saves. The options
-are those of the scenario above.
+After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna, Ben and Carol
+have an installed Garden each, and `garden link` joins two at a time. Anna and Ben
+pair, once with a **They Don't** first. Anna shares Weather and Ben opens it, and the
+other way round with Clock. Diary, which she does not share, must not be named at his
+end. Each edits a branch of the other's project and runs what the other wrote. Then
+Carol is linked in Ben's place, and what Anna's Garden sends her may hold no name or
+text. Both lose power after working apart, and must have each other's work when they
+meet again. Nothing may pass either way while Anna has stopped sharing. At last Ben's
+disk is replaced by an empty one. They pair again, and he finds his own old saves.
 
-Home must ignore Share when the test presses it as an agent. As in the next
-scenario the person's press comes from an `input=` script, for which the
-Garden starts again.
+Home must ignore a press on Share or on the pairing page when the test makes it as an
+agent. The person's presses come from an `input=` script. With one, the desktop on the
+disk gets no vault, so Garden starts again with Home from the Mac and the same data.
+The script is written before the page is there, so `WHERE` in the test has the places of
+the buttons. If the page changes, the test says where they are now. The test unlocks
+each vault as Garden.app does, which takes Node.
+
+[`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
+a port of its own. It loses the last message of a pairing, changes bytes on the way,
+makes many calls at once, ends a meeting to put another in its place, and has a vault
+that is slow, keeps nothing or cannot forget.
+
+```sh
+./run.sh incognito=1 _build/tests/home_link.g.bin
+```
 
 ### Projects shared between two Macs
 
 [`tests/home-two-macs.py`](../tests/home-two-macs.py) runs that scenario with
 Anna's Garden on one Mac and Ben's on another, which a cable joins. **Use a
-trusted cable only.** Nothing on it is encrypted, and neither end proves who it
-is. [Pairing](pairing_plan.md) is to change that.
+trusted cable only.** What goes over it is [sealed](pairing.md), but no human
+cryptographer has reviewed that yet.
 
 Put the same built checkout in one folder on both Macs. Run the test on a
 Mac that can log in to both without a password. Give each login and its
@@ -3266,7 +3278,7 @@ holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
-an open Text Editor, and moves files of one piece and of 256 KiB. It
+an open Text Editor, and moves files of one piece and of 4 MiB. It
 reads a long file in parts and changes pieces of it, and an edit whose old
 text is not there exactly once must save nothing. The
 grant must outlive a rename and a restart, and end with Stop Agents and
@@ -3284,6 +3296,25 @@ result with the revision that was run. The agent, the owner, the clock and
 the end of the permission each stop a program that never ends. A run
 whose Home ended must be lost, and a new branch of the same name must have no
 permission.
+
+### Garden's own tree as a project
+
+After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
+about three minutes and 1 GB of disk. It installs Garden as above and
+[imports](home.md#agents-in-a-projects-branch) the tracked files of `HEAD`
+with `garden project import`. Before that a link, an empty folder and `.git`
+must each be refused by name, with no project made. Two branches then change
+the same source and document in different ways, and one also an asset. Garden
+is powered off and starts with no network. Each branch is exported and
+compared with the Mac's files byte for byte. A revision from before a later
+save must still come back exactly, and one of another branch must be refused.
+The test prints [how long each step took](measurements/project-import.md).
+
+Two small projects are then built. One has the shape of Garden's tree
+([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
+beside its program. A project of notes alone goes through a review. At the end
+two imports into one project start together, and Main must show the files of
+one of them alone.
 
 ### Editing a supplied text file
 

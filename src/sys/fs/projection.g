@@ -2,12 +2,17 @@
 -- the resolver's visible rows and heads are installed in those chains.
 type Body = rec stamp std.fs.Token, descriptor std.fs.BlobInfo
 
+-- Bodies counts the alternatives, and body names the only one. Nearly every
+-- file has just that, which info describes. Heads has them all if this is an
+-- epoch's archive.
 type Version = rec
   generation int,
   previous int,
   groups int,
   bodygroup std.fs.Digest,
   heads slice Body,
+  bodies int,
+  body std.fs.Token,
   info std.fs.FileInfo
 
 global versions buffer Version
@@ -59,10 +64,8 @@ fn pin handle int, node int, generation int = {
   if h == 0 then return
   let id = tree.nodes[node].id
   let view = tree.nodes[node].view
-  if view == 0 && h == tree.nodes[node].head && tree.live node == std.fs.Ok then {
-    for head in currentheads {
-      if head.id == id then push result Body { publication.token head.body.stamp, try decode std.fs.BlobInfo head.body.bytes }
-    }
+  if versions[h - 1].bodies <= 1 then {
+    if versions[h - 1].bodies == 1 then push result Body { versions[h - 1].body, versions[h - 1].info.descriptor }
     return
   }
   if epoch_archive.active () then {
@@ -213,6 +216,7 @@ fn installview view int, before view resolver.Row, beforeheads view resolver.Hea
     if nextid >= 2 && r.file.id >= nextid && r.file.id <= lastid then nextid = if r.file.id == 9223372036854775807 then 0 else r.file.id + 1
   }
   for i in 0..rows.len {
+    use std.fs
     let r = ref rows[i]
     let id = r.file.id
     let n = tree.byidin view id
@@ -228,19 +232,21 @@ fn installview view int, before view resolver.Row, beforeheads view resolver.Hea
     let fields = old < 0 || !resolver.samefields before[old].fields r.fields
     var selected = publication.info r
     selected.revision = revision r bodies
-    let revised = h == 0 || !std.fs.same versions[h - 1].info.revision selected.revision
+    let revised = h == 0 || !fs.same versions[h - 1].info.revision selected.revision
     let active = old < 0 || r.active != before[old].active
     if !bound && !fields && !revised && !active then continue
     if active || !resolver.samealias before[old].fields.alias r.fields.alias then node.aliasversion = gen
     if fields || old >= 0 && !sameassignments beforeheads heads id then node.content = gen
-    let direct = if !r.active && std.fs.hasblob selected then Some selected.blob else None
+    let direct = if !r.active && fs.hasblob selected then Some selected.blob else None
     backlinks.set backlinks.BODIES n direct
     if let alias = selected.alias then {
       backlinks.set backlinks.ALIASES n (Some (backlinks.refkey alias))
     } else backlinks.set backlinks.ALIASES n None
     let pinnedheads = if epoch_archive.active () then bodies else buffer Body
-    let bodygroup = if membership.journal.current.pinned && std.fs.hasblob selected then epoch_archive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
-    var next = Version { gen, h, count, bodygroup, pinnedheads, selected }
+    let bodygroup = if membership.journal.current.pinned && fs.hasblob selected then epoch_archive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
+    let only = if bodies.len == 1 then bodies[0].stamp else fs.any ()
+    if bodies.len == 1 then assert std.ap.equal bodies[0].descriptor selected.descriptor
+    var next = Version { gen, h, count, bodygroup, pinnedheads, bodies.len, only, selected }
     node.head = addversion next
   }
 }

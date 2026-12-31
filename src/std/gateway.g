@@ -13,7 +13,8 @@ type Home = rec
   vault opt Gateway,
   llm opt wchan llm.Open,
   clipboard opt clipboard.Link,
-  peer opt Peer
+  peer opt Peer,
+  pairs opt Peer
 
 -- The bytes to and from another Garden, on a boot that has the port
 -- (docs/kvts.md, "Projects on one port").
@@ -62,9 +63,10 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 -- The llm cell's is the Channel to open conversations on (SYS_BOOT_CLIENT_LLM).
--- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.fs.transport).
+-- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.home.link), and
+-- the last is the compartment of the vault for its secrets (SYS_BOOT_CLIENT_PAIRS).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..5 {
+  for _ in 0..6 {
     select {
       recv boot message => if let next = message then {
         var grant = next
@@ -75,6 +77,9 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
           }
           0x08000000 => {
             if let tx = grant.gpusend then if let rx = grant.gpurecv then home.peer = Some Peer { out = tx, inbox = rx }
+          }
+          0x04000000 => {
+            if let tx = grant.gpusend then if let rx = grant.gpurecv then home.pairs = Some Peer { out = tx, inbox = rx }
           }
           0x40000000 => {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
@@ -506,11 +511,11 @@ type ThreadFiles = rec
   path u32,
   reserved u32
 
-type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3
+type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3 | FilesRevision#4 | FilesBegin#5 | FilesPack#6 | FilesPublish#7
 
 const THREAD_PATH_MAX int = 512
 const THREAD_PIECE_MAX int = 3072
-const THREAD_FILE_MAX int = 262144
+const THREAD_FILE_MAX int = 4194304
 const FILES_ENTRIES int = 1024
 
 -- Why a request for files was refused (cell/agent.h, AGENT_FILES_*).
@@ -662,9 +667,9 @@ type TellFile = rec
   reserved u32,
   bytes arr THREAD_PIECE_MAX byte
 
-fn threadfile g ref Gateway, revision fs.Token, length int, folder bool, text str -> bool = {
+fn threadfile g ref Gateway, revision fs.Token, length int, folder u32, text str -> bool = {
   if text.len > THREAD_PIECE_MAX then return false
-  var a = TellFile { kind = MsgThreadFile, size = u32 (40 + text.len), revision = revision, length = length, folder = (if folder then 1 else 0) }
+  var a = TellFile { kind = MsgThreadFile, size = u32 (40 + text.len), revision = revision, length = length, folder = folder }
   blit a.bytes[0..text.len] text
   let b = encode a
   send g.out (copy b[0..48 + text.len])

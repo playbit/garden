@@ -28,6 +28,8 @@ class Desktop:
     """A disk outside the guest's share, as an ordinary profile is. One inside
     it gets no lasting build key, and its desktop then starts no programs."""
 
+    ENTRY = "sys.garden.main"
+
     def __init__(self, profile, shots):
         self.profile, self.shots = profile, shots
         self.name = "p" + uuid.uuid4().hex[:5]
@@ -44,12 +46,15 @@ class Desktop:
     def log(self):
         return self.console.read_text(errors="replace")
 
+    def copy(self, tree):
+        shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+
     def install(self, package):
         if package:
             subprocess.run(["/usr/bin/tar", "-xJf", package / "Contents/Resources/disk.tar.xz", "-C", self.profile],
                            check=True)
             return
-        shutil.copytree(ROOT / "src", self.profile / "src", ignore=shutil.ignore_patterns(".base"))
+        self.copy(self.profile / "src")
         with (self.profile / "disk.img").open("xb") as f:
             f.truncate(1 << 30)
         self("boot", *OPTIONS, MEMORY, "gateway=0", "source=1", "_build/apps/gateway.g.bin", "_build/apps/source.bin")
@@ -57,7 +62,7 @@ class Desktop:
         base = (self.profile / "src/.base").read_text().strip()
         self("src", "merge", "upstream", base)
         self("src", "abort", "mirror", ok=False)
-        root = self("src", "hash", base, "sys.garden.main").split()[0]
+        root = self("src", "hash", base, self.ENTRY).split()[0]
         self("stage", root)
         self("activate", root)
         wait(lambda: "init: G root ready, current copied to good" in self.log(), "the installed desktop", 60)

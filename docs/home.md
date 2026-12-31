@@ -2314,14 +2314,14 @@ keeps 64.
 
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
-read, and with none it makes a new file. A new name that Source would
-refuse the whole project for is refused here, and so is the 61st file
-that is not G, since nobody could take the file away again. It arrives
-in pieces, is held in memory and replaces the file at once after the
-last piece, so one that is cut off changes nothing. A file is at most
-256 KiB. An agent cannot read a file with several versions until a person
-settles it on its page. An agent that may edit cannot run anything. It
-cannot delete a file, or make, close, review or merge a branch.
+read, and with none it makes a new file. A new name of a G file that Source
+would refuse every build for is refused here, since nobody could take the
+file away again. A save arrives in pieces, is held in memory and replaces the
+file at once after the last piece, so one that is cut off changes nothing. A
+file is at most 4 MiB, which Garden's longest text needs. An agent cannot
+read a file with several versions until a person settles it on its page. An
+agent that may edit cannot run anything. It cannot delete a file, or make,
+close, review or merge a branch.
 
 A harness takes only so much text in one answer, 25,000 tokens in Claude
 Code, and `src/tests/ui_edit.g` with its 64 KB is more. So an agent can
@@ -2332,6 +2332,12 @@ over the revision it just read. What somebody saved before that read
 stays, and a save after it makes a conflict. A part comes without a
 revision and an edit gives none, so a part cannot be saved over the whole
 file by mistake.
+
+A read, also of a part, a save and an edit give the whole file's
+[Blob ID](lang.md#blobs). Edit `src/std/paint/blend.wgsl`, and `BLEND` in
+`src/std/paint.g` still names the old bytes, which the program then uses
+without a word. The agent finds the old ID there and puts the new one in
+its place. A constant that names a path needs no change.
 
 **Let Agents Run Tests** is a permission of its own. The page offers it once
 agents may edit the branch, and takes it only from a person. It lets an
@@ -2438,14 +2444,63 @@ window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
-The **Share** that answers **Share...** is guarded in the same way. **Open
+The **Share** that answers **Share with Ben...** is guarded in the same way. **Open
 Here** takes any click, since nothing that was in this Garden before leaves it.
 
-**Debt:** this guards four buttons. Such an agent can still change what is
-on screen before a person clicks. It can also move the pointer, which a
+**Debt:** this guards the buttons that give something away. Such an agent can
+still change what is on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
 Garden or replace its Home decides what it runs.
+
+`garden thread export <thread> <directory> [<revision>]` writes all of the
+branch's files to a new directory, and says which revision they are. With a
+revision it writes exactly that one, whatever was saved since. The branch must
+show that revision or have grown from it, so what Main had when the branch was
+made can be read, and what another branch or a later Main has cannot. The
+directory appears when it is whole. What devices saved apart on a branch has
+no revision of its own until the next save there, and an export waits for it.
+
+**A project keeps more than a build needs.** Its G files are in the folder
+that has its `bindings`, which is `src` in a project laid out as Garden is
+and otherwise the whole project. **Run** gives Source those files and each
+other file under that folder that a constant names, by path or by
+[Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
+neither their names nor their number can stop a build. Source takes
+1,025 G files, 60 such other files and 20 MiB in one build. A review gives
+Source the same choice of files, and compares the others itself.
+
+```mermaid
+flowchart LR
+  P["One exact revision<br/>docs, tools, tests, src"] -->|"src has bindings"| R["G files under src"]
+  R -->|"blob &quot;./logo.svg&quot;"| A["src/logo.svg"]
+  R --> S["Source"]
+  A --> S
+  S --> B["The program that was asked for"]
+```
+
+**A directory can become a project.** `garden project import <name> <directory>`
+makes a new project whose Main has exactly the directory's files, such as
+Garden's own tree at one commit. What a project cannot keep, or an export could
+not write back, stops it by name before anything is sent: links, special
+files, empty folders, Git's own data, a file over 4 MiB, a folder with more than
+1,024 entries, or an entry at the top with more than 16 MiB or 4,096 files. The
+files arrive a folder at a time on a branch that Home does not list. Main shows
+all of them in one last step, so an import that is cut off leaves an empty
+project, which the same command fills. Of two imports into one project, the
+one that began last goes on and the other fails. A project with files takes no
+import. This needs no **Let Agents Edit**, since it reads and changes nothing
+that anybody has. File modes and the commit are not kept. Whoever made the
+directory from Git keeps those.
+
+[Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
+Three limits show at that size. **Run** without a program's name checks every
+program, and Garden's first one needs the [generated](source.md#c-content-leaves)
+`sys.platform`, which is no tracked file. **Review...** reads the whole project
+and stops at 1,085 files. It can be finished in a project with its `bindings`
+at the top, or in one with no G at all. Source cannot check a result with its
+G in `src/`, and Home asks about that without a way to answer. The Text Editor holds
+4,096 bytes, so a person cannot change most of these files in Garden yet.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
@@ -2462,18 +2517,34 @@ start is done again at the next one. Home keeps eight projects and cannot
 delete or rename one. The pages of a new project say that it is not shared
 with anyone.
 
-**Share...** is on a project's page once this Garden is
-[linked](kvts.md#projects-on-one-port) to another one. Home asks first,
-because it cannot tell who is at the other end. Every Garden that somebody
-links to this one can then have the whole project and change it. Say Anna
-shares Weather. File Systems' page in Ben's Home says that Weather is on the
-Garden linked to his, and **Open Here** makes it one of his projects. From
-then on each gets what the other saves while the two are linked, and what was
-saved apart when they meet again. Neither has to be there for the other to
-work. If Ben's disk is lost he opens Weather again and has his own old saves
-back. **Stop Sharing** ends that at Anna's side. Ben keeps what he got, and
-his page says that the Garden linked to his no longer shares it, or has not
-opened it. Home cannot tell which.
+**Pair with a Garden...** is on the Instances page of a Garden that
+`garden boot` started. While it is open the Garden goes by a made-up name such
+as Blue Heron, and lists the name of another one that is also looking. One of the
+two people chooses the other. Then both screens show the same four words, each under
+its picture if the emoji font is there, and each person presses **They Match**. From
+then on the two Gardens
+[know each other](pairing.md) wherever they are linked, and each person can rename
+the other's. If one says that they don't match, both have to press **Look Again**
+before there are other words. After three attempts without a pairing the page closes
+and says that somebody may be interfering. A Garden knows at most eight others.
+
+**Share with Ben...** is on a project's page, once for each paired Garden. Home asks
+first. Ben's Garden can then have the whole project and change it. Say Anna shares
+Weather. File Systems' page in Ben's Home says so, and **Open Here** makes it one of
+his projects. From then on each gets what the other saves while the two are
+connected, and what was saved apart when they meet again. Neither has to be there
+for the other to work. **Stop Sharing with Ben** ends that at Anna's side. Ben keeps
+what he got, and his page says that her Garden has not opened the project or no
+longer shares it. Home cannot tell which.
+
+**Forget...** ends every share with that Garden and deletes what the two know each
+other by. **Pair Again** is for a Garden that lost that, say with its disk. It keeps
+its name and the projects shared with it. If Ben's disk is lost, he and Anna pair
+again, he opens Weather and has his own old saves back.
+
+Only a person's press opens the pairing page, chooses a Garden, looks again, says
+that the words match, renames a Garden or shares a project. Home ignores an agent's.
+An agent can forget a Garden.
 
 The names of projects that are not shared stay on this computer. A project
 opened from another Garden gets another name if Home has one of that name.
