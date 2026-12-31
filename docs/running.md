@@ -3266,7 +3266,9 @@ holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
-an open Text Editor, and moves files of one piece and of 256 KiB. The
+an open Text Editor, and moves files of one piece and of 256 KiB. It
+reads a long file in parts and changes pieces of it, and an edit whose old
+text is not there exactly once must save nothing. The
 grant must outlive a rename and a restart, and end with Stop Agents and
 with the branch.
 
