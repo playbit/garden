@@ -198,6 +198,7 @@ struct staging_roots {
 static const struct staging_roots* staging; /* a boot slot's */
 static struct staging_roots*       saving;  /* a saved program's (apps/init_saved.h) */
 static int64_t                     saved_put(int64_t writer, const struct sys_boot_slot* h);
+static int64_t                     pin_bytes(const uint8_t hash[32]);
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
 static uint64_t                    fs_nonce[2], fs_started;
 static int                         fs_retried;
@@ -3542,31 +3543,27 @@ static int64_t cache_read(void) {
     return r < 0 ? r : kv_begin_read(cache, 0);
 }
 
-/* The entry under hash into *e and its key into key, a saved program's
- * before the one that older inits read: 0, INIT_E_NOBINARY when the cache
+/* The entry of kind under hash into *e: 0, INIT_E_NOBINARY when the cache
  * holds none, KV_E_CORRUPT for a value that is no entry of this version,
  * or the store's error. */
-static int64_t entry_find(
-    const uint8_t hash[SHA256_SIZE], uint8_t key[BINARY_KEY], struct binary_entry* e) {
+static int64_t entry_at(uint8_t kind, const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
+    uint8_t key[BINARY_KEY];
     int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
     const uint8_t* value;
-    cache_key(key, SAVED_ENTRY, hash);
-    int64_t n = kv_get(cache, t, key, BINARY_KEY, &value);
-    if (n == KV_E_NOTFOUND) {
-        binary_key(key, hash);
-        n = kv_get(cache, t, key, BINARY_KEY, &value);
-    }
+    cache_key(key, kind, hash);
+    int64_t n = kv_get(cache, t, key, sizeof key, &value);
     int64_t r = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_read(value, n, e);
     (void)kv_end_read(cache, t);
     return r < 0 ? r : 0;
 }
 
+/* A saved program's entry before the one that older inits read. */
 static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
-    uint8_t key[BINARY_KEY];
-    return entry_find(hash, key, e);
+    int64_t r = entry_at(SAVED_ENTRY, hash, e);
+    return r == INIT_E_NOBINARY ? entry_at(BINARY_ENTRY, hash, e) : r;
 }
 
 static bool saved_header(
@@ -4056,6 +4053,9 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     if (i < 0 && pin_count == PINS_MAX) {
         return SYS_E_FULL;
     }
+    r = saves ? 0 : pin_bytes(hash);
+    if (r < 0)
+        return r;
     uint8_t key[1 + INIT_PIN_NAME_MAX];
     key[0] = 'p';
     memcpy(key + 1, name, len);
@@ -4243,14 +4243,18 @@ static bool candidate_named(const uint8_t hash[32]) {
         && !memcmp(hash, h->programs[s->count].binary, 32);
 }
 
-/* What an older init, or Bedrock's boot of a slot, can look up by itself. */
-static int older_needs(const uint8_t hash[SHA256_SIZE]) {
-    return pins_naming(hash) != 0 || slot_named(hash) || (!saving && candidate_named(hash))
-        || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
+/* What this request uses, and copies from one entry to the other. */
+static bool request_names(const uint8_t hash[SHA256_SIZE]) {
+    return candidate_named(hash) || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
 }
 
-static int rooted(const uint8_t hash[SHA256_SIZE]) {
-    return older_needs(hash) || running_binary(hash) || candidate_named(hash);
+/* What an older init, or Bedrock's boot of a slot, can look up by itself. */
+static bool older_needs(const uint8_t hash[SHA256_SIZE]) {
+    return pins_naming(hash) != 0 || slot_named(hash);
+}
+
+static bool rooted(const uint8_t hash[SHA256_SIZE]) {
+    return request_names(hash) || older_needs(hash) || running_binary(hash);
 }
 
 static int64_t object_holding(const uint8_t hash[SHA256_SIZE]);
@@ -4768,17 +4772,18 @@ static int64_t object_holding(const uint8_t hash[SHA256_SIZE]) {
     return -1;
 }
 
-/* The entry under hash deleted and its Space retired, in one COMMIT
+/* The entry of kind under hash deleted and its Space retired, in one COMMIT
  * (sweep_delete), after a read found it is not what its key names; the
  * pins stay, since a pin may name a hash the cache does not hold. No
  * sweep is under way where a read drops an entry, so doomed[] is free.
  * 0, or the error with the entry as it was. */
-static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
+static int64_t entry_drop_at(uint8_t kind, const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e = { 0 };
-    doomed[0].key_len = BINARY_KEY;
-    int64_t t = entry_find(hash, doomed[0].key, &e);
+    int64_t             t = entry_at(kind, hash, &e);
     if (t < 0 && t != INIT_E_NOBINARY && t != KV_E_CORRUPT)
         return t;
+    cache_key(doomed[0].key, kind, hash);
+    doomed[0].key_len = BINARY_KEY;
     int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
     int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cache, 1);
@@ -4788,6 +4793,25 @@ static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     }
     garbage = 1; /* its pages are a compaction's to free */
     return 0;
+}
+
+/* The entry that entry_get finds, whose bytes are not the hash's. */
+static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
+    struct binary_entry e;
+    return entry_drop_at(
+        entry_at(SAVED_ENTRY, hash, &e) == INIT_E_NOBINARY ? BINARY_ENTRY : SAVED_ENTRY, hash);
+}
+
+/* 1 when the entry of kind under hash reads as the hash's bytes, 0 when
+ * there is none, or one that did not and is now deleted, or the error. */
+static int64_t entry_sound(uint8_t kind, const uint8_t hash[SHA256_SIZE]) {
+    struct binary_entry e;
+    int64_t             r = entry_at(kind, hash, &e);
+    if (r == 0)
+        r = cell_binary_read(&e, hash, 0, NULL);
+    if (r == KV_E_CORRUPT)
+        return entry_drop_at(kind, hash);
+    return r == INIT_E_NOBINARY ? 0 : r < 0 ? r : 1;
 }
 
 /* A direct app's runtime is an ordinary byte hash, available through
@@ -4951,44 +4975,50 @@ static int64_t draft_commit(struct draft* d, uint8_t kind, const uint8_t hash[SH
     return 0;
 }
 
+static int64_t saved_needed(const uint8_t hash[32], uint64_t size);
+static int64_t entry_has(uint8_t kind, const uint8_t hash[32]);
+static int64_t entry_copy(uint8_t kind, const uint8_t hash[32], int64_t keep);
+
+/* The entries that draft d's bytes should have under hash and lack: a bit
+ * for the one that older inits read and one for a saved program's, or the
+ * error. A damaged entry is deleted here, and so lacked. Bytes that no
+ * saved program needs go where older inits find them. */
+enum { LACKS_OLDER = 1, LACKS_SAVED = 2 };
+static int64_t draft_lacks(const struct draft* d, const uint8_t hash[SHA256_SIZE]) {
+    int64_t had = entry_has(BINARY_ENTRY, hash);
+    int64_t older = had < 0 ? had : entry_sound(BINARY_ENTRY, hash);
+    int64_t own = older < 0 ? older : entry_sound(SAVED_ENTRY, hash);
+    int64_t needed = own < 0 ? own : saved_needed(hash, d->size);
+    if (needed < 0)
+        return needed;
+    bool named = pins_naming(hash) || slot_hashes_load() < 0 || slot_named(hash);
+    return (!older && (had || named || !needed) ? LACKS_OLDER : 0)
+         | (!own && needed ? LACKS_SAVED : 0);
+}
+
 /* The whole draft d, whose bytes are hash's, stored under hash, and the
- * draft ended. 1 when the cache holds those bytes there already: an entry
- * of the draft's size whose object is in the pool, filled from bytes that
- * hashed to it, or whose Space reads as the hash's. Else anything under
- * the hash is dropped first, so that a push repairs, and the draft
- * committed (draft_commit) when the caps have room for it (room): 0. Or
- * the error with the cache as it was. */
-static uint8_t repair_kind(const uint8_t hash[32], uint64_t size);
+ * draft ended: 1 when the cache holds those bytes already in each entry
+ * they need. Else what is damaged or missing is written, so that a push
+ * repairs, when the caps have room for it (room): 0. Or the error. */
 static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
-    struct binary_entry e;
-    int64_t             r = d->space != 0 && d->at == d->size ? entry_get(hash, &e) : SYS_E_INVALID;
-    if (r == 0) {
-        r = e.size != d->size ? KV_E_CORRUPT
-          : object_holding(hash) >= 0
-              ? 0
-              : cell_binary_read(&e, hash, 0, NULL);
-        if (r == 0) {
-            draft_drop(d);
-            return 1;
-        }
+    int64_t lacks = d->space != 0 && d->at == d->size ? draft_lacks(d, hash) : SYS_E_INVALID;
+    if (lacks <= 0) {
+        draft_drop(d);
+        return lacks < 0 ? lacks : 1;
     }
-    if (r == KV_E_CORRUPT) {
-        r = entry_drop(hash);
-        r = r < 0 ? r : INIT_E_NOBINARY;
-    }
-    if (r == INIT_E_NOBINARY) {
-        draft_runtime = runtime_digest(d->base, d->size);
-        draft_kept_runtime = false;
-        r = room(d->size);
-        if (r == 0)
-            r = draft_commit(d, repair_kind(hash, d->size), hash);
-        /* A refused draft never installs the edge that just protected
-         * this runtime. Let the next write reclaim it under pressure. */
-        if (r < 0 && draft_kept_runtime)
-            garbage = 1;
-        draft_runtime = NULL;
-    }
+    draft_runtime = runtime_digest(d->base, d->size);
+    draft_kept_runtime = false;
+    int64_t r = room(d->size);
+    if (r == 0)
+        r = draft_commit(d, lacks & LACKS_SAVED ? SAVED_ENTRY : BINARY_ENTRY, hash);
+    /* A refused draft never installs the edge that just protected
+     * this runtime. Let the next write reclaim it under pressure. */
+    if (r < 0 && draft_kept_runtime)
+        garbage = 1;
+    draft_runtime = NULL;
     draft_drop(d);
+    if (r == 0 && lacks == (LACKS_OLDER | LACKS_SAVED))
+        r = entry_copy(BINARY_ENTRY, hash, preparing_object);
     return r;
 }
 
@@ -6087,21 +6117,29 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
         if (len >= SYS_BOOT_LINE_MAX || line_parse(q->name, len, &r) < 0
             || ((r.has[ROLE_COMPOSITOR] || r.has[ROLE_HOME]) && !r.has[ROLE_GPU]))
             return SYS_E_INVALID;
-        for (uint32_t k = 0; k < ROOT_ROLES; k++) {
+        memcpy(h.bedrock_hash, q->hash, 32);
+        memcpy(h.init_hash, q->init_hash, 32);
+        /* A copy can collect. The roles before it stay. */
+        struct staging_roots candidate = { .slot = &h };
+        for (uint32_t k = 0; k < ROOT_ROLES; k++)
+            if (r.has[k])
+                memcpy(
+                    candidate.selection.entries[candidate.selection.count++].binary, r.hash[k], 32);
+        staging = &candidate;
+        int64_t kept = 0;
+        for (uint32_t k = 0; k < ROOT_ROLES && kept == 0; k++) {
             struct binary_entry e;
-            int64_t             kept = r.has[k] ? entry_get(r.hash[k], &e) : 0;
+            kept = r.has[k] ? entry_get(r.hash[k], &e) : 0;
             if (kept == KV_E_CORRUPT) {
                 (void)entry_drop(r.hash[k]);
             }
             if (kept == 0 && r.has[k])
                 kept = entry_copy(BINARY_ENTRY, r.hash[k], -1);
-            if (kept < 0) {
-                return kept;
-            }
         }
+        staging = NULL;
+        if (kept < 0)
+            return kept;
         h.version = SYS_BOOT_SLOT_VERSION;
-        memcpy(h.bedrock_hash, q->hash, 32);
-        memcpy(h.init_hash, q->init_hash, 32);
         h.line_len = (uint32_t)len;
         memcpy(h.line, q->name, len);
         root_hash(&h, h.root);

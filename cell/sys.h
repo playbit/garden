@@ -130,8 +130,9 @@
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
 /* SHA-256 over the runtime target, exports and bytes (tools/cell-runtime.py).
- * A root supplied by init may select another exact build at CELL_SPAWN.
- * Otherwise the embedded version applies. A fork keeps its parent's. */
+ * A root supplied by init may select another exact build at CELL_SPAWN,
+ * and a selected program runs on the one its Image holds. Otherwise the
+ * embedded version applies. A fork keeps its parent's. */
 #define SYS_BINARY_RUNTIME 24
 /* The hashed artifact is packed little-endian. The tag with NUL, the
  * 4-byte ISA word and three 7-byte NUL-terminated names each followed
@@ -1200,7 +1201,7 @@
  * equals binary, no assets), 0 for a G program linked against Bedrock's
  * own runtime. Another program supplies the runtime artifact its header
  * names: f = READ handle to its frozen Memory, d's high half its bytes.
- * The Image holds it for every start and child of that program. c..e
+ * The Image holds it for every start of that program. c..e
  * zero with f = 0 or 1 probes for a live binding, returning zero on a
  * miss. Success gives an Image handle.
  * SELECT takes a = Instance, b = IPA of c sys_program_rows, d = IPA of

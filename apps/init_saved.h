@@ -100,43 +100,55 @@ static int64_t incomplete(int64_t r) {
 }
 
 /* The runtime that the binary with the entry key names into id, read in
- * transaction t: 0, INIT_E_INCOMPLETE without one, or the store's error. */
+ * transaction t: 0, INIT_E_INCOMPLETE without one or with a header that
+ * cannot be read, or the store's error. */
 static int64_t entry_runtime(int64_t t, const uint8_t key[BINARY_KEY], uint8_t id[32]) {
     uint8_t        prefix[CACHE_PREFIX];
     int64_t        size = cache_prefix(cache, t, key, prefix);
     const uint8_t* at = size > 0 ? runtime_digest(prefix, (uint64_t)size) : NULL;
     if (!at)
-        return size < 0 ? size : INIT_E_INCOMPLETE;
+        return size < 0 && size != SYS_E_IO ? size : INIT_E_INCOMPLETE;
     memcpy(id, at, 32);
     return 0;
 }
 
-/* Whether the cache has an entry for every part of h: 0, INIT_E_INCOMPLETE,
- * or the store's error. With own, for every part an entry that no older
- * init can delete. Reads the index and the binaries' headers. */
-static int64_t saved_whole(const struct sys_boot_slot* h, bool own) {
-    uint32_t count = h->program_count - h->has_catalog;
-    for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
+/* The same for a saved program's binary. */
+static int64_t binary_runtime(const uint8_t hash[32], uint8_t id[32]) {
+    uint8_t key[BINARY_KEY];
+    cache_key(key, SAVED_ENTRY, hash);
+    int64_t t = cache_read();
+    if (t < 0)
+        return t;
+    int64_t r = entry_runtime(t, key, id);
+    (void)kv_end_read(cache, t);
+    return r;
+}
+
+/* Whether every part of h has an entry of its own, which no older init can
+ * delete: 0, INIT_E_INCOMPLETE, or the store's error. Reads the index and
+ * the binaries' headers. */
+static int64_t saved_whole(const struct sys_boot_slot* h) {
+    int64_t t = cache_read(), r = t < 0 ? t : 0;
+    for (uint32_t i = 0; i < h->program_count && r == 0; i++) { /* Bound: BOOT_PROGRAMS_MAX */
         const struct sys_boot_program* p = &h->programs[i];
         uint8_t                        key[BINARY_KEY], id[32];
-        struct binary_entry            e;
-        int64_t                        r = entry_find(p->binary, key, &e);
-        if (r < 0 || (own && key[0] != SAVED_ENTRY))
-            return r < 0 ? incomplete(r) : INIT_E_INCOMPLETE;
-        if (i >= count || !memcmp(p->code, p->binary, 32))
+        const uint8_t*                 value;
+        cache_key(key, SAVED_ENTRY, p->binary);
+        r = kv_get(cache, t, key, sizeof key, &value);
+        if (r < 0 || i >= h->program_count - h->has_catalog || !memcmp(p->code, p->binary, 32)) {
+            r = r < 0 ? r : 0;
             continue;
-        int64_t t = cache_read();
-        if (t < 0)
-            return t;
+        }
         r = entry_runtime(t, key, id);
-        (void)kv_end_read(cache, t);
         if (r < 0)
-            return r;
-        r = entry_find(id, key, &e);
-        if (r < 0 || (own && key[0] != SAVED_ENTRY))
-            return r < 0 ? incomplete(r) : INIT_E_INCOMPLETE;
+            continue;
+        cache_key(key, SAVED_ENTRY, id);
+        r = kv_get(cache, t, key, sizeof key, &value);
+        r = r < 0 ? r : 0;
     }
-    return 0;
+    if (t >= 0)
+        (void)kv_end_read(cache, t);
+    return incomplete(r);
 }
 
 /* The pin that names a saved program: app/<label> of a named start or
@@ -168,39 +180,6 @@ static int64_t saved_named(const struct saved_name* name, struct sys_boot_slot* 
     r = saved_find(cache, t, id, h);
     (void)kv_end_read(cache, t);
     return r;
-}
-
-/* Whether a pin other than name's own names hash. */
-static bool pinned_beside(const struct saved_name* name, const uint8_t hash[32]) {
-    int64_t own = pin_find(name->at, name->len);
-    return pins_naming(hash) - (own >= 0 && !memcmp(pins[own].hash, hash, 32));
-}
-
-/* Whether an older init follows compiled rows from a pin other than
- * name's own. Such a pin is no saved program's, and what its rows reach can
- * be any binary. An error is a yes, which only costs copies. */
-static bool older_rows(const struct saved_name* name) {
-    int64_t t = cache_read();
-    if (t < 0)
-        return true;
-    struct kv_cursor c;
-    uint8_t          prefix = BINARY_ENTRY;
-    bool             found = false;
-    int64_t          r = kv_seek(cache, t, &c, &prefix, 1);
-    for (uint64_t turn = 0; r == 0 && !found && turn < ENTRIES_MAX && c.key[0] == prefix; turn++) {
-        struct build_metadata m;
-        found = c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
-             && (pinned_beside(name, c.key + 1) || pinned_beside(name, m.binary));
-        r = kv_next(cache, &c);
-    }
-    (void)kv_end_read(cache, t);
-    return found || (r < 0 && r != KV_E_NOTFOUND);
-}
-
-/* Whether something other than name's own pin has an older init look the
- * binary up. A slot that cannot be read may name anything. */
-static bool older_reads(const uint8_t hash[32], const struct saved_name* name) {
-    return pinned_beside(name, hash) || slot_hashes_load() < 0 || slot_named(hash);
 }
 
 /* The blobs and the runtime that one chosen binary names. */
@@ -235,10 +214,10 @@ static int64_t saved_needs(
     return r;
 }
 
-/* The choice in saving, made ready to be saved under name: every part in
- * the cache, and those that an older init reads or that are shared runtimes
- * in entries of their own. What is left for the pin's own transaction
- * (saved_put) is to rename the rest and add the record. */
+/* The choice in saving, made ready to be saved under name: every part in an
+ * entry of its own. An entry that older inits read is left as it is: the
+ * next collection takes it unless one of them can still look it up. What
+ * remains for the pin's own transaction is the record (saved_put). */
 static int64_t save_prepare(const struct saved_name* name) {
     struct staging_roots*      c = saving;
     struct sys_boot_slot       before, *h = c->slot;
@@ -248,7 +227,7 @@ static int64_t save_prepare(const struct saved_name* name) {
         return INIT_E_TOOBIG;
     /* The same choice needs no second look at its blobs. */
     if (saved_named(name, &before, id) == 0 && boot_selection(&before, &kept) == 0
-        && kept.count == s->count && saved_whole(&before, true) == 0)
+        && kept.count == s->count && saved_whole(&before) == 0)
     {
         uint32_t i = 0;
         while (i < s->count && !memcmp(kept.entries[i].code, s->entries[i].code, 32)
@@ -266,39 +245,24 @@ static int64_t save_prepare(const struct saved_name* name) {
         r = saved_needs(c, &s->entries[i], &blobs);
     if (r == 0)
         r = retain_choice(h, s, &blobs);
-    bool copies = r == 0 && older_rows(name);
     for (uint32_t i = 0; i < h->program_count && r == 0; i++)
-        if (copies || older_reads(h->programs[i].binary, name))
-            r = entry_copy(SAVED_ENTRY, h->programs[i].binary, preparing_object);
+        r = entry_copy(SAVED_ENTRY, h->programs[i].binary, preparing_object);
     for (uint32_t i = 0; i < c->runtime_count && r == 0; i++)
         r = keep_runtime(SAVED_ENTRY, c->runtimes[i], preparing_object);
     c->write = r == 0;
     return r;
 }
 
-/* In the pin's transaction: each binary's entry under its saved key, the
- * same Space, and the record. Whatever stops the run, the name has all of
- * it or none. */
+/* The record, in the pin's transaction: whatever stops the run, the name
+ * has all of it or none. */
 static int64_t saved_put(int64_t writer, const struct sys_boot_slot* h) {
-    uint8_t key[BINARY_KEY];
+    uint8_t        key[BINARY_KEY];
+    const uint8_t* value;
     for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
-        const uint8_t* value;
         cache_key(key, SAVED_ENTRY, h->programs[i].binary);
         int64_t n = kv_get(cache, writer, key, sizeof key, &value);
-        if (n >= 0)
-            continue;
-        key[0] = BINARY_ENTRY;
-        if (n == KV_E_NOTFOUND)
-            n = kv_get(cache, writer, key, sizeof key, &value);
-        struct binary_entry e;
-        if (n < 0 || (n = entry_read(value, n, &e)) < 0)
+        if (n < 0)
             return incomplete(n);
-        int64_t r = kv_del(cache, writer, key, sizeof key);
-        key[0] = SAVED_ENTRY;
-        if (r == 0)
-            r = kv_put(cache, writer, key, sizeof key, (const uint8_t*)&e, sizeof e);
-        if (r < 0)
-            return r;
     }
     cache_key(key, SAVED_RECORD, h->binding);
     return kv_put(cache, writer, key, sizeof key, (const uint8_t*)h, sizeof *h);
@@ -383,48 +347,55 @@ static void put_hash(const uint8_t hash[32]) {
     put_str(hex);
 }
 
-/* Whether the cache can read the part of name's program that hash names.
- * One that is gone is named, and one that is damaged is dropped too. */
-static bool saved_reads(const struct saved_name* name, const char* part, const uint8_t hash[32]) {
-    struct binary_entry e;
-    int64_t             r = entry_get(hash, &e);
+/* The part of name's program that hash names, read whole and put back from
+ * an older init's entry when its own is gone or damaged: 0, or the error
+ * with a part that is nowhere named on the console. */
+static int64_t part_mend(
+    const struct saved_name* name, const char* part, const uint8_t hash[32], bool runtime) {
+    int64_t r = entry_sound(SAVED_ENTRY, hash);
     if (r == 0)
-        r = cell_binary_read(&e, hash, 0, NULL);
-    if (r == KV_E_CORRUPT)
-        (void)entry_drop(hash);
-    if (r == 0)
-        return true;
+        r = runtime ? keep_runtime(SAVED_ENTRY, hash, -1) : entry_copy(SAVED_ENTRY, hash, -1);
+    r = r > 0 ? 0 : incomplete(r);
+    if (r != INIT_E_INCOMPLETE)
+        return r;
     SAY("init: ");
     put_str(name->at);
     SAY(" is saved without its ");
     put_str(part);
     put_hash(hash);
     SAY("\n");
-    return false;
+    return r;
 }
 
-/* Name the parts of h that are gone and drop those that are damaged, so
- * that a push of the same bytes or a new save puts them back. */
-static void saved_report(const struct saved_name* name, const struct sys_boot_slot* h) {
+/* Mend the parts of h and name those that only a push of the same bytes or
+ * a new save can put back: 0 when it is whole, INIT_E_INCOMPLETE, or what
+ * kept a part from being written. */
+static int64_t saved_mend(const struct saved_name* name, const struct sys_boot_slot* h) {
     uint32_t count = h->program_count - h->has_catalog;
     uint8_t  last[32] = { 0 };
+    int64_t  whole = 0;
+    /* A write can collect, which spares the older entry of a part only
+     * once its own is gone. So drop what is damaged before the first. */
+    for (uint32_t i = 0; i < h->program_count && whole == 0; i++) { /* Bound: BOOT_PROGRAMS_MAX */
+        int64_t r = entry_sound(SAVED_ENTRY, h->programs[i].binary);
+        whole = r < 0 ? r : 0;
+    }
+    if (whole < 0)
+        return whole;
     for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
         const struct sys_boot_program* p = &h->programs[i];
-        uint8_t                        key[BINARY_KEY], id[32];
-        struct binary_entry            e;
-        if (!saved_reads(name, "binary ", p->binary) || i >= count
-            || !memcmp(p->code, p->binary, 32) || entry_find(p->binary, key, &e) < 0)
-            continue;
-        int64_t t = cache_read();
-        if (t < 0)
-            return;
-        int64_t r = entry_runtime(t, key, id);
-        (void)kv_end_read(cache, t);
-        if (r < 0 || !memcmp(id, last, 32))
-            continue; /* the programs share one, as a rule */
-        memcpy(last, id, 32);
-        (void)saved_reads(name, "runtime ", id);
+        uint8_t                        id[32];
+        int64_t                        r = part_mend(name, "binary ", p->binary, false);
+        if (r == 0 && i < count && memcmp(p->code, p->binary, 32)) {
+            r = binary_runtime(p->binary, id);
+            if (r == 0 && memcmp(id, last, 32)) /* the programs share one, as a rule */
+                r = part_mend(name, "runtime ", id, true);
+            memcpy(last, id, 32);
+        }
+        if (r < 0 && whole != INIT_E_INCOMPLETE)
+            whole = r;
     }
+    return whole;
 }
 
 static int64_t saved_open(const struct sys_boot_slot* h, struct boot_program* out) {
@@ -456,10 +427,32 @@ static int64_t saved_open(const struct sys_boot_slot* h, struct boot_program* ou
     return o;
 }
 
+/* The saved program h of name opened (saved_open). When a part of its own
+ * is gone or damaged it is mended first, or refused with the part named.
+ * Nothing is ever taken in place of a part. */
+static int64_t saved_run(
+    const struct saved_name* name, const struct sys_boot_slot* h, struct boot_program* program) {
+    int64_t r = saved_whole(h);
+    if (r == 0)
+        r = incomplete(saved_open(h, program));
+    if (r != INIT_E_INCOMPLETE)
+        return r;
+    /* Without room for a copy it still runs from the older entry. */
+    r = saved_mend(name, h);
+    if (r == INIT_E_INCOMPLETE)
+        return r;
+    r = incomplete(saved_open(h, program));
+    if (r == INIT_E_INCOMPLETE) {
+        SAY("init: ");
+        put_str(name->at);
+        SAY(" has its binaries, but they need blobs that are not here\n");
+    }
+    return r;
+}
+
 /* START of what label saved, asked for by its root's binary or, with
  * by_code, its root's code: the object, KV_E_NOTFOUND when label saved
- * something else, or the refusal. Nothing is ever taken in place of a part
- * that is missing. */
+ * something else, or the refusal. */
 static int64_t saved_start(
     const char*          label,
     const uint8_t        hash[32],
@@ -480,12 +473,24 @@ static int64_t saved_start(
         return r;
     if (memcmp(by_code ? h.programs[0].code : h.programs[0].binary, hash, 32))
         return KV_E_NOTFOUND;
-    r = incomplete(saved_open(&h, program));
-    if (r == INIT_E_INCOMPLETE)
-        saved_report(&name, &h);
+    r = saved_run(&name, &h, program);
     if (r >= 0)
         memcpy(pinned, id, 32);
     return r;
+}
+
+/* An older init reads a pin by hash too, and finds only entries of its own:
+ * one for the binary and one for the runtime it is linked against. */
+static int64_t pin_bytes(const uint8_t hash[32]) {
+    int64_t r = entry_has(SAVED_ENTRY, hash);
+    if (r <= 0)
+        return r;
+    uint8_t id[32];
+    r = entry_copy(BINARY_ENTRY, hash, preparing_object);
+    if (r < 0 || binary_runtime(hash, id) < 0)
+        return r; /* an asset, a C binary or a runtime names none */
+    r = entry_has(SAVED_ENTRY, id);
+    return r > 0 ? entry_copy(BINARY_ENTRY, id, preparing_object) : r;
 }
 
 /* Whether hash is a binary of the saved program h or, for bytes no larger
@@ -503,14 +508,14 @@ static bool saved_part(
     return false;
 }
 
-/* The key for size bytes that the cache lacks. A saved program's part goes
- * back out of an older init's reach, unless that init also looks it up. */
-static uint8_t repair_kind(const uint8_t hash[32], uint64_t size) {
-    if (pins_read() < 0 || pins_naming(hash) || slot_hashes_load() < 0 || slot_named(hash))
-        return BINARY_ENTRY;
-    int64_t t = cache_read();
+/* Whether a saved program needs the size bytes that hash to hash: 1, 0, or
+ * the store's error. */
+static int64_t saved_needed(const uint8_t hash[32], uint64_t size) {
+    int64_t t = pins_read();
+    if (t == 0)
+        t = cache_read();
     if (t < 0)
-        return BINARY_ENTRY;
+        return t;
     struct kv_cursor c;
     uint8_t          prefix = SAVED_RECORD;
     bool             found = false;
@@ -522,7 +527,7 @@ static uint8_t repair_kind(const uint8_t hash[32], uint64_t size) {
         r = kv_next(cache, &c);
     }
     (void)kv_end_read(cache, t);
-    return found ? SAVED_ENTRY : BINARY_ENTRY;
+    return r < 0 && r != KV_E_NOTFOUND ? r : found;
 }
 
 /* ---- Holds: a saved program with no cell, for an installed revision ----- */
@@ -553,7 +558,7 @@ static int64_t hold_status(const struct build_choice* choice) {
     struct saved_name    name = hold_name(choice);
     int64_t              r = hold_find(&name, &h);
     if (r == 0)
-        r = saved_whole(&h, false);
+        r = saved_whole(&h);
     return r == 0 ? 1 : r == KV_E_NOTFOUND ? 0 : r;
 }
 
@@ -566,9 +571,7 @@ static int64_t hold_open(const struct build_choice* choice) {
     int64_t              r = hold_find(&name, &h);
     if (r < 0)
         return r;
-    r = incomplete(saved_open(&h, &program));
-    if (r == INIT_E_INCOMPLETE)
-        saved_report(&name, &h);
+    r = saved_run(&name, &h, &program);
     return r < 0 ? r : program.handle;
 }
 
