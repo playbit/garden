@@ -235,8 +235,12 @@ calls](../src/sys/compiler/validate.g).
 
 G reports the first type error of a statement. C may go on in the same
 statement and add more, some of which only follow from the first. A
-program that either refuses the other refuses too, but for one: C lets no
-`opt opt ref` leave the block that binds it, wherever the reference points.
+program that either refuses the other refuses too, but for three kinds that
+only C refuses. C lets no `opt opt ref` leave the block that binds it,
+wherever the reference points. C counts what the initializers of all the
+prelude's printers read as stores of every program that prints. G counts
+only the printers in use, until the program is frozen. C also applies the
+limit of 31 storage namespaces to each program that another one starts.
 In a single file C also checks the prelude functions that nothing reaches. A
 file that names a global `int` fails there.
 

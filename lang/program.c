@@ -489,7 +489,7 @@ uint32_t roots_bindings(struct program* p, uint32_t n, uint32_t g, const char* w
             "%s %s %.*s",
             word,
             (mask & 1u << refused) ? "writes" : "needs",
-            tok_len(ck, tok),
+            (int)ck->u->toks[tok].len,
             tok_text(ck, tok));
         return 0;
     }
