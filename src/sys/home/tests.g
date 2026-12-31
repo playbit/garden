@@ -385,8 +385,8 @@ fn expect size int -> bool = {
 const POLL int = 200
 
 -- Called before the main loop waits. What a cell printed and how it ended
--- stay with its incarnation until another takes its slot, so Home asks for
--- both at once and never for another cell's.
+-- stay with its incarnation, so Home asks for both at once and never for
+-- another cell's.
 fn advance g ref std.gateway.Gateway = {
   if !awake then recover ()
   if let p = pending then if projects.seen (projects.find data.threads[int p.ask.thread].filesystem) p.look then {

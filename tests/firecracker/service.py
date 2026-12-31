@@ -675,11 +675,8 @@ def replies(bench):
         guest.close()
         bench.start()
         end = Client(bench).outcome(a, ask)
-        if reused:
-            check("then its end is unknown", end.state == UNKNOWN and end.evidence == 0 and not end.output, end)
-        else:
-            check("the guest still knows how", end.state == COMPLETED and end.evidence == INSPECTED and end.code == 0
-                  and "cell_stop: ok" in printed(end), end)
+        check("the guest still knows how", end.state == COMPLETED and end.evidence == INSPECTED and end.code == 0
+              and "cell_stop: ok" in printed(end), end)
         check("and asking again does not change it or start it",
               vars(Client(bench).launch(a, ask, job)) == vars(end), end)
         Client(bench).release(a)
