@@ -1282,7 +1282,7 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
         && stamp > closed_at)
     {
         if (!toggles && boot_until && d->contacts.enabled)
-            boot_gesture(d, now);
+            boot_gesture(d, bedrock_now_ns());
         uint16_t key = review_touch(d, toggles, &stamp);
         if (key == F12)
             review_toggle(stamp, now, &toggles);
