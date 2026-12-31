@@ -394,6 +394,129 @@ static void streams(struct endpoint conn, struct endpoint first) {
     release(local_reset);
 }
 
+/* The provider's ENDPOINTS (src/sys/quic.g). */
+#define ENDPOINTS 32
+
+/* Write until the unread echo fills every buffer on the way. */
+static uint32_t stuff(struct endpoint s) {
+    uint32_t sent = 0;
+    for (unsigned idle = 0; idle < 64;) {
+        uint32_t r = write_bytes(s, sent, QUIC_DATA_MAX);
+        EXPECT(r == QUIC_OK || r == QUIC_AGAIN, "write without reading");
+        sent += r == QUIC_OK ? QUIC_DATA_MAX : 0;
+        idle = r == QUIC_OK ? 0 : idle + 1;
+        EXPECT(sent < 1 << 20, "unread echo is bounded");
+    }
+    return sent;
+}
+
+/* Open 1, 5, 12 and every stream the provider can issue, and reuse each
+ * place. Then leave all but one unread, and lose the connection. */
+static void capacity(int64_t service, struct endpoint conn) {
+    static struct endpoint open[ENDPOINTS];
+    static uint32_t        sent[ENDPOINTS];
+    const uint32_t         counts[] = { 1, 5, 12, ENDPOINTS, ENDPOINTS };
+    for (unsigned c = 0; c < sizeof counts / sizeof counts[0]; c++) {
+        uint64_t start = now_ns();
+        for (uint32_t i = 0; i < counts[c]; i++) {
+            open[i] = stream(conn, QUIC_OPEN);
+            EXPECT(write_bytes(open[i], 0, QUIC_DATA_MAX) == QUIC_OK, "write on each stream");
+        }
+        if (counts[c] == ENDPOINTS) {
+            EXPECT(command(conn, QUIC_OPEN, 0) == QUIC_AGAIN, "one stream too many");
+            finish_echo(open[0], 0, QUIC_DATA_MAX);
+            EXPECT(command(conn, QUIC_OPEN, 0) == QUIC_OK, "a closed stream makes room");
+            open[0] = received;
+            EXPECT(write_bytes(open[0], 0, QUIC_DATA_MAX) == QUIC_OK, "write on its successor");
+        }
+        for (uint32_t i = counts[c]; i-- > 0;)
+            finish_echo(open[i], 0, QUIC_DATA_MAX);
+        SAY("quic caller: ");
+        say_number(counts[c]);
+        SAY(" streams opened, echoed and closed in ");
+        say_number(now_ns() - start);
+        SAY(" ns\n");
+    }
+    uint32_t unread = 0;
+    for (uint32_t i = 0; i < ENDPOINTS; i++)
+        open[i] = stream(conn, QUIC_OPEN);
+    struct endpoint live = open[ENDPOINTS - 1];
+    /* Every connection beside every stream is the most Channels it holds. */
+    struct endpoint others[4];
+    for (uint32_t i = 0; i < 4; i++) {
+        uint32_t status = connect_peer(
+            service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca);
+        EXPECT(status == (i < 3 ? QUIC_OK : QUIC_AGAIN), "all connections beside all streams");
+        others[i] = received;
+    }
+    for (uint32_t i = 0; i < 3; i++) {
+        EXPECT(command(others[i], QUIC_OPEN, 0) == QUIC_AGAIN, "streams are shared");
+        release(others[i]);
+    }
+    for (uint32_t i = 0; i < ENDPOINTS - 1; i++) {
+        sent[i] = stuff(open[i]);
+        unread += sent[i];
+    }
+    uint32_t done = 0;
+    uint64_t longest = 0;
+    for (uint32_t i = 0; i < 64; i++) {
+        uint64_t start = now_ns();
+        EXPECT(write_bytes(live, i, 1) == QUIC_OK, "write beside unread streams");
+        uint32_t r;
+        do {
+            r = read_bytes(live, &done, i + 1);
+        } while (r == QUIC_AGAIN);
+        EXPECT(r == QUIC_OK && done == i + 1, "echo beside unread streams");
+        uint64_t took = now_ns() - start;
+        longest = took > longest ? took : longest;
+    }
+    SAY("quic caller: ");
+    say_number(unread);
+    SAY(" bytes written on 31 unread streams, longest echo beside them ");
+    say_number(longest);
+    SAY(" ns\n");
+    /* Half are read to their end. The peer then closes the connection, and
+     * what had arrived for the others is still theirs to read. */
+    for (uint32_t i = 0; i < ENDPOINTS / 2; i++)
+        finish_echo(open[i], 0, sent[i]);
+    EXPECT(write_bytes(live, 64, 1) == QUIC_OK, "ask for the close");
+    uint32_t r;
+    do {
+        r = command(live, QUIC_READ, 0);
+    } while (r == QUIC_AGAIN || r == QUIC_OK);
+    EXPECT(r == QUIC_LOST, "the peer closed");
+    release(live);
+    /* The 15 unread streams still hold their places on a new connection. */
+    EXPECT(
+        connect_peer(service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
+            == QUIC_OK,
+        "connect beside unread streams");
+    struct endpoint next = received;
+    static struct endpoint fresh[ENDPOINTS];
+    uint32_t               count = 0;
+    while ((r = command(next, QUIC_OPEN, 0)) == QUIC_OK)
+        fresh[count++] = received;
+    EXPECT(r == QUIC_AGAIN && count == ENDPOINTS / 2 + 1, "unread streams keep their places");
+    release(open[ENDPOINTS - 2]);
+    one_echo(stream(next, QUIC_OPEN));
+    while (count > 0)
+        release(fresh[--count]);
+    release(next);
+    uint32_t kept = 0;
+    for (uint32_t i = ENDPOINTS / 2; i < ENDPOINTS - 2; i++) {
+        done = 0;
+        do {
+            r = read_bytes(open[i], &done, sent[i]);
+        } while (r == QUIC_OK);
+        EXPECT(r == QUIC_LOST && done != 0, "unread bytes outlive the connection");
+        kept += done;
+        release(open[i]);
+    }
+    SAY("quic caller: ");
+    say_number(kept);
+    SAY(" unread bytes on 14 streams outlived their connection\n");
+}
+
 static uint32_t read_ready(struct endpoint s) {
     uint32_t status;
     do {
@@ -613,6 +736,13 @@ void cell_main(const struct sys_boot_info* boot) {
         SAY("quic caller: CONNECT ");
         say_number((cell_ticks() - start) * 1000000000 / cell_ticks_per_second());
         SAY(" ns\n");
+    }
+    if (CASE("capacity")) {
+        capacity(service, conn);
+        release(conn);
+        drop(service);
+        SAY("quic caller: PASS capacity\n");
+        cell_exit(0);
     }
     struct endpoint s = stream(conn, CASE("implicit") ? QUIC_ACCEPT : QUIC_OPEN);
     if (CASE("implicit")) {
