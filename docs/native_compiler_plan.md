@@ -103,8 +103,9 @@ explicit build and in CI.
    Running tests alone on another Mac [did not pay](measurements/hosted-test-batch.md):
    up to 46 built tests finished sooner on a local instance that stays up.
    [Compiling and testing in one Garden](measurements/combined-test-batch.md) did
-   after an edit, by about a second here and more on another Mac. Compare
-   keeping the compiler VM between builds before taking it. The entry
+   after an edit, by about a second here and more on another Mac. Here a
+   compiler VM that stays up between builds has most of that for a tenth
+   of the code, so do that first. The entry
    lists the 48 tests that qualify and what an ordinary supervisor still
    lacks: a program from new bytes, a budget and fresh data for each
    test, and its output.

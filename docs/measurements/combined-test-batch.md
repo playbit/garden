@@ -7,6 +7,9 @@ and 1.4 s on another, in 8 of 8. **Compile where the tests run.** With nine
 tests the other Mac beat a worker of its size here only in rounds where this one
 was slow, with 48 in 3 of 4. With nothing to compile, nine tests gained 0.2 s.
 
+On one Mac a compiler VM that stays up between builds has most of that gain, for about
+a tenth of the code. **Do that first.** The supervisor is for tests on another machine.
+
 Both Macs were busy with other work. An idle one was not measured, and nothing
 ran on Graviton. The supervisor is an experiment on a branch, not on main.
 
@@ -137,6 +140,34 @@ After an edit, in the same round:
 | built and run here, 1 vCPU | 0.77, in 3 of 4 rounds | −0.45, in 2 of 4 rounds | 1.63, in 4 of 4 rounds |
 | built and run here, 4 vCPUs | 0.97, in 3 of 4 rounds | 0.33, in 3 of 4 rounds | 1.92, in 4 of 4 rounds |
 
+## Keeping the compiler VM
+
+The simpler change: today's build and driver, but the compiler's VM stays up and takes
+one build after the other. [It](https://github.com/playbit/garden/blob/4fd9c175aead88b596f7f651c10646b23c191be9/tests/suite-keep.py) is a loop in the VM's
+first cell and a process here that holds the connection, 130 lines. The VM has 1 vCPU
+and 512 MiB, as the supervisor. A run of its own, eight rounds of nine tests at load 115
+to 179 and four of 48 at 96 to 138, so compare within this table only.
+
+| Seconds | 9: cold | 9: unchanged | 9: one edited | 48: one edited |
+|---|---:|---:|---:|---:|
+| A compiler VM a build, run here | 3.72 (2.54–9.31) | 1.81 (1.47–3.13) | 4.88 (3.16–8.25) | 10.01 (9.48–12.22) |
+| The VM kept, run here | 5.04 (2.93–9.14) | 1.76 (1.40–3.24) | 3.64 (2.78–6.23) | 8.44 (8.07–14.25) |
+| Supervisor here | 3.93 (2.54–8.84) | 1.59 (1.09–3.30) | 3.74 (2.39–4.97) | 8.44 (7.97–12.86) |
+| Supervisor there | 2.37 (1.79–3.55) | 1.49 (1.16–3.39) | 2.27 (1.59–2.72) | 4.22 (4.01–5.01) |
+
+After an edit to one of nine, in the same round, the kept VM was 1.3 s sooner than a VM a
+build, in 8 of 8, and the supervisor here 1.7 s, in 8 of 8. The supervisor was 0.2 s
+sooner than the kept VM, in 5 of 8, and 0.2 s with 48 tests, in 2 of 4. So **on one Mac
+keeping the VM has most of the gain**. The supervisor on the other Mac was 1.4 s sooner
+than the kept VM here, in 8 of 8, and 4.2 s with 48, in 4 of 4. A kept VM there was not
+measured.
+
+Cold it was no faster, in 3 of 8 rounds: it compiles one program at a time, and a VM a
+build has up to eight vCPUs. The nine programs had the bytes of today's build, twelve edits
+in a row took no longer at the end, and a build after two refused ones had the same bytes.
+A client that leaves in the middle of a build ends this VM, and a new compiler needs a new VM. A build
+tool that kept one would have to handle both.
+
 ## The link
 
 The nine and the 48 tests on the other Mac with nothing to compile, and a delay added
@@ -230,7 +261,6 @@ If a supervisor replaces the present path, the 48 tests no longer need a compile
 a build, a copy of each program on this Mac, its upload, two requests a test or a boot
 a test. Images still need programs exported. Nothing is deleted yet.
 
-Keeping the compiler VM between builds may give part of the same gain with less. That
-was not measured. The supervisor is about 2,000 lines with its client and checks, and it
-stands on a first cell that only a test worker has. So main gets the numbers and not
-the code.
+The supervisor is about 2,000 lines with its client and checks, and it stands on a first
+cell that only a test worker has. On one Mac a [kept compiler VM](#keeping-the-compiler-vm)
+does nearly as well. So main gets the numbers and not the code.
