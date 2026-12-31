@@ -119,7 +119,7 @@ def main():
                 start(candidate, error=True, **options)
                 assert live()[0]["incarnation"] == old["incarnation"]
                 assert saved == [p for p in call("binaries")["pins"] if p["name"] == "app/" + label]
-            assert call("collect")["deleted"] == 3  # with the runtime that large's start kept
+            assert call("collect")["deleted"] == 2
             seen = {first}
             elapsed = []
             for revision in range(1, 101):
@@ -172,7 +172,8 @@ def main():
             wait_log("counter: 3 at generation")
             print("warm byte start", warm.splitlines()[0], flush=True)
             collected = call("collect")
-            assert collected["deleted"] == 100, collected
+            # Two copies of each old edition, and the build's of the two programs that stay saved.
+            assert collected["deleted"] == 202, collected
             listing = call("binaries")
             roots = {p["name"]: p["hash"] for p in listing["pins"]}
             assert roots.keys() == {"app/" + label, "app/plain", "app/counter"} and roots["app/counter"] == byte, roots
