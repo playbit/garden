@@ -419,7 +419,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "home_link:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -494,9 +494,9 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
     if expected[0] == "home_link: met, and known again":
-        starts = (5, 5, 13, 13, 5, 5, 5, 5)
-        nested = {13: 5}
-        child_ends = ("0", "0", None, None, None, "0", None, None)
+        link, transport = (5, 13) if control else (20, 165)
+        starts = (link, link, transport, transport, link, link, link, link)
+        nested = {transport: link}
     if expected[0] == "llm_talk: a conversation grew":
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
