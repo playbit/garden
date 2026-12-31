@@ -149,7 +149,9 @@ def run(host):
             subprocess.run(["node", Path(__file__).with_name("check-store-capture.mjs"),
                             private / "capture", outsiders[0], aid, bid, fresh], check=True)
             # The service conversation ran beside all of this on both Gardens.
+            # B's is from its second boot.
             for guest, lost in ((a, 1), (b, 0)):
+                adapter.wait_log(guest, b"fixture service 0 echoed")
                 log = (pong.BUILD / (guest + ".console")).read_text(errors="replace")
                 ends = re.findall(r"fixture service \d+ ended after (\d+) (.*)", log)
                 assert len(ends) == lost and all("with its account" in end for _, end in ends), ends

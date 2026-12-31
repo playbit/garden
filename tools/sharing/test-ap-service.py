@@ -87,7 +87,7 @@ def exercise(host, private, name):
 
         # An AP without services, reached by the same Resume or a new sign-in.
         step(HOLD, b"AP service held at")
-        restart("0")
+        restart("")
         step(LOST, b"AP service held conversation lost")
         step(UNSUPPORTED, b"AP service unsupported")
         online = ap.count_log(name, b"Garden instances online=1")
