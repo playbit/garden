@@ -40,21 +40,8 @@ Two runs each, `ps` read every 50 ms, all programs compiled anew at
 
 ## What it costs at run time
 
-The image and Garden.app now carry the native `sys.fs`. It opens a project
-with 500 saves in 250 ms, and the one built through C in 147 ms. Reading
-the saves copies many records with slices, and the native runtime does that
-by a table of each type's layout. [Where the time goes](native-slice-copies.md)
-
-| `tests/record-lookup.py`'s project of 500 saves | Median | Range |
-|---|---:|---:|
-| Service through C | 146.7 ms | 145.4–147.4 |
-| Native service | 249.7 ms | 247.0–251.9 |
-
-Twelve boots of each, turn and turn about, on the same kernel, client and
-Bedrock, those of 32607ff62 with 69fed8d6b merged. The service through C is
-`_build/apps/fs.g.bin` of 31927d007, copied beside the native one and named
-in its place on the command line of the test's `project`. Each service opened
-the disk it had made. Load average 5. Home's first frame [does not differ](native-default.md).
+Programs that keep the CPU busy run slower than through C.
+[Execution time through both compilers](native-execution.md)
 
 ## Run it
 

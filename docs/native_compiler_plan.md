@@ -1141,3 +1141,10 @@ paired control. These are proposed budgets. Record actual results
 and review any budget change explicitly before switching the default.
 If a criterion fails, keep the working compiler selected and isolate
 the responsible pass or dependency.
+
+**The execution budget is not met** for [Garden's own programs](measurements/native-execution.md).
+Protecting packets takes 3.5 times as long as through C and describing a
+frame of changing text twice as long. The passes of [N4](#n4-optimize-the-same-loops)
+run on the runtime's three loops only. Give them to the functions of
+programs next, then put small functions in their callers and keep small
+records in registers.
