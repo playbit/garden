@@ -2602,8 +2602,9 @@ once. Aliases follow the target.
 
 Two things have to be on this computer before a drawing opens without a
 compiler or a network. Source keeps the *installed revision*, which is the
-program's source and assets. Init keeps a *hold*, which is the exact binaries
-that revision starts, the editor and every program it can start in turn.
+program's source and assets. Init keeps a [*hold*](store.md#saved-programs),
+which is the exact binaries that revision starts, the editor and every
+program it can start in turn.
 **Keep Offline** on an on-demand drawing asks for the first and then the
 second. It gives the program no file grant and opens no window.
 
@@ -2611,8 +2612,8 @@ second. It gives the program no file grant and opens no window.
 flowchart LR
   F["Personal · Cypress Cove"] -->|Saved program hash| S[Source status]
   S -->|On demand| K[Keep Offline]
-  K -->|1. Install exact revision| S
-  K -->|2. Hold its binaries| H
+  K -->|"First, install the exact revision"| S
+  K -->|"Then hold its binaries"| H
   S -->|Installed| D[Verify OpenFile declaration]
   D -->|Different declaration| X[Incompatible program]
   D -->|Matches| H[Init's hold]
