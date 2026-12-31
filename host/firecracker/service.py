@@ -131,6 +131,9 @@ class Incoming:
         return bool(self.poll.poll(0))
 
 
+BROKEN = (EOFError, OSError, ValueError, struct.error)  # a guest that ended, or that speaks no sense
+
+
 class Guest:
     """A connection to the agent port of one life of a guest."""
 
@@ -194,6 +197,7 @@ class Service:
         self.ledger = Ledger(home / "ledger", config)
         self.changed = asyncio.Event()
         self.streams = {}  # account: how many are open
+        self.pushed = {}  # allocation: when a client last gave it a part of a binary
         self.quiet = {}  # allocation: its boot, how often it was launched in, and since when it has no work
         self.clients = {}  # allocation: the writers of the streams connected to its guest
         self.tasks = set()
@@ -318,7 +322,8 @@ class Service:
                 (self.home / name / "store").unlink(missing_ok=True)
                 self.shorten(run / "console.log")
                 self.ledger.freed(allocation)
-                self.quiet.pop(allocation, None)
+                for each in (self.quiet, self.pushed):
+                    each.pop(allocation, None)
                 self.notify()
                 say(f"{name}: gone, {self.ledger.get(allocation)['reason']}")
             return
@@ -341,7 +346,7 @@ class Service:
             return None
         try:
             return await asyncio.wait_for(question(guest), 5)
-        except (EOFError, OSError, asyncio.TimeoutError):
+        except (*BROKEN, asyncio.TimeoutError):
             return None
         finally:
             guest.close()
@@ -377,19 +382,21 @@ class Service:
     async def idle(self, row):
         """Stop an instance some time after its last work. True if it did."""
         launched, unsettled = self.ledger.work(row["id"])
+        pushed = self.pushed.get(row["id"], 0)
         this, (last, since) = (row["boot"], launched), self.quiet.pop(row["id"], (None, 0))
         if unsettled:
             return False
-        if this != last or now() - since >= row["idle"]:
+        if this != last or now() - max(since, pushed) >= row["idle"]:
             if not await self.empty(row):
                 await asyncio.sleep(.75)
                 return False
             if this == last:
-                # Only a LAUNCH makes work out of none. So if none came while
-                # the guest answered, it is still empty. From here to the end
+                # Only a LAUNCH makes work out of none, and a PUSH tells of one
+                # to come. So if none came while the guest answered, it is still empty. From here to the end
                 # of close() nothing else runs, and after it none is taken.
                 row = self.ledger.get(row["id"])
-                if row["state"] == READY and (row["boot"], *self.ledger.work(row["id"])) == (*this, 0):
+                if row["state"] == READY and (row["boot"], *self.ledger.work(row["id"])) == (*this, 0) \
+                        and self.pushed.get(row["id"], 0) == pushed:
                     self.close(row["id"], IDLE)
                 return True
             since = now()
@@ -456,10 +463,8 @@ class Service:
         target, guest = launch["target"], None
         try:
             if launch["state"] == WAITING:
-                try:
+                with contextlib.suppress(OSError):
                     guest = await Guest.open(run, life)
-                except OSError:
-                    pass
                 if not guest or not self.ledger.dispatch(launch):
                     self.ledger.settle(launch, NEVER)
                     return
@@ -482,14 +487,14 @@ class Service:
                     elif kind == AGENT_COMPLETED:
                         code, flags = struct.unpack_from("<qQ", data, 16)
                         # If this service ended here, the next one would read
-                        # both from the same log.
-                        try:
+                        # both from the same log. Bedrock gives a new cell the
+                        # lowest free slot, and then the output is gone.
+                        output = None
+                        with contextlib.suppress(*BROKEN, asyncio.TimeoutError):
                             output = await asyncio.wait_for(guest.log(target), 10)
-                        except (EOFError, OSError, asyncio.TimeoutError):
-                            output = None
                         self.ledger.settle(launch, COMPLETED, WATCHED, code, flags, output)
                         return
-        except (EOFError, OSError):
+        except BROKEN:
             pass
         finally:
             if guest:
@@ -513,7 +518,7 @@ class Service:
                 if code != LOG_LIVE:
                     self.ledger.settle(launch, COMPLETED, INSPECTED, code, 0, log)
                     return
-            except (EOFError, OSError, asyncio.TimeoutError):
+            except (*BROKEN, asyncio.TimeoutError):
                 pass
             finally:
                 if guest:
@@ -678,7 +683,7 @@ class Service:
             done(OK)
             answered = asyncio.Event()
             works = [asyncio.ensure_future(work) for work in (incoming.ended.wait(), *(
-                (self.records_up(incoming, guest, writer, answered), self.records_down(guest, writer, answered))
+                (self.records_up(row["id"], incoming, guest, writer, answered), self.records_down(guest, writer, answered))
                 if port == AGENT else (self.bytes_up(incoming, guest), self.bytes_down(guest, writer))))]
             await asyncio.wait(works, return_when=asyncio.FIRST_COMPLETED)
             for work in works:
@@ -690,7 +695,7 @@ class Service:
             if clients:
                 clients.discard(writer)
 
-    async def records_up(self, incoming, guest, writer, answered):
+    async def records_up(self, allocation, incoming, guest, writer, answered):
         """One request at a time. What run.py has of a client it drops when the
         client goes, but only if it reads that far: more requests behind the
         first would keep it from that, and the first would still be done."""
@@ -699,6 +704,8 @@ class Service:
             if incoming.left():
                 return
             if kind in PASSED:
+                if kind == PUSH:
+                    self.pushed[allocation] = now()
                 answered.clear()
                 guest.send(kind, payload)
                 await guest.writer.drain()
@@ -754,6 +761,21 @@ class Service:
             await asyncio.sleep(3600)
 
 
+def check(home, config, system):
+    """Refuse an instance here that would else end this service at its first wake."""
+    if "instance" not in system:
+        return
+    instance = system["instance"]
+    if system["port"] != "agent" or not instance["idle"] > 0:
+        raise ValueError("an instance has an agent port and an idle time")
+    if not isinstance(instance["management"], list):
+        raise ValueError("management is a list of names")
+    config["accounts"][instance["account"]], config["sizes"][instance["size"]]
+    # A worker's directory goes with the worker, and the disk under it may.
+    if home in Path(instance["store"]).resolve().parents:
+        raise ValueError(f"its store is not to be in {home}")
+
+
 async def main(home, config, path):
     os.umask(0o077)
     service = Service(home, config)
@@ -777,9 +799,10 @@ if __name__ == "__main__":
     home.mkdir(mode=0o700, exist_ok=True)
     config = json.loads(Path(sys.argv[2]).read_text())
     for name, system in config["systems"].items():
-        # A worker's directory goes with the worker, and the disk under it may.
-        if "instance" in system and home in Path(system["instance"]["store"]).resolve().parents:
-            sys.exit(f"service.py: {name}: its store is not to be in {home}")
+        try:
+            check(home, config, system)
+        except (KeyError, TypeError, ValueError) as error:
+            sys.exit(f"service.py: {name}: {error!r}")
     lock = open(home / "lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

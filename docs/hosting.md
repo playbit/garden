@@ -132,22 +132,29 @@ nobody needs it. An allocation is one stretch of it being up.
 
 - **Wake** is `ACQUIRE` with its name as the system. If it is up already the
   request gets the allocation there is, with that one's deadline, and so do
-  several that come at once. While it stops, the answer waits for that and
-  then starts a new one. The account's limits hold for every wake.
+  several that come at once. An `ALLOCATION` has the `request` that began it,
+  so a client that joined knows it by the allocation. While it stops, the answer
+  waits for that and then starts a new one. The account's limits hold for every
+  wake.
 - **Stop** is `RELEASE`, its deadline, or the end of its last work. It halts in
   order, which flushes its store. Nothing wakes it but an `ACQUIRE`.
 - **Stopped** it has no allocation that is held, so there is no VM and no use to
   count. `LIST` and `INSPECT` read the ledger and wake nothing.
 
-It takes any number of launches up to 1,024 an allocation. The binaries pushed
+It takes up to 1,024 launches an allocation, 16 of them at once. The binaries pushed
 to it are in its store, so after a wake nobody sends them again. A boot is never
 used twice, so what a client held of the last one is refused.
 
 **Without work** for `idle` seconds it stops, with reason 6. Work is a launch
 whose end is not in the ledger yet, and every cell in the guest that is not one
 of those that manage it. So a program that sleeps, waits or is paused keeps it
-up, as does one it left behind and one whose watch was lost. A connected client
+up, as does one it left behind and one whose watch was lost. So does each piece
+of a `PUSH`, which tells of a launch to come. A client that is just connected
 does not, and what it has not read of a result is kept here.
+
+The service asks the guest for its live cells when it gets ready, when its last
+launch ends and before it stops. While a program lives that nobody watches it asks
+every second.
 
 ```mermaid
 sequenceDiagram
@@ -213,7 +220,10 @@ cannot, the launch is unknown. A worker that ended well does not make it a
 success, and nothing sends it again.
 
 `OUTPUT` is `struct sys_log_header` and up to 32 of `struct sys_log_chunk`: the
-last lines, 8 KiB at most. It is kept for `retain` seconds after the end. A
+last lines, 8 KiB at most. It is kept for `retain` seconds after the end. **A
+completed launch without `OUTPUT` lost it:** Bedrock gives the slot of a program
+that ended to the next cell, and the output with it. With one program at a time
+that does not happen. With several, only the exit code is certain. A
 program with more to say hands it over on a stream of its own.
 
 ## When something dies
@@ -260,7 +270,7 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 | `vcpus`, `memory` | what all workers together may hold, in vCPUs and bytes |
 | `sizes` | name: `vcpus` and `memory` |
 | `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer`. A named instance also has `instance`. |
-| `instance` | its `account`, `size` and `store`, the names of the cells that manage it as `management`, and `idle` in seconds, 30 to begin with |
+| `instance` | its `account`, `size` and `store`, the names of the cells that manage it as `management`, and `idle` in seconds. All are needed, and 30 is a good start for `idle`. |
 | `accounts` | account in hex: `workers` at once and `seconds` at most |
 | `retain` | seconds to keep outputs, and the last 64 KiB of a console |
 | `run` | more words for run.py |

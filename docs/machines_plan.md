@@ -528,7 +528,8 @@ workloads and their descendants. Its own management loop and gateway must not
 keep an empty machine running. Use existing completion and cleanup
 events. Avoid scanning all cells, guessing from labels or adding a
 Bedrock timer. The [first provider](hosting.md#a-named-instance) asks for the
-live cells when its last launch ends and once more before it stops. An arbitrary root without a reliable empty signal needs
+live cells when its last launch ends and once more before it stops, and every
+second while a program lives that it does not watch. An arbitrary root without a reliable empty signal needs
 explicit shutdown or expiry.
 
 ```mermaid

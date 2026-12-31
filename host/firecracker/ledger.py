@@ -14,6 +14,9 @@ from hosting import (
 
 WAIT = -1  # acquire's alone: the instance stops, ask again when that is over
 LAUNCHES_MAX = 1024  # of one allocation. An INSPECT names them all.
+# As many at once. Each watch has a connection to run.py, which takes 32 with
+# the clients' 8 streams and this service's own questions.
+WATCHES_MAX = 16
 LISTED = 64  # allocations in one LIST. What runs is among them: limits keep that far below.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS allocations (
@@ -94,7 +97,7 @@ class Ledger:
             if not shape or system not in self.config["systems"] or not 0 < seconds <= limits["seconds"] \
                     or named and (named["account"], named["size"]) != (account.hex(), size):
                 return E_REFUSED, None, False
-            if named and (row := self.holder(system)):
+            if named and (row := self.holder(account, system)):
                 if row["state"] not in (BOOTING, READY):
                     return WAIT, None, False
                 ask(row["id"])
@@ -117,9 +120,11 @@ class Ledger:
             return OK, self.get(allocation), True
         return self.transact(work)
 
-    def holder(self, system):
-        """What has the store of a named instance, also when it stops. None is stopped."""
-        return self.one("SELECT * FROM allocations WHERE system = ? AND freed IS NULL", system)
+    def holder(self, account, system):
+        """What has the store of a named instance, also when it stops. None is stopped.
+        The name may have been another account's or a disposable worker's before."""
+        return self.one("SELECT * FROM allocations WHERE account = ? AND system = ? AND idle IS NOT NULL"
+                        " AND freed IS NULL", account, system)
 
     def owned(self, account, allocation):
         return self.one("SELECT * FROM allocations WHERE id = ? AND account = ?", allocation, account)
@@ -148,7 +153,8 @@ class Ledger:
                 return E_STALE, False
             if row["idle"] is None and self.launches(allocation):
                 return E_SPENT, False  # a disposable worker does one thing
-            if self.work(allocation)[0] >= LAUNCHES_MAX:
+            launches, watched = self.work(allocation)
+            if launches >= LAUNCHES_MAX or watched >= WATCHES_MAX:
                 return E_LIMIT, False
             self.db.execute("INSERT INTO launches (allocation, request, boot, start, state, accepted)"
                             " VALUES (?, ?, ?, ?, ?, ?)", (allocation, request, boot, start, WAITING, now()))
