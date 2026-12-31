@@ -259,6 +259,8 @@ class Bench:
         """Start a program behind the service's back. What it gets tells how
         many cells this life of the guest made before."""
         guest = self.agent(a)
+        while any(label[0] != "/" for _, label in cells(guest).values()):
+            time.sleep(.05)  # one that still runs has its slot, and the next gets another
         said = guest.guest(START, start(self.program(name)))
         guest.close()
         target = next(data for kind, data in said if kind == STARTED)
