@@ -211,6 +211,7 @@ class Boot:
     def __init__(self, args):
         self.args, self.run = args, args.dir.resolve()
         self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}, "lives": {}}
+        self.listeners = {}
         self.vm = None
         self.stopping = None
         self.end = None  # Bedrock's last word, one of BEDROCK_END's, or reset for the kernel's
@@ -233,10 +234,13 @@ class Boot:
             else:
                 writer.close()
 
+        if last := self.listeners.get(name):
+            last.add_done_callback(lambda task: task.result().close())
+            (self.run / f"{self.state['lives'][name]}.sock").unlink()
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(str(self.run / f"{life}.sock"))
         listener.listen()
-        asyncio.ensure_future(asyncio.start_unix_server(client, sock=listener))
+        self.listeners[name] = asyncio.ensure_future(asyncio.start_unix_server(client, sock=listener))
         self.state["lives"][name] = life
         self.save()
         self.stage(name)
@@ -316,6 +320,8 @@ class Boot:
 
     async def start(self):
         args, run = self.args, self.run
+        if args.until and time.time() >= args.until:
+            raise Failure("--until: that time is over")
         if len(str(run / f"{'0' * 32}.sock")) > 100:
             raise Failure(f"--dir: {run} is too long for a Unix socket")
         for path in (args.kernel, args.initramfs):
@@ -367,6 +373,8 @@ class Boot:
                 asyncio.ensure_future(self.end_vm())
             if self.args.timeout:
                 loop.call_later(self.args.timeout, self.stop, "timeout")
+            if self.args.until:
+                loop.call_later(max(0, self.args.until - time.time()), self.stop, "halt")
             # A console that cannot be kept ends the boot too.
             _, status = await asyncio.gather(self.console(self.vm.stdout), self.vm.wait())
             self.stage("ended")
@@ -413,6 +421,7 @@ def main():
     parser.add_argument("--memory", type=int, default=256, help="MiB, which a sandbox reserves whole")
     parser.add_argument("--cpus", type=int, default=1, choices=range(1, 5), help="4 is CONFIG_NR_CPUS")
     parser.add_argument("--timeout", type=float, default=120, help="seconds, 0 for a service")
+    parser.add_argument("--until", type=float, help="when the guest halts in order, in seconds since 1970")
     parser.add_argument("--kvm", action="store_true", help="a microVM on /dev/kvm, for a test without Nitro")
     parser.add_argument("--firecracker", default="firecracker")
     parser.add_argument("kernel", type=Path)

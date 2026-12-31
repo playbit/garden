@@ -221,14 +221,17 @@ class Service:
         left = (row["deadline"] - now()) / 1000
         if left <= 0:
             return False
-        # KillMode=mixed: at the deadline run.py alone gets SIGTERM and halts
-        # the guest, which flushes. What still lives after that is killed. If
+        # run.py halts the guest at the deadline, which flushes, and starts none
+        # after it. RuntimeMaxSec is for a run.py that does not. It counts from
+        # when systemd got to start the unit. KillMode=mixed: then run.py alone
+        # gets SIGTERM, and what still lives after that is killed. If
         # run.py dies, the VM is what is left of the unit, and is killed at once.
         code, out = await tool(
             "systemd-run", "--quiet", f"--unit={self.unit(row['id'])}", "-p", f"RuntimeMaxSec={left:.3f}",
             "-p", "KillMode=mixed", "-p", f"TimeoutStopSec={STOP_SECONDS}", "-p", f"StandardOutput=file:{home / 'said'}",
             "-p", "StandardError=inherit", sys.executable, HERE / "run.py", "--dir", home / "r", "--store", home / "store",
-            "--memory", row["memory"] >> 20, "--cpus", row["vcpus"], "--timeout", 0, *self.config.get("run", []),
+            "--memory", row["memory"] >> 20, "--cpus", row["vcpus"], "--timeout", 0,
+            "--until", row["deadline"] / 1000, *self.config.get("run", []),
             HERE / "Image", HERE / system["initramfs"], system["line"])
         if code:
             say(f"{row['id'].hex()}: systemd-run: {out}")
@@ -629,8 +632,11 @@ class Service:
             await writer.drain()
 
     async def bytes_up(self, incoming, guest):
-        while not incoming.left():
-            guest.writer.write(await incoming.some())
+        while True:
+            data = await incoming.some()
+            if incoming.left():
+                return
+            guest.writer.write(data)
             await guest.writer.drain()
 
     async def bytes_down(self, guest, writer):
