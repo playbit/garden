@@ -137,6 +137,10 @@ fn refusals g ref std.gateway.Gateway, set str, large str = {
 
 const WAITS str = "fn main = {\n  print \"waits: started\\n\"\n  loop { std.time.sleep 1000000000 }\n}\n"
 
+-- Its child holds its own handle, so nothing but the end of the whole test
+-- ends it.
+const KEPT str = "fn child inbox rchan cell, up wchan bool = {\n  let me = try recv inbox\n  try send up true\n  print \"kept: child\\n\"\n  loop { std.time.sleep 1000000000 }\n  let _ = await me\n}\nfn main = {\n  let tx, rx = channel cell 1\n  let up, ready = channel bool 1\n  let c = try spawn cell child rx up\n  try send tx c\n  let _ = try recv ready\n  loop { std.time.sleep 1000000000 }\n}\n"
+
 fn stop g ref std.gateway.Gateway, a ref Answer -> int = {
   assert std.gateway.stop g a.cell a.incarnation
   (answer g).status
@@ -146,10 +150,11 @@ fn stop g ref std.gateway.Gateway, a ref Answer -> int = {
 -- The last one runs on, to end with Home's link. This Home manages
 -- applications. tests.home_source has what one that does not may stop.
 fn tests g ref std.gateway.Gateway, bindings str = {
-  use std.gateway
+  use std.gateway sys.review
   var set = buffer byte
-  sys.review.add (ref set) "bindings" bindings
-  sys.review.add (ref set) "waits.g" WAITS
+  review.add (ref set) "bindings" bindings
+  review.add (ref set) "kept.g" KEPT
+  review.add (ref set) "waits.g" WAITS
   let q = gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "waits.main" set (sha256 set) 0
   for i in 0..4 {
     let mib = if i == 0 then 0 else if i == 1 then gateway.TEST_MIB - 1 else if i == 2 then gateway.TEST_MIB + 1 else gateway.TEST_MIB
@@ -161,7 +166,7 @@ fn tests g ref std.gateway.Gateway, bindings str = {
   var second = run g "waits.main" set true
   assert second.status >= 0 && stop g (ref first) != 0
   assert stop g (ref second) == 0
-  let third = run g "waits.main" set true
+  let third = run g "kept.main" set true
   assert third.status >= 0
   print "review: one test at a time\n"
 }

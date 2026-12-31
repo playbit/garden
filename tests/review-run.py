@@ -56,7 +56,7 @@ def exercise(tmp):
         assert re.findall(r"pair: (\w+)", text) == ["alone"], text[-3000:]
         cells = re.findall(r"^cell (\d+): (preview-\w+),", garden("cells"), re.M)
         # Three tests ran. The next one and Home's STOP ended two of them.
-        assert len(re.findall(r"^bedrock: cell \d+: preview-", text, re.M)) == 9, text[-3000:]
+        assert len(re.findall(r"^bedrock: cell \d+: preview-\w+,", text, re.M)) == 9, text[-3000:]
         assert len(cells) == len(set(label for _, label in cells)) == 7, cells
         # An ordinary start would have taken an application pin.
         assert "app/" not in garden("binaries"), garden("binaries")
@@ -66,7 +66,9 @@ def exercise(tmp):
             held = re.findall(r"^slot \d+: (\w+) ([\w|]+)", caps, re.M)
             assert held and all(k in ("Space", "Channel") or (k, r) == ("Memory", "READ") for k, r in held), caps
         # The gateway ends a test with Home's link, and no program that a
-        # person runs.
+        # person runs. A cell of the test that holds its own handle ends too.
+        wait(lambda: "kept: child" in log.read_text(errors="replace"))
+        assert len(re.findall(r": preview-", garden("cells"))) == 8, garden("cells")
         assert subprocess.run([BUILD / "garden", "thread", "-n", name, "list"], cwd=ROOT, capture_output=True, timeout=30).returncode
         ended = time.monotonic()
         wait(lambda: len(re.findall(r": preview-", garden("cells"))) == 6)

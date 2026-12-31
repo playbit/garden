@@ -1132,6 +1132,9 @@ static int64_t cell_start(
         policy = NO_OWNER;
     }
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT | INIT_START_PREVIEW);
+    /* A test has a bound on its time, which holds for all that it starts. */
+    if ((flags & (INIT_START_PREVIEW | SYS_CELL_CLIENT)) == INIT_START_PREVIEW)
+        a.flags |= SYS_CELL_GROUP;
     a.slot = slot;
     if (start_share == 0)
         fail("bug: a start before init knew its own share (self_look)");
