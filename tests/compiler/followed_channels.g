@@ -1,4 +1,5 @@
 -- run: returned: 4 5 6
+-- run: borrowed: 1 2 3 4
 -- Bedrock carries a record on, so it has to know the channel inside. Each case
 -- has a channel of its own, since any other path that takes the channel to
 -- Bedrock would hide a lost one.
@@ -11,6 +12,7 @@ fn sent p Port -> int = {
 }
 fn main = {
   print "returned: " (early 0) " " (inner 0) " " (nested 0) "\n"
+  print "borrowed: " (option ()) " " (record ()) " " (optional ()) " " (pair ()) "\n"
 }
 -- A plain return in a trailing block gives the value to the block, not to the
 -- function around it.
@@ -44,4 +46,32 @@ fn nested n int -> int = {
     }
     p
   })
+}
+-- A reference inside another value still leads to the channel.
+type Lent = rec p ref Port
+type Maybe = rec p opt ref Port
+fn through p opt ref Port -> int = if let x = p then sent Port { x.n, clone x.out } else 0
+fn option -> int = {
+  let a, _ = channel int
+  var p = Port { 1, a }
+  through (Some (ref p))
+}
+fn lent l Lent -> int = sent Port { l.p.n, clone l.p.out }
+fn record -> int = {
+  let a, _ = channel int
+  var p = Port { 2, a }
+  lent Lent { ref p }
+}
+fn maybe l Maybe -> int = if let x = l.p then sent Port { x.n, clone x.out } else 0
+fn optional -> int = {
+  let a, _ = channel int
+  var p = Port { 3, a }
+  maybe Maybe { Some (ref p) }
+}
+fn split p ref Port -> ref Port, int = { p, p.n }
+fn pair -> int = {
+  let a, _ = channel int
+  var p = Port { 4, a }
+  let x, n = split (ref p)
+  sent Port { n, clone x.out }
 }

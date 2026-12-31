@@ -96,7 +96,7 @@ fn argument g ref types.Table, tree ref types.Source, call u32, id u32, ty types
 fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, locals slice instance.Local, id u32, value u32 = {
   if value == 0 then return
   let ty = instance.outer g value
-  if !instance.contains g tree (if ty.kind == types.Ref then ty.a else value) instance.Handles then return
+  if !instance.contains g tree value instance.Reached then return
   let n = types.operand tree id
   if n.kind == parse.Name then {
     if ty.kind == types.Optional && lex.same (types.spelling tree n) "None" then return
