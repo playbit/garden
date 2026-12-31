@@ -123,6 +123,8 @@ FIELDS = {
     "deep": "let b = Deep { Held { clone t.tx, N, 2 }, 5 }; assert b.held.name.n == 5",
     "replaced": "var b = Box { n, clone t.tx, ints 1 }; b = Box { n, clone t.tx, S }; assert b.xs.len == 5",
     "replaced_late": "var b = held t; b = Held { clone t.tx, N, 2 }; assert b.name.n == 5",
+    "dropped": "var b = Box { n, clone t.tx, ints 1 }; drop b; b = Box { n, clone t.tx, S }; assert b.xs.len == 5",
+    "dropped_late": "var b = held t; drop b; b = Held { clone t.tx, N, 2 }; assert b.name.n == 5",
     "assigned": "var c = clone t.tx; var b = held t; b = Held { c, { c = clone t.tx; let k = Q; name k }, 2 }; assert b.name.n == 5",
     "stored": "var a = arr 6 opt Tap; a[Q] = Some (tap t)",
 }
