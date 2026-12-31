@@ -81,7 +81,7 @@ request had no effect.
 | 2 | no such allocation or launch of this account | 8 | the worker is over |
 | 3 | the request ID was used with other values | 9 | the worker had its one launch |
 | 4 | the parent is full, or the peer stream has its one client | 10 | the worker is not ready |
-| 5 | the account has all its workers, or the allocation all its launches | | |
+| 5 | the account has all its workers, or the allocation all its launches. A named instance gives it also while 16 are running, and takes more when one ends | | |
 
 Another account's allocation gets 2, like one that never was.
 

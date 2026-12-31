@@ -131,7 +131,7 @@ class Incoming:
         return bool(self.poll.poll(0))
 
 
-BROKEN = (EOFError, OSError, ValueError, struct.error)  # a guest that ended, or that speaks no sense
+BROKEN = (EOFError, OSError, ValueError, OverflowError, struct.error)  # a guest that ended, or that speaks no sense
 
 
 class Guest:
@@ -475,6 +475,8 @@ class Service:
                 while True:
                     kind, data = await guest.read()
                     if kind == STARTED:
+                        if len(data) != 16:  # struct agent_target
+                            raise EOFError
                         target = data
                         self.ledger.started(launch, target)
                         self.notify()
@@ -768,8 +770,10 @@ def check(home, config, system):
     instance = system["instance"]
     if system["port"] != "agent" or not instance["idle"] > 0:
         raise ValueError("an instance has an agent port and an idle time")
-    if not isinstance(instance["management"], list):
+    if not isinstance(instance["management"], list) or not all(isinstance(name, str) for name in instance["management"]):
         raise ValueError("management is a list of names")
+    if not Path(instance["store"]).is_absolute():
+        raise ValueError("its store is an absolute path")
     config["accounts"][instance["account"]], config["sizes"][instance["size"]]
     # A worker's directory goes with the worker, and the disk under it may.
     if home in Path(instance["store"]).resolve().parents:

@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -1026,8 +1027,44 @@ def warm(bench):
     check("which holds for it too", c.inspect(a).reason == EXPIRED, "")
 
 
+async def nonsense(bundle, *answers):
+    """How a launch ends in a guest that this plays, which says what no guest should."""
+    provider, answers, ends, kept = provider_of(bundle), list(answers), [], []
+
+    class Guest(provider.Guest):
+        @classmethod
+        async def open(cls, run, life):
+            return cls()
+
+        def send(self, kind, payload=b""):
+            pass
+
+        async def read(self):
+            if not answers:
+                raise EOFError
+            return answers.pop(0)
+
+        def close(self):
+            pass
+
+    def settle(launch, state, evidence=0, code=0, flags=0, output=None):
+        sqlite3.connect(":memory:").execute("SELECT ?", (flags,))  # which takes 63 bits
+        ends.append(state)
+    provider.Guest = Guest
+    ledger = types.SimpleNamespace(dispatch=lambda _: True, started=lambda _, target: kept.append(target), settle=settle)
+    service = types.SimpleNamespace(ledger=ledger, notify=lambda: None, run=lambda _: Path("/none"))
+    service.look = lambda *launch: provider.Service.look(service, *launch)
+    await provider.Service.watch(service, dict(allocation=b"a", boot=b"b", target=None, state=WAITING, start=start(b"x")))
+    return ends, all(len(target) == 16 for target in kept)
+
+
 def many(bench):
     """Many launches at once in one instance, by several clients."""
+    target = struct.pack("<IIQ", 1, 0, 1)
+    for what, said in ("a target of 3 bytes", [(STARTED, b"abc")]), ("flags of 64 bits", [
+            (STARTED, target), (129, target + struct.pack("<qQ", 0, 1 << 63))]):  # AGENT_COMPLETED
+        ends = asyncio.run(nonsense(bench.args.bundle, *said))
+        check(f"a guest that answers {what} leaves its launch unknown", ends == ([UNKNOWN], True), ends)
     keep(bench, size="build")  # each label has memory of its own
     c, a = wake(bench, size=b"build")
     bench.give(a, "ping.main", "cell_stop.main").close()
@@ -1137,6 +1174,13 @@ def wakes(bench):
         done = subprocess.run([sys.executable, bench.args.bundle / "service.py", bench.home, config, bench.path],
                               capture_output=True, text=True, timeout=20)
         check(f"so is one without {key}", done.returncode == 1 and key in done.stderr, done)
+    for key, value in ("management", ["/gateway", 1]), ("store", "relative"), ("idle", 0):
+        bad = json.loads(json.dumps(bench.config))
+        bad["systems"]["mine"]["instance"][key] = value
+        config.write_text(json.dumps(bad))
+        done = subprocess.run([sys.executable, bench.args.bundle / "service.py", bench.home, config, bench.path],
+                              capture_output=True, text=True, timeout=20)
+        check(f"and one with {key} {value}", done.returncode == 1 and key in done.stderr, done)
     # The name goes to another account while it is up.
     bench.start()
     c, a = wake(bench)
