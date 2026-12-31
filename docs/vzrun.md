@@ -746,9 +746,9 @@ none, whatever the Finder shows for it.
   compiler, and Source its link inputs. `garden run HASH client` can fetch the pinned source
   on demand before building it. The Mac provisions a cache key to verified boots.
   Before signing, packaging builds the gateway, replicator, Home and
-  counter on two fresh guest disks. It checks the target, runtime identity,
-  asset slots and program trailer against the independent release builds
-  and requires identical bytes across guest builds.
+  counter on two fresh guest disks. Each time it requires the bytes of the
+  binaries that make built, the ones it ships. Both compilers come from one
+  source, so this shows no fault that they share.
   [Build and cache protocol](source-build.md)
 - **The loader.** With no binary on the line, Bedrock boots the selected disk
   root and executes its Bedrock when the digest differs. The loader

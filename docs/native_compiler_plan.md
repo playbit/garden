@@ -146,8 +146,9 @@ and survives a failed job. The table there records
 
 The Makefile and [single-app builds](../tools/build-app.sh) compile
 [every G program](running.md#g-programs) in the build VM and publish a
-binary only when its identity, boot type and store right are those the
-host checker found. A program the compiler refuses fails the build.
+binary only when its identity, boot type and right to its one store are
+those the host checker found. It does not compare the rights to named
+stores. A program the compiler refuses fails the build.
 There is no retry through C. Give a new language feature its native
 lowering in the change that first uses it in a program.
 

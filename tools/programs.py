@@ -137,7 +137,8 @@ class Program:
         return " ".join((self.key, checker, origin, sha256(image).hexdigest(), sha256(deps).hexdigest())) + "\n"
 
     def admit(self, image):
-        """Why the compiled program is not the one lang checked, or None."""
+        """Why the compiled program is not the one lang checked, or None. A
+        table of named stores is not compared, since lang does not give it."""
         code, boot, writer = self.want.decode().splitlines()[0].split()
         trailer = image[-TRAILER:]
         if len(image) <= TRAILER or trailer[:8] != b"GRNPRG4\0":
