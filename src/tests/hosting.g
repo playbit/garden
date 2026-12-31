@@ -26,6 +26,13 @@ global holds u32
 
 global held bool
 
+-- How often the worker's port is busy before it is free, and in which
+-- conversation it was last. The client has to hang up before it asks again,
+-- since that is what makes it wait.
+global busy int
+
+global taken int
+
 -- Whether a program is over before its launch is answered.
 global hasty bool
 
@@ -63,6 +70,10 @@ fn reset = {
   mute = false
   dropped = false
   hasty = false
+  busy = 0
+  taken = 0
+  holds = 0
+  held = false
   asked = arr 8 int
   opened = 0
 }
@@ -198,7 +209,7 @@ fn pass w ref Worker = {
   if w.row.state == hosting.Stopping then w.row.state = hosting.Ended
 }
 
-fn close w ref Worker, why sys.hosting.Reason = {
+fn close w ref Worker, why u32 = {
   use sys.hosting
   if w.row.state == hosting.Stopping || w.row.state == hosting.Ended then return
   w.row.state = hosting.Stopping
@@ -252,12 +263,18 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
   }
   if kind == hosting.RELEASE then {
     w.released = true
-    close w hosting.Released
+    close w hosting.RELEASED
     row answers w heard
     return if w.row.state == hosting.Ended then hosting.OK else GOES
   }
   if kind == hosting.CONNECT then {
     if w.row.state != hosting.Ready then return hosting.E_ENDED
+    assert taken != opened
+    if busy > 0 then {
+      busy = busy - 1
+      taken = opened
+      return hosting.E_BUSY
+    }
     return if ap.equal w.row.boot request[24..40] then hosting.OK else hosting.E_STALE
   }
   if kind == hosting.LAUNCH then {

@@ -560,11 +560,12 @@ fn inspect i int -> bool = {
 }
 
 -- Only what was on screen. A worker that started again since is another
--- boot, which nobody chose to end. The press stays until it is answered.
+-- boot, which nobody chose to end. One that was still starting had no boot
+-- to show. The press stays until it is answered.
 fn end -> bool = {
   let chosen = doomed
   if exchange hosting.INSPECT (hosting.inspect chosen.worker) != Whole then return false
-  let there = reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].id chosen.worker && same reply.rows[0].boot chosen.boot
+  let there = reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].id chosen.worker && (same chosen.boot (arr 16 byte) || same reply.rows[0].boot chosen.boot)
   if there && live (ref reply.rows[0]) then {
     let i = find reply.rows[0].request
     if i >= 0 then {

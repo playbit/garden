@@ -36,5 +36,5 @@ fn press name str = {
   let j = ref workers.jobs[k]
   print "placed: " name ": ran " (u32 j.ran) " code " j.result.code " used " j.worker.cpums " CPU-ms\n"
   assert j.ran == workers.Finished && std.compute.passed (ref j.result) && std.ap.equal j.result.output[0..15] "hello from cell"
-  assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.Released
+  assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.RELEASED
 }

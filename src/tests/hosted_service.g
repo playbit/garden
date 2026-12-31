@@ -72,7 +72,7 @@ fn watch = {
     std.time.sleep 20ms
   }
   assert stale && workers.jobs.len == 0 && workers.current () < 0
-  for i in 0..2 { assert workers.rows[i].reason == hosting.Released && workers.rows[i].cpums > 0 }
+  for i in 0..2 { assert workers.rows[i].reason == hosting.RELEASED && workers.rows[i].cpums > 0 }
   print "hosted_service: a second Home saw both and changed neither\n"
   print "hosted_service: ok\n"
 }
@@ -97,7 +97,7 @@ fn run name str = {
   print "hosted_service: " name ": ran " (u32 j.ran) " code " j.result.code " used " j.worker.cpums " CPU-ms in " ((monotime () - begun) / 1ms) " ms\n"
   print "hosted_service: it said " j.result.output.len " bytes: " j.result.output[0..15] "\n"
   assert j.ran == workers.Finished && std.compute.passed (ref j.result) && std.ap.equal j.result.output[0..15] "hello from cell" && !j.result.cut && !j.result.lost
-  assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.Released && j.worker.cpums > 0
+  assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.RELEASED && j.worker.cpums > 0
 }
 
 fn tell port Port, kind u32, bytes str = {

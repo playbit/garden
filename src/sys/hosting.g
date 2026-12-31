@@ -80,7 +80,13 @@ type Collect = rec
 -- Absent is no state of a worker. The service never sends it.
 type State = enum#u32 Absent#0 | Booting#1 | Ready#2 | Stopping#3 | Ended#4
 
-type Reason = enum#u32 Serving#0 | Released#1 | Expired#2 | Failed#3 | Guest#4 | Lost#5
+-- Why a worker ended. The service can have reasons that are not here, and
+-- they change nothing about the end.
+const RELEASED u32 = 1
+
+const EXPIRED u32 = 2
+const FAILED u32 = 3
+const LOST u32 = 5
 
 -- One worker. boot is zero until it was ready and changes when the guest
 -- starts again. The use counts from readiness to the end.
@@ -91,7 +97,7 @@ type Allocation = rec
   size Text,
   system Text,
   state State,
-  reason Reason,
+  reason u32,
   cpus u32,
   zero u32,
   memory int,

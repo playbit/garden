@@ -227,9 +227,9 @@ fn state w ref hosting.Allocation -> buffer 64 byte = match w.state {
   hosting.Ready => look.num2 (look.max 1 ((w.deadline - workers.now () + 59999) / 60000)) " min left"
   hosting.Stopping => look.words "Stopping"
   _ => look.words (match w.reason {
-    hosting.Expired => "Time was up"
-    hosting.Failed => "Did not start"
-    hosting.Lost => "Lost"
+    hosting.EXPIRED => "Time was up"
+    hosting.FAILED => "Did not start"
+    hosting.LOST => "Lost"
     _ => "Stopped"
   })
 }

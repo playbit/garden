@@ -85,7 +85,7 @@ fn holds what Moment -> bool = {
   match what {
     Listed => workers.connected && workers.listed && workers.serving == workers.generation
     Over => workers.jobs.len > 0 && workers.finished (ref workers.jobs[workers.jobs.len - 1])
-    Sent => workers.jobs[0].ran == workers.Sent
+    Sent => workers.jobs.len > 0 && workers.jobs[0].ran == workers.Sent
     Stale => workers.stale
     Stopped => hosting.workers[0].released
     First => workers.finished (ref workers.jobs[0])
@@ -138,6 +138,8 @@ fn main = {
   signedout ()
   stops ()
   insists ()
+  starting ()
+  apart ()
   abandoned ()
   print "home_workers: ok\n"
   drop service
@@ -154,7 +156,7 @@ fn simple = {
   let j = ref workers.jobs[0]
   assert j.ran == workers.Finished && std.compute.passed (ref j.result) && !j.result.cut
   assert std.ap.equal j.result.output hosting.WORDS
-  assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.Released && j.worker.cpums > 0
+  assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.RELEASED && j.worker.cpums > 0
   assert hosting.workers.len == 1 && asked sys.hosting.ACQUIRE == 1 && asked sys.hosting.LAUNCH == 1 && asked sys.hosting.RELEASE == 1
   assert workers.rows.len == 1 && asked sys.hosting.CONNECT == 1
 }
@@ -292,6 +294,11 @@ fn pushed = {
   workers.start number (arr 16 byte)
   settle Over
   assert workers.jobs[0].ran == workers.Finished && asked sys.hosting.CONNECT == 2 && asked sys.hosting.LAUNCH == 1
+  begin "the way into the worker is taken"
+  hosting.busy = 3
+  workers.start number (arr 16 byte)
+  settle Over
+  assert workers.jobs[0].ran == workers.Finished && asked sys.hosting.CONNECT == 4
 }
 
 fn launched = {
@@ -449,7 +456,7 @@ fn stops = {
   assert !workers.stale && workers.jobs.len == 0
   begin "looking wakes nothing"
   hosting.add hosting.account (hosting.stamp 7) 600
-  hosting.close (ref hosting.workers[0]) sys.hosting.Expired
+  hosting.close (ref hosting.workers[0]) sys.hosting.EXPIRED
   workers.listed = false
   workers.poke ()
   settle Listed
@@ -469,6 +476,50 @@ fn insists = {
     settle Answered
     assert hosting.workers[0].released && !sys.home.workers.stale && hosting.fault.before == 0 && hosting.fault.after == 0
   }
+}
+
+-- The row of a worker that is starting has no boot yet.
+fn starting = {
+  begin "a press on a worker that gets ready meanwhile"
+  hosting.boots = false
+  hosting.add hosting.account (hosting.stamp 7) 600
+  let row = hosting.workers[0].row
+  assert std.ap.equal row.boot (arr 16 byte)
+  hosting.boots = true
+  sys.home.workers.stop row.id row.boot
+  settle Answered
+  assert hosting.workers[0].released && !sys.home.workers.stale
+}
+
+-- What the keeper heard of one account's launch says nothing about that of
+-- another, which may still run.
+fn apart = {
+  use sys.home.workers
+  begin "two accounts with a launch each"
+  hosting.ends = false
+  let first = hosting.account
+  workers.start number (arr 16 byte)
+  settle Sent
+  hosting.account = hosting.stamp 2
+  again ()
+  settle Listed
+  hosting.ends = true
+  hosting.hasty = true
+  hosting.holds = sys.hosting.OUTCOME
+  workers.start number (arr 16 byte)
+  while !hosting.held { std.time.sleep 5ms }
+  hosting.ends = false
+  hosting.holds = 0
+  hosting.account = first
+  again ()
+  settle Listed
+  let outcomes = asked sys.hosting.OUTCOME
+  let looks = asked sys.hosting.INSPECT
+  std.time.sleep 200ms
+  assert asked sys.hosting.OUTCOME == outcomes && asked sys.hosting.INSPECT > looks
+  hosting.ends = true
+  settle First
+  assert workers.jobs[0].ran == workers.Finished && asked sys.hosting.LAUNCH == 2
 }
 
 -- The tool is gone, and with it the reason to keep the worker.
@@ -517,6 +568,7 @@ fn filled b byte -> sys.hosting.Id = {
   id
 }
 
+-- A reason of a later service. The rest of its answer still counts.
 fn vectors = {
   use sys.hosting std.ap
   print "home_workers: the service's vectors\n"
@@ -536,7 +588,10 @@ fn vectors = {
   hosting.expect (ref r) hosting.OUTCOME
   let ended = unhex ENDED
   for k in 0..ended.len { assert hosting.take (ref r) ended[k..k + 1] }
-  assert r.rows.len == 1 && r.rows[0].state == hosting.Ended && r.rows[0].reason == hosting.Released && r.rows[0].cpums == 3000
+  assert r.rows.len == 1 && r.rows[0].state == hosting.Ended && r.rows[0].reason == hosting.RELEASED && r.rows[0].cpums == 3000
+  var later = unhex ENDED
+  store later 92 (u32 77)
+  assert hosting.take (ref r) later && r.rows.len == 2 && r.rows[1].reason == 77 && r.rows[1].state == hosting.Ended
   assert hosting.take (ref r) (unhex LAUNCHED) && hosting.take (ref r) (unhex OUTPUT)
   let l = try r.launched
   assert l.state == hosting.Completed && l.code == 0 && ap.equal l.request (filled 2)
