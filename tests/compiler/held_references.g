@@ -65,9 +65,8 @@ fn main = {
   let l, m = { ref two, change (ref two) 2 }
   print "read after " l.n " " m
   two.n = 1
-  let v, w, _ = { two, ref two, 0 }
-  w.n = 5
-  print ", value kept " v.n " " two.n "\n"
+  let v, w, _ = { two, ref two, change (ref two) 5 }
+  print ", value kept " v.n " " w.n "\n"
   let tx, rx = channel int
   let task = spawn coro waiting rx
   try send tx 4
