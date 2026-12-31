@@ -491,7 +491,7 @@ static void capacity(int64_t service, struct endpoint conn) {
         connect_peer(service, FIXTURE_NAME, sizeof(FIXTURE_NAME) - 1, fixture_ca, sizeof fixture_ca)
             == QUIC_OK,
         "connect beside unread streams");
-    struct endpoint next = received;
+    struct endpoint        next = received;
     static struct endpoint fresh[ENDPOINTS];
     uint32_t               count = 0;
     while ((r = command(next, QUIC_OPEN, 0)) == QUIC_OK)

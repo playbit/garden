@@ -32,6 +32,7 @@ const RXPAGES int = WINDOW / pool.PAGE
 
 -- What a stream takes before it has sent any, at any offset in a page.
 const UNSENT int = 8192
+
 const TXPAGES int = UNSENT / pool.PAGE + 1
 
 -- Two pages take any one write from an empty stream. A stream keeps that
