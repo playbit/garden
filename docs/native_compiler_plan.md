@@ -79,6 +79,9 @@ whole suite available as an explicit build and in CI.
    target and returned bytes. A development receipt or a remote digest
    alone cannot authorize [installed publication](source-build.md#verified-installations).
    Require a clean offline build with the cache empty and no host service.
+   Running tests alone on another Mac [did not pay](measurements/hosted-test-batch.md):
+   up to 46 built tests finished sooner on a local instance that stays up.
+   Compare compiling and testing on one worker next.
 
 Compare clean, unchanged, second-worktree and single-edit runs with
 the [local baseline](measurements/hosted-builds.md). Count generated
