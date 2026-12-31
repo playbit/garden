@@ -299,6 +299,7 @@ fn widths = {
 
 fn phaseorder = {
   use std.quic std.quic.keys std.quic.packet std.quic.transport
+  std.quic.streams.clear conn.stream
   conn = transport.State { result = quic.Ok, peersize = 12, probe = -1 }
   conn.hs.verified = true
   quic.recovery.init conn.loss 1200
@@ -320,6 +321,7 @@ fn phaseorder = {
 fn usage = {
   use std.quic std.quic.transport std.quic.keys
   for space in 0..3 {
+    std.quic.streams.clear conn.stream
     conn = transport.State { result = quic.Again, probe = -1, idle = 30000000000 }
     quic.recovery.init conn.loss 1200
     conn.hs.hsready = space == 1
@@ -331,6 +333,7 @@ fn usage = {
     assert (transport.drive conn 1).len == 0 && conn.closecode == quic.errors.AEAD_LIMIT_REACHED
     assert (transport.drive conn 2).len > 0 && (transport.drive conn 3).len == 0
   }
+  std.quic.streams.clear conn.stream
   conn = transport.State { result = quic.Ok }
   quic.recovery.init conn.loss 1200
   conn.hs.verified = true
@@ -343,6 +346,7 @@ fn usage = {
 
 fn validationprobe = {
   use std.quic std.quic.transport std.quic.packet std.quic.recovery std.quic.history
+  std.quic.streams.clear conn.stream
   conn = transport.State { result = quic.Again, probe = -1, idle = 30000000000 }
   recovery.init conn.loss 1200
   conn.hs.hsready = true
@@ -369,6 +373,7 @@ global conn std.quic.transport.State
 -- reach it even when the caller waits to claim stream 0 with OPEN.
 fn prefixcredit = {
   let prefix = "prefix"
+  std.quic.streams.clear conn.stream
   conn = std.quic.transport.State { result = std.quic.Ok, peersize = 12, probe = -1, idle = 30000000000, prefixid = -1, prefixsize = prefix.len }
   for i in 0..prefix.len { conn.prefix[i] = prefix[i] }
   conn.hs.verified = true
@@ -443,6 +448,7 @@ fn latecredit requests rchan std.quic.Request -> bool = {
 -- Each case seals one peer packet, drives the service, opens the close
 -- with independent read keys, and checks the exact wire code and frame.
 fn wireclose level std.quic.packet.Level, hex str, expected int, frame int, verify bool = {
+  std.quic.streams.clear conn.stream
   conn = std.quic.transport.State { result = std.quic.Again, peersize = 12, probe = -1 }
   let client = quic_tls.b32 APC
   let server = quic_tls.b32 APS
@@ -587,6 +593,7 @@ fn hybridretry cidlen int = {
   var entropy = arr 152 byte
   for i in 0..entropy.len { entropy[i] = byte i }
   var ticket = std.quic.handshake.Ticket { }
+  std.quic.streams.clear conn.stream
   assert transport.start conn "localhost" "garden-ap/3" "anchor" entropy 0 10 ticket "" == quic.Ok
   let hello = copy conn.hs.transcript[0..conn.hs.used]
   assert hello.len > 1200
@@ -638,6 +645,7 @@ fn hybridretry cidlen int = {
 
 fn versionnegotiation = {
   use std.quic std.quic.transport
+  std.quic.streams.clear conn.stream
   conn = transport.State { result = quic.Again, probe = -1 }
   conn.local[0] = 99
   conn.original[0] = 88

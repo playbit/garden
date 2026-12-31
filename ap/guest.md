@@ -192,7 +192,7 @@ and SHA-256 checks before publishing the local record.
 
 The [AP cell](../src/sys/ap/instances.g) joins one topic per signed-in
 instance, even without Home, a gateway or a selected store. Discovery's
-first Open also handles a restored account. The [five client streams](protocol.md#ap-session-garden-ap3)
+first Open also handles a restored account. [Five client streams](protocol.md#ap-session-garden-ap3)
 let this membership survive a concurrent Source fetch, store exchange and PUT.
 The relay must grant that credit before the guest can use it.
 
@@ -325,7 +325,7 @@ OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl \
 a shared 32-byte rendezvous name and one local link port. Use a
 buffered Channel of depth one for the near port's ready writer. It uses
 `sys.ap.link.borrow` for a stream and its connection generation on the
-confirmed account. The link occupies one of the five local streams.
+confirmed account. The link occupies one stream.
 Stream 0 remains with the control reader. There is no new relay
 operation. The first caller is the two-instance test. Home does not
 open a link on sign-in.
@@ -414,7 +414,7 @@ direction alone through lease expiry. [Channel rules](../docs/concurrency.md#acr
 
 ## Opening a provider service
 
-**Proposed.** Use [service streams](protocol.md#proposed-service-streams)
+**Proposed.** Use [service streams](protocol.md#service-streams)
 over the existing admitted connection. The AP cell borrows a stream
 through [the link owner](../src/sys/ap/link.g) for the confirmed account
 and connection generation. Check both again before delivering the

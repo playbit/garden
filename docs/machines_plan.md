@@ -457,7 +457,7 @@ account, grant, concurrency and duration at allocation and every wake.
 On account change retire the old route and its pending authorizations.
 Never charge a pending request to the newly signed-in account.
 
-**One optional [AP service stream](../ap/protocol.md#proposed-service-streams).**
+**One optional [AP service stream](../ap/protocol.md#service-streams).**
 Start with `playbit.host/1`. Carry all hosting traffic through the AP,
 including agent and compiler bytes. The service gets the canonical
 account from admission. No client-supplied payer, second login, guest
@@ -690,7 +690,7 @@ building and `tests/hello` running.
 for private hosts and as the control. Start these four changes in
 parallel, using fixtures at the boundaries.
 
-1. **AP.** Open the [optional service](../ap/protocol.md#proposed-service-streams)
+1. **AP.** Open the [optional service](../ap/protocol.md#service-streams)
    from G. Prove account attribution, revocation and isolated failure
    while discovery, Source, replication and upload remain usable.
 2. **Provider.** Exercise [allocation and accounting](#recording-usage)
