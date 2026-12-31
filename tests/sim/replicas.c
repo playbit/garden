@@ -1131,18 +1131,28 @@ static void check_rest(
 
 static void digest_of(const struct revision* v, uint8_t out[32]);
 
-/* Can the device open this save with all that it follows? */
-static bool opens(struct replica* r, int save) {
+/* The device opens this save with all that it follows. The answer is 4 if
+ * other open sessions leave no room for it. */
+static bool look_at(struct replica* r, int save) {
     struct revision one = { .len = 32 };
     memcpy(one.bytes, "GRDNREV2", 8);
     memcpy(one.bytes + 8, saves[save].stamp, 24);
     struct command c = { .op = 21, .len = 32 };
     digest_of(&one, c.data);
-    const int64_t room = r->room;
-    if (!ask(r, c)
-        || (status_of(r) == 4 && room < files_most
-            && (!close_sessions(r) || !show(r) || !ask(r, c))))
+    if (!ask(r, c))
         fail("fault: a look met a planned cut");
+    return r->d->answer[0] == 'r' && !memmem(r->d->answer, r->d->answer_size, " unread ", 8);
+}
+
+/* Can it? If there is no room, its sessions close. */
+static bool opens(struct replica* r, int save) {
+    const int64_t room = r->room;
+    bool          can = look_at(r, save);
+    if (status_of(r) == 4 && room < files_most) {
+        if (!close_sessions(r) || !show(r))
+            fail("fault: a look met a planned cut");
+        can = look_at(r, save);
+    }
     if (r->room != room && r->d->answer[0] == 'r'
         && rows_most(r, r->d->answer, r->d->answer_size) <= room)
         fail(
@@ -1150,7 +1160,7 @@ static bool opens(struct replica* r, int save) {
             (int)(r - replica),
             (long long)room,
             save_name(save));
-    return r->d->answer[0] == 'r' && !memmem(r->d->answer, r->d->answer_size, " unread ", 8);
+    return can;
 }
 
 /* Two devices offer the same late saves of a branch, unless one can't open
@@ -1166,7 +1176,7 @@ static bool same_late(struct replica* r, struct replica* o, int64_t after) {
         return true;
     for (int i = 0; i < 2; i++)
         for (uint32_t at = 8; at < late[i].len; at += 24)
-            if (!opens(by[1 - i], save_find(late[i].bytes + at)))
+            if (!look_at(by[1 - i], save_find(late[i].bytes + at)))
                 return true;
     return false;
 }
@@ -2833,10 +2843,46 @@ static bool act(struct replica* r, const struct op* o, int64_t* number) {
     return ask(r, c);
 }
 
+/* Does this save need another place, now that the branch is closed? Not if a
+ * closer saw it there, if an open branch here has it, or if somebody took it to
+ * another branch than the one it was saved on. */
+static bool missed(const struct replica* r, int64_t id, int save) {
+    if (!saves[save].branch || !set_has(&r->have, save))
+        return false;
+    for (int i = 0; i < branch_count; i++) {
+        const struct branch* b = &branches[i];
+        size_t               size = 0;
+        const char*          s = section(r->shown, b->id, &size);
+        struct set           now = covers_of(s, size);
+        if (b->id == id ? set_has(&b->let_go, save)
+                        : set_has(&now, save)
+                              || (b->id != saves[save].branch && set_has(&b->covers, save)))
+            return false;
+    }
+    return true;
+}
+
+/* Does nobody miss this save, by what the device has heard? The closers saw it
+ * on the branch, or it was saved there and somebody took it to another one. A
+ * publication on the branch can make it late again. */
+static bool settled(const struct replica* r, int64_t id, int save) {
+    const struct branch* b = branch_of(id);
+    int                  assigned = 0; /* the branch's first revision, and publications */
+    bool                 all = saves[save].branch == id, taken = false;
+    for (int i = 0; i < save_count; i++)
+        assigned += !saves[i].branch && saves[i].file == id && !set_has(&b->closes, i);
+    for (int i = 0; i < DEVICES; i++)
+        all &= set_within(&replica[i].have, &r->have);
+    for (int i = 0; i < branch_count; i++)
+        taken |= branches[i].id != id && set_has(&branches[i].covers, save);
+    return assigned < 2
+        && ((set_within(&b->closes, &r->have) && set_has(&b->let_go, save)) || (all && taken));
+}
+
 /* A device that could open a late save with all it follows still can while
  * the save is late, however full its disk. One that it can't open is offered
- * after the others and never with them, so a save that is not offered counts
- * until it is on a branch or somebody closed one that had it. */
+ * once it can open none, so a save that is not offered counts until it is on a
+ * branch or somebody closed one that had it. */
 static void keep_late(struct replica* r) {
     struct set      whole = { 0 }, seen = { 0 }, covers;
     struct revision late;
@@ -2846,6 +2892,12 @@ static void keep_late(struct replica* r) {
             int  save = save_find(late.bytes + at);
             bool can = opens(r, save);
             *(can ? &good : &bad) = save;
+            if (settled(r, id, save))
+                fail(
+                    "not late: device %d offers %s of branch %lld, which nobody misses",
+                    (int)(r - replica),
+                    save_name(save),
+                    (long long)id);
             set_add(&seen, save);
             if (can)
                 set_add(&whole, save);
@@ -2863,8 +2915,17 @@ static void keep_late(struct replica* r) {
                 save_name(good),
                 (long long)id,
                 save_name(bad));
+        for (int i = 0; bad >= 0 && i < save_count; i++)
+            if ((set_has(&covers, i) || saves[i].branch == id) && missed(r, id, i) && look_at(r, i))
+                fail(
+                    "hidden late work: device %d can open %s, which is late on branch %lld, and "
+                    "offers %s, which it can't",
+                    (int)(r - replica),
+                    save_name(i),
+                    (long long)id,
+                    save_name(bad));
     }
-    if (set_meets(&r->whole, &r->whole))
+    if (set_any(&r->whole))
         for (int i = 0; i < branch_count; i++) {
             size_t      size = 0;
             const char* s = section(r->shown, branches[i].id, &size);
@@ -3503,7 +3564,7 @@ static void take_late(struct replica* r) {
     while ((id = next_late(r->shown, 0, &late, &covers)) != 0) {
         const bool more = id == last_id;
         for (uint32_t at = 8; more && at < last.len; at += 24)
-            if (set_has(&covers, save_find(last.bytes + at)))
+            if (set_has(&covers, save_find(last.bytes + at)) && opens(r, save_find(late.bytes + 8)))
                 fail(
                     "older late work: device %d offered %s of branch %lld before what follows it",
                     d,
