@@ -74,44 +74,53 @@ fn conflict name str, edit ref Edit, ordinal int -> buffer 255 byte = {
   out
 }
 
+-- The rows whose names are settled, by parent and name. A row that lost its
+-- name has LOST until it gets another.
+const BUCKETS int = 1024
+
+const LOST int = -1
+
+type Settled = rec first arr BUCKETS int, next buffer int
+
+fn bucket parent int, name str -> int = {
+  var h = u64 parent
+  for b in name { h = (h << 5 | h >> 59) ^ u64 b }
+  int ((h ^ h >> 10 ^ h >> 20 ^ h >> 40) & u64 (BUCKETS - 1))
+}
+
+fn taken settled ref Settled, rows view Row, parent int, name str -> bool = {
+  var link = settled.first[bucket parent name]
+  while link != 0 {
+    if rows[link].parent == parent && equal rows[link].name name then return true
+    link = settled.next[link]
+  }
+  false
+}
+
+fn settle settled ref Settled, rows view Row, i int = {
+  let b = bucket rows[i].parent rows[i].name
+  settled.next[i] = settled.first[b]
+  settled.first[b] = i
+}
+
 -- File-ID order makes the first claimant the winner, including literal
 -- names that look generated. Reserve all winners before naming any loser.
 fn assign rows view Row, groups view Group = {
+  var settled = Settled { }
+  for _ in rows { push settled.next 0 }
   for i in 1..rows.len {
-    var j = i
-    while j > 1 && rows[j].file.id < rows[j - 1].file.id {
-      let old = rows[j]
-      rows[j] = rows[j - 1]
-      rows[j - 1] = old
-      j = j - 1
-    }
-  }
-  var used = buffer bool
-  for _ in 0..rows.len { push used false }
-  for i in 1..rows.len {
-    used[i] = true
-    for j in 1..i {
-      if rows[j].parent == rows[i].parent && equal rows[j].name rows[i].name then used[i] = false
-    }
+    if taken settled rows rows[i].parent rows[i].name then settled.next[i] = LOST else settle settled rows i
   }
   for i in 1..rows.len {
-    if used[i] then continue
+    if settled.next[i] != LOST then continue
     let e = ref groups[groupof groups rows[i].origin].edit
-    for serial in 1..rows.len + 1 {
-      let candidate = conflict rows[i].name e serial
-      var free = true
-      for j in 1..rows.len {
-        if used[j] && rows[i].parent == rows[j].parent && equal candidate rows[j].name then {
-          free = false
-          break
-        }
-      }
-      if free then {
-        rows[i].name = candidate
-        used[i] = true
-        break
-      }
+    var serial = 1
+    var name = conflict rows[i].name e serial
+    while taken settled rows rows[i].parent name {
+      serial = serial + 1
+      name = conflict rows[i].name e serial
     }
-    assert used[i]
+    rows[i].name = name
+    settle settled rows i
   }
 }

@@ -2268,7 +2268,7 @@ let SOURCE_RUNTIME: UInt32 = 0x400, SOURCE_LINK: UInt32 = 0x800
 let SOURCE_IF_SESSION: UInt32 = 0x40
 let SOURCE_CONTINUE: Int64 = 4, SOURCE_CHANGED: Int64 = 5
 let SOURCE_BLOB_RANGE = 2 << 20 // the most bytes one BLOB_READ answers (cell/source.h)
-let SOURCE_IMPORT_MAX = 16 << 20 // lang/mirror_format.h: the complete framed file stream
+let SOURCE_IMPORT_MAX = 20 << 20 // lang/mirror_format.h: the complete framed file stream
 let SOURCE_REQUEST_SIZE = 1376 // struct source_request
 let SOURCE_WORD_SIZE = 72 // its session and where: a name of 64 bytes at most, its NUL, rounded to 8
 let SOURCE_NAME_SIZE = 592 // its name and other: 584 bytes at most, its NUL, rounded to 8
