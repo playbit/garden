@@ -154,8 +154,9 @@ def exercise(rows, directory):
             elif suite.restart(expected):
                 suite.boots([binary] * 2, expected)
             else:
-                log = subprocess.check_output(["./run.sh", "incognito=1", binary],
-                                              text=True, stderr=subprocess.STDOUT, timeout=90)
+                limit = suite.limit(expected)
+                log = subprocess.check_output(["./run.sh", "incognito=1", f"timeout={limit + 30}", binary],
+                                              text=True, stderr=subprocess.STDOUT, timeout=limit)
                 suite.output(log, expected, row.get("entry"))
             row["status"] = "ran"
         except (AssertionError, subprocess.SubprocessError) as problem:
