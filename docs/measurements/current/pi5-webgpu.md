@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+On four protected warm boots, eight pipeline creations took 460–477 ms
+and four submissions took 398–406 ms before the first flip. The second
+submission alone took 270–277 ms. Requesting the performance governor
+gave no clear first-frame improvement.
+[Dec 31, first frame on GLES](../pi5-first-frame-budget.md)
+
 Two protected warm restarts with the recovery gesture reached the first
 frame in 10.564–10.631 s and responded to Alt-Space in 11.050–11.080 s.
 Both rearmed B. [Dec 30, recovery during startup](../pi5-gesture.md)

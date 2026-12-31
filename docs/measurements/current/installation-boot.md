@@ -2,6 +2,12 @@
 
 ## Raspberry Pi 5
 
+Four protected warm boots reached the first flip at 2.589–2.608 s
+with the default CPU policy and 2.451–2.647 s with a performance
+request, on Linux's monotonic clock. Keep the default. A changed
+command line also needs newly prepared shared boot slots.
+[Dec 31, paired startup trials](../pi5-first-frame-budget.md)
+
 On two confirmed warm starts, listening during startup reduced the
 touch detection to selection interval from 109–112 to 40–55 ms.
 The first frame appeared earlier but the USB shortcut response was later.
