@@ -273,8 +273,11 @@ fn pulls c ref Command -> arr sys.fs.peer.GRANTS sys.fs.peer.Grant = {
 
 fn finish grants ref arr sys.fs.peer.GRANTS sys.fs.peer.Grant, taking ref sys.fs.peer.Stage = {
   let r = sys.fs.peer.request grants sys.fs.peer.LIVE ({ op = 5 }) taking
-  print r.op " 0 "
-  if r.op == sys.fs.peer.LACKING then revision r.digest
+  print r.op " "
+  if r.op == sys.fs.peer.LACKING then {
+    print "0 "
+    revision r.digest
+  } else room ()
   print "\n"
 }
 
@@ -454,10 +457,20 @@ fn contents s ref std.fs.Session = {
   walk s
 }
 
+-- How many more files and folders the open views can have, and how many more
+-- changes of files the journal.
+fn room = {
+  use sys.fs
+  let nodes, _ = fs.tree.spare 1
+  print nodes " " (fs.projection.WITNESSES - fs.projection.witnesses.len)
+}
+
 -- Everything that a person could see, one branch after another, by File ID.
 fn show = {
   use sys.fs
-  print (if fs.projection.check () then "0 " else "7 ") fs.history.len "\n"
+  print (if fs.projection.check () then "0 " else "7 ") fs.history.len " "
+  room ()
+  print "\n"
   let status, port = catalogue ()
   if status != std.fs.Ok then return failed status
   var s = try port
@@ -574,7 +587,7 @@ fn main = {
   let mounted = fs.restore m std.fs.Ok
   root = std.fs.Root { tx }
   let worker = spawn coro service m mounted
-  print (int (u32 mounted)) " " fs.history.len "\n"
+  print (int (u32 mounted)) " " fs.history.len " " fs.GENERATIONS " " fs.tree.FILES "\n"
   var taking = fs.peer.Stage { }
   loop {
     var c = next ()

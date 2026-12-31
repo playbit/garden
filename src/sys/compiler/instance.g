@@ -2615,7 +2615,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Reached#12 | Grants#13
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
@@ -2632,6 +2632,8 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
   }
 }
 
+fn grant kind types.Kind -> bool = kind == types.Cap || kind == types.Cell || kind == types.Program
+
 -- Follow owned fields and elements, stopping at views and links.
 -- Discarding a temporary checks for handles. Copying checks for
 -- object fields, which must move even when their container is copied.
@@ -2646,16 +2648,19 @@ fn contained_fields t ref types.Table, tree ref types.Source, work ref buffer u3
 -- Generic records and enums have no declared layout until
 -- specialized. A fixed array or option can still declare a
 -- link even when the type it reaches is a variable.
+-- Reached finds a handle behind references, views and links too,
+-- and takes a type deeper than 64 to have one. Grants finds the
+-- handles whose rights only Bedrock can check.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
     types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-      if part != Mapping then return part == Handles
+      if part != Mapping then return part == Handles || part == Reached || part == Grants && grant (outer t root).kind
     }
     types.Object => return part == Objects
-    types.Ref | types.View => return part == Roots || part == StackResult || part == TupleRoots
-    types.Slice => return part == StackResult
-    types.Link => return links
+    types.Ref | types.View => if part != Reached then return part == Roots || part == StackResult || part == TupleRoots
+    types.Slice => if part != Reached then return part == StackResult
+    types.Link => if part != Reached then return links
     types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed | types.Named | types.Tuple => { }
     _ => return false
   }
@@ -2682,7 +2687,7 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     let x = outer t (u32 id)
     match x.kind {
       types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
-        if part == Handles then return true
+        if part == Handles || part == Reached || part == Grants && grant x.kind then return true
         if part == Mapping then {
           if x.kind == types.Opened then return true
           if x.kind == types.Cap && (x.a == types.capability "Memory" || x.a == types.capability "Display" || x.a == types.capability "Any") then return true
@@ -2702,11 +2707,13 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
       }
       _ => { }
     }
+    if depth == 64 && part == Reached then return true
     if depth == 64 && (part == Objects || part == Handles) then continue
     if part == InlineSlice && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Packed || x.kind == types.Tuple) then continue
     if part == DirectLinks && (x.kind == types.Array || x.kind == types.Buffer || x.kind == types.Named && x.variable) then continue
     match x.kind {
       types.Fixed | types.Array | types.Bound | types.Buffer | types.Optional | types.Packed => types.append_field t work lex.MAX x.a
+      types.Ref | types.View | types.Slice | types.Link => if part == Reached then types.append_field t work lex.MAX x.a
       types.Tuple => if !sized_part && part != Roots then types.signature t work lex.MAX x.a
       types.Named => {
         let before = t.items.len
