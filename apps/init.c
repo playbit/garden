@@ -5021,12 +5021,12 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
         garbage = 1;
     draft_runtime = NULL;
     draft_drop(d);
-    if (r == 0 && lacks == (LACKS_OLDER | LACKS_SAVED)) {
+    if (r == 0 && lacks == (LACKS_OLDER | LACKS_SAVED))
         r = entry_copy(BINARY_ENTRY, hash, preparing_object);
-        if (r == SYS_E_FULL) { /* the saved program is whole all the same */
-            SAY("init: no room for the copy of a binary that an older Garden reads\n");
-            r = 0;
-        }
+    /* room answers INIT_E_COMPILER where a collection needs the compiler. */
+    if ((r == SYS_E_FULL || r == INIT_E_COMPILER) && entry_has(SAVED_ENTRY, hash) > 0) {
+        SAY("init: no room for the copy of a binary that an older Garden reads\n");
+        r = lacks & LACKS_SAVED ? 0 : 1; /* the saved program is whole all the same */
     }
     return r;
 }

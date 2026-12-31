@@ -112,10 +112,10 @@ static int64_t entry_runtime(int64_t t, const uint8_t key[BINARY_KEY], uint8_t i
     return 0;
 }
 
-/* The same for a saved program's binary. */
-static int64_t binary_runtime(const uint8_t hash[32], uint8_t id[32]) {
+/* The same for the entry of kind under hash. */
+static int64_t binary_runtime(uint8_t kind, const uint8_t hash[32], uint8_t id[32]) {
     uint8_t key[BINARY_KEY];
-    cache_key(key, SAVED_ENTRY, hash);
+    cache_key(key, kind, hash);
     int64_t t = cache_read();
     if (t < 0)
         return t;
@@ -239,8 +239,7 @@ static int64_t part_mend(
     return r;
 }
 
-/* The same for the runtimes that h's binaries name. This Garden can run them
- * all without reading one, so a save has to look. */
+/* The same for the runtimes that h's binaries name. */
 static int64_t runtimes_mend(const struct saved_name* name, const struct sys_boot_slot* h) {
     uint8_t last[32] = { 0 }, id[32];
     int64_t r = 0;
@@ -248,7 +247,7 @@ static int64_t runtimes_mend(const struct saved_name* name, const struct sys_boo
         const struct sys_boot_program* p = &h->programs[i];
         if (!memcmp(p->code, p->binary, 32))
             continue;
-        r = binary_runtime(p->binary, id);
+        r = binary_runtime(SAVED_ENTRY, p->binary, id);
         if (r == 0 && memcmp(id, last, 32)) /* the programs share one, as a rule */
             r = part_mend(name, "runtime ", id, true);
         memcpy(last, id, 32);
@@ -287,16 +286,16 @@ static int64_t save_prepare(const struct saved_name* name) {
     uint8_t                    id[32];
     if (s->count > BOOT_PROGRAMS_MAX)
         return INIT_E_TOOBIG;
-    /* The same choice needs no second look at its blobs. */
+    /* The same choice needs only its copies read. */
     if (saved_named(name, &before, id) == 0 && boot_selection(&before, &kept) == 0
-        && kept.count == s->count && saved_whole(&before) == 0)
+        && kept.count == s->count)
     {
         uint32_t i = 0;
         while (i < s->count && !memcmp(kept.entries[i].code, s->entries[i].code, 32)
                && !memcmp(kept.entries[i].binary, s->entries[i].binary, 32)
                && kept.entries[i].direct == s->entries[i].direct)
             i++;
-        if (i == s->count && runtimes_mend(name, &before) == 0) {
+        if (i == s->count && saved_mend(name, &before) == 0) {
             *h = before;
             return 0;
         }
@@ -490,7 +489,7 @@ static int64_t older_copy(const uint8_t hash[32]) {
     uint8_t id[32];
     int64_t keep = object_holding(hash);
     int64_t r = entry_copy(BINARY_ENTRY, hash, keep);
-    if (r < 0 || binary_runtime(hash, id) < 0)
+    if (r < 0 || binary_runtime(BINARY_ENTRY, hash, id) < 0)
         return r; /* an asset, a C binary or a runtime names none */
     r = entry_has(SAVED_ENTRY, id);
     return r > 0 ? entry_copy(BINARY_ENTRY, id, keep) : r;
