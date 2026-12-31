@@ -540,7 +540,7 @@ flowchart LR
     O -->|hold both top corners| B
     B -->|read selection| S
     P[Cold start] -->|ordinary boot| S
-    P -->|hold top corners| M[Startup menu]
+    P -->|press both top corners at logo| M[Startup menu]
     M -->|Start Garden or timeout| S
     M -->|Previous desktop| V[Confirmed owner checks retained build]
     V -->|valid and committed| S
@@ -559,11 +559,19 @@ invoke the restart chord.
 
 ### Touch-only recovery
 
-On an editable Pi 5, hold both **top** corners of the built-in screen
-before the Garden logo appears and keep holding until the menu opens.
-Lift both fingers and tap one row. The menu runs before Home, the GPU
-service and the network operator start. The KVM and injected contacts
-cannot select a row.
+On an editable Pi 5, start with your hands off the glass. **As soon as
+the Garden logo appears**, press both top corners of the picture together,
+about 8 mm in from each edge. Hold until the menu opens. Lift both fingers,
+then tap and release one row. The [panel can miss contacts held through
+startup](measurements/pi5-protected-home.md#touch-recovery-on-the-glass).
+If Home appears, no row was selected. To reach Pi OS from a running
+standalone desktop, briefly press and release the board power button.
+
+For a confirmed desktop, Bedrock listens during startup while Home
+renders. A gesture stops the desktop and restarts Bedrock into the menu.
+For an unconfirmed or unreadable selection it listens for up to 2.5 seconds
+before charging an attempt or rejecting the selection. The menu takes input
+only from the built-in panel. The KVM and injected contacts cannot select a row.
 
 * **Start Garden** continues the ordinary boot. Waiting ten seconds
   does the same. Opening the menu spends no boot attempt.

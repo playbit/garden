@@ -2160,7 +2160,7 @@ static void reports(void) {
 
 /* The run ends and the next life boots the boot space (docs/store.md,
  * "The boot space"): what a halt does, then the execve. */
-static _Noreturn void restart(const char* why, bool panel) {
+static _Noreturn void restart(const char* why, bool panel, bool menu) {
     if (!is_init) {
         bedrock_die("bug: a restart of Bedrock that is not PID 1");
     }
@@ -2191,14 +2191,14 @@ static _Noreturn void restart(const char* why, bool panel) {
         host_store_close_sd();
         port_stop_services();
     }
-    boot_restart();
+    boot_restart(menu);
 }
 
 /* The board button and the gateway still restart into Pi OS. */
-_Noreturn void bedrock_restart_panel(void) {
+_Noreturn void bedrock_restart_panel(bool menu) {
     if (!bedrock_locked() || !port_review)
         bedrock_die("operator: no installed desktop");
-    restart("operator", true);
+    restart(menu ? "recovery gesture" : "operator", true, menu);
 }
 
 /* Init of a root ended: a boot from a current on trial that system= did
@@ -2206,7 +2206,7 @@ _Noreturn void bedrock_restart_panel(void) {
  * an attempt; any other powers off, saying which. */
 static _Noreturn void root_init_ended(int64_t code) {
     if (boot_root_restarts()) {
-        restart("the root's init ended", port_review);
+        restart("the root's init ended", port_review, false);
     }
     reports();
     print_str(BEDROCK_STDERR, "bedrock: init of ");
@@ -2782,7 +2782,7 @@ _Noreturn void bedrock_halt(int again) {
         bedrock_die("bug: a halt without the lock");
     }
     if (again) {
-        restart("halt", port_review);
+        restart("halt", port_review, false);
     }
     reports();
     print_str(BEDROCK_STDERR, "bedrock: halt\n");
@@ -3385,7 +3385,7 @@ static void init_start(uint64_t argc, const char** argv, const char** envp) {
     }
     boot_foundation();
     if (argc == 1 && !installed_panel) {
-        boot_root_choose(0); /* a root of the boot space, or the power off */
+        boot_root_choose(); /* a root of the boot space, or the power off */
     }
 }
 
@@ -3444,7 +3444,7 @@ static int64_t panel_trial_wait(uint64_t* deadline) {
     *deadline = 0;
     bedrock_lock();
     if (boot_root_restarts())
-        restart("desktop did not confirm", true);
+        restart("desktop did not confirm", true, false);
     bedrock_unlock();
     if (boot_desktop_flags()) {
         int64_t fd = linux_openat(LINUX_AT_FDCWD, "/metrics/presented", LINUX_O_RDONLY);
@@ -3491,17 +3491,8 @@ _Noreturn void bedrock_main(uint64_t* initial_sp) {
     space_init();
     resources_init();
     devices_open(envp);
-    /* On the installed panel choose only after the physical touch scan.
-     * No attempt is charged for entering recovery or returning to Pi OS. */
-    if (port_review) {
-        bool previous = false;
-        if (!boot_again() && !env_value(envp, "system=") && !env_value(envp, "slot=")) {
-            bedrock_unlock();
-            previous = input_boot_previous();
-            bedrock_lock();
-        }
-        boot_root_choose(previous);
-    }
+    if (port_review)
+        boot_root_choose();
     if (bedrock_sim) {
         sim_port_open();
     }
