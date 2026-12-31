@@ -1016,7 +1016,13 @@ fn lends_view t ref types.Table, stack slice Step -> bool = {
 -- so an owner keeps the value it had.
 -- The slices of a held array point into its own stack. A copy of
 -- its slots alone would lose them, so it goes by address, as a record.
+-- A ref waits above its place and takes the place itself. What is
+-- written through a copy would be lost.
 fn inline_result f ref Func, s ref Builder, imports ref Imports, targets slice u32, tree ref types.Source, stack slice Step, t ref types.Table, item types.Type, source int, choice bool -> str = {
+  if stack.len != 0 && stack[stack.len - 1].phase == 2 && tree.input.tokens[int tree.nodes[int stack[stack.len - 1].node].token].kind == lex.Ref then {
+    put s source
+    return ""
+  }
   if inline_array item.kind && source != 0 && lends_view t stack then {
     if item.kind == types.Fixed then putwide s source (aggregate.literal f s (int item.b)) else {
       let data, length = aggregate.counted f s source
@@ -5642,12 +5648,12 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
   if token.kind == lex.Spawn && n.flags == 2 then return spawn_child f s imports pool tree t inferred targets stack depth step n
   if token.kind == lex.Spawn then return spawn_task f s imports tree t inferred targets stack depth step n
   if token.kind == lex.Ref && (supported_ref imports tree t (instance.outer t inferred[int step.node]) || sequence_ref t (instance.outer t inferred[int step.node])) then {
-    if phase != 0 then {
+    if phase == 1 then {
       let data, length = aggregate.counted f s (take s)
       putwide s data length
-      return ""
     }
-    if flags == SEQUENCE_DATA then depth = instance.save stack (copy depth) Step { step.node, 1 }
+    if phase != 0 then return ""
+    depth = instance.save stack (copy depth) Step { step.node, (if flags == SEQUENCE_DATA then 1 else 2) }
     depth = instance.save stack (copy depth) Step { n.a, 0 }
     return ""
   }
