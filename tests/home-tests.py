@@ -56,6 +56,11 @@ FAULT = '''fn main = {
 '''
 WORDY = '''fn main = { for i in 0..100 { print "line " i "\\n" } }
 '''
+# Half as long again as the text of a result, and all of it is compared.
+LONG = "".join(f"-- run: line {i}{'.' * 150}\n" for i in range(20)) + '''fn main = {
+  for i in 0..20 { print "line " i "%s\\n" }
+}
+''' % ("." * 150)
 
 
 def person(d, name, label):
@@ -198,7 +203,7 @@ def grant(d):
 def results(d, agent, thread):
     """Each way a run can end, with the branch's files as they are."""
     for path, text in (("std/greeting.g", LIBRARY), ("tests/greeting.g", GREETING), ("tests/wrong.g", WRONG), ("tests/quiet.g", QUIET),
-                       ("tests/slow.g", SLOW), ("tests/endless.g", ENDLESS), ("tests/faulty.g", FAULT), ("tests/wordy.g", WORDY)):
+                       ("tests/slow.g", SLOW), ("tests/endless.g", ENDLESS), ("tests/faulty.g", FAULT), ("tests/wordy.g", WORDY), ("tests/long.g", LONG), ("tests/longer.g", LONG.replace("-- run: line 0.", "-- run: line 1."))):
         save(agent, thread, path, text)
     at = agent("thread_tests", thread=thread)
     assert at["runs_left"] == 20 and not at["runs"] and at["revision"], at
@@ -212,7 +217,11 @@ def results(d, agent, thread):
     fault = test(agent, thread, "tests.faulty.main")
     assert fault["state"] != "refused" and not fault["passed"] and fault["text"], fault
     cut = test(agent, thread, "tests.wordy.main")
-    assert cut["cut"] and not cut["passed"] and "line 99" in cut["text"], cut
+    assert cut["cut"] and not cut["passed"] and not cut["checked"] and "line 99" in cut["text"], cut
+    long = test(agent, thread, "tests.long.main")
+    assert long["passed"] and long["checked"] and long["cut"] and long["text"].startswith("line ") and long["text"].endswith("line 19" + "." * 150 + "\n"), long
+    longer = test(agent, thread, "tests.longer.main")
+    assert longer["code"] == 0 and longer["checked"] and longer["cut"] and not longer["passed"], longer
     none = test(agent, thread, "tests.nothing.main")
     assert none["state"] == "rejected" and none["text"], none
     window = test(agent, thread, "app.main")
@@ -221,7 +230,7 @@ def results(d, agent, thread):
     for name in "tests", "tests..main", ".main", "tests/quiet.main", "tests.quiet.main\n":
         agent.refused("not a program's full name", "thread_test", thread=thread, program=name, revision=at["revision"])
     left = agent("thread_tests", thread=thread)
-    assert left["runs_left"] == 13 and len(left["runs"]) == 7, left
+    assert left["runs_left"] == 11 and len(left["runs"]) == 9, left
     save(agent, thread, "std/greeting.g", 'fn hello -> str = missing\n')
     broken = test(agent, thread, "tests.greeting.main")
     assert broken["state"] == "rejected" and "missing" in broken["text"], broken
@@ -230,7 +239,7 @@ def results(d, agent, thread):
     d.see('"Did not build, this version"[\\s\\S]*missing')
     d.shot("diagnostics")
     print("A pass, wrong output, a crash, too much output and errors in the source are each told apart", flush=True)
-    for left in range(11, -1, -1):
+    for left in range(9, -1, -1):
         test(agent, thread, "tests.quiet.main")
         assert agent("thread_tests", thread=thread)["runs_left"] == left
     agent.refused("no runs are left", "thread_test", thread=thread, program="tests.quiet.main", revision=broken["revision"])

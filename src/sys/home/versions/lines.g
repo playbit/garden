@@ -1,11 +1,14 @@
 -- What a test's own source says that it prints, as tests/suite/suite.g reads
 -- it: its `-- run: ` lines, in order and nothing else.
-const MAX int = std.gateway.TEST_OUTPUT_MAX
+--
+-- No program could print more and be compared: Bedrock's log keeps 32
+-- pieces of 256 bytes.
+const MAX int = 8192
 
 const MARK str = "-- run: "
 
--- False when there are more bytes than out holds.
-fn expected files str, program str, out ref buffer MAX byte -> bool = {
+-- False when there are more bytes than MAX.
+fn expected files str, program str, out ref buffer byte -> bool = {
   var last = 0
   for i in 0..program.len { if program[i] == 46 then last = i }
   var path = buffer 160 byte

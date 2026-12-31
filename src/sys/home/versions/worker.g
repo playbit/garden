@@ -7,6 +7,7 @@ type Start = rec
   revision std.fs.Digest,
   program buffer 128 byte,
   test bool,
+  expected opt cap Memory,
   line relay.Line,
   reports wchan Report
 
@@ -14,10 +15,9 @@ type Start = rec
 -- file is its ID. rejected says that Source could not build the files.
 -- programs has the program that ran, or a full name a line when a person has
 -- to choose. said is why none ran. input names the files that Source was
--- given. For a test base is what this version and Main share, and once it
--- runs said has the lines that its source says it prints. more says that
--- there are too many. A channel to another cell takes SYS_MSG_MAX bytes a
--- message, and spawn gives None for one with more.
+-- given. For a test base is what this version and Main share. Once it runs
+-- size bytes of the memory in Start are the lines that its source says it
+-- prints, and more says that they are not all there.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
@@ -28,11 +28,13 @@ type Report = rec
   said buffer std.gateway.TEST_OUTPUT_MAX byte,
   input std.fs.Digest,
   base std.fs.Digest,
+  size int,
   more bool
 
 fn main start Start = {
   var s = start
-  let _ = send s.reports (run (ref s))
+  let report = run (ref s)
+  let _ = send s.reports report
 }
 
 fn run start ref Start -> Report = {
@@ -68,7 +70,7 @@ fn run start ref Start -> Report = {
       r.rejected = answer == REJECTED
       if r.ran then {
         for b in program { push r.programs b }
-        if start.test then r.more = !lines.expected files program (ref r.said)
+        if start.test then expect (ref r) start files program
       } else note (ref r) (if sys.review.said.len > 0 then sys.review.said else if start.test then untested answer else refused answer)
       return r
     }
@@ -122,6 +124,15 @@ fn programs port ref relay.Port, files str -> Report = {
     if r.programs.len == 0 then note (ref r) "This version has no program that opens a window."
   } else note (ref r) review.said
   r
+}
+
+fn expect r ref Report, start ref Start, files str, program str = {
+  var want = buffer byte
+  r.more = !lines.expected files program (ref want)
+  if r.more || want.len == 0 then return
+  r.size = want.len
+  let held = start.expected
+  r.more = if let m = held then !memwrite m 0 want[0..want.len] else true
 }
 
 -- The revision that this version and Main have in common, or zeros when the

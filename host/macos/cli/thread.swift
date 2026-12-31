@@ -271,7 +271,7 @@ struct TestRecord { // struct agent_thread_test and its texts
     var passed: Bool { flags & 1 != 0 }
     var verdict: String {
         switch state {
-        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 2 != 0 ? "not a pass, it printed too much to check" : "failed, its source says that it prints something else")
+        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 8 != 0 ? "failed, its source says that it prints something else" : "not a pass, it printed too much to check")
         case "faulted": return "crashed"
         case "stopped": return flags & 4 != 0 ? "stopped after \(TEST_SECONDS) seconds" : "stopped before it ended"
         case "rejected": return "did not build"

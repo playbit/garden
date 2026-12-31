@@ -52,7 +52,7 @@ fn advance = {
   let line = if let l = relay.connect relay.RUN then l else return
   let tx, rx = channel worker.Report 1
   reports = Some rx
-  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, false, line, tx }
+  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, false, None, line, tx }
   if let made = child then {
     job.child = Some made
     job.busy = true

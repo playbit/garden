@@ -2377,8 +2377,9 @@ shares with Main.
 
 What a program printed is in Bedrock's log of that cell, with how it ended.
 Home reads both at once, and only for the cell it started. The log has the
-last 32 pieces of what was printed and a result has at most 2 KiB. A longer
-one is never a pass. Home keeps 16 results, for all projects together. A
+last 32 pieces of what was printed, each at most 256 bytes, and Home compares
+all of them. A program that prints more never passes. A result has the last
+2 KiB of it. Home keeps 16 results, for all projects together. A
 later save changes none of them, and the page says **an earlier save**. It
 shows the newest four until **Show All Tests**. **Its Files** opens the
 revision that was run.

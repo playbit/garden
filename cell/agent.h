@@ -481,9 +481,9 @@ struct agent_thread_test {
                               /* and the text is the message */
 
 #define AGENT_TEST_PASSED  1 /* exit code 0, and all it printed is what its source says */
-#define AGENT_TEST_CUT     2 /* more was printed than the text has */
+#define AGENT_TEST_CUT     2 /* the text has only the end of what was printed */
 #define AGENT_TEST_LATE    4 /* stopped because its time was up */
-#define AGENT_TEST_CHECKED 8 /* its source says what it prints, and that was compared */
+#define AGENT_TEST_CHECKED 8 /* all it printed was compared with what its source says */
 
 #define AGENT_TEST_NAME_MAX    128
 #define AGENT_TEST_MESSAGE_MAX 1024
