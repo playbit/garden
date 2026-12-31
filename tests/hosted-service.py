@@ -126,7 +126,7 @@ def main():
     subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", kept, "--inputs", BUILD / "native", "--tree", "src",
                     "tests.hosted_service.main=keeper.bin", "tests.hello.main=hello.bin"], cwd=ROOT, check=True)
     host = subprocess.Popen([sys.executable, "-B", args.service, "--serve"], stdout=subprocess.PIPE, text=True)
-    guests = []
+    guests, done = [], False
     try:
         path = next(m[1] for line in host.stdout if (m := re.search(r"socket is (\S+)", line)))
         guests = first, second = Guest(path, kept), Guest(path, kept)
@@ -140,10 +140,13 @@ def main():
         counts = [[guest.asked.count(kind) for kind in (ACQUIRE, CONNECT, LAUNCH, RELEASE)] for guest in guests]
         assert counts[0][:3] == [2, 2, 2] and not first.cut, counts
         assert counts[1] == [0, 0, 0, 0], counts
+        done = True
         print("hosted-service: ok")
     finally:
         for guest in guests:
             guest.garden("halt", check=False)
+            for left in BUILD.glob(guest.name + ".*") if done else ():
+                left.unlink()
         host.terminate()
         host.wait(60)
 
