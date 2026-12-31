@@ -16,9 +16,9 @@ const SYSTEM str = "worker"
 
 const TEST str = "tests.hello.main"
 
--- Granted waits for the tool to ask. Asked may have reached the service.
--- Held has a worker. Over has none any more, and Refused never had.
-type Have = enum#u32 Granted#0 | Wanted#1 | Asked#2 | Held#3 | Over#4 | Refused#5
+-- Granted waits for the tool to ask. What is Wanted may have reached the
+-- service. Held has a worker. Over has none any more, and Refused never had.
+type Have = enum#u32 Granted#0 | Wanted#1 | Held#2 | Over#3 | Refused#4
 
 -- Sent may have reached the worker. Never surely did not. Lost is what
 -- nobody can tell any more.
@@ -291,7 +291,7 @@ fn plan -> Step = {
   let j = ref jobs[i]
   match j.have {
     Granted => if leaving j then Acquire else if shown then List else Nothing
-    Wanted | Asked => Acquire
+    Wanted => Acquire
     Held => {
       if !live (ref j.worker) then return Inspect
       if leaving j then return Release
@@ -336,24 +336,18 @@ fn act step Step -> bool = {
   true
 }
 
--- Commit before the request goes out. After a lost answer the inventory
--- was read first, so what is asked for again here is not there. The same
--- request never gets a second worker.
--- The person agreed to the size on the page and to no more.
+-- The job and its request were committed with the grant. After a lost
+-- answer the inventory was read first, so what is asked for again here is
+-- not there. The same request never gets a second worker.
 fn acquire i int -> bool = {
   use std.compute
   let j = ref jobs[i]
   if leaving j || now () > j.before then return refused i compute.Expired
-  if j.have == Wanted then {
-    j.have = Asked
-    commit jobs
-  }
   let request = j.request
   if exchange hosting.ACQUIRE (hosting.acquire request SIZE SYSTEM (MINUTES * 60)) == Silent then return false
   let last = reply.rows.len - 1
   if last >= 0 && same reply.rows[last].request request then {
     learn (ref reply.rows[last])
-    if int reply.rows[last].cpus > CPUS || reply.rows[last].memory > MEMORY * 1048576 then unfit i
     return true
   }
   refused i (if reply.result == hosting.E_LIMIT then compute.Quota else if reply.result == hosting.E_BUSY then compute.Capacity else if reply.result == hosting.E_REFUSED then compute.Denied else compute.Failed)
@@ -372,9 +366,18 @@ fn launch i int -> bool = {
   let j = ref jobs[i]
   j.ran = Sent
   commit jobs
-  if exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch j.hash TEST) == Silent then return false
-  if reply.result != hosting.OK then unfit i else settle i
+  match exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch j.hash TEST) {
+    Silent => return false
+    Begun => glance i
+    Whole => if reply.result != hosting.OK then unfit i else settle i
+  }
   true
+}
+
+-- The state of the launch came without all of the answer. What a finished
+-- one wrote is asked for on its own.
+fn glance i int = if let l = reply.launched then {
+  if same l.request jobs[i].launch && l.state == hosting.Completed then told = true else settle i
 }
 
 -- The worker will not run it.
@@ -445,7 +448,10 @@ fn deliver i int -> bool = {
   let j = ref jobs[i]
   if exchange hosting.CONNECT (hosting.connect j.worker.id j.worker.boot) == Silent then return false
   if reply.result != hosting.OK then {
-    if reply.result == hosting.E_BUSY then return false
+    if reply.result == hosting.E_BUSY then {
+      hangup ()
+      return false
+    }
     unfit i
     return true
   }
@@ -522,6 +528,7 @@ fn settle i int = {
       j.result.end = if l.code == -1 then std.compute.Stopped else if l.code == -2 then std.compute.Faulted else std.compute.Exited
       j.result.code = l.code
       j.result.cut = reply.cut
+      j.result.lost = hosting.unlogged (ref reply)
       j.result.output = reply.output
     }
     hosting.Unknown => j.ran = Lost
@@ -539,7 +546,7 @@ fn inspect i int -> bool = {
     if jobs[i].ran != Sent then return true
     if let l = reply.launched then {
       if same l.request jobs[i].launch then {
-        if l.state == hosting.Completed then told = true else settle i
+        glance i
         return true
       }
     }
@@ -553,13 +560,12 @@ fn inspect i int -> bool = {
 }
 
 -- Only what was on screen. A worker that started again since is another
--- boot, which nobody chose to end.
+-- boot, which nobody chose to end. The press stays until it is answered.
 fn end -> bool = {
   let chosen = doomed
-  doomed = Doomed { }
   if exchange hosting.INSPECT (hosting.inspect chosen.worker) != Whole then return false
-  stale = reply.result != hosting.OK || reply.rows.len != 1 || !same reply.rows[0].id chosen.worker || !same reply.rows[0].boot chosen.boot || !live (ref reply.rows[0])
-  if !stale then {
+  let there = reply.result == hosting.OK && reply.rows.len == 1 && same reply.rows[0].id chosen.worker && same reply.rows[0].boot chosen.boot
+  if there && live (ref reply.rows[0]) then {
     let i = find reply.rows[0].request
     if i >= 0 then {
       jobs[i].release = true
@@ -568,12 +574,15 @@ fn end -> bool = {
     if exchange hosting.RELEASE (hosting.release chosen.worker) == Silent then return false
     if reply.rows.len > 0 then learn (ref reply.rows[reply.rows.len - 1])
   }
+  doomed = Doomed { }
+  stale = !there
   listed = false
   true
 }
 
 -- What the service says of a worker goes into its job and its row. A
--- worker that this Home had given up on is not left running.
+-- worker that this Home had given up on is not left running. The person
+-- agreed to the size on the page and to no more.
 fn learn a ref hosting.Allocation = {
   var r = 0
   while r < rows.len && !same rows[r].id a.id { r = r + 1 }
@@ -586,6 +595,7 @@ fn learn a ref hosting.Allocation = {
     if j.have == Held then return
     if j.have == Over || j.have == Refused then j.release = true
     j.have = Held
+    if j.ran == Unsent && (int a.cpus > CPUS || a.memory > MEMORY * 1048576) then return unfit i
   } else {
     if j.have == Over then return
     j.why = if a.ready == 0 then std.compute.Failed else std.compute.Spent
@@ -596,7 +606,8 @@ fn learn a ref hosting.Allocation = {
 
 -- ---- The grant ----
 
--- A question from the tool. It can wait for eight answers.
+-- A question from the tool. It can wait for eight answers. One more does
+-- nothing, and the answer says no more than that.
 fn hear question opt std.compute.Ask = {
   use std.compute
   let ask = if let q = question then q else {
@@ -605,18 +616,23 @@ fn hear question opt std.compute.Ask = {
   }
   let i = find grant
   if i < 0 then return
+  let tx = clone ask.reply
+  var w = 0
+  while w < waiting.len && waiting[w].busy { w = w + 1 }
+  if w == waiting.len then {
+    let full = if ask.op == compute.Run && (running || jobs[i].ran == Sent) then compute.Unknown else compute.Refused { compute.Busy }
+    select {
+      send tx (if let said = verdict ask.op (ref jobs[i]) then said else full) _ => { }
+      default => { }
+    }
+    return
+  }
+  waiting[w] = Waiting { true, ask.op, Some tx }
   if ask.op == compute.Acquire && jobs[i].have == Granted then jobs[i].have = Wanted
   if ask.op == compute.Run && jobs[i].have != Granted then running = true
   if ask.op == compute.Release && !jobs[i].release then {
     jobs[i].release = true
     commit jobs
-  }
-  let tx = clone ask.reply
-  var w = 0
-  while w < waiting.len && waiting[w].busy { w = w + 1 }
-  if w < waiting.len then waiting[w] = Waiting { true, ask.op, Some tx } else select {
-    send tx compute.Refused { compute.Busy } _ => { }
-    default => { }
   }
 }
 
@@ -670,21 +686,7 @@ fn offer door wchan std.service.Open = {
   offered = true
 }
 
--- The grant of an earlier run of Home went with its tool.
-fn recall = {
-  var changed = false
-  for i in 0..jobs.len {
-    if jobs[i].have == Granted || jobs[i].have == Wanted then {
-      jobs[i].have = Refused
-      jobs[i].why = std.compute.Expired
-      changed = true
-    }
-  }
-  if changed then commit jobs
-}
-
 fn keeper = {
-  recall ()
   var delay = pace
   var due = monotime ()
   loop {
@@ -693,6 +695,7 @@ fn keeper = {
       who = arr 16 byte
       hangup ()
       revoke ()
+      told = false
       away = false
       delay = pace
       due = monotime ()
@@ -822,6 +825,7 @@ fn place -> int = {
 }
 
 fn stop worker hosting.Id, boot hosting.Id = {
+  if doomed.some then return
   doomed = Doomed { true, worker, boot }
   stale = false
   poke ()

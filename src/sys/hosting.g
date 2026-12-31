@@ -226,7 +226,12 @@ fn expect r ref Reply, kind u32 = {
   r.launched = None
   r.cut = false
   r.over = false
+  r.result = OK
 }
+
+-- A program that wrote nothing still has a log. A completed launch without
+-- one says that the service could not keep it.
+fn unlogged r ref Reply -> bool = r.chunks < 0
 
 -- Take some bytes of the answer. False when they are not one.
 fn take r ref Reply, bytes str -> bool = {
@@ -278,7 +283,6 @@ fn line r ref Reply -> bool = {
     for b in r.chunk[12..12 + size] { push r.output b }
   }
   r.chunks = r.chunks + 1
-  if r.past > r.chunks && r.chunks > 0 then r.cut = true
   trim r.chunk
   true
 }
@@ -300,6 +304,8 @@ fn record r ref Reply, kind u32 -> bool = {
     push r.rows row
   } else if kind == LAUNCHED then {
     if let l = decode Launched r.body then r.launched = Some l else return false
+  } else if kind == OUTPUT then {
+    if r.past > r.chunks then r.cut = true
   } else if kind == DONE then {
     let done = if let d = decode Done r.body then d else return false
     if done.kind != r.asked then return false

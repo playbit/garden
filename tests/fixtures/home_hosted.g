@@ -107,6 +107,8 @@ fn fresh = {
   sign ANNA 1
   while !workers.listed { std.time.sleep 100ms }
   let before = workers.jobs.len
+  -- The service keeps the exit code and loses what the test wrote.
+  hosting.dropped = true
   workers.start workers.generation (arr 16 byte)
   while workers.jobs.len == before && !workers.failed { std.time.sleep 100ms }
   if workers.failed then print "hosted: not built: " workers.reason "\n"

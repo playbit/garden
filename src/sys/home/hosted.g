@@ -98,7 +98,7 @@ fn job j ref workers.Job = {
       if j.result.cut then ui.label "The end of what it wrote" look.colors.quiet 11 false
       if j.result.output.len > 0 then ui.box { w = ui.FILL, pad = 8, color = look.colors.well, radius = 4 } {
         ui.para (clean (ref j.result.output)) look.colors.text
-      }
+      } else ui.para (silence j) look.colors.quiet
     }
     if j.worker.ready > 0 && j.worker.state == hosting.Ended then files.property "Used" (usage (ref j.worker))
     if over && j.have == workers.Over then {
@@ -115,7 +115,7 @@ fn job j ref workers.Job = {
 
 fn headline j ref workers.Job -> str = {
   if !workers.finished j then {
-    if j.have == workers.Granted || j.have == workers.Wanted || j.have == workers.Asked then return "Asking for a worker..."
+    if j.have == workers.Granted || j.have == workers.Wanted then return "Asking for a worker..."
     if j.release || j.have == workers.Over || !workers.live (ref j.worker) then return "Releasing the worker..."
     if j.worker.state == hosting.Booting then return "The worker is starting..."
     if j.ran == workers.Sent then return "The test is running..."
@@ -147,6 +147,8 @@ fn explained j ref workers.Job -> buffer 128 byte = {
   if j.ran == workers.Finished && j.result.end == compute.Exited && j.result.code != 0 then data.add128 (ref text) (look.num "Exit code " j.result.code)
   text
 }
+
+fn silence j ref workers.Job -> str = if j.result.lost then "What it wrote is lost." else "It wrote nothing."
 
 -- Output is whatever the test wrote. A field shows lines and no controls.
 fn clean text ref buffer std.compute.OUTPUT byte -> buffer std.compute.OUTPUT byte = {
@@ -207,8 +209,9 @@ fn worker i int = {
       files.caption (name w) look.colors.text
       ui.label (if workers.find w.request >= 0 then "Started here" else "Started by another Garden") look.colors.quiet 11 false
     }
-    ui.label (state w) look.colors.quiet 11 false
-    if workers.live w && !workers.away && files.button 1 "Stop" ui.icons.Cross false then workers.stop id boot
+    let ending = workers.doomed.some && workers.same workers.doomed.worker id
+    ui.label (if ending then look.words "Stopping" else state w) look.colors.quiet 11 false
+    if workers.live w && !workers.away && !workers.doomed.some && files.button 1 "Stop" ui.icons.Cross false then workers.stop id boot
   }
 }
 
@@ -328,7 +331,7 @@ fn report j ref workers.Job -> buffer 3072 byte = {
   item (ref out) "Worker" (std.base58.encode j.worker.id)
   item (ref out) "Boot" (std.base58.encode j.worker.boot)
   item (ref out) "Used" (usage (ref j.worker))
-  if j.ran == workers.Finished then {
+  if j.ran == workers.Finished && j.result.output.len == 0 then item (ref out) "Output" (silence j) else if j.ran == workers.Finished then {
     add (ref out) (if j.result.cut then "\nThe end of its output:\n" else "\nOutput:\n")
     add (ref out) (clean (ref j.result.output))
     add (ref out) "\n"

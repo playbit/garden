@@ -27,13 +27,15 @@ const OUTPUT int = 2048
 
 -- How a program ended on the worker. Only an exit has a code. A stopped
 -- program says nothing about what it tests.
--- cut says that output is only the end of what it wrote.
+-- cut says that output is only the end of what it wrote. lost says that
+-- nobody kept what it wrote, so an empty output does not mean silence.
 type End = enum#u32 Exited#0 | Faulted#1 | Stopped#2
 
 type Result = rec
   end End,
   code int,
   cut bool,
+  lost bool,
   output buffer OUTPUT byte
 
 fn passed r ref Result -> bool = r.end == Exited && r.code == 0

@@ -1871,6 +1871,8 @@ allocation, boot, the root it was built at and the binary's hash. After a
 lost answer the keeper asks for the outcome with the same IDs under the
 same account. It never sends a launch twice. An outcome that nobody knows
 reads differently from a refusal, which says that nothing was started.
+A test passes by its exit code. When the service could not keep what it
+wrote, the result says so and does not call the output empty.
 Another account sees neither the job nor its worker, and the first one
 picks its job up again when it signs in.
 

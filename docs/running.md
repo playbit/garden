@@ -3134,6 +3134,10 @@ on for the cells that review and run. Expect `home_relay: ok`.
 program. It loses answers, connections and accounts at each step. Expect
 `home_workers: ok`.
 
+`python3 tests/home-restart.py` stops the keeper right after the service
+took an ACQUIRE, and again after a LAUNCH, and boots the same store. The
+worker must be released, and the outcome found without a second launch.
+
 `python3 tests/home-hosted.py` presses through the page in Home against
 the same service, and in a last boot builds the test in the guest.
 `--out DIR` keeps the pictures.

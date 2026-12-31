@@ -92,7 +92,9 @@ def scenario(shot):
     home.boot(str((views.BUILD / "home-views-bin/home_hosted.built.bin").relative_to(views.ROOT)))
     page()
     home.wait_console("hosted: built ")
-    shows("Passed")
+    shows("Passed", "What it wrote is lost.")
+    hides("hello from a worker", "It wrote nothing.")
+    shot("lost")
     print("Home built the test at main's root and put it into the worker", flush=True)
 
 

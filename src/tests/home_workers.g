@@ -56,7 +56,7 @@ fn demand grant std.compute.Grant, report wchan int = {
   let _ = send report ran
 }
 
-type Moment = enum#u32 Listed#0 | Over#1 | Sent#2 | Stale#3 | Stopped#4 | Away#5 | First#6 | Placed#7
+type Moment = enum#u32 Listed#0 | Over#1 | Sent#2 | Stale#3 | Stopped#4 | Away#5 | First#6 | Placed#7 | Second#8 | Answered#9
 
 -- The account's next generation, as after a sign-in.
 global number u64
@@ -89,7 +89,9 @@ fn holds what Moment -> bool = {
     Stale => workers.stale
     Stopped => hosting.workers[0].released
     First => workers.finished (ref workers.jobs[0])
+    Second => workers.jobs.len == 2 && workers.finished (ref workers.jobs[1])
     Placed => hosting.workers.len > 0
+    Answered => !workers.doomed.some
     Away => !workers.connected && workers.serving == workers.generation
   }
 }
@@ -117,13 +119,17 @@ fn main = {
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
   vectors ()
+  logs ()
   simple ()
+  silent ()
   crowd ()
+  full ()
   acquired ()
   leaves ()
   larger ()
   pushed ()
   launched ()
+  hasty ()
   watching ()
   unsent ()
   refusals ()
@@ -131,6 +137,7 @@ fn main = {
   accounts ()
   signedout ()
   stops ()
+  insists ()
   abandoned ()
   print "home_workers: ok\n"
   drop service
@@ -152,6 +159,45 @@ fn simple = {
   assert workers.rows.len == 1 && asked sys.hosting.CONNECT == 1
 }
 
+-- A log is cut when more was written than came.
+fn logs = {
+  for n in 0..4 {
+    for more in 0..2 {
+      use sys.hosting
+      var record = buffer 900 byte
+      for _ in 0..24 + 272 * n { push record 0 }
+      store record 0 hosting.OUTPUT
+      store record 4 (u32 (16 + 272 * n))
+      store record 8 (n + more)
+      for k in 0..n {
+        store record (32 + 272 * k) (u32 1)
+        record[36 + 272 * k] = 97
+      }
+      var r = hosting.Reply { }
+      hosting.expect (ref r) hosting.OUTCOME
+      assert hosting.take (ref r) record[0..11] && hosting.take (ref r) record[11..record.len]
+      assert r.output.len == n && r.cut == (more == 1) && !hosting.unlogged (ref r)
+    }
+  }
+}
+
+-- A test that wrote nothing, and one whose log the service lost. Both have
+-- a certain exit code.
+fn silent = {
+  use sys.home.workers
+  begin "no output, and lost output"
+  hosting.mute = true
+  workers.start number (arr 16 byte)
+  settle Over
+  hosting.dropped = true
+  workers.start number (arr 16 byte)
+  settle Second
+  let quiet = ref workers.jobs[0].result
+  let lost = ref workers.jobs[1].result
+  assert std.compute.passed quiet && quiet.output.len == 0 && !quiet.lost
+  assert std.compute.passed lost && lost.output.len == 0 && lost.lost
+}
+
 fn crowd = {
   begin "four at once get one worker and one run"
   let report, ran = channel int 1
@@ -160,6 +206,29 @@ fn crowd = {
   settle Over
   assert hosting.workers.len == 1 && asked sys.hosting.ACQUIRE == 1 && asked sys.hosting.LAUNCH == 1
   assert try await tool == 0
+}
+
+-- A ninth question changes nothing, and is not told that a run did not
+-- start when an earlier question started it.
+fn full = {
+  use std.compute
+  begin "more questions than the keeper holds"
+  hosting.boots = false
+  var g = issue ()
+  let reply, answers = channel compute.Answer 8
+  for _ in 0..8 { assert send g.asks compute.Ask { compute.Acquire, clone reply } }
+  assert refused (compute.ask g compute.Run) compute.Busy
+  hosting.boots = true
+  for _ in 0..8 { assert ready (try recv answers) }
+  std.time.sleep 200ms
+  assert asked sys.hosting.LAUNCH == 0
+  hosting.ends = false
+  for _ in 0..8 { assert send g.asks compute.Ask { compute.Run, clone reply } }
+  assert unknown (compute.ask g compute.Run)
+  hosting.ends = true
+  for _ in 0..8 { assert done (try recv answers) }
+  assert asked sys.hosting.LAUNCH == 1 && hosting.workers.len == 1
+  let _ = compute.ask g compute.Release
 }
 
 fn acquired = {
@@ -205,12 +274,15 @@ fn leaves = {
 }
 
 fn larger = {
-  use sys.home.workers
-  begin "a worker larger than the page said"
-  hosting.large = true
-  workers.start number (arr 16 byte)
-  settle Over
-  assert workers.jobs[0].ran == workers.Never && hosting.workers[0].released && asked sys.hosting.LAUNCH == 0
+  for lost in 0..2 {
+    use sys.home.workers
+    begin "a worker larger than the page said"
+    hosting.large = true
+    if lost == 1 then hosting.fault.after = sys.hosting.ACQUIRE
+    workers.start number (arr 16 byte)
+    settle Over
+    assert workers.jobs[0].ran == workers.Never && hosting.workers[0].released && asked sys.hosting.LAUNCH == 0
+  }
 }
 
 fn pushed = {
@@ -231,9 +303,21 @@ fn launched = {
   var g = issue ()
   assert ready (compute.ask g compute.Acquire)
   assert done (compute.ask g compute.Run)
-  assert workers.jobs[0].result.code == 3 && !compute.passed (ref workers.jobs[0].result)
+  assert workers.jobs[0].result.cut && workers.jobs[0].result.code == 3 && !compute.passed (ref workers.jobs[0].result)
   assert asked sys.hosting.LAUNCH == 1
   let _ = compute.ask g compute.Release
+}
+
+-- What the program wrote comes after the state that says it is over.
+fn hasty = {
+  use sys.home.workers
+  begin "the test is over before its launch is answered"
+  hosting.hasty = true
+  workers.start number (arr 16 byte)
+  settle Over
+  let r = ref workers.jobs[0].result
+  assert workers.jobs[0].ran == workers.Finished && std.ap.equal r.output hosting.WORDS && !r.lost && !r.cut
+  assert asked sys.hosting.LAUNCH == 1 && asked sys.hosting.OUTCOME == 1
 }
 
 fn watching = {
@@ -372,8 +456,27 @@ fn stops = {
   assert workers.rows.len == 1 && workers.rows[0].state == sys.hosting.Ended && asked sys.hosting.ACQUIRE == 0
 }
 
+-- A press holds until the service has answered it.
+fn insists = {
+  for n in 0..4 {
+    begin "the line drops under a press to stop"
+    hosting.add hosting.account (hosting.stamp 7) 600
+    hosting.pass (ref hosting.workers[0])
+    let kind = if n < 2 then sys.hosting.INSPECT else sys.hosting.RELEASE
+    if n % 2 == 0 then hosting.fault.before = kind else hosting.fault.after = kind
+    let row = hosting.workers[0].row
+    sys.home.workers.stop row.id row.boot
+    settle Answered
+    assert hosting.workers[0].released && !sys.home.workers.stale && hosting.fault.before == 0 && hosting.fault.after == 0
+  }
+}
+
 -- The tool is gone, and with it the reason to keep the worker.
 fn abandoned = {
+  begin "a tool that asks for nothing"
+  { let _ = issue () }
+  settle Over
+  assert sys.home.workers.jobs[0].have == sys.home.workers.Refused && asked sys.hosting.ACQUIRE == 0
   begin "a tool that ends without a release"
   {
     var g = issue ()
@@ -437,5 +540,5 @@ fn vectors = {
   assert hosting.take (ref r) (unhex LAUNCHED) && hosting.take (ref r) (unhex OUTPUT)
   let l = try r.launched
   assert l.state == hosting.Completed && l.code == 0 && ap.equal l.request (filled 2)
-  assert ap.equal r.output "ok\n" && !r.cut && !r.over
+  assert ap.equal r.output "ok\n" && !r.cut && !r.over && !hosting.unlogged (ref r)
 }
