@@ -311,7 +311,8 @@ class Boot:
         self.began = time.monotonic()
         try:
             self.vm = await asyncio.create_subprocess_exec(
-                args.firecracker, "--no-api", "--config-file", str(config),
+                # The kernel's virtio is on PCI, which a sandbox always has.
+                args.firecracker, *(["--enable-pci"] if args.kvm else []), "--no-api", "--config-file", str(config),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, pass_fds=(store,),
                 start_new_session=True)  # a Ctrl-C is for the runner, which halts the guest

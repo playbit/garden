@@ -141,7 +141,7 @@ def boot(home, words):
     end = time.monotonic() + BOOT_SECONDS
     while vm.poll() is None and time.monotonic() < end:
         if "agent" in state(run).get("stages", {}) and answers(run):
-            tail(run, 5)
+            tail(run, 10)  # Firecracker has five last words of its own
             return
         time.sleep(.05)
     tail(run, 20)
@@ -173,7 +173,7 @@ def halt(home, run, words):
     if not outcome:
         print(f"{home.name} had lost its runner: its VM was killed")
         return
-    tail(run, 5)
+    tail(run, 10)  # Firecracker has five last words of its own
     if not words and outcome not in ("halted", "completed"):
         raise Failure(f"{home.name} did not halt in order: {outcome}")
 
