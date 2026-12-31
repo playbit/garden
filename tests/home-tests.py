@@ -254,7 +254,7 @@ def results(d, agent, thread):
     d.see('"Did not build, this version"[\\s\\S]*missing')
     d.shot("diagnostics")
     print("A pass, wrong output, a crash, too much output and errors in the source are each told apart", flush=True)
-    layout(d, agent, thread)
+    layout(d, agent, thread, long)
     for left in range(4, -1, -1):
         last = test(agent, thread, "tests.quiet.main")
         assert agent("thread_tests", thread=thread)["runs_left"] == left
@@ -267,9 +267,10 @@ def results(d, agent, thread):
     print("After 20 runs an agent gets no more, also not by pressing the button itself", flush=True)
 
 
-def layout(d, agent, thread):
+def layout(d, agent, thread, long):
     """A result names the files that `lang fmt` would change, and is the same
-    without them. A plain save of the standard form ends it. Four runs."""
+    without them, also with the longest text, which long had before. A plain
+    save of the standard form ends it. Four runs."""
     def run(program="tests.quiet.main"):
         r = test(agent, thread, program)
         return r, r.pop("unformatted", None)
@@ -285,10 +286,10 @@ def layout(d, agent, thread):
     assert any("standard layout" in c["text"] and CROWD[0] in c["text"] for c in said), said
     for path in CROWD[1:]:
         save(agent, thread, path, ODD)
-    many, named = run()
+    many, named = run("tests.long.main")
     paths = named["paths"]
     assert named["count"] == 20 and 1 < len(paths) < 20 and paths == sorted(CROWD)[:len(paths)], named
-    assert plain.items() <= many.items(), many
+    assert all(many[key] == long[key] for key in (*plain, "cut")), many
     broken, named = run("tests.greeting.main")
     assert broken["state"] == "rejected" and "missing" in broken["text"], broken
     for path in CROWD:
