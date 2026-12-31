@@ -702,7 +702,7 @@ fn definitions q ref instance.Queue, t ref types.Table, tree ref types.Source, f
     }
     let id = t.items[int ty].plain
     if k == parse.Record || k == parse.Enumeration then messages t tree fields values seen queued pending id else {
-      if types.recovering t && (n.kind == parse.Global || n.kind == parse.Persist) then {
+      if n.kind == parse.Global || n.kind == parse.Persist then {
         t.values[int member].mark = 0
         if values[int id].shape != FIXED || instance.contains t tree ty instance.Mapping then {
           if shrinkable < 64 then shrinkable = shrinkable + 1
@@ -847,25 +847,20 @@ fn mark_mapped t ref types.Table, fields slice u32, values view Value, root u32 
   }
 }
 
--- Only resizable globals and mapping owners propagate a shrink.
-fn global_bit t ref types.Table, tree ref types.Source, definition u32 -> u64 = {
-  if types.recovering t && definition != 0 then {
-    let bit = t.values[int definition - 1].mark
-    return if bit == 0 then 0 else u64 1 << u64 (bit - 1)
-  }
-  if definition == 0 || tree.nodes[int tree.definitions[int definition - 1].node].kind != parse.Global then return 0
-  let slot = t.values[int definition - 1].placement
-  if slot == 0 || int slot > input.STACKS then return 0
-  u64 1 << u64 (slot - 1)
+-- Only resizable roots and mapping owners propagate a shrink.
+fn global_bit t ref types.Table, definition u32 -> u64 = {
+  if definition == 0 then return 0
+  let bit = t.values[int definition - 1].mark
+  if bit == 0 then 0 else u64 1 << u64 (bit - 1)
 }
 
-fn global_overlap t ref types.Table, tree ref types.Source, mask u64, definition u32, head u32, own u32, receiver u16 -> u32 = {
+fn global_overlap t ref types.Table, mask u64, definition u32, head u32, own u32, receiver u16 -> u32 = {
   var id = head
   while id != 0 {
     let item = t.loans[int id - 1]
     if !item.conflict && id != own && (receiver == 0 || receiver != item.receiver) then {
       if definition != 0 && item.definition == definition then return id
-      if item.shrinking && mask & global_bit t tree item.definition != 0 then return id
+      if item.shrinking && mask & global_bit t item.definition != 0 then return id
     }
     id = item.live
   }
@@ -1256,15 +1251,15 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         let root = t.loans[int item.shrink_root - 1]
         if root.wide || root.far then t.loans[i].invalidated = item.receiver == 0 else if definition == 0 && item.receiver == 0 then q.unchecked_trim = true
       }
-      var mask = global_bit t tree definition
+      var mask = global_bit t definition
       if item.when_called != 0 then {
         let callee = q.functions[int item.when_called - 1]
         if item.shrink_root == 0 then mask = callee.global_shrinks else if callee.shrinks == 0 || effects[int callee.shrinks - 1 + int item.argument] == 0 then continue
       }
       if mask != 0 || definition != 0 then {
         if index >= 0 then q.functions[index].global_shrinks = q.functions[index].global_shrinks | mask
-        let live = global_overlap t tree mask definition item.live 0 item.receiver
-        let held = if mask == 0 then u32 0 else global_overlap t tree mask definition item.held item.source 0
+        let live = global_overlap t mask definition item.live 0 item.receiver
+        let held = if mask == 0 then u32 0 else global_overlap t mask definition item.held item.source 0
         t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || live != 0 || held != 0
         t.loans[i].live = live
         t.loans[i].held = held
