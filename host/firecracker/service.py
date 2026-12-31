@@ -392,8 +392,9 @@ class Service:
                 return False
             if this == last:
                 # Only a LAUNCH makes work out of none, and a PUSH tells of one
-                # to come. So if none came while the guest answered, it is still empty. From here to the end
-                # of close() nothing else runs, and after it none is taken.
+                # to come. So if none came while the guest answered, it is
+                # still empty. From here to the end of close() nothing else
+                # runs, and after it none is taken.
                 row = self.ledger.get(row["id"])
                 if row["state"] == READY and (row["boot"], *self.ledger.work(row["id"])) == (*this, 0) \
                         and self.pushed.get(row["id"], 0) == pushed:
