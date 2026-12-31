@@ -77,10 +77,11 @@ fn main = {
   let o, q = { ref choice.k, change (ref two) 5 }
   o = Some 5
   print "options " (try choice.k) " " q
-  var whole = Some 1
+  var whole = Some (Two { 1, 1 })
   let s, t = { ref whole, change (ref two) 5 }
-  s = Some 6
-  print ", " (try whole) " " t "\n"
+  s = Some (Two { 1, 6 })
+  let held = try whole
+  print ", " held.n " " t "\n"
   var texts = Texts { }
   (ref texts.list)[1].s = "abc"
   (ref texts.list)[1].n = 4
