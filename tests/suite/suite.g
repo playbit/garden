@@ -286,6 +286,30 @@ fn admit run ref Run, i int, disk str, wants str, notes ref buffer byte = {
   }
 }
 
+-- Keep what a compiler made, or say why there is nothing.
+fn settle run ref Run, answer batch.Answer, key arr 32 byte, disk view byte, notes ref buffer byte = {
+  let i = int answer.id
+  let bytes = map slice byte answer.output
+  let name = run.names[i]
+  if answer.kind == batch.BINARY then {
+    let offset = keep disk bytes[0..answer.size]
+    if offset == 0 then {
+      report notes name.bytes[0..name.size] "not run" "no room to keep its binary"
+      return
+    }
+    run.tests[i].offset = offset
+    run.tests[i].size = answer.size
+    run.tests[i].built = true
+    run.compiled = run.compiled + 1
+    enter disk key offset answer.size
+  } else if trouble bytes[0..answer.size] then {
+    report notes name.bytes[0..name.size] "not run" bytes[0..answer.size]
+  } else {
+    run.tests[i].state = FAILED
+    report notes name.bytes[0..name.size] "refused" bytes[0..answer.size]
+  }
+}
+
 -- Compile what is not kept. One cell reads the source, and each program
 -- compiles in a cell of its own, workers at once.
 fn build run ref Run, header str, source cap Memory, disk view byte, base int, notes ref buffer byte = {
@@ -325,6 +349,17 @@ fn build run ref Run, header str, source cap Memory, disk view byte, base int, n
   drop queue
   var keys = arr 64 arr 32 byte
   for item in prepared {
+    -- An output is a Memory of the largest program's size, so let none wait.
+    loop {
+      select {
+        recv results message => {
+          let answer = try message
+          let id = int answer.id
+          settle run answer keys[id] disk notes
+        }
+        default => break
+      }
+    }
     let i = int item.id
     if item.refused then {
       try send answers batch.Answer { item.id, batch.DIAGNOSTIC, item.size, clone item.output }
@@ -341,27 +376,9 @@ fn build run ref Run, header str, source cap Memory, disk view byte, base int, n
   drop jobs
   drop answers
   let _ = await asking
-  for answer in results {
-    let i = int answer.id
-    let bytes = map slice byte answer.output
-    let name = run.names[i]
-    if answer.kind == batch.BINARY then {
-      let offset = keep disk bytes[0..answer.size]
-      if offset == 0 then {
-        report notes name.bytes[0..name.size] "not run" "no room to keep its binary"
-        continue
-      }
-      run.tests[i].offset = offset
-      run.tests[i].size = answer.size
-      run.tests[i].built = true
-      run.compiled = run.compiled + 1
-      enter disk keys[i] offset answer.size
-    } else if trouble bytes[0..answer.size] then {
-      report notes name.bytes[0..name.size] "not run" bytes[0..answer.size]
-    } else {
-      run.tests[i].state = FAILED
-      report notes name.bytes[0..name.size] "refused" bytes[0..answer.size]
-    }
+  for answer in results { 
+    let id = int answer.id
+    settle run answer keys[id] disk notes
   }
   let status = await preparer
   if let code = status then { if code != 0 then say notes "suite: the source reader failed\n" }
