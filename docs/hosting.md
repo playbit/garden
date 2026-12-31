@@ -49,7 +49,9 @@ each effect. The end of what a client sends means that the client is gone, so
 stream ends that stream and nothing else.
 
 The service reads up to 16 MiB ahead of what the guest takes, so a batch for the
-compiler can be sent at once. A client with more waits.
+compiler can be sent at once. A client with more waits, and the AP ends a
+stream that waits for 5 seconds. A peer stream is one batch: after a client left
+in the middle of its own, the next one may get 0 and then the end.
 
 ## Records
 
@@ -77,8 +79,8 @@ request had no effect.
 | 1 | malformed, and the stream ends | 7 | stale: the guest has another boot by now |
 | 2 | no such allocation or launch of this account | 8 | the worker is over |
 | 3 | the request ID was used with other values | 9 | the worker had its one launch |
-| 4 | the parent is full | 10 | the worker is not ready |
-| 5 | the account has all its workers, the allocation all its launches, or the peer stream its one client | | |
+| 4 | the parent is full, or the peer stream has its one client | 10 | the worker is not ready |
+| 5 | the account has all its workers, or the allocation all its launches | | |
 
 Another account's allocation gets 2, like one that never was.
 
@@ -99,8 +101,9 @@ stateDiagram-v2
 ```
 
 The deadline is `seconds` after the request was accepted, boot included. The
-reason says why it stopped: 1 released, 2 expired, 3 failed to boot, 4 the guest
-ended by itself, 5 the runner was lost, 6 it had no work. The first reason stays, so a second
+reason says why it stopped: 1 released, 2 expired, 3 failed to boot or was not
+ready in 60 seconds, 4 the guest ended by itself, 5 the runner was lost, 6 it had
+no work. The first reason stays, so a second
 `RELEASE` changes nothing and answers the same.
 
 **Capacity** is reserved with the record and comes back when the runner's lock,
