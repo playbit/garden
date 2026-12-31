@@ -97,15 +97,12 @@ def exercise(profile):
         return re.search(r"if=[0-9a-f]{64}", garden("roots", selection))[0]
 
     opts = ["offscreen=1", "network=0", "service=0"]
-    # Live native builds need the installed desktop's bootstrap budget.
-    # Keep offline return and no-compiler boots at the default size.
-    compiler_memory = ["mem=4096"]
     with (profile / "disk.img").open("xb") as f:
         f.truncate(512 << 20)
     disk.symlink_to(profile / "disk.img")
 
     def manage(compiler=False):
-        services = [*compiler_memory, "fs=2"] if compiler else ["buildport=0"]
+        services = ["fs=2"] if compiler else ["buildport=0"]
         garden("boot", *opts, "gateway=0", "source=1", *services,
                "_build/apps/gateway.g.bin", "_build/apps/source.bin",
                *(["_build/apps/fs.g.bin"] if compiler else []))
@@ -274,7 +271,7 @@ def exercise(profile):
         assert "irises and poppies" in log()
         garden("halt")
 
-        garden("boot", *opts, *compiler_memory)
+        garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B")
         garden("roots", "home", ok=False)
         assert c in garden("stage", c, condition(c))
@@ -328,7 +325,7 @@ def exercise(profile):
         assert no_compiler(log())
         garden("roots", ok=False)
         garden("halt")
-        garden("boot", *opts, *compiler_memory)
+        garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B after explicit trial")
 
         # On this copy only, a binary leaf claims A's retained Source
@@ -386,7 +383,7 @@ def exercise(profile):
         # Interrupt a complete request without waiting for an answer.
         # Either side of SYNC is legal, never a torn or attempted build.
         fresh_copy()
-        garden("boot", *opts, *compiler_memory)
+        garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B before cut")
         assert choice() == (build, approval)
         with socket.socket(socket.AF_UNIX) as client:
@@ -441,7 +438,7 @@ def exercise(profile):
         # On another copy put A in trial so the same missing
         # executable also exercises live preflight.
         fresh_copy()
-        garden("boot", *opts, *compiler_memory)
+        garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B before restaging A")
         assert a in garden("stage", a, condition(a))
         assert headers() == [current, good, original]
@@ -449,7 +446,7 @@ def exercise(profile):
         garden("halt")
         assert "removed executable" in direct(image, "share=garden -- /garden/_build/apps/init.bin",
                                              "share=" + str(profile / "share"))
-        garden("boot", *opts, *compiler_memory)
+        garden("boot", *opts)
         wait(lambda: "init: G root ready" in log(), "B with missing A")
         assert "missing or corrupt" in garden("choose", build, approval, ok=False)
         assert headers() == [current, good, original]

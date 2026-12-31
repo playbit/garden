@@ -49,13 +49,15 @@ def onscreen():
 def park():
     # Move the pointer beside the paper, to a place the display does not show
     # it at. The compositor takes input in order: the frame that has it there
-    # comes after all input from before.
+    # comes after all input from before. vzrun copies the console to its file
+    # on a thread of its own, so wait for that frame's line too: the file then
+    # holds what was printed before it.
     x = 9 if onscreen()[1] == 5 else 5
     garden("input", f"move {x} 5")
 
     def shown():
         n, at = onscreen()
-        return at == x and n
+        return at == x and f"bedrock: frame {n}:" in console() and n
 
     return wait(shown, "the parked pointer")
 

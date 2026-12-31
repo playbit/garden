@@ -60,7 +60,7 @@ fn client h std.gateway.Home = {
 
 -- The UI and the display send to each other at any time. The UI waits for
 -- the display to take what it sends. The display waits for the UI in no
--- send (std.scene.host.offer, sys.desktop.offerpick), so the two never
+-- send (std.scene.host.post, sys.desktop.offerpick), so the two never
 -- wait on each other, whatever these channels hold.
 fn local boot rchan std.gateway.Boot, control rchan std.scene.host.Boot, ready wchan std.scene.host.Boot, display std.scene.host.Boot, model Model = {
   use std.scene std.ui

@@ -240,10 +240,17 @@ static int hold_assets(const struct share_assets* assets) {
 }
 
 static int refresh_asset_holds(void) {
+    static struct share_assets saved[SHARE_PINS_MAX];
     const struct share_assets* lists[SHARE_PINS_MAX];
     struct share_roots         roots;
     int                        ok = graph_begin(&graph) && share_roots(&graph, &roots);
     for (uint32_t i = 0; ok && i < roots.count; i++) {
+        /* A retention record supplies no launch contract. Resolve that
+         * from the checked program only if someone asks to launch it. */
+        if (roots.flags[i] == SHARE_ON_DEMAND && share_run_assets(&graph, roots.id[i], &saved[i])) {
+            lists[i] = &saved[i];
+            continue;
+        }
         const struct live_pin* pin = checked_pin(roots.id[i], NULL);
         if (!pin)
             ok = 0;
