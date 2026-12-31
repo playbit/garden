@@ -550,7 +550,8 @@ const TEST_PASSED u32 = 1
 const TEST_CUT u32 = 2
 const TEST_LATE u32 = 4
 const TEST_CHECKED u32 = 8
-const TEST_TEXTS int = TEST_NAME_MAX + TEST_OUTPUT_MAX
+const TEST_PATHS_MAX int = 512
+const TEST_TEXTS int = TEST_NAME_MAX + TEST_PATHS_MAX + TEST_OUTPUT_MAX
 
 -- Why a request about tests was refused, beside the FILES_ reasons
 -- (cell/agent.h, AGENT_TESTS_*).
@@ -670,8 +671,8 @@ fn threadfile g ref Gateway, revision fs.Token, length int, folder u32, text str
   send g.out (copy b[0..48 + text.len])
 }
 
--- struct agent_thread_test with its header and room for the program's name
--- and the text after it.
+-- struct agent_thread_test with its header and room for the program's name,
+-- the paths and the text after it.
 type TellTest = rec
   kind MessageKind,
   size u32,
@@ -683,20 +684,25 @@ type TellTest = rec
   base arr 32 byte,
   flags u32,
   name u32,
+  unformatted u32,
+  paths u32,
   bytes arr TEST_TEXTS byte
 
--- first has every field but the size and the bytes.
-fn threadtest g ref Gateway, first TellTest, name str, text str -> bool = {
-  if name.len > TEST_NAME_MAX || text.len > TEST_OUTPUT_MAX then return false
+-- first has every field but the sizes and the bytes.
+fn threadtest g ref Gateway, first TellTest, name str, paths str, text str -> bool = {
+  if name.len > TEST_NAME_MAX || paths.len > TEST_PATHS_MAX || text.len > TEST_OUTPUT_MAX then return false
   var a = first
-  let end = name.len + text.len
+  let start = name.len + paths.len
+  let end = start + text.len
   a.kind = MsgThreadTest
-  a.size = u32 (120 + end)
+  a.size = u32 (128 + end)
   a.name = u32 name.len
+  a.paths = u32 paths.len
   blit a.bytes[0..name.len] name
-  blit a.bytes[name.len..end] text
+  blit a.bytes[name.len..start] paths
+  blit a.bytes[start..end] text
   let b = encode a
-  send g.out (copy b[0..128 + end])
+  send g.out (copy b[0..136 + end])
 }
 
 -- struct agent_done with its header.

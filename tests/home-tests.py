@@ -59,13 +59,20 @@ WORDY = '''fn main = { for i in 0..100 { print "line " i "\\n" } }
 # Half as long again as the text of a result, and all of it is compared but
 # what Bedrock says.
 LONG = "-- run: bedrock: cell <n>: stopped\n" + "".join(f"-- run: line {i}{'.' * 150}\n" for i in range(20)) + '''fn main = {
-  for i in 0..20 { print "line " i "%s\\n" }
+  for i in 0..20 {
+    print "line " i "%s\\n"
+  }
 }
 ''' % ("." * 150)
 
 
 # More unresolved names than a result has room for.
 MANY = "fn main = {\n" + "".join(f"  missing{i} ()\n" for i in range(150)) + "}\n"
+
+
+# More files than a result has room to name, and what `lang fmt` makes of each.
+CROWD = [f"tests/crowd/written_without_the_formatter_{i}.g" for i in range(20)]
+ODD, STANDARD = 'fn main = {   print "odd\\n" }\n\n', 'fn main = { print "odd\\n" }\n'
 
 
 def person(d, name, label):
@@ -215,6 +222,7 @@ def results(d, agent, thread):
     good = test(agent, thread, "tests.greeting.main", at["revision"])
     assert good["passed"] and good["checked"] and good["code"] == 0 and good["text"] == "hello, first\n", good
     assert good["revision"] == at["revision"] and good["input"] and good["base"], good
+    assert "unformatted" not in good, good
     bad = test(agent, thread, "tests.wrong.main")
     assert bad["state"] == "exited" and bad["code"] == 0 and not bad["passed"] and bad["text"] == "goodbye\n", bad
     plain = test(agent, thread, "tests.quiet.main")
@@ -246,7 +254,8 @@ def results(d, agent, thread):
     d.see('"Did not build, this version"[\\s\\S]*missing')
     d.shot("diagnostics")
     print("A pass, wrong output, a crash, too much output and errors in the source are each told apart", flush=True)
-    for left in range(8, -1, -1):
+    layout(d, agent, thread)
+    for left in range(4, -1, -1):
         test(agent, thread, "tests.quiet.main")
         assert agent("thread_tests", thread=thread)["runs_left"] == left
     agent.refused("no runs are left", "thread_test", thread=thread, program="tests.quiet.main", revision=broken["revision"])
@@ -256,6 +265,37 @@ def results(d, agent, thread):
     d.see('"[^"]*No runs are left[^"]*"[\\s\\S]*"Stop Tests"[\\s\\S]*"Show All Tests"')
     d.shot("spent")
     print("After 20 runs an agent gets no more, also not by pressing the button itself", flush=True)
+
+
+def layout(d, agent, thread):
+    """A result names the files that `lang fmt` would change, and is the same
+    without them. A plain save of the standard form ends it. Four runs."""
+    def run(program="tests.quiet.main"):
+        r = test(agent, thread, program)
+        return r, r.pop("unformatted", None)
+    plain = {"passed": True, "checked": False, "state": "exited", "code": 0, "text": "done\n"}
+    save(agent, thread, CROWD[0], ODD)
+    one, named = run()
+    assert named == {"count": 1, "paths": [CROWD[0]]} and plain.items() <= one.items(), (one, named)
+    page(d, "Evening")
+    d.click("tests.quiet.main", first=True)
+    d.see('"1 G file is not in the standard layout[^"]*"[\\s\\S]*"' + re.escape(CROWD[0]) + '"')
+    d.shot("unformatted")
+    said = agent.ask("tools/call", {"name": "garden_thread_tests", "arguments": {"thread": thread}})["content"]
+    assert any("standard layout" in c["text"] and CROWD[0] in c["text"] for c in said), said
+    for path in CROWD[1:]:
+        save(agent, thread, path, ODD)
+    many, named = run()
+    paths = named["paths"]
+    assert named["count"] == 20 and 1 < len(paths) < 20 and paths == sorted(CROWD)[:len(paths)], named
+    assert plain.items() <= many.items(), many
+    broken, named = run("tests.greeting.main")
+    assert broken["state"] == "rejected" and "missing" in broken["text"], broken
+    for path in CROWD:
+        save(agent, thread, path, STANDARD)
+    fixed, named = run()
+    assert named is None and plain.items() <= fixed.items(), (fixed, named)
+    print("Files in another layout were named and counted, changed no result, and were not named once saved in the standard one", flush=True)
 
 
 def moves(d, agent, thread):

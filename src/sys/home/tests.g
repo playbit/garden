@@ -17,7 +17,9 @@ type State = enum#u32 Idle#0 | Building#1 | Running#2 | Exited#3 | Faulted#4 | S
 
 -- checked says that all it printed was compared with the `-- run: ` lines of
 -- its source. cut says that text has only the end of what it printed, or the
--- start of what is wrong, and late that its time was up.
+-- start of what is wrong, and late that its time was up. unformatted counts
+-- the G files that `lang fmt` would change, and paths has those that fit, a line
+-- each. That is a note, and nothing else here depends on it.
 type Result = rec
   number int,
   filesystem arr 16 byte,
@@ -32,7 +34,9 @@ type Result = rec
   checked bool,
   cut bool,
   late bool,
-  text buffer std.gateway.TEST_OUTPUT_MAX byte
+  text buffer std.gateway.TEST_OUTPUT_MAX byte,
+  unformatted int,
+  paths buffer std.gateway.TEST_PATHS_MAX byte
 
 const KEPT int = 16
 
@@ -210,6 +214,7 @@ fn tell g ref std.gateway.Gateway, t int, one int -> int = {
     use std.gateway
     var a = gateway.TellTest { kind = gateway.MsgThreadTest }
     var name = buffer gateway.TEST_NAME_MAX byte
+    var paths = buffer gateway.TEST_PATHS_MAX byte
     var text = buffer gateway.TEST_OUTPUT_MAX byte
     if i < 0 then {
       a.revision = views.all[v].revision
@@ -224,6 +229,8 @@ fn tell g ref std.gateway.Gateway, t int, one int -> int = {
       a.input = r.input
       a.base = r.base
       a.flags = flags r
+      a.unformatted = u32 r.unformatted
+      paths = r.paths
       name = r.program
       text = r.text
     } else {
@@ -235,7 +242,7 @@ fn tell g ref std.gateway.Gateway, t int, one int -> int = {
       a.base = w.base
       for b in w.message { push text b }
     }
-    if !gateway.threadtest g a name text then return gateway.FILES_BUSY
+    if !gateway.threadtest g a name paths text then return gateway.FILES_BUSY
     sent = sent + 1
   }
   sent
@@ -453,6 +460,8 @@ fn built = {
   r.cut = made.cut
   r.input = made.input
   r.base = made.base
+  r.unformatted = made.unformatted
+  r.paths = made.paths
   std.ui.again ()
   if s.cell >= 0 then {
     r.state = Running
@@ -754,6 +763,19 @@ fn verdict r ref Result -> buffer 64 byte = {
   })
 }
 
+-- The files of a run that `lang fmt` would change.
+fn unformatted r ref Result = {
+  var said = buffer 512 byte
+  data.addtext (ref said) (look.num "" r.unformatted)
+  data.addtext (ref said) (if r.unformatted == 1 then " G file is" else " G files are")
+  data.addtext (ref said) " not in the standard layout. This does not change the result."
+  std.ui.para said look.colors.quiet
+  var listed = 0
+  for b in r.paths { if b == 10 then listed = listed + 1 }
+  if listed > 0 then std.ui.para r.paths[0..r.paths.len - 1] look.colors.text
+  if listed > 0 && listed < r.unformatted then std.ui.para (look.num "And others: " (r.unformatted - listed)) look.colors.quiet
+}
+
 fn row pane ref files.Browser, v int, r ref Result = {
   use std.ui
   let open = shown == r.number
@@ -784,6 +806,7 @@ fn row pane ref files.Browser, v int, r ref Result = {
       }
       if r.text.len == 0 && !r.cut && ended r then ui.para "It printed nothing." look.colors.quiet
       if r.cut then ui.para (if r.state == Rejected || r.state == Refused then "There is more than is shown here." else "It printed more than is shown here.") look.colors.quiet
+      if r.unformatted > 0 then unformatted r
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then {
         let i = projects.find r.filesystem
         let made = if i < 0 then -1 else projects.reveal i r.revision

@@ -296,10 +296,12 @@ struct TestRecord { // struct agent_thread_test and its texts
     let revision, input, base: String // base58, as Home writes them; empty for none
     let flags: UInt32
     let program, text: String
+    let unformatted: Int // G files that `lang fmt` would change, and the paths that fit
+    let paths: [String]
     init?(_ p: [UInt8]) {
-        guard p.count >= 120 else { return nil }
-        let name = Int(u32(p[116..<120]))
-        guard name <= p.count - 120 else { return nil }
+        guard p.count >= 128 else { return nil }
+        let name = Int(u32(p[116..<120])), listed = Int(u32(p[124..<128]))
+        guard name + listed <= p.count - 128 else { return nil }
         func id(_ at: Int) -> String { p[at..<at + 32].contains { $0 != 0 } ? hashBase58(Array(p[at..<at + 32])) : "" }
         run = Int(u32(p[0..<4]))
         let s = Int(u32(p[4..<8]))
@@ -309,8 +311,10 @@ struct TestRecord { // struct agent_thread_test and its texts
         input = id(48)
         base = id(80)
         flags = u32(p[112..<116])
-        program = String(decoding: p[120..<120 + name], as: UTF8.self)
-        text = String(decoding: p[(120 + name)...], as: UTF8.self)
+        program = String(decoding: p[128..<128 + name], as: UTF8.self)
+        unformatted = Int(u32(p[120..<124]))
+        paths = String(decoding: p[(128 + name)..<(128 + name + listed)], as: UTF8.self).split(separator: "\n").map(String.init)
+        text = String(decoding: p[(128 + name + listed)...], as: UTF8.self)
     }
     var ended: Bool { state != "building" && state != "running" }
     var passed: Bool { flags & 1 != 0 }
@@ -328,11 +332,14 @@ struct TestRecord { // struct agent_thread_test and its texts
     var lines: [String] {
         ["run \(run): \(oneLine(program)) at revision \(revision): \(verdict)"]
             + (text.isEmpty ? [] : [text]) + (flags & 2 != 0 ? [state == "rejected" || state == "refused" ? "there is more than is shown" : "more was printed than is shown"] : [])
+            + (unformatted > 0 ? ["not in G's standard layout, which does not change the result: "
+                + (paths.map(oneLine) + (unformatted > paths.count ? ["\(unformatted - paths.count) more"] : [])).joined(separator: ", ")] : [])
     }
     var json: [String: Any] {
         ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0,
          "revision": revision, "input": input, "base": base, "text": text]
             .merging(state == "exited" ? ["code": Int(code)] : [:]) { a, _ in a }
+            .merging(unformatted > 0 ? ["unformatted": ["count": unformatted, "paths": paths] as [String: Any]] : [:]) { a, _ in a }
     }
 }
 

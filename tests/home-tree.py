@@ -16,6 +16,7 @@ import time
 
 project = import_module("home-project")
 agents = import_module("home-agents")
+tests = import_module("home-tests")
 BUILD, ROOT = project.BUILD, project.ROOT
 sys.path.insert(0, str(ROOT / "tools"))
 from blobid import base58  # noqa: E402
@@ -237,6 +238,30 @@ def apart(d, source, scratch, base):
     print("Two branches kept their own bytes across a restart, and older revisions came back exactly", flush=True)
 
 
+PROGRAM = "src/tests/await_numbers.g"
+
+
+def layout(d):
+    """A test of the tree as Git has it names no file. One that is saved in
+    another layout is named where the project has it, until the next save."""
+    thread = branch(d, "Layout")
+    tests.person(d, "Layout", tests.TEST)
+    agent = agents.Agent(d)
+
+    def run():
+        r = timed("Tested", lambda: tests.test(agent, thread, "tests.await_numbers.main"))
+        assert r["passed"] and r["checked"], r
+        return r.get("unformatted")
+    assert run() is None
+    written = agent("thread_file", thread=thread, path=PROGRAM)["text"]
+    agent("thread_edit", thread=thread, path=PROGRAM, old="fn main = {\n", new="fn main = {\n\n")
+    assert run() == {"count": 1, "paths": [PROGRAM]}
+    tests.save(agent, thread, PROGRAM, written)
+    assert run() is None
+    agent.end()
+    print("A test named the one file that was not in the standard layout", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path)
@@ -252,6 +277,7 @@ def main():
             timed("Installed", lambda: d.install(None))
             base = first(d, source, t)
             apart(d, source, t, base)
+            layout(d)
             small(d, t)
             notes(d, t)
             together(d, t)
