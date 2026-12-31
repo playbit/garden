@@ -2,7 +2,11 @@
 -- one file. The filesystem checks the whole pack before any of it shows, so a
 -- reader finds all of it or nothing (docs/file_system.md, Copy). Its files are
 -- all dated when it was begun.
-type Pack = rec count int, time int, bodies buffer BODIES Digest, bytes buffer byte
+type Pack = rec
+  count int,
+  time int,
+  bodies buffer BODIES Digest,
+  bytes buffer byte
 
 -- The different bodies that one pack can have.
 const BODIES int = 4096
@@ -21,8 +25,8 @@ fn begin p ref Pack = {
   for _ in 0..HEADER { push p.bytes 0 }
 }
 
--- Whether one more entry fits. The first one's name takes a byte.
-fn fits p ref Pack, name str, size int -> bool = p.bodies.len < BODIES && p.bytes.len + ROW + max 1 name.len + size <= LIMIT
+-- Whether one more entry fits, with a byte for the first one's missing name.
+fn fits p ref Pack, name str, size int -> bool = p.bodies.len < BODIES && p.bytes.len + ROW + name.len + 1 + size <= LIMIT
 
 -- Add a folder to one that an earlier call returned, or a file with its bytes.
 -- The first entry is in none, and send gives its name.
