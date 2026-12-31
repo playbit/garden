@@ -53,7 +53,9 @@ fn offer pane ref files.Browser = {
         }
       }
     }
-    if workers.failed then ui.para "Could not start. Try again." look.colors.text
+    if workers.wish.waits then ui.para (if workers.build == workers.Built then "Connecting to Playbit..." else "Building the test on this computer...") look.colors.quiet
+    if workers.failed then ui.para (if workers.build == workers.Unbuildable then "The test could not be built on this computer. Nothing was started." else "Could not start. Try again.") look.colors.text
+    if workers.failed && workers.reason.len > 0 then ui.para workers.reason look.colors.quiet
   }
 }
 
@@ -316,6 +318,8 @@ fn take e ref projects.Event = {
 fn report j ref workers.Job -> buffer 3072 byte = {
   var out = buffer 3072 byte
   item (ref out) "Test" workers.TEST
+  item (ref out) "Source" (std.base58.encode j.root)
+  item (ref out) "Program" (std.base58.encode j.hash)
   item (ref out) "Result" (headline j)
   let more = explained j
   if more.len > 0 then item (ref out) "" more

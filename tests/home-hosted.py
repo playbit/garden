@@ -10,7 +10,8 @@ next replays a person's presses (tests/home-agents.py), one for each run:
   2  Nobody can say how the program ended.
   3  The account has all the workers it may.
 
-Then another person signs in, then nobody, and then the first one again."""
+Then another person signs in, then nobody, and then the first one again. The
+last boot builds the test that it puts into the worker."""
 from importlib import import_module
 import re
 
@@ -50,6 +51,17 @@ def hides(*words):
         assert word not in seen, (word, seen)
 
 
+def main():
+    """Put the imported source on main, as an installed Garden has it."""
+    garden("boot", "offscreen=1", "network=0", "service=0", "gateway=0", "source=1",
+           "_build/apps/gateway.g.bin", "_build/apps/source.bin")
+    session, ref, base = garden("src", "sessions").split()[:3]
+    assert (session, ref) == ("mirror", "main")
+    garden("src", "merge", "upstream", base)
+    garden("src", "abort", "mirror")
+    garden("halt")
+
+
 def scenario(shot):
     home.wait_console("hosted: Anna is signed in")
     views.outline("Instances")
@@ -74,6 +86,14 @@ def scenario(shot):
         person(at, shot)
     finally:
         script.unlink()
+    # The same with a program that Source builds here.
+    garden("halt")
+    main()
+    home.boot(str((views.BUILD / "home-views-bin/home_hosted.built.bin").relative_to(views.ROOT)))
+    page()
+    home.wait_console("hosted: built ")
+    shows("Passed")
+    print("Home built the test at main's root and put it into the worker", flush=True)
 
 
 def person(at, shot):
@@ -113,5 +133,5 @@ def person(at, shot):
 
 
 if __name__ == "__main__":
-    views.run(__doc__, "home_hosted", scenario, own=(), cells=("home_views.project",))
+    views.run(__doc__, "home_hosted", scenario, own=(), cells=("home_views.project", "home_hosted.built"))
     print("home-hosted: ok")

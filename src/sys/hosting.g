@@ -20,6 +20,7 @@ const INSPECT u32 = 3
 const RELEASE u32 = 4
 const LAUNCH u32 = 5
 const OUTCOME u32 = 6
+const CONNECT u32 = 7
 const ALLOCATION u32 = 101
 const LAUNCHED u32 = 102
 const OUTPUT u32 = 103
@@ -61,6 +62,14 @@ type Launch = rec
   flags u32,
   rammib u32,
   label arr 232 byte
+
+type Connect = rec
+  kind u32,
+  length u32,
+  allocation Id,
+  boot Id,
+  port u32,
+  zero u32
 
 type Collect = rec
   kind u32,
@@ -124,12 +133,53 @@ fn release allocation Id -> arr byte = encode Named { RELEASE, 16, allocation }
 fn inspect allocation Id -> arr byte = encode Named { INSPECT, 16, allocation }
 fn collect allocation Id, request Id -> arr byte = encode Collect { OUTCOME, 32, allocation, request }
 
--- A program that the worker's system holds, by its full name. The hash is
--- left to the service, which has the file.
-fn launch allocation Id, boot Id, request Id, program str -> arr byte = {
-  var q = Launch { kind = LAUNCH, length = 320, allocation = allocation, boot = boot, request = request }
+-- The worker's own agent stream (cell/agent.h). After a Done of OK the
+-- conversation is the guest's.
+fn connect allocation Id, boot Id -> arr byte = encode Connect { CONNECT, 40, allocation, boot, 1, 0 }
+
+-- hash names a binary that was put into the worker before.
+fn launch allocation Id, boot Id, request Id, hash arr 32 byte, program str -> arr byte = {
+  var q = Launch { kind = LAUNCH, length = 320, allocation = allocation, boot = boot, request = request, hash = hash }
   std.blit q.label[0..program.len] program
   encode q
+}
+
+-- ---- A binary for the guest ----
+
+const PUSH u32 = 10
+const AGENT_DONE u32 = 107
+const AGENT_BINARY u32 = 110
+
+-- The Done of a piece that is not the last.
+const MORE int = 2
+
+type Push = rec
+  kind u32,
+  length u32,
+  total int,
+  offset int
+
+type Pushed = enum#u32 Coming#0 | Taken#1 | Stored#2 | Unwelcome#3
+
+fn piece total int, offset int, size int -> arr byte = encode Push { PUSH, u32 (16 + size), total, offset }
+
+-- What the guest has said of a piece so far. bytes is all since the piece.
+fn pushed bytes str, hash arr 32 byte -> Pushed = {
+  var pos = 0
+  var named = false
+  while bytes.len - pos >= 8 {
+    let kind = load u32 bytes pos
+    let size = int (load u32 bytes (pos + 4))
+    if size > 1024 then return Unwelcome
+    if bytes.len - pos - 8 < size then return Coming
+    let body = bytes[pos + 8..pos + 8 + size]
+    if kind == AGENT_BINARY && size == 48 then named = std.ap.equal body[0..32] hash else if kind == AGENT_DONE && size == 16 && load u32 body 0 == PUSH then {
+      let result = load int body 8
+      return if result == MORE then Taken else if named && (result == 0 || result == 1) then Stored else Unwelcome
+    } else return Unwelcome
+    pos = pos + 8 + size
+  }
+  Coming
 }
 
 -- ---- An answer ----

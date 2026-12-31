@@ -5,6 +5,7 @@ type Worker = rec
   account sys.hosting.Id,
   row sys.hosting.Allocation,
   launch opt sys.hosting.Launched,
+  binary opt arr 32 byte,
   released bool
 
 type Wire = rec out wchan arr byte
@@ -70,9 +71,10 @@ fn serve doors rchan sys.home.workers.Open = {
 -- the client hangs up.
 fn converse mine sys.hosting.Id, requests rchan arr byte, answers ref Wire = {
   loop {
+    use sys.hosting
     let request = if let r = recv requests then r else return
     let kind = load u32 request 0
-    if kind == 0 || kind > 6 || int (load u32 request 4) != request.len - 8 then return
+    if kind == 0 || kind > 7 || int (load u32 request 4) != request.len - 8 then return
     asked[int kind] = asked[int kind] + 1
     if fault.before == kind then {
       fault.before = 0
@@ -83,15 +85,50 @@ fn converse mine sys.hosting.Id, requests rchan arr byte, answers ref Wire = {
       fault.after = 0
       return
     }
+    if kind == hosting.CONNECT && result == hosting.OK then {
+      say answers hosting.DONE (encode hosting.Done { kind, 0 })
+      guest (ref workers[locate mine request[8..24]]) (clone requests) answers
+      return
+    }
     if result == GOES then {
       if let _ = recv requests then panic "a request before the last answer was over\n"
       return
     }
-    say answers sys.hosting.DONE (encode sys.hosting.Done { kind, i32 result })
+    say answers hosting.DONE (encode hosting.Done { kind, i32 result })
   }
 }
 
 const GOES int = -1
+
+-- The worker's own gateway, as far as a PUSH needs one.
+fn guest w ref Worker, requests rchan arr byte, answers ref Wire = {
+  var binary = buffer 262144 byte
+  var head = buffer 24 byte
+  var left = 0
+  loop {
+    let bytes = if let b = recv requests then b else return
+    for b in bytes {
+      if left == 0 then {
+        push head b
+        if head.len < 24 then continue
+        left = int (load u32 head 4) - 16
+        assert load u32 head 0 == sys.hosting.PUSH && left > 0 && load int head 16 == binary.len && load int head 8 >= binary.len + left
+        continue
+      }
+      push binary b
+      left = left - 1
+      if left > 0 then continue
+      let last = binary.len == load int head 8
+      trim head
+      if last then {
+        w.binary = Some (sha256 binary)
+        say answers sys.hosting.AGENT_BINARY (encode std.gateway.Binary { hash = sha256 binary, size = u64 binary.len })
+      }
+      say answers sys.hosting.AGENT_DONE (encode std.gateway.Done { kind = sys.hosting.PUSH, result = (if last then 0 else sys.hosting.MORE) })
+      if last then trim binary
+    }
+  }
+}
 
 -- A record in pieces that end where no field does.
 fn say answers ref Wire, kind u32, body str = {
@@ -193,11 +230,17 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
     row answers w heard
     return if w.row.state == hosting.Ended then hosting.OK else GOES
   }
+  if kind == hosting.CONNECT then {
+    if w.row.state != hosting.Ready then return hosting.E_ENDED
+    return if ap.equal w.row.boot request[24..40] then hosting.OK else hosting.E_STALE
+  }
   if kind == hosting.LAUNCH then {
     let q = try decode hosting.Launch request
     if w.row.state != hosting.Ready then return hosting.E_ENDED
     if !ap.equal w.row.boot q.boot then return hosting.E_STALE
     if let _ = w.launch then return hosting.E_SPENT
+    let here = if let binary = w.binary then ap.equal binary q.hash else false
+    if !here then panic "a launch of a program that is not in the worker\n"
     w.launch = Some hosting.Launched { allocation = q.allocation, boot = q.boot, request = q.request, state = hosting.Pending, accepted = wall () }
   }
   let l = if let launched = w.launch then launched else return hosting.E_NONE

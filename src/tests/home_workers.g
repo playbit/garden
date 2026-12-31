@@ -111,12 +111,17 @@ fn main = {
   let doors, opened = channel workers.Open 1
   workers.offer doors
   workers.open ()
+  var binary = buffer 100000 byte
+  for n in 0..100000 { push binary (byte (n * n % 251)) }
+  workers.supply binary
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
   vectors ()
   simple ()
   crowd ()
   acquired ()
+  leaves ()
+  pushed ()
   launched ()
   watching ()
   unsent ()
@@ -143,7 +148,7 @@ fn simple = {
   assert std.ap.equal j.result.output hosting.WORDS
   assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.Released && j.worker.cpums > 0
   assert hosting.workers.len == 1 && asked sys.hosting.ACQUIRE == 1 && asked sys.hosting.LAUNCH == 1 && asked sys.hosting.RELEASE == 1
-  assert workers.rows.len == 1
+  assert workers.rows.len == 1 && asked sys.hosting.CONNECT == 1
 }
 
 fn crowd = {
@@ -171,6 +176,40 @@ fn acquired = {
   assert ready (compute.ask g compute.Acquire)
   assert hosting.workers.len == 1 && asked sys.hosting.ACQUIRE == 2
   let _ = compute.ask g compute.Release
+}
+
+-- The page is gone before the program is built.
+fn leaves = {
+  use sys.home.workers std.time
+  begin "the page closes while the test is built"
+  workers.supplied = false
+  workers.start number (arr 16 byte)
+  workers.shown = false
+  while workers.build != workers.Needed { time.sleep 5ms }
+  time.sleep 100ms
+  assert workers.wish.waits && workers.jobs.len == 0
+  workers.begun ()
+  workers.receive "a program"
+  workers.built 0 ""
+  settle Over
+  assert workers.jobs[0].ran == workers.Finished
+  begin "a test that does not build"
+  workers.start number (arr 16 byte)
+  while workers.build != workers.Needed { time.sleep 5ms }
+  workers.begun ()
+  workers.built 1 "no such name"
+  while workers.wish.waits { time.sleep 5ms }
+  assert workers.failed && workers.jobs.len == 0 && asked sys.hosting.ACQUIRE == 0
+  workers.supply "a program again"
+}
+
+fn pushed = {
+  use sys.home.workers
+  begin "the way into the worker is lost"
+  hosting.fault.after = sys.hosting.CONNECT
+  workers.start number (arr 16 byte)
+  settle Over
+  assert workers.jobs[0].ran == workers.Finished && asked sys.hosting.CONNECT == 2 && asked sys.hosting.LAUNCH == 1
 }
 
 fn launched = {
@@ -338,6 +377,11 @@ fn abandoned = {
 const ACQUIRE str = "010000003800000001010101010101010101010101010101736d616c6c0000000000000000000000776f726b6572000000000000000000005802000000000000"
 
 const ENDED str = "6500000098000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b001010101010101010101010101010101736d616c6c0000000000000000000000776f726b65720000000000000000000004000000010000000100000000000000000000100000000000e3dfcaa2010000e8e6dfcaa2010000c00ae9caa2010000a0f2dfcaa2010000b80b0000000000000000003000000000"
+const CONNECT str = "0700000028000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b00100000000000000"
+
+-- All that comes after it is zero.
+const LAUNCH str = "0500000040010000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b002020202020202020202020202020202c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c000000000000000006a6f62"
+
 const LAUNCHED str = "6600000068000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b00202020202020202020202020202020203000000010000000300000000000000070000000000000000000000000000000000000000000000d0eadfcaa2010000b8eedfcaa2010000"
 const OUTPUT str = "670000002001000001000000000000000000000000000000003d596a1f44f618030000006f6b0a0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 const RELEASE str = "0400000010000000a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
@@ -367,6 +411,14 @@ fn vectors = {
   assert ap.equal request (unhex ACQUIRE)
   let release = hosting.release (filled 160)
   assert ap.equal release (unhex RELEASE)
+  let connect = hosting.connect (filled 160) (filled 176)
+  assert ap.equal connect (unhex CONNECT)
+  var hash = arr 32 byte
+  for i in 0..32 { hash[i] = 192 }
+  let launch = hosting.launch (filled 160) (filled 176) (filled 2) hash "job"
+  let start = unhex LAUNCH
+  assert launch.len == 328 && ap.equal launch[0..start.len] start
+  for b in launch[start.len..launch.len] { assert b == 0 }
   var r = hosting.Reply { }
   hosting.expect (ref r) hosting.OUTCOME
   let ended = unhex ENDED

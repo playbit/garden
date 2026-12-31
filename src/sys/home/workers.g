@@ -39,7 +39,9 @@ type Job = rec
   worker hosting.Allocation,
   result std.compute.Result,
   project arr 16 byte,
-  saving Saving
+  saving Saving,
+  root arr 32 byte,
+  hash arr 32 byte
 
 -- Whether the project has the result. The job keeps it until then.
 type Saving = enum#u32 Unsaved#0 | Saved#1
@@ -277,7 +279,7 @@ fn started -> bool = if let _ = reply.launched then true else false
 
 -- ---- What comes next ----
 
-type Step = enum#u32 Nothing#0 | List#1 | Acquire#2 | Launch#3 | Collect#4 | Inspect#5 | Release#6 | End#7
+type Step = enum#u32 Nothing#0 | List#1 | Acquire#2 | Launch#3 | Collect#4 | Inspect#5 | Release#6 | End#7 | Push#8
 
 -- The service said that the launch is over. Its output is there to fetch.
 global told bool
@@ -301,7 +303,7 @@ fn plan -> Step = {
       if !live (ref j.worker) then return Inspect
       if leaving j then return Release
       if j.worker.state == hosting.Booting then return Inspect
-      if j.ran == Unsent && running then return Launch
+      if j.ran == Unsent && running then return if stored then Launch else Push
       if shown && monotime () - looked > pace * 5 then return List
       if j.ran == Sent && told then Collect else Inspect
     }
@@ -327,6 +329,7 @@ fn act step Step -> bool = {
     }
     Acquire => return acquire i
     Launch => return launch i
+    Push => return deliver i
     Collect => return collect i
     Inspect => return inspect i
     Release => {
@@ -374,14 +377,124 @@ fn launch i int -> bool = {
   let j = ref jobs[i]
   j.ran = Sent
   commit jobs
-  if exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch TEST) == Silent then return false
-  if reply.result != hosting.OK then {
-    jobs[i].ran = Never
-    jobs[i].why = std.compute.Failed
-    jobs[i].release = true
-    commit jobs
-  } else settle i
+  if exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch j.hash TEST) == Silent then return false
+  if reply.result != hosting.OK then unfit i else settle i
   true
+}
+
+-- The worker will not run it.
+fn unfit i int = {
+  jobs[i].ran = Never
+  jobs[i].why = std.compute.Failed
+  jobs[i].release = true
+  commit jobs
+}
+
+-- ---- The program ----
+
+-- Home builds the test before it asks for a worker, so one that does not
+-- build costs nothing. Source gives the root that main has, and then the
+-- binary at exactly that root.
+type Build = enum#u32 Unbuilt#0 | Needed#1 | Building#2 | Built#3 | Unbuildable#4
+
+global build Build
+
+const PROGRAM int = 262144
+
+global program buffer PROGRAM byte
+global root arr 32 byte
+global hash arr 32 byte
+global reason buffer 128 byte
+
+-- The worker of the current job has the program.
+global stored bool
+
+-- A test gives Home its program, where Source has nothing to build with.
+global supplied bool
+
+fn supply bytes str = {
+  begun ()
+  receive bytes
+  built 0 ""
+  supplied = true
+}
+
+-- The next binary comes.
+fn begun = {
+  trim program
+  trim reason
+  build = Building
+}
+
+fn receive bytes str = for b in bytes {
+  if program.len < PROGRAM then push program b else build = Unbuildable
+}
+
+fn built result int, why str = {
+  for b in why { if reason.len < 128 && b >= 32 then push reason b }
+  if result == 0 && build == Building && program.len > 0 then {
+    hash = sha256 program
+    build = Built
+  } else build = Unbuildable
+  poke ()
+}
+
+-- Bytes in one record, and in one message.
+const PIECE int = 32768
+
+const MESSAGE int = 2048
+
+-- Put the program into the worker. The same bytes twice are one binary, so
+-- after a lost answer this starts over.
+fn deliver i int -> bool = {
+  let j = ref jobs[i]
+  if exchange hosting.CONNECT (hosting.connect j.worker.id j.worker.boot) == Silent then return false
+  if reply.result != hosting.OK then {
+    if reply.result == hosting.E_BUSY then return false
+    unfit i
+    return true
+  }
+  var pos = 0
+  var said = hosting.Taken
+  while said == hosting.Taken && pos < program.len {
+    said = piece pos
+    pos = pos + PIECE
+  }
+  hangup ()
+  if said == hosting.Coming then return false
+  stored = said == hosting.Stored
+  if !stored then unfit i
+  true
+}
+
+-- Coming when the conversation ended before the answer.
+fn piece pos int -> hosting.Pushed = {
+  let end = hosting.smaller (pos + PIECE) program.len
+  let deadline = monotime () + PATIENCE
+  var next = pos - 1
+  while next < end {
+    let stop = hosting.smaller (next + MESSAGE) end
+    let bytes = if next < pos then hosting.piece program.len pos (end - pos) else copy program[next..stop]
+    let good = select {
+      send line.tx bytes ok => ok
+      until deadline => false
+    }
+    if !good || serving != generation then return hosting.Coming
+    next = if next < pos then pos else stop
+  }
+  var heard = buffer 128 byte
+  loop {
+    let bytes = select {
+      recv line.rx some => some
+      recv shared.woken _ => Some (copy heard[0..0])
+      until deadline => None
+    }
+    let more = if let b = bytes then b else return hosting.Coming
+    if serving != generation || heard.len + more.len > 128 then return hosting.Coming
+    for b in more { push heard b }
+    let said = hosting.pushed heard hash
+    if said != hosting.Coming then return said
+  }
 }
 
 -- The launch is not there. While the worker lives it could still be on
@@ -422,7 +535,6 @@ fn settle i int = {
   commit jobs
 }
 
--- The service has no such worker any more, and with it nothing to ask.
 -- The service has no such worker any more, and with it nothing to ask.
 fn inspect i int -> bool = {
   let worker = jobs[i].worker.id
@@ -554,7 +666,7 @@ fn answer = {
 -- is none, once it is known whose turn it is.
 fn wanted -> bool = {
   if serving == 0 || !offered then return false
-  shown || doomed.some || (if same who (arr 16 byte) then pending () else current () >= 0)
+  shown || wish.waits || doomed.some || (if same who (arr 16 byte) then pending () else current () >= 0)
 }
 
 -- What init gave Home, before the keeper runs.
@@ -625,16 +737,16 @@ fn keeper = {
 
 -- What a person or the tool waits for is not held back by the pace of
 -- looking. Each of these changes the job, so none repeats by itself.
-fn hurried step Step -> bool = step == Acquire || step == Launch || step == End
+fn hurried step Step -> bool = step == Acquire || step == Launch || step == Push || step == End
 
 -- ---- What a person does ----
 
 -- Permission for one worker of the account that was on screen.
 fn issue seen u64, project arr 16 byte -> opt std.compute.Grant = {
-  if seen != generation || serving != generation || !connected || !listed || current () >= 0 then return None
+  if seen != generation || serving != generation || !connected || !listed || current () >= 0 || build != Built then return None
   var ids = arr 32 byte
   if !randombytes ids then return None
-  var job = Job { account = who, project = project, before = now () + MINUTES * 60000 }
+  var job = Job { account = who, project = project, before = now () + MINUTES * 60000, root = root, hash = hash }
   std.blit job.request[0..16] ids[0..16]
   std.blit job.launch[0..16] ids[16..32]
   let slot = place ()
@@ -647,13 +759,21 @@ fn issue seen u64, project arr 16 byte -> opt std.compute.Grant = {
   grant = job.request
   given = true
   told = false
+  stored = false
   poke ()
   Some std.compute.Grant { asks }
 }
 
 -- What a press asks for. The keeper takes it, since only it changes jobs. A
 -- page that waited for a commit would also copy all that draws it.
-type Wish = rec waits bool, seen u64, project arr 16 byte
+type Wish = rec
+  waits bool,
+  seen u64,
+  project arr 16 byte,
+  deadline MonoTime
+
+-- A build and a slow line both fit in here.
+const WISH Duration = 300sec
 
 global wish Wish
 
@@ -664,13 +784,22 @@ global failed bool
 global unwritten bool
 
 fn start seen u64, project arr 16 byte = {
-  wish = Wish { true, seen, project }
+  wish = Wish { true, seen, project, monotime () + WISH }
   failed = false
+  if !supplied && build != Building then build = Unbuilt
   poke ()
 }
 
 -- One tool with one grant.
 fn begin = {
+  if wish.seen == generation && build != Built && build != Unbuildable then {
+    if build == Unbuilt then {
+      build = Needed
+      redraw ()
+    }
+    return
+  }
+  if wish.seen == generation && build == Built && !listed && monotime () < wish.deadline then return
   let w = wish
   wish = Wish { }
   if let permission = issue w.seen w.project then shared.tool = spawn cell std.compute.once permission else failed = w.seen == generation

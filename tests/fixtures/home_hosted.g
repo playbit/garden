@@ -34,7 +34,10 @@ fn over n int = {
 
 fn sent n int = while hosting.asked[int sys.hosting.LAUNCH] < n { std.time.sleep 50ms }
 
+-- An input script counts as a person and turns the build port off, so that
+-- boot is given its program.
 fn story = {
+  sys.home.workers.supply "a program that the worker only pretends to run"
   -- Anna's other Garden already has a worker.
   hosting.add (id 1) (id 200) 600
   std.time.sleep 1sec
@@ -86,4 +89,31 @@ fn main boot rchan std.gateway.Boot = {
   assert sys.home.projects.supply "Cove" std.fs.Root { tx }
   sys.home.drawings.main boot
   drop service
+}
+
+-- Home without a project, on a boot that can build. The fixture stands for
+-- the person, since an input script would turn the build port off.
+fn built boot rchan std.gateway.Boot = {
+  let doors, asked = channel sys.home.workers.Open 1
+  sys.home.workers.offer doors
+  let _ = spawn coro hosting.serve asked
+  let _ = spawn coro fresh
+  sys.home.drawings.main boot
+}
+
+fn fresh = {
+  use sys.home.workers
+  std.time.sleep 1sec
+  sign ANNA 1
+  while !workers.listed { std.time.sleep 100ms }
+  let before = workers.jobs.len
+  workers.start workers.generation (arr 16 byte)
+  while workers.jobs.len == before && !workers.failed { std.time.sleep 100ms }
+  if workers.failed then print "hosted: not built: " workers.reason "\n"
+  assert !workers.failed
+  over (before + 1)
+  let j = ref workers.jobs[before]
+  let put = try hosting.workers[0].binary
+  assert std.ap.equal put j.hash && !std.ap.equal j.root (arr 32 byte)
+  print "hosted: built " workers.program.len " bytes\n"
 }
