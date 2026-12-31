@@ -33,10 +33,12 @@ global wish arr 256 byte
 global wishfield std.ui.Field
 global grab bool
 
--- The answer as it comes. Over: nothing more comes, and it is whole when
+-- The answer as it comes, with room for a code fence and space around a text
+-- of document.LIMIT bytes (fit). Over: nothing more comes, and it is whole when
 -- note does not say why it is not. While it comes, note says how far the model is.
-global answer buffer document.LIMIT byte
+const ANSWER int = document.LIMIT + 128
 
+global answer buffer ANSWER byte
 global over bool
 global note buffer 192 byte
 
@@ -109,7 +111,7 @@ fn hold models wchan std.llm.Open, ask str = {
       llm.Loading => say "Loading the model..."
       llm.Waiting ahead => waiting ahead
       llm.Piece part => {
-        if answer.len + part.len > document.LIMIT then return say "The new text would exceed 4096 bytes."
+        if answer.len + part.len > ANSWER then return say "The new text would exceed 4096 bytes."
         for b in part { push answer b }
         if !document.plain answer[0..whole answer] then return say "The model did not answer with text."
         say "Writing..."
@@ -180,14 +182,16 @@ fn close = {
 
 -- The window's loop calls this after an event of the conversation. One that
 -- ended without its whole text leaves the person at what they asked for.
+-- The person may be typing in the file by now.
 fn advance = {
   if phase != Working then return
-  let _ = std.ui.set (ref field) text answer[0..whole answer]
+  let shown = answer[0..std.ui.min answer.len document.LIMIT]
+  let _ = std.ui.set (ref field) text shown[0..whole shown]
   if !over then return
   job.task = None
   if note.len == 0 then fit ()
   phase = if note.len == 0 then Ready else Asking
-  if phase == Asking then grab = true
+  if phase == Asking then grab = std.ui.focus == 0
 }
 
 fn blank b byte -> bool = b == 32 || b == 9 || b == 10
@@ -204,7 +208,26 @@ fn last b str -> int = {
   i
 }
 
-fn trimmed b str -> str = b[first b..std.ui.max (first b) (last b)]
+-- Whether b has a line feed.
+fn broken b str -> bool = {
+  for c in b { if c == 10 then return true }
+  false
+}
+
+-- Where the line of place i begins.
+fn margin b str, i int -> int = {
+  var m = i
+  while m > 0 && b[m - 1] != 10 { m = m - 1 }
+  m
+}
+
+-- How far the second line that has something on it is indented, or -1.
+fn second b str -> int = {
+  var i = first b
+  while i < b.len && b[i] != 10 { i = i + 1 }
+  let k = i + first b[i..b.len]
+  if k == b.len then -1 else k - margin b k
+}
 
 -- Three backticks at place i.
 fn fence b str, i int -> bool = i + 3 <= b.len && b[i] == 96 && b[i + 1] == 96 && b[i + 2] == 96
@@ -213,26 +236,39 @@ fn fence b str, i int -> bool = i + 3 <= b.len && b[i] == 96 && b[i + 1] == 96 &
 -- code whatever it is told. One that the passage has too, or that is not
 -- around the whole answer, is part of the text.
 fn unfenced b str -> str = {
-  if !fence b 0 || fence passage (first passage) then return b
-  var i = 3
-  while i < b.len && b[i] != 10 { i = i + 1 }
-  let body = i
-  while i < b.len && !fence b i { i = i + 1 }
-  if i + 3 == b.len then trimmed b[body..i] else b
+  let lo = first b
+  let hi = last b
+  if !fence b lo || fence passage (first passage) then return b
+  var i = lo + 3
+  while i < hi && b[i] != 10 { i = i + 1 }
+  let body = std.ui.min (i + 1) hi
+  while i < hi && !fence b i { i = i + 1 }
+  if i + 3 != hi then return b
+  if i > body && b[i - 1] == 10 then b[body..i - 1] else b[body..i]
 }
 
--- A model leaves out the space around a passage, such as the line feed of a
--- selected line. What the person selected keeps its own.
+-- The new text, with the space around it that a model leaves out or adds
+-- unasked. Blank lines before it are the passage's, and so is what follows
+-- its last line, unless both have a line feed there. The first line keeps the
+-- indentation it was given. With none it gets the passage's, unless the
+-- lines after it have moved too.
 fn fit = {
-  let body = unfenced (trimmed answer)
-  if body.len == 0 then return say "The model gave no text."
+  let body = unfenced answer[0..whole answer]
+  let lo = first body
+  let hi = std.ui.max lo (last body)
+  if lo == hi then return say "The model gave no text."
   let before = first passage
   let after = last passage
-  if before + body.len + passage.len - after > document.LIMIT then return say "The new text would exceed 4096 bytes."
+  let edge = margin passage before
+  let moved = second passage >= 0 && second body >= 0 && second passage != second body
+  let lead = if margin body lo < lo || moved then body[margin body lo..lo] else passage[edge..before]
+  let tail = if broken passage[after..passage.len] && broken body[hi..body.len] then body[hi..body.len] else passage[after..passage.len]
+  if edge + lead.len + hi - lo + tail.len > document.LIMIT then return say "The new text would exceed 4096 bytes."
   var full = buffer document.LIMIT byte
-  for b in passage[0..before] { push full b }
-  for b in body { push full b }
-  for b in passage[after..passage.len] { push full b }
+  for b in passage[0..edge] { push full b }
+  for b in lead { push full b }
+  for b in body[lo..hi] { push full b }
+  for b in tail { push full b }
   let _ = std.ui.set (ref field) text full
 }
 
@@ -286,7 +322,7 @@ fn panel = {
       }
       if note.len > 0 then ui.para note INK
     } else {
-      if field.len > 0 then {
+      if field.len > 0 || now == Ready then {
         let _ = ui.latin.field 14 (ref field) text { w = ui.FILL, maxh = ui.max 48 (ui.winh / 3), pad = 14, color = PAPER, radius = 6 } INK "" DIM (ui.latin.medium ()) { op _ bytes =>
           clip op bytes (ref field) text
         }

@@ -3288,6 +3288,11 @@ ahead, then shows the new text. The test replaces, undoes and saves it, has
 answers fail, stops one, and closes the editor while it queues. The thread
 must have its whole answer both times. `--out` keeps screenshots.
 
+`tools/build-app.sh tests.text_editor.rewrite.main`, then
+`./run.sh incognito=1 _build/tests/text_editor/rewrite.g.bin`, checks what
+the editor [offers for an answer](../src/tests/text_editor/rewrite.g): its
+outer space, a code fence and the length limit.
+
 With the [weights](llm_plan.md#trying-it) and `src/` in the store
 `llmstore`, this boots the desktop's Home with the G model. Choose
 **Settings...**, **Date & Time**, an offset and **Edit as Text**.

@@ -60,6 +60,10 @@ fn play job sys.llm.Job = {
   }
   assert says ask "Passage:\noffset_minutes = "
   if says ask "Instruction: fail" then return llm.finish (ref j) std.llm.Failed "asked to fail" 0 0
+  if says ask "Instruction: late" then {
+    time.sleep 4sec
+    return llm.finish (ref j) std.llm.Failed "asked to fail late" 0 0
+  }
   if says ask "Instruction: binary" then {
     let _ = llm.piece (ref j) "a\0b"
     while llm.mine (ref j) { time.sleep 50ms }
@@ -78,7 +82,7 @@ fn play job sys.llm.Job = {
     print "model: the editor took no more\n"
     return
   }
-  if !llm.piece (ref j) "\n offset_minutes" then return
+  if !llm.piece (ref j) "\noffset_minutes" then return
   if says ask "Instruction: cut" then return llm.finish (ref j) std.llm.Limit "" 1 1
   if says ask "Instruction: hold" then {
     while llm.mine (ref j) { time.sleep 50ms }

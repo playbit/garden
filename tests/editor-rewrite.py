@@ -118,6 +118,31 @@ def beside_a_thread(shot):
     click("Cancel")
     print("Answers that failed left the text as it was, and Stop reached the model")
 
+    # An answer that fails late leaves the keys with the person who types.
+    ask("late")
+    wait('"Stop"')
+    click("offset_minutes = 60", first=True)
+    type_("7")
+    wait('"The model could not answer: asked to fail late"')
+    type_("8")
+    wait('"[a-z_]*78[a-z_]* = 60"')
+    command(44, "z")
+    command(44, "z")
+    wait('"Saved"')
+    click("Cancel")
+    wait('"offset_minutes = 60"')
+
+    # The new text can be emptied and written again.
+    ask("shorter")
+    wait('"Replace"')
+    click("offset_minutes = 60", first=False)
+    command(30, "a")
+    garden("input", "key 14 down", "key 14 up")
+    type_("offset_minutes = 45")
+    wait('"offset_minutes = 45"')
+    click("Discard")
+    wait('"Rewrite[.]{3}"')
+
     # A code fence around the whole answer is not part of the text.
     ask("fenced")
     wait('"Replace"')
@@ -150,8 +175,12 @@ def closed_midway():
     caption_menu(garden)
     click("Close Window")
     home.wait_console("model: it left the queue")
-    settings.time.sleep(1)
-    assert WHOLE in garden("thread", "read", "3")
+    for _ in range(100):
+        if WHOLE in garden("thread", "read", "3"):
+            break
+        settings.time.sleep(.1)
+    else:
+        raise AssertionError("the thread's answer is not whole")
     print("Closing the editor in the queue left the thread's answer whole")
 
 
