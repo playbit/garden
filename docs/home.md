@@ -1871,10 +1871,11 @@ allocation, boot, the root it was built at and the binary's hash. After a
 lost answer the keeper asks for the outcome with the same IDs under the
 same account. It never sends a launch twice. An outcome that nobody knows
 reads differently from a refusal, which says that nothing was started.
-A test passes by its exit code. When the service could not keep what it
-wrote, the result says so and does not call the output empty.
-Another account sees neither the job nor its worker, and the first one
-picks its job up again when it signs in.
+Home reports how the test exited. It does not check what the test wrote,
+so an exit with 0 reads **Ended with code 0** and not that the test passed.
+When the service could not keep the output, the result says so and does
+not call it empty. Another account sees neither the job nor its worker,
+and the first one picks its job up again when it signs in.
 
 The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded
 Channel that is good for one worker and one run. It names no account,

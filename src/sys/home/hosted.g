@@ -113,6 +113,8 @@ fn job j ref workers.Job = {
   }
 }
 
+-- Nobody compares what a test wrote with what it should write yet, so a
+-- run that exits with 0 does not say that the test passed.
 fn headline j ref workers.Job -> str = {
   if !workers.finished j then {
     if j.have == workers.Granted || j.have == workers.Wanted then return "Asking for a worker..."
@@ -123,7 +125,7 @@ fn headline j ref workers.Job -> str = {
   }
   if j.have == workers.Refused then return "No worker"
   match j.ran {
-    workers.Finished => if std.compute.passed (ref j.result) then "Passed" else match j.result.end {
+    workers.Finished => if std.compute.passed (ref j.result) then "Ended with code 0" else match j.result.end {
       std.compute.Exited => "Failed"
       std.compute.Faulted => "Failed with a fault"
       std.compute.Stopped => "Stopped before it ended"

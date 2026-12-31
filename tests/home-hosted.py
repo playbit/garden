@@ -6,7 +6,7 @@ a hosting service in memory, so nothing leaves the Mac and nothing is charged.
 One boot finds the button and has an agent press it, which Home ignores. The
 next replays a person's presses (tests/home-agents.py), one for each run:
 
-  1  The answer to the launch is lost. The program runs once and passes.
+  1  The answer to the launch is lost. The program runs once and exits with 0.
   2  Nobody can say how the program ended.
   3  The account has all the workers it may.
 
@@ -92,7 +92,7 @@ def scenario(shot):
     home.boot(str((views.BUILD / "home-views-bin/home_hosted.built.bin").relative_to(views.ROOT)))
     page()
     home.wait_console("hosted: built ")
-    shows("Passed", "What it wrote is lost.")
+    shows("Ended with code 0", "What it wrote is lost.")
     hides("hello from a worker", "It wrote nothing.")
     shot("lost")
     print("Home built the test at main's root and put it into the worker", flush=True)
@@ -105,14 +105,14 @@ def person(at, shot):
     home.wait_console("hosted: running")
     shows("The test is running...", "Started here")
     shot("running")
-    shows("Passed", "hello from a worker")
+    shows("Ended with code 0", "hello from a worker")
     wait(SAVED)
     wait(r'"[\d.]+ CPU-seconds, [\d.]+ GB-seconds"')
     shot("passed")
     print("A lost answer runs the test once, and its result is in the project", flush=True)
     home.wait_console("hosted: second over")
     shows("Outcome unknown", "The test may have run.")
-    hides("Failed", "No worker", "Passed")
+    hides("Failed", "No worker", "Ended with code 0")
     shot("unknown")
     home.wait_console("hosted: third over")
     shows("No worker", "This account already has as many workers as it may.")
