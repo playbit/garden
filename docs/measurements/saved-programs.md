@@ -1,8 +1,8 @@
 # 2026-12-30, saving all that a named program can start, 10 ms a new save
 
 A named start now waits until the program, its children, blobs and runtime
-are on disk. That took a median 9.8 ms where a pin took 0.3 ms. A start
-of an unchanged choice takes 1 to 1.3 ms. The store keeps one more small
+are on disk. That took a median 9.9 ms where a pin took 0.4 ms. A start
+of an unchanged choice takes 2 to 2.5 ms, up from 0.7. The store keeps one more small
 binary and a record, and a second copy of a new build until a collection.
 No later boot needs a compiler to find a child.
 
@@ -34,27 +34,27 @@ alternating order, eight starts of each kind a boot. Microseconds as
 
 | Start | f9309a64a | This change |
 |---|---:|---:|
-| Under a new name, which saves it | 289 (223 to 673) | 9,761 (8,857 to 18,997) |
-| Again, by its code hash | 558 (225 to 676) | 1,001 (686 to 1,935) |
-| Again, by the hash its pin shows | 576 (506 to 741) | 1,348 (1,237 to 2,667) |
-| First after a boot, by code hash | 1,379 (1,241 to 1,583) | 2,593 (2,265 to 3,251) |
-| First after a boot, by the hash its pin shows | 1,362 (1,286 to 1,484) | 3,002 (2,816 to 3,801) |
+| Under a new name, which saves it | 435 (281 to 759) | 9,862 (9,089 to 20,352) |
+| Again, by its code hash | 750 (293 to 982) | 1,969 (1,537 to 3,521) |
+| Again, by the hash its pin shows | 738 (606 to 992) | 2,455 (1,426 to 3,975) |
+| First after a boot, by code hash | 1,726 (1,573 to 2,219) | 3,773 (3,132 to 4,141) |
+| First after a boot, by the hash its pin shows | 1,733 (1,401 to 1,936) | 3,432 (2,538 to 4,261) |
 
 - **The save is a `COMMIT` with `SYNC`.** A pin was written with the next
   commit, so a power loss could take it after the start was answered.
 - **A start of what is saved checks its copies.** By the shown hash it reads
-  each binary's header. By code it also reads the runtime, which this Garden
-  never needs itself.
+  each binary's header. By code it hashes every part, 206 KB here, so that a
+  save never answers for a damaged copy. A larger program takes longer.
 - **Peak memory.** Bedrock's resident peak was 108,920 to 109,236 KiB before
-  and 108,904 to 109,260 after, in three boots each that ran, saved, started
+  and 108,876 to 109,384 after, in 3 and 15 boots that ran, saved, started
   four times and collected. Its pool was 5,632 KiB before and 5,696 KiB
-  after, the same in every boot. Init's binary grew by 15,776 bytes and its
+  after, the same in every boot. Init's binary grew by 15,984 bytes and its
   zeroed data by 13,161.
-- **Collection.** Medians of 0.6 ms before and 0.9 ms after, for three
+- **Collection.** Medians of 0.8 ms before and 1.7 ms after, for three
   binaries.
 
-`tests/hello`, five alternating pairs: 1,103 (1,094 to 1,139) → 1,112
-(1,103 to 1,147) ns synchronous, 5 → 5 ns batched.
+`tests/hello`, five alternating pairs: 1,141 (1,134 to 1,156) → 1,145
+(1,134 to 1,154) ns synchronous, 5 → 6 ns batched.
 
 M5 Max host and Garden VM as in [the usual machine](README.md#november-2026-mac-setups),
-EL0 cells, with other work running on the Mac (load 10 to 15).
+EL0 cells, with other work running on the Mac (load 10 to 16).
