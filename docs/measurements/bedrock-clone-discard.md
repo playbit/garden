@@ -26,14 +26,15 @@ are outside the timer. Scheduling delays are included.
 
 | Case and path | First boot | Second boot | Third boot |
 |---|---:|---:|---:|
-| Chain, C | 10.438 (9.125–12.125) | 9.208 (7.333–10.208) | 9.958 (8.417–10.958) |
-| Chain, shell and G | 17.479 (16.875–83.875) | 17.083 (13.500–18.833) | 15.542 (13.667–20.875) |
-| Mixed, C | 7.688 (6.417–8.667) | 5.979 (5.417–6.333) | 7.542 (6.625–8.583) |
-| Mixed, shell and G | 13.146 (11.833–16.458) | 9.792 (9.125–10.917) | 12.562 (11.167–15.708) |
+| Chain, C | 10.479 (8.250–11.625) | 9.542 (9.000–10.875) | 9.604 (8.417–11.000) |
+| Chain, shell and G | 17.062 (13.667–36.833) | 16.812 (13.542–18.792) | 15.812 (14.375–17.958) |
+| Mixed, C | 6.104 (5.833–7.125) | 7.896 (6.292–45.000) | 6.938 (5.833–9.542) |
+| Mixed, shell and G | 9.667 (9.458–11.875) | 12.583 (9.917–15.167) | 12.375 (10.333–13.833) |
 
 Across 30 pairs per case the median within-pair G/C time ratio was
-1.70 (1.43–7.83) for the chain and 1.71 (1.38–2.32) for mixed.
-The shell with G took longer in every pair. Live Bedrock stays in C.
+1.66 (1.29–4.02) for the chain and 1.64 (0.34–1.97) for mixed.
+The shell with G took longer in 30 and 29 pairs respectively.
+Live Bedrock stays in C.
 No timing budget changed.
 
 ## Returning stack bounds
@@ -51,7 +52,8 @@ the larger bounds are 32 + 48 + 272 = 352 bytes in C and
 probe and fatal diagnostics.
 
 The earlier single-drop cases now use the caller's share for both
-slots and queued Space grants. The C drop frame is 48 bytes, giving
+slots and queued Space grants. The binding and object owners have
+separate shares under the same parent. The C drop frame is 48 bytes, giving
 a bound of 320 bytes. The shell bound remains 672 bytes. Across the
-same boots the median within-pair ratios were 1.70 (1.30–2.60) for
-the chain and 1.73 (1.35–2.28) for mixed.
+same boots the median within-pair ratios were 1.69 (1.09–2.11) for
+the chain and 1.67 (1.36–2.10) for mixed.

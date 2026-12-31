@@ -22,7 +22,11 @@ enum {
     RECORDS = ENDPOINTS * SYS_CHANNEL_DEPTH,
     MEMORY = 0,
     SPACE = 1,
-    PAYERS = 2,
+    /* Slot 0 pays for capabilities and queued Space grants via cell_share.
+     * The two other IDs index the fixture shares for unbind and teardown. */
+    BINDER = 1,
+    OWNER = 2,
+    PAYERS = 3,
     N = ROWS,
     TABLES = SYS_ASSET_TABLES_MAX,
     OBJECTS = SYS_ASSET_OBJECTS_MAX
@@ -588,7 +592,7 @@ static struct message* push(uint32_t e, bool pending) {
     if (!m)
         finish("overfull fixture\n");
     m->pending = pending;
-    m->payer = 0;
+    m->payer = caller->charged;
     return m;
 }
 
@@ -872,12 +876,13 @@ static void bound_queues(uint32_t n, bool held, bool lent) {
     pool_whole[0] = 1;
     pool_owed = 0;
     pool_kept = false;
-    struct share* s = &state.payer[0];
+    struct share* s = &state.payer[OWNER];
     s->parent = &state.parent;
     share_add(s, SHARE_OBJECTS, 2 * n + 2);
     share_add(s, SHARE_QUEUES, n);
     share_add(s, SHARE_BYTES, sizeof table_pages);
     for (uint32_t e = 2; e < first; e += 2) {
+        objects[e].owner = objects[e + 1].owner = OWNER;
         objects[e + 1].holds = objects[e + 1].senders = held;
         objects[e + 1].depth = 1;
     }
@@ -885,6 +890,7 @@ static void bound_queues(uint32_t n, bool held, bool lent) {
         uint32_t       table = first + i;
         struct object* o = &objects[table];
         o->kind = SYS_OBJ_MEMORY;
+        o->owner = OWNER;
         o->size = SYS_PAGE_SIZE;
         o->host = pool + i * SYS_MAP_ALIGN;
         uint32_t ids[OBJECTS];
@@ -893,8 +899,8 @@ static void bound_queues(uint32_t n, bool held, bool lent) {
         if (object_bind(table, ids, n / 2) != 0)
             finish("cannot bind pager list\n");
         if (!lent || !i) {
-            state.payer[1].parent = &state.parent;
-            object_bound_adopt(table, NULL, 1, &state.payer[1]);
+            state.payer[BINDER].parent = &state.parent;
+            object_bound_adopt(table, NULL, BINDER, &state.payer[BINDER]);
         }
     }
     for (uint32_t e = 2; e < first; e += 2) {
@@ -1011,8 +1017,8 @@ static void sweep_cases(void) {
     if (state.lost != 2 || state.candidates[0] != 2 || state.candidates[1] != 4 || objects[2].kind
         || objects[3].kind || objects[4].kind != SYS_OBJ_CHANNEL || !objects[4].discarded
         || objects[4].receivers || objects[5].senders != 1 || object_live != 4
-        || io_reserved != SYS_CHANNEL_DEPTH || state.payer[0].objects != 2 || state.payer[1].objects
-        || pool_taken[0] || !state.neffects
+        || io_reserved != SYS_CHANNEL_DEPTH || state.payer[OWNER].objects != 2
+        || state.payer[BINDER].objects || pool_taken[0] || !state.neffects
         || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
         finish("wrong sweep teardown\n");
 
@@ -1028,7 +1034,7 @@ static void sweep_cases(void) {
     root(4);
     compare(c_collect, shell_collect);
     if (state.lost || state.found != 1 || state.work || state.unheld || state.unbound
-        || object_queue(4)->count != 1 || pool_taken[0] != 2 || state.payer[1].objects != 1
+        || object_queue(4)->count != 1 || pool_taken[0] != 2 || state.payer[BINDER].objects != 1
         || !state.neffects || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
         finish("skipped pending sweep work\n");
 }
@@ -1086,9 +1092,9 @@ static void sweep_samples(void) {
         uint32_t kept = mixed ? OBJECTS + 1 : 0;
         if (state.found != (mixed ? OBJECTS : 0)
             || state.lost != (mixed ? OBJECTS - 1 : 2 * OBJECTS) || state.work || state.unbound
-            || state.unheld || pool_taken[0] || state.payer[1].objects
+            || state.unheld || pool_taken[0] || state.payer[BINDER].objects
             || object_live != 2 + 2 * kept || io_reserved != kept * SYS_CHANNEL_DEPTH
-            || state.payer[0].objects != 2 * kept || !state.neffects
+            || state.payer[OWNER].objects != 2 * kept || !state.neffects
             || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
             finish("wrong sweep counts\n");
         for (uint32_t i = 0; i < 2 * OBJECTS; i++) {
@@ -1182,7 +1188,7 @@ static void drop_cases(void) {
     (void)object_release(k->object, k->rights);
     compare(c_close, shell_close);
     if (state.result || state.closed || state.effects[0].kind != FREE_TABLE || pool_taken[0] != 2
-        || state.payer[1].objects != 1 || objects[5].holds || object_queue(2)->count != 1
+        || state.payer[BINDER].objects != 1 || objects[5].holds || object_queue(2)->count != 1
         || list.turns[0].action != KEEP)
         finish("wrong table drop\n");
 }
@@ -1250,8 +1256,8 @@ static void drop_samples(void) {
             || t->next_generation != 2 || t->records_first || state.slots[1].generation
             || state.slots[1].object != 2 || t->receiver_free != state.receivers || state.work
             || state.unbound || state.unheld || object_live != 2 + 2 * kept
-            || io_reserved != kept * SYS_CHANNEL_DEPTH || state.payer[0].objects != 2 * kept
-            || state.payer[1].objects || pool_taken[0] || state.neffects < 6
+            || io_reserved != kept * SYS_CHANNEL_DEPTH || state.payer[OWNER].objects != 2 * kept
+            || state.payer[BINDER].objects || pool_taken[0] || state.neffects < 6
             || state.effects[mixed].kind != CLIPBOARD_CLOSED
             || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
             finish("incomplete drop and discard\n");
@@ -1341,18 +1347,21 @@ static void clone_cases(void) {
     compare(c_clone, shell_clone);
     if (state.cloned != (int64_t)SYS_HANDLE(2ULL, 2) || !state.slots[2].charged
         || state.slots[2].rights != SYS_RIGHT_SNAPSHOT || objects[SPACE].snapshot_holds != 2
-        || caller->share.objects != 3 || state.parent.below != before + objects_charge(1)
-        || state.neffects)
+        || caller->share.objects != 3 || caller->share.parent != &state.parent
+        || state.payer[OWNER].objects != 6 || state.payer[OWNER].queues != 2
+        || state.parent.below != before + objects_charge(1) || state.neffects)
         finish("wrong snapshot clone\n");
     request_drop((uint64_t)state.cloned);
     compare(c_close, shell_close);
     if (state.result || state.parent.below != objects_charge(1) || caller->share.objects != 1
+        || caller->share.parent != &state.parent || state.payer[OWNER].parent
         || !state.slots[1].charged || objects[SPACE].snapshot_holds || object_live != 2)
         finish("wrong snapshot refund\n");
     refused_drop();
     request_drop(source);
     compare(c_close, shell_close);
-    if (state.result || state.parent.below || caller->share.objects || objects[SPACE].holds != 1)
+    if (state.result || state.parent.below || caller->share.objects || caller->share.parent
+        || objects[SPACE].holds != 1)
         finish("wrong source refund\n");
 }
 
@@ -1405,8 +1414,11 @@ static void clone_samples(void) {
             || state.effects[next].kind != (mixed ? OFFER : CLIPBOARD_CLOSED)
             || state.effects[state.neffects - 1].kind != STORE_NOTIFY || objects[2].kind
             || object_live != 2 + 2 * kept || io_reserved != kept * SYS_CHANNEL_DEPTH
-            || caller->share.objects || state.payer[0].objects != 2 * kept || state.payer[1].objects
-            || state.work || state.unbound || state.unheld || pool_taken[0])
+            || caller->share.objects || caller->share.parent || state.payer[BINDER].objects
+            || state.payer[OWNER].objects != 2 * kept || state.payer[OWNER].queues != kept
+            || state.payer[OWNER].parent != (kept ? &state.parent : NULL)
+            || state.parent.below != share_held(&state.payer[OWNER]) || state.work || state.unbound
+            || state.unheld || pool_taken[0])
             finish("wrong clone teardown\n");
         print_str(BEDROCK_STDERR, mixed ? "clone_mixed " : "clone_chain ");
         pairs(c_sequence, shell_sequence, cloning, mixed, 1);
@@ -1449,7 +1461,7 @@ _Noreturn void bedrock_main(uint64_t* sp) {
         uint32_t left = held ? 2 * OBJECTS : 0;
         if (!state.neffects || state.work || state.unbound || state.unheld || pool_taken[0]
             || object_live != 2 + 2 * left || io_reserved != left * SYS_CHANNEL_DEPTH
-            || state.payer[0].objects != 2 * left || state.payer[1].objects
+            || state.payer[OWNER].objects != 2 * left || state.payer[BINDER].objects
             || state.effects[state.neffects - 1].kind != STORE_NOTIFY)
             finish("incomplete mailbox pass\n");
         print_str(BEDROCK_STDERR, held ? "retain " : "retire ");
