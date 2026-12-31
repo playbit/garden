@@ -340,8 +340,8 @@ static struct staging_roots* candidate_begin(void) {
 /* The Program for the build in result, zero when it starts no other, with
  * the whole choice saved for label's pin. One that cannot be kept whole is
  * started all the same and pinned as every init has pinned it, by the hash
- * asked for: say so, since a collection can take its children. A preview
- * has no label and saves nothing. */
+ * asked for: the reply says so, since a collection can take its children. A
+ * preview has no label and saves nothing. */
 static int64_t chosen_program(
     const char*                   label,
     const struct sys_program_key* key,
@@ -370,6 +370,7 @@ static int64_t chosen_program(
         drop(program);
         return r;
     }
+    unsaved = true;
     SAY("init: ");
     put_str(label);
     put_str(

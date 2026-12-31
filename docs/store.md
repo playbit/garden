@@ -2193,8 +2193,8 @@ toolchain that has one, and what those rows reach. A row of the current
 toolchain whose binary is saved stays too, so that the next start from
 source is still a cache hit. Its edges keep nothing.
 
-A program is pinned by hash as before, with a line on the console, when
-it reaches over 16 programs and blob catalogs or has a blob that cannot
+A program is pinned by hash as before, and the answer to its start says
+that it is not saved whole, when it reaches over 16 programs and blob catalogs or has a blob that cannot
 be packed. Large installed ranges are kept as their descriptors and come
 from the running Garden, as at a boot.
 

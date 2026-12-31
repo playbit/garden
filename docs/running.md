@@ -2526,6 +2526,7 @@ cases named on the command line can run beside each other.
 | `spare` | With two copies of a binary on disk, damage to either stops no collection and is mended from the other, by a push or by a new pin. After damage to both a push brings back both. No Space is left behind. |
 | `unread` | A collection that runs before a start has read a damaged copy leaves the healthy one, whichever it is. |
 | `blobs` | Saving the same program again mends the copy of its blobs. |
+| `large` | A program that starts 16 others runs, and the answer says that it is not saved whole. |
 | `capped` | A push of what a saved program has succeeds when the cache has no room for a second copy. |
 | `slots` | An older Garden boots its own root, which starts the same encoder, after Album was saved and after it was released. |
 | `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime, and a damaged runtime is named and mended by a push or a new save, also when no start has noticed it. |

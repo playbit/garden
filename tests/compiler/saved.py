@@ -190,6 +190,7 @@ class Garden:
         return len(found)
 
 
+
 @contextmanager
 def fresh(build):
     # Outside the checkout, which the guest can read: a profile it can reach
@@ -617,6 +618,24 @@ def blobs(build):
         assert g.start(saved) == "60", "a save left the damaged blobs"
 
 
+def large(build):
+    """A program that starts too many others runs, and the answer says that it is not saved whole."""
+    source.image(build, MAC, "frozen")
+    with fresh(build) as g:
+        g.boot()
+        count = 16  # With its own that is one more than a record holds.
+        many = "".join(f"fn part{i} n int = exit (n + {i})\n\n" for i in range(count))
+        many += "fn main = {\n  var sum = 0\n" + "".join(
+            f"  if let child = spawn prog part{i} 1 then sum = sum + (try await child)\n" for i in range(count))
+        seed(g, {"many": many + '  print "album " sum "\\n"\n}\n'})
+        answer, said = g.said(lambda: g.garden("run", "many.main", "main"))
+        assert said == str(count + sum(range(count))) and "could not be saved whole" in answer, (said, answer)
+        code = re.findall(HASH, g.garden("src", "hash", "main", "many.main"))[1]
+        assert "could not be saved whole" in g.garden("start", code, "many")
+        answer = g.garden("run", "album.main", "trip")
+        assert "saved whole" not in answer, answer
+
+
 def capped(build):
     """Without room for the copy that an older Garden reads, a push of what a saved program has is no failure."""
     source.image(build, MAC, "frozen")
@@ -750,7 +769,7 @@ def runtime(build):
             g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, unread, blobs, capped, slots, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, unread, blobs, large, capped, slots, runtime)}
 
 
 def main():

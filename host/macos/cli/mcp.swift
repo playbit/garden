@@ -260,7 +260,7 @@ let tools: [Tool] = [
          description: "Start a program by the checked code hash from garden_src hash, its full name at main, or a binary's byte hash. "
              + "Init verifies the cached build or builds it on a miss. A C binary must already be in the cache. "
              + "The start replaces the cell at the label, retains its heap and default store, and saves the program under the pin app/<label>, with every "
-             + "program it can start later. Starting the pin's listed hash under the same label starts that saved program again. "
+             + "program it can start later. The result says when that was not possible. Starting the pin's listed hash under the same label starts that saved program again. "
              + "Use client true for a compositor client. System labels and labels containing # are reserved.",
          properties: ["hash": prop("string", "a program or binary hash (64 hexadecimal digits), or a full program name at main"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
@@ -1168,8 +1168,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let at = try a.string("where") ?? "main"
         let r = try runAt(c, program: program, at: at, client: client, watch: wait > 0)
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait,
-                               lines: [r.line],
-                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "hash": r.hash])
+                               lines: r.lines,
+                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "hash": r.hash, "savedWhole": r.unsaved.isEmpty])
     case "garden_load":
         let c = try connection(try a.instance)
         guard let binary = try a.string("binary") else { throw RPCError(-32602, "binary: the path") }
@@ -1189,8 +1189,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let wait = try a.double("wait") ?? 0
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a), watch: wait > 0)
-        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: [r.line],
-                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: r.lines,
+                               structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "us": Int(r.us), "savedWhole": r.unsaved.isEmpty])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
         return ToolResult(lines: l.lines + ["\(l.binaries.count) binaries, \(l.pins.count) pins"],

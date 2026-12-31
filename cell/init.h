@@ -76,7 +76,9 @@ _Static_assert(
                         /* as at boot. Replaces the cell at name and saves the program */
                         /* under the pin app/<name> with all it can start (docs/store.md, */
                         /* "Saved programs"); the hash of what is saved there starts that */
-                        /* same choice, INIT_E_INCOMPLETE when a part of it is gone. The */
+                        /* same choice, INIT_E_INCOMPLETE when a part of it is gone. A */
+                        /* program that cannot be saved whole runs all the same, with */
+                        /* INIT_REPLY_UNSAVED in the reply. The */
                         /* cell's index and incarnation; SYS_E_INVALID */
                         /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
@@ -228,9 +230,10 @@ struct init_request {
 };
 
 #define INIT_DIAGNOSTIC_MAX 512u
+#define INIT_REPLY_UNSAVED  1u /* START success: the program runs and could not be saved whole */
 struct init_reply {
-    uint32_t kind; /* the request's */
-    uint32_t reserved;
+    uint32_t kind;              /* the request's */
+    uint32_t flags;             /* INIT_REPLY_UNSAVED, or zero */
     int64_t  result;            /* the op's result, as each request says, or a negative error */
     uint64_t incarnation;       /* START success: the exact cell started */
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */

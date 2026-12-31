@@ -197,6 +197,7 @@ struct staging_roots {
 };
 static const struct staging_roots* staging; /* a boot slot's */
 static struct staging_roots*       saving;  /* a saved program's (apps/init_saved.h) */
+static bool                        unsaved; /* this START's program could not be saved whole */
 static int64_t                     saved_put(int64_t writer, const struct sys_boot_slot* h);
 static int64_t                     pin_bytes(const uint8_t hash[32]);
 static int64_t                     older_copy(const uint8_t hash[32]);
@@ -6489,6 +6490,7 @@ static void reply(uint32_t kind, int64_t result, const uint8_t* hash, uint64_t i
     r.kind = kind;
     r.result = result;
     r.incarnation = result >= 0 ? inc : 0;
+    r.flags = kind == INIT_START && result >= 0 && unsaved ? INIT_REPLY_UNSAVED : 0;
     if (hash != NULL) {
         memcpy(r.hash, hash, SHA256_SIZE);
     }
@@ -7539,6 +7541,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     switch (kind) {
         case INIT_RETIRE: result = retire_data(q.name); break;
         case INIT_START:
+            unsaved = false;
             result = start_request(&q, &incarnation);
             if (result < 0 && saving && collected_held)
                 garbage = 1; /* the copies of a save that failed after it */

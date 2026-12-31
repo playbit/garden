@@ -1380,7 +1380,10 @@ and exit processing.
 2. Stop that slot and incarnation. Drop temporary heap and store grants
    before waiting for exit. Reopen committed data after the writer closes.
    Even the same hash gets a new incarnation and the requested wiring.
-3. Only after successful wiring, pin the requested hash as `app/<label>`.
+3. Only after successful wiring, pin `app/<label>` to the
+   [saved program](store.md#saved-programs). A start by bytes that no build
+   describes pins those bytes. A program that could not be saved whole is
+   pinned by the requested hash, and the reply says so.
    If final allocation or wiring fails after retirement, the label stays
    idle and the previous pin stands. Exit and orderly reboot preserve the
    pin. Explicit unpin releases it.

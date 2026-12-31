@@ -1913,7 +1913,8 @@ struct StartResult {
     let incarnation: UInt64
     let label: String
     let us: UInt64
-    var line: String { "cell \(cell) runs \(label), in \(us) us" }
+    let unsaved: String // what the Garden says of a program it could not save whole
+    var lines: [String] { ["cell \(cell) runs \(label), in \(us) us"] + (unsaved.isEmpty ? [] : [unsaved]) }
 }
 
 // A slot's share of memory as a start names it, of its cells' RAM, their
@@ -1944,7 +1945,7 @@ func entryHashes(_ c: Connection, _ program: String, at revision: String) throws
     return (try parseHash(String(fields[0])), hash)
 }
 
-// Init replaces the cell at label and pins the requested identity after wiring.
+// Init replaces the cell at label and, after wiring, pins the program that it saved there.
 func start(_ c: Connection, hash program: String, label: String, client: Bool, discard: Bool, clipboard: Bool = false, vault: Bool = false, ramMiB: UInt32 = 0, selection: SourceRequest? = nil, watch: Bool = false) throws -> StartResult {
     let h = selection == nil ? try startHash(c, program) : [UInt8](repeating: 0, count: 32)
     let hash = selection == nil ? hashHex(h[...]) : program
@@ -1960,13 +1961,13 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     var started: (cell: UInt32, incarnation: UInt64)?
     try sendRecord(c, AGENT_START, payload)
     // Up to eight pending boot-catalog entries and the direct binary may each wait 10 s for pins.
-    var diagnostic: [UInt8] = []
+    var diagnostic: [UInt8] = [], unsaved: [UInt8] = []
     guard let result = try recvDone(c, for: AGENT_START, timeoutMs: 270000, onRecord: { type, bytes in
         if type == AGENT_SOURCE_OUT {
             guard selection != nil, linked == nil, bytes.count == 32 else { throw Failure("invalid linked app hash", lost: true) }
             linked = hashHex(bytes[...])
         } else if type == AGENT_SOURCE_ERR {
-            diagnostic += bytes
+            if started == nil { diagnostic += bytes } else { unsaved += bytes }
         } else {
             guard started == nil, bytes.count == 16, u32(bytes[4..<8]) == 0, u64(bytes[8..<16]) != 0 else {
                 throw Failure("invalid STARTED target", lost: true)
@@ -1997,7 +1998,8 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
     default:
         guard let started = started, Int64(started.cell) == result else { throw Failure("START target missing or disagrees with DONE", lost: true) }
         guard selection == nil || linked != nil else { throw Failure("missing linked app hash", lost: true) }
-        return StartResult(cell: started.cell, hash: linked ?? hash, incarnation: started.incarnation, label: label, us: us)
+        return StartResult(cell: started.cell, hash: linked ?? hash, incarnation: started.incarnation, label: label, us: us,
+                           unsaved: String(decoding: unsaved, as: UTF8.self))
     }
 }
 
