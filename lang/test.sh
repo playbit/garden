@@ -62,6 +62,8 @@
 #                        one that defines main also builds, to C that
 #                        compiles, unless build refuses it with nothing but
 #                        the refusals of a later step
+#   src/sys/home/llm.g (--docs only)
+#                        the code of WINDOW_API checks clean beside src/std
 #
 # Why two markers: "-- expect:" is what `lang check` does with a program,
 # the parser's errors included, since check parses first. The renderer's
@@ -345,8 +347,30 @@ docs_examples() {
     done
 }
 
+# The code Home's own model is shown for a window app, beside the library it
+# calls. A changed signature there would teach the model a call that fails.
+home_example() {
+    say "the window app in Home's instructions"
+    rm -rf "$OUT/home"
+    mkdir -p "$OUT/home"
+    cp -R src/std src/std.g src/sys.g src/prelude.g "$OUT/home/"
+    text="$(sed -n 's/^const WINDOW_API str = "\(.*\)"$/\1/p' src/sys/home/llm.g | sed 's/\\"/"/g')"
+    printf '%b' "$text" | awk '/^```/ { on = $0 == "```g"; next } on' > "$OUT/home/window_app.g"
+    : > "$OUT/home.err"
+    for name in main heading; do
+        if grep -q "^fn $name " "$OUT/home/window_app.g" &&
+            "$lang" check "$OUT/home" "window_app.$name" > /dev/null 2> "$OUT/home.err" && [ ! -s "$OUT/home.err" ]; then
+            passed=$((passed + 1))
+        else
+            cat "$OUT/home.err" >&2
+            fail "home_example" "expected window_app.$name of WINDOW_API to check clean"
+        fi
+    done
+}
+
 if [ "${1-}" = --docs ]; then
     docs_examples
+    home_example
     finish
     exit 0
 fi
@@ -607,6 +631,43 @@ if ! "$lang" check "$OUT/branches" > /dev/null 2> "$OUT/branches.err" \
   fail branches "expected checks that make no C"
 elif [ "$branches_status" = 0 ]; then
   fail branches "the emitter held it: give the chain more functions"
+else
+  passed=$((passed + 1))
+fi
+
+# Many programs checked from one reading: each has the status, the
+# requirements and the diagnostics of a check of its own, whatever the one
+# before it was. A tree that does not read, or defines a name twice, is said
+# once, with no status.
+mkdir -p "$OUT/each/tree" "$OUT/each/alone" "$OUT/each/out"
+cp src/prelude.g "$OUT/each/tree/"
+cat > "$OUT/each/tree/util.g" <<'END'
+const WORD str = "x"
+fn wrong n int -> str = n
+fn twice n int -> int = n + n
+END
+printf '%s\n' 'fn main = print util.WORD (util.twice 2)' > "$OUT/each/tree/good.g"
+printf '%s\n' 'fn main = print util.WORD (util.wrong 2)' > "$OUT/each/tree/bad.g"
+printf '%s\n' 'fn main = print (util.twice util.WORD)' > "$OUT/each/tree/worse.g"
+each_names="bad.main good.main gone.main worse.main util.twice"
+each_same=1
+: > "$OUT/each/want"
+for name in $each_names; do
+  status=0
+  "$lang" check "$OUT/each/tree" $name "$OUT/each/alone/$name.deps" 2> "$OUT/each/alone/$name.err" || status=$?
+  echo $status >> "$OUT/each/want"
+done
+"$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names > "$OUT/each/got" && each_same=0
+cmp -s "$OUT/each/want" "$OUT/each/got" || each_same=0
+diff -r "$OUT/each/alone" "$OUT/each/out" > "$OUT/each/diff" || each_same=0
+[ "$(tr '\n' ' ' < "$OUT/each/got")" = "1 0 2 1 1 " ] || each_same=0
+printf '%s\n' 'fn main = print (' > "$OUT/each/tree/bad.g"
+"$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names > "$OUT/each/broken" 2> "$OUT/each/broken.err" && each_same=0
+printf '%s\n' 'fn main = {}' 'fn main = {}' > "$OUT/each/tree/bad.g"
+"$lang" check "$OUT/each/tree" "$OUT/each/out/" $each_names >> "$OUT/each/broken" 2>> "$OUT/each/broken.err" && each_same=0
+if [ $each_same = 0 ] || [ -s "$OUT/each/broken" ] || [ "$(grep -c . "$OUT/each/broken.err")" != 2 ]; then
+  cat "$OUT/each/want" "$OUT/each/got" "$OUT/each/diff" "$OUT/each/broken.err" >&2
+  fail each "expected of many programs what a check of each says"
 else
   passed=$((passed + 1))
 fi
@@ -1152,7 +1213,7 @@ done < lang/test/cursor.txt
 # The protocol: a text longer than a unit holds is refused and the next
 # request is answered; a line that is no length and a newline ends the
 # process with status 2.
-oversized=$(((9216 + 2 * 2304) * 1024 + 1)) # EDIT_BYTES_MAX + 1
+oversized=$(((12288 + 2 * 3072) * 1024 + 1)) # EDIT_BYTES_MAX + 1
 got=$({
   printf '8\nfn f = 1'
   printf '%s\n' "$oversized"

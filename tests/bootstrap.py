@@ -214,8 +214,10 @@ def exercise(tmp):
 
         def activate(digest):
             offline()
-            ack = garden("activate", digest)
-            assert f"committed {digest} to current for restart" in ack, ack
+            # Name the staged build. The source can have another in good.
+            build = re.search(r"trial: .*?\n  build ([0-9a-f]{64})", garden("roots"), re.S)[1]
+            ack = garden("activate", build)
+            assert f"committed {build} to current for restart" in ack, ack
             pid = BUILD / (name + ".pid")
             console = BUILD / (name + ".console")
             until = time.monotonic() + 45

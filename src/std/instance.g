@@ -28,7 +28,7 @@ fn identity -> arr 16 byte
 -- heap and default store. Returns zero and both Spaces, or an error and neither.
 fn spaces instance ref cap Instance, label str -> int, opt cap Space, opt cap Space
 
--- Open a checked v4 boot selection with its retained assets.
+-- Open a checked boot selection with its retained assets.
 -- On success return zero and fill an empty destination with the typed entry.
 fn open_boot instance ref cap Instance, header str, target ref opt cap prog T -> int
 

@@ -378,6 +378,47 @@ or for USB.
   window or the pointer crosses into the strip beside the camera, is
   docs/m7.md 6.
 
+**The network.** A run with `network=1`, which `garden boot` passes unless
+it is given `network=0` or `console=1`, and `run.sh` passes with `quic=`,
+gives the guest one NAT interface. macOS runs one NAT network for every VM
+on the Mac: it makes it with the first interface and stops it when the last
+one goes. An interface asked for while macOS is about to stop the network
+is dropped with it. The VM runs on and the guest's DHCP is never answered,
+so it has no address for as long as it runs. It happens to a boot that
+comes right after another VM's end.
+
+```mermaid
+sequenceDiagram
+    participant A as the last VM, ending
+    participant M as macOS (InternetSharing)
+    participant B as vzrun, starting
+    B->>M: an interface for the new VM
+    A->>M: releases its interface
+    M->>M: no interface left, stops the network
+    M--xB: the new interface is dropped, not always reported
+    Note over B: its vmenet stays down
+    B->>M: down and silent for 4 s, attaches anew
+    M->>B: the vmenet comes up, the guest gets its lease
+```
+
+For some drops the framework says why, and leaves the interface with no
+attachment: `vzrun` prints what it said, and the looks below attach again.
+For others it says nothing. The dropped interface's end on the Mac, a
+`vmenet`, is down, has never carried a packet and stays so, after the VM
+ends too. `vzrun` looks for that (`host/macos/network.swift`) once a second
+for 20 s after the start. A `vmenet` that is so for 4 s, and was not before
+the start, makes it attach the guest's interface again, saying `vzrun:
+network: macOS left vmenet2 down: attaching the interface again`. Both
+marks are needed: an ending VM's `vmenet` is down for some seconds with its
+packets counted, and one that is coming up is silent, for up to 3 s seen on
+a loaded Mac. macOS uses the names again, so which `vmenet` it was is its
+name and the time it last changed. A replacement can be dropped as well,
+when this is the only VM and letting go of the old interface stops the
+network, so another 20 s of looks follow each replacement, three at most,
+and they leave alone every `vmenet` that was silent when it was made.
+Another VM's interface that is lost the same way during those looks costs
+this guest one replacement it did not need.
+
 ## 3) Acceptance
 
 1. Bedrock's boot lines name the input port; moving
@@ -688,9 +729,9 @@ none, whatever the Finder shows for it.
   and a line that names the gateway, source, GPU, QUIC provider, Garden
   access-point client, session clipboard, filesystem and Home. Home is
   `sys.home.drawings`, which keeps a person's drawings and projects. A
-  change to this Home cannot be built in the 2 GiB that Garden.app
-  gives: `package.sh` takes 4 GiB for that. Home owns the display and
-  hosts scene clients. Its source graph holds `src/`.
+  change to this Home can be built in the 2 GiB that Garden.app gives.
+  Home owns the display and hosts scene clients. Its source graph holds
+  `src/`.
   `package.sh` makes it
   by running it: an instance named `package` booted without a window on
   a new store, the root staged and activated and `src/` imported with

@@ -5,6 +5,12 @@ worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
 ## Kept builds on Raspberry Pi 5
 
+After three saved restarts per build, the edited Tide Clock reopened
+with zero jobs. Median launch bounds moved from 175–223 ms to
+202–252 ms with run checks. The overlap leaves the cost of deferring
+program validation uncertain.
+[Dec 29, saved Source runs](../pi5-saved-source.md)
+
 Across three rounds on 8d9f9a8c2, the median launch bounds for an
 edited Tide Clock were 1028–1076 ms for the first build and 202–254 ms
 after reboot. The service control's bounds were 1014–1081 ms and
@@ -24,10 +30,12 @@ and 128 MiB configured RAM. The full development archive listed
 
 ## Many worktrees, M5 Max
 
-A second worktree takes all 369 programs from the first in 8.2 to 8.6 s
-with no compiler VM, where it compiled them in 39 to 70 s. With nothing
-changed a run takes 0.8 s, and after an edit in one test 2.0 s.
-[Dec 29, programs shared between worktrees](../program-cache.md)
+A second worktree takes all 369 programs from the first with no compiler
+VM, for 7.5 host CPU seconds, 6.5 of them to check the programs. It took 5.6
+and 7.0 s with ten times more work on the Mac than CPUs. With nothing changed
+a run takes 0.8 s on a Mac less busy, and after an edit in one test 2.0 s.
+[Dec 29, programs shared between worktrees](../program-cache.md) ·
+[Dec 30, many programs checked from one reading](../check-each.md)
 
 ## Outside Garden, M4 Pro
 

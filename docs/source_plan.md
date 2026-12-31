@@ -257,6 +257,27 @@ the caller and reviewing again. Changed binary leaves require a file-level
 decision first. Show [changes saved together](file_system_plan.md#what-must-stay-together)
 as context. A storage transaction alone cannot decide which edits to take.
 
+### Develop Garden as a project
+
+For [D0](system.md#d0-one-change-through-garden-alone), seed the Garden
+project once. Include the tracked source, documentation, assets, fixtures
+and build definitions. Exclude credentials, host build products and
+personal state. Bind the G source root, language, dependencies and asset
+paths to one directory revision. Keep the distinction between the review
+revision, the [selected inputs](source.md#a-directory-selection) and
+the program's source hash. A test result stays with the revision it ran
+even if an agent saves again. Run the reviewed revision before accepting
+it if the merge changed the inputs.
+
+Use a single integration checkout while GitHub holds upstream. Import
+a known commit as the project base. Edit only the Garden branch. Export
+the reviewed changes against that base as a patch or commit for a PR.
+Verify exact paths, bytes, file modes, additions and deletions. Refuse
+unrepresentable entries before losing information. If upstream moved,
+preserve the proposal, review the merge and test the result. No live
+two-way mirror or Git credentials in a test. Prove the round trip in a
+temporary repository, including an untouched binary and a conflicting edit.
+
 ### Acceptance and retirement
 
 - Review Weather on two installed Gardens. Interrupt the review, resume
@@ -605,6 +626,13 @@ First installation uses management.
 
 #### The installed development Garden
 
+Use the installed compiler and target inputs for the
+[daily development loop](system.md#d0-one-change-through-garden-alone).
+First exercise an isolated source draft through [MCP](m6.md#developing-through-garden).
+Then run the same edit on an [assigned project branch](#develop-garden-as-a-project).
+Restart offline with the checkout unavailable. Reopen both the unfinished
+change and the working system. Trying a revision must never choose a boot.
+
 1. **Ship a real root.** [`sys.garden.main`](../src/sys/garden.g) is editable
    source in the distributed graph. The build supplies [two native
    identities](source.md#c-content-leaves). The entry selects
@@ -700,83 +728,65 @@ a host-supplied installer. Test incompatible data on an isolated copy.
 
 #### Making build results disposable
 
-**Proposed G4 change, toward M14.** The [selection and approval model](system.md#keeping-software-independently-of-the-compiler-cache)
-must let us discard the compiler cache without changing what will
-start offline, which grants it receives or what we can recover.
-Run these studies in parallel on disposable copies. Keep the current
-installation checks as the control. The Linux service retirement and
-[hosted workers](machines_plan.md#hosted-garden-for-development) can
-proceed independently.
+**Decision for G4.** Keep persistent build reuse, the installation key
+and the current collector. Privileged service admission reads no
+compiler lookup. A cache miss may cost a build. It must never
+decide which services a selected system receives.
 
-1. **Cost of a restart.** Compare today's persistent hits, reuse only
-   within one boot and the latter with explicitly retained selections.
-   Use the same native compiler, inputs and edit trace. Boot Home, edit
-   and reopen Sketch, run a small preview, change an unrelated definition,
-   restart and repeat. Separate reopening a selection from a fresh
-   source request. Count actual compiler starts, first useful output,
-   repeat latency, CPU, peak RAM and durable bytes. Report any lost
-   offline behavior. Measure an empty cache as well as a warm one.
-   Start with the [cache suite](../tests/build-cache.py). Count hits
-   from retained software separately from repeat compilation avoided
-   within a boot.
-   [Results and recommendation](measurements/build-reuse.md).
-2. **Collection from selections.** Use two roots sharing a worker and
-   two selections with the same entry bytes but different children.
-   Keep current, good, previous and trial choices, saved applications,
-   named pins, live entries and pending starts. Mark exact content and
-   follow runtime and asset references. Collect unrelated content with
-   no lookup of historical compiler rows. Replace or omit the compiler,
-   reboot offline, start a delayed child and roll back. Release each
-   owner in turn. Verify reclamation only after the last hold. Interrupt
-   publication and collection. If a retention root cannot be validated,
-   refuse the sweep. Account for the [stored-data contract](store.md)
-   and existing pins that name P alone before proposing any cutover.
-   Reuse [Music Box](../tools/share-study/README.md) for the two child
-   choices and the [boot tests](../tests/boot-source.py) for recovery.
-   **Result.** [Exact selections keep and collect the right bytes](measurements/retained-selections.md)
-   with no compiler row, also after the compiler is replaced or removed.
-   The change alone adds code and saves no reads or memory. A cutover
-   first needs a rollback that keeps the new records' bytes, storage for
-   a runtime only the old Bedrock embeds and a way out of a refusal.
-3. **Durable approval.** Identify who decides, what they approve and
-   where the trusted expectation lives for a local edit, a deployed Pi
-   and a hosted job. Compare the current grant with the smallest choice
-   the existing boot owner can retain. Trace writes and recovery across
-   interrupted selection, confirmation and fallback. Test a copied disk,
-   restore, stale or missing approval, a changed executable or child
-   edge and a request for a different service grant. Distinguish an
-   authorized rollback from replay of an older choice. Preserve personal
-   data and a known working system. Record what still requires trust
-   outside the store, including any new host state or update protocol.
-   Compare with [live staging](../tests/live-stage.py). Report separately
-   what the experiment verifies across real boots and what a test harness
-   remembers on the owner's behalf.
-
-   **Result.** [Keep the dedicated key](measurements/approval-study.md) and
-   let it vouch for the chosen selection instead of three compiler rows.
-   With the rows deleted, tags committed with the slot kept every service
-   through a restart, an interrupted confirmation and a fallback, and
-   restored them at the restart after a return. They withheld services
-   after a changed child or edge, which the rows allow. A digest outside
-   the store needs a second durable record and an update order on each
-   target. The Pi and hosted installation were simulated.
-
-**Decision.** Require all three results before removing the build tags
-or their rows. The third found no cheaper replacement for the key. Show
-the cost of rebuilding is acceptable, offline and recovery promises hold,
-and service admission is at least as strict with an empty cache. Keep the
-existing mechanism if the alternative only moves its complexity elsewhere.
-Track separately what can disappear sooner.
-
-| When this works | Candidate deletion |
+| Evidence | Consequence |
 |---|---|
-| Exact selections own all retained dependencies | Traversal by historical T and retention of compiler rows for their edges |
-| Approved recipients reopen independently of cache hits | Cache lookup solely to qualify gateway, vault or clipboard access |
-| No durable consumer relies on an authenticated compiler row | Persistent build tags. Key provisioning and delivery stay while approvals use the key |
+| [Restart trace](measurements/build-reuse.md) | In one edit trace, confining reuse to a boot cost six extra jobs and a median 4.4 s per restart. A kept app lost its encoder after its draft was discarded. Keep persistent hits. |
+| [Collection](measurements/retained-selections.md) | Exact selections kept the right bytes through compiler replacement. The prototype added code and saved no reads or memory. Fix ownership before changing the sweep. |
+| [Approval](measurements/approval-study.md) | Authenticating the whole choice survived empty compiler rows and caught a changed child. An external digest required a second durable write and crash ordering. Reuse the installation key. The Pi and hosted installation were simulated. |
 
-Keep verification of foundation inputs, executable bytes, checked
-requirements and grants. Retire superseded paths with their callers
-and tests once the storage contract allows it.
+**1. Authenticate the [owner's choice](system.md#approving-a-system-on-one-instance).**
+Init admits the gateway, clipboard and vault by a tag over the whole
+selection, *prepared* at stage and *chosen* at `CHOOSE` or `ACTIVATE`. It
+reads no compiler row to do so. Activation and `system=` refuse a source
+hash that names two builds.
+
+```mermaid
+flowchart LR
+    A["A running and good"] -->|stage checked B| T["Trial B + prepared tag"]
+    T -->|owner chooses reviewed B| C["Current B + chosen tag"]
+    T -->|explicit trial only| P["Run B without promotion"]
+    C -->|charge attempt and verify B| R["Run B with local grants"]
+    R -->|eligible B ready| G["Good B, previous A"]
+    C -->|attempts exhausted| F["Recheck good A"]
+```
+
+[Live staging](../tests/live-stage.py) covers changed edges and children,
+deleted rows, refused commits, interrupted choices, missing keys and older
+slots in a VM on a Mac. Still open:
+
+- Test both banks on a shared Pi store, including panel recovery.
+- Test loss of a device flush, which killing a VM does not exercise.
+- Decide what may admit a [packaged root](system.md#approving-a-system-on-one-instance),
+  which has no approval.
+- Preserve the last verified fallback across two different builds
+  activated in a row without the key. Today the owner stages and activates
+  again with the key.
+
+Do not add a fallback that grants access on a cache hit. Preserve the
+[stored-data contract](store.md#the-boot-space).
+
+**2. Make retained choices self-contained.** In parallel, prove that a
+named app and a saved drawing reopen their exact programs and delayed
+children after collection, without the original draft or compiler.
+Keep the runtime even when only the old Bedrock supplied it. Account
+for both banks, pending starts, builds in progress and live holds.
+Handle old P-only pins without guessing between builds. Prove an older
+collector cannot sweep the new records' bytes after rollback and that
+a full store can still repair or release an incomplete choice. Refuse
+unsafe collection. Only then retire traversal by historical toolchain
+for those owners.
+
+**3. Reconsider reuse separately.** Repeat the restart trace with real
+retained choices, including after collection. Include a changed gateway
+and a clean halt that commits its rows. Count jobs for fresh source
+requests separately from exact opens. Keep authenticating every durable
+row used for reuse or traversal. Retire row tags only with their last
+reader. The installation key still authenticates selected systems.
 
 #### Separating the root from the foundation
 

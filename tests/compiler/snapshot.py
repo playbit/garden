@@ -1070,7 +1070,7 @@ fn tick = helper (monotime ())
         yield "independent_arguments", "probe.main", freeze(tree, "probe.main")
         # More than lex.MAX call/print pairs, but only one printer.
         prints = "; ".join(["print x"] * 1536)
-        calls = "; ".join(["helper true"] * 1537)
+        calls = "; ".join(["helper true"] * (lex.TOKENS_MAX // 1536 + 1))
         (tree / "probe.g").write_text(f"""fn helper x T = {{ {prints} }}
 fn main = {{ {calls} }}
 fn draft = {{ let _ = sourceof main }}
@@ -1177,7 +1177,7 @@ def records(data):
 
 
 def compare(peer, root, data, name, expected_refs=None, manifest=None):
-    limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * (2304 << 10)
+    limit = 12 + 65535 * (100 + 16) + 4 * (1 << 19) + 44 * lex.TOKENS_MAX
     op = 0xffffffff if manifest is None else 0xfffffffd
     result = test.exchange(peer, struct.pack("<I", op) + root + data, limit + 48 + 65535 * (69 + 258) + 60 * 32)
     entry, tokens, total = struct.unpack_from("<III", result)

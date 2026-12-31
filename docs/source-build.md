@@ -86,13 +86,14 @@ leaf of a G desktop. A Source that differs gets no job Channel. Init says so
 on the console, and an attempted build names it among the possible causes.
 Restart and fallback repeat the checks.
 
-For a source slot init looks up the manifest's gateway, vault and clipboard
-with the active toolchain and authenticates the cached build. Only a match
-with the slot's exact executable object qualifies for the application
-management channel, vault unlock port or native clipboard device. This
-lookup never invokes the compiler. Collection retains those build records
-while a slot names the corresponding services. Across VM launches this
-requires the same persistent profile key.
+For a source slot init authenticates the owner's
+[approval of the whole selection](system.md#approving-a-system-on-one-instance)
+and compares each service's code with the manifest's gateway, vault and
+clipboard. Only then does a service receive the application management
+channel, vault unlock port or native clipboard device. This reads no build
+record. Collection still retains those records while a slot names the
+corresponding services. Across VM launches the approval requires the same
+persistent profile key.
 [Boot-slot selection](../bedrock/boot.c)
 · [Root binaries and role wiring](../apps/init.c)
 
@@ -170,7 +171,7 @@ sequenceDiagram
   end
 ```
 
-Once the tree is resolved, the source cell reuses 16 MiB of its graph
+Once the tree is resolved, the source cell reuses 18 MiB of its graph
 workspace for canonical source, the compiler's input. The checker
 and compiler passes stay live beside it. Init and Source use `SYS_OP_CLOCK`
 for build deadlines and [wait for new arrivals](m3.md#2-waiting-and-waking)
@@ -299,7 +300,6 @@ and `src/c` files that a full image adds to the source tree.
 | Cell runtime and support objects | [`cell/`](../cell/), `lib/`, [`lang/native/`](../lang/native/) | All of it, with assembly. Every program built gets them, `/batch` too. |
 | Bootstrap runtime page | [`cell/runtime/mem.c`](../cell/runtime/mem.c) | All of it. It goes into every program. |
 | Target descriptor | [`target.c`](../lang/native/target.c) | 34 bytes of constants |
-| `freeze` | [`freeze.c`](../tools/compiler/freeze.c), `lang/` | All of it. Prepares the source of `/batch` for the pinned seed, which cannot do it in G. It goes when the pin advances. |
 | Host tests | Tests of `bedrock/` and `lib/` that these parts wait for | All of them. None is in the image. |
 
 Run [`tests/compiler/batch.py`](../tests/compiler/batch.py) to check the
@@ -316,7 +316,7 @@ flowchart TD
     S["Copy of the G files,<br/>lang sources: one source hash per program"] --> K["Key: source hash, compiler, target,<br/>objects, runtime page, driver"]
     K --> L{"Receipt beside<br/>the binary?"}
     L -->|same| Done["Left alone"]
-    L -->|other| C["lang check: identity, requirements"]
+    L -->|other| C["lang check, all from one reading:<br/>identity, requirements"]
     C --> H{"Entry in<br/>the cache?"}
     H -->|"whole, and the program lang checked"| P["Published in this tree"]
     H -->|no| T["Wait for a build turn, look again"]
@@ -359,7 +359,7 @@ again. CI does this. [Measurements](measurements/program-cache.md)
 
 The compiler is written in G, so a clean checkout needs a compiler
 to begin with. [`tools/compiler/package`](../tools/compiler/package) pins one
-by SHA-256. It is the `image.cpio` of an earlier checkout, 2.8 MB, with a
+by SHA-256. It is the `image.cpio` of an earlier checkout, 3.0 MB, with a
 `/batch` that compiled itself to the same bytes. The build boots that
 image to compile this checkout's `batch.main`, puts the result in this
 checkout's image, and uses that for every other program.
@@ -381,7 +381,7 @@ against another runtime page, and that page changes with its source and
 with the version of Clang. With its own Bedrock the seed runs whatever
 this checkout does to the ABI. What it shares with the checkout is the kernel, the
 runner's boot line, the framing between `batch.g` and `native-build.py`,
-the frozen records and target inputs, and the language.
+the target inputs and the language.
 
 An edit of the compiler costs one build by the seed. An edit of any
 other program costs none. `batch.bin` keeps its time when its bytes stay
@@ -423,14 +423,15 @@ be built with something newer, not for each edit.
 Published seeds stay. To go back, restore the earlier pin. The pin's
 own history in git is the list of seeds, and `package` at a seed's
 `revision` names the seed before it. The first one was
-[built through C](measurements/retained-seed.md).
+[built through C](measurements/retained-seed.md). It takes source prepared
+by a C program that is gone, so it works only in checkouts that pin it.
 
 **A change the seed cannot follow** goes in steps, so that some seed can
 always compile the checkout.
 
 - *New syntax.* Teach the compiler to read it in a change that does not use
   it yet. Advance the pin to that. Then use it in the compiler's own sources.
-- *Binary format, a renamed word, frozen records or target inputs.* Keep the
+- *Binary format, a renamed word or target inputs.* Keep the
   foundation and all other sources as they were, change only the compiler
   and run `gmake native-seed`. That compiler still runs there and already
   reads and writes the new form, so it can no longer rebuild itself there. Pin its
@@ -519,12 +520,9 @@ to check a whole tree.
 **A checkout** is sent by the driver above. A change of one file sends
 and reads the tree again. [Measurements](measurements/current/source-preparation.md)
 
-**The compiler's own source** needs no other path. `/batch` holds the
-reader and can prepare and compile itself. `gmake native-seed` still builds it
-with the pinned [retained seed](#the-retained-seed), which is older than the
-reader and greets the driver with `R`. The driver then prepares that one
-program with [`freeze.c`](../tools/compiler/freeze.c), until the pin advances. A seed made from this checkout
-greets with `S` and reads the source itself.
+**The compiler's own source** takes the same path. `/batch` holds the
+reader, and the [retained seed](#the-retained-seed) has one too. So
+`gmake native-seed` prepares and compiles `batch.main` as it does any program.
 
 **A project revision inside Garden** still goes through Source's graph.
 Its frames can also hold `bindings`, the hashes of dependencies outside the
@@ -604,12 +602,13 @@ a compositor client drew Clicker's first frame and exited 0.
    fault. Release the build slot and partial state. Only successful
    results can publish or launch. A retry checks the cache afresh.
 
-**Scope of the installation key.** Today a persistent hit must establish
-which compiler result was accepted. The [G4 proposal](system.md#keeping-software-independently-of-the-compiler-cache)
-would keep that lookup private to a boot and reopen saved software
-from an approved selection. Keep the checks below for every current
-reader, including collection and service admission, until the
-[replacement is proven](source_plan.md#making-build-results-disposable).
+**Scope of the installation key.** Keep authenticated persistent hits.
+The key authenticates two separate statements. A build row records which
+compiler result was accepted, for reuse and collection. A slot's
+[approval](store.md#the-boot-space) records which whole selection init
+prepared or the owner chose, and [admits its services](system.md#approving-a-system-on-one-instance)
+without reading a row. Keep every row check below for as long as its
+[reader remains](source_plan.md#making-build-results-disposable).
 
 **Verifying a persisted build.** A writer that moves a whole value
 from (P, old T) to (P, current T) preserves both its B and its program

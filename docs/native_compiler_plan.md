@@ -42,11 +42,38 @@ returns a binary or a diagnostic per root.
 
 ### Shortening the development cycle
 
-**Start now alongside the image switch.** I edit one test, build and
-run it. Another worktree at the same revision can run it without
-starting another compiler. Changing the test recompiles the affected
-roots. A change to Bedrock boots the changed foundation. Keep the
-whole suite available as an explicit build and in CI.
+**First priority alongside the image switch.** Run a real suite
+[through Garden alone](system.md#d0-one-change-through-garden-alone).
+Use one G supervisor locally and [on a hosted worker](machines_plan.md#hosted-garden-for-development).
+Give it a frozen project revision, roots, compiler and budget. Compile
+misses where the tests run. Keep prepared programs there. Export bytes
+only for an explicit consumer such as image assembly. Run every requested
+test even on a complete build hit.
+
+For each execution collect its exact Cell completion and required output.
+Keep the existing output comparisons, including a wrong answer with exit
+zero. Distinguish failure from incomplete evidence. A lost completion,
+refused start or missing output makes the batch incomplete even if another
+test failed. An inspector's bounded log can truncate. Never infer success
+from VM shutdown or automatically repeat an uncertain start.
+
+Compare a warm test Garden, keeping the compiler VM across batches,
+combined execution and retaining the prepared directory for the same
+immutable revision. [The batch reader](../tools/compiler/batch.g) already
+shares one read within a batch, then ends. Across revisions, unchanged
+text can resolve differently after a namespace edit. Require agreement
+with cold preparation before reusing bindings. Leave a second incremental
+graph, host daemon and new cache out of the first implementation.
+
+Measure cold, unchanged, one edit and branch switch with one and several
+clients. Include waiting, idle memory, total CPU and edit to result.
+Check resource growth over repeated runs, a failed compiler, a lost
+client and a succeeding next batch. Move ordinary cases from
+[the corpus](../tests/compiler/corpus.py) as they qualify. Retain fresh
+boots for recovery and actual foundation changes.
+
+**While building from checkouts.** Keep the whole suite available as an
+explicit build and in CI.
 
 1. **Build what runs.** The development image holds no program. A boot
    reads the ones it names from the share, or from a
@@ -55,30 +82,27 @@ whole suite available as an explicit build and in CI.
    [one test](running.md#build-and-boot) builds with the programs it
    starts. Test programs in C and the store fixtures still come in groups.
    Count which targets still generate C, including indirect prerequisites.
-2. **Avoid duplicate compilation.** Try a bounded, private disk cache
-   across trusted worktrees on one machine. This cache can outlive a
-   boot even if the [installed compiler's lookup](system.md#keeping-software-independently-of-the-compiler-cache)
-   becomes volatile. Deleting it can cost time but must leave installed
-   software, grants and recovery unchanged. Use one build receipt for
-   local and shared hits. Check the root and exact output-affecting
-   inputs, including embedded source identities, direct requirements,
-   compiler, target, ordered SDK objects and runtime.
-   [They are listed here](source-build.md#what-determines-a-result). Verify the bytes
-   and expected program metadata on every hit. Publish complete results
-   atomically. A missing, corrupt or evicted entry is a miss. A concurrent
-   reader must never see a partial pair. Try lookups before booting the
-   compiler, then batch just the misses. Always run the requested tests.
+2. **Avoid duplicate compilation.** [Check roots together](measurements/check-each.md)
+   and use the [private worktree cache](measurements/program-cache.md)
+   before starting a compiler. Batch only misses. Preserve the
+   [exact inputs](source-build.md#what-determines-a-result) and verify
+   returned outputs. Keep this cache independent of installed build
+   reuse and installation keys. Always run the requested tests.
 3. **Bound concurrent work.** Compare one and two large builds per Mac
    under a shared CPU and memory budget. Include nested makes, VM workers
    and simulation processes. Start with limits in the outer runner and
    distribute batches over available machines. Measure time waiting as
    well as throughput. Defer a scheduler, new service or LTO conversion.
-4. **Run the same batch [on a hosted Garden](machines_plan.md#hosted-garden-for-development).**
-   Supply frozen inputs and collect per-root outputs and diagnostics.
-   Keep separate scratch state per job. Check the selected compiler,
-   target and returned bytes. A development receipt or a remote digest
+4. **Qualify the transition.** Compare the selected compiler, target
+   and program bytes against the existing batch driver. Retire binary
+   round trips, per-test VM launches and host receipts as their last
+   consumers move. Keep the retained seed independent of the test runner.
+   A development receipt or a remote digest
    alone cannot authorize [installed publication](source-build.md#verified-installations).
    Require a clean offline build with the cache empty and no host service.
+   Running tests alone on another Mac [did not pay](measurements/hosted-test-batch.md):
+   up to 46 built tests finished sooner on a local instance that stays up.
+   Compare compiling and testing on one worker next.
 
 Compare clean, unchanged, second-worktree and single-edit runs with
 the [local baseline](measurements/hosted-builds.md). Count generated
@@ -855,8 +879,7 @@ If a new foundation cannot run the installed compiler, use a retained compatible
 [foundation](machines_plan.md#upgrading-a-foundation) to build across
 the change. Exercise rollback before retiring the old inputs.
 
-An image built from this checkout [prepares source in G](source-build.md#preparing-source-in-g).
-The pinned seed will too, once its pin advances past that change.
+The seed and the images built from it [prepare source in G](source-build.md#preparing-source-in-g).
 C runtime objects can remain while the compiler builds itself without
 G-to-C translation.
 

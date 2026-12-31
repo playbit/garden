@@ -1966,6 +1966,20 @@ static int plain(int64_t k) {
         && k != store_owner && k != llm_cell;
 }
 
+/* The display's owner runs before its grants are sent. SYS_E_CLOSED says
+ * that its boot Channel has no receiver: it has ended, or runs on without
+ * the Channel. A refused send leaves its capability here: a loan stays home
+ * and a move is dropped. What follows is as if the owner had closed the
+ * Channel just after the grants: when it ends, ENDED decides. */
+static bool display_took(int64_t sent, int64_t moved) {
+    if (sent >= 0)
+        return true;
+    if (sent != SYS_E_CLOSED)
+        fail("a grant to the display's owner");
+    drop(moved);
+    return false;
+}
+
 /* The compositor, and every plain binary as its client: the CLIENT
  * messages before the clients start, so that it knows them all at once,
  * the home's with BOOT_CLIENT_HOME, the one client that
@@ -1975,17 +1989,24 @@ static int plain(int64_t k) {
  * client, so before anything it could draw for: it is that cell's
  * client (gpu_clients). A holder of the Display that reads its first two
  * messages and no more, as tests/framebuffer does, never meets it. */
-static void display_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
+static bool display_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
     struct sys_boot_message m = { .kind = kind, .cell = (uint32_t)display_owner, .flags = flags };
     const struct sys_attachment a = {
         .handle = (uint64_t)cap,
         .rights = kind == SYS_BOOT_INPUT ? SYS_RIGHT_READ : SYS_RIGHT_SAME,
         .disposition = disposition
     };
-    if (sys_boot_slots(&m, 1) < 0 || cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0) < 0)
-    {
+    if (sys_boot_slots(&m, 1) < 0)
         fail("device grant to the compositor");
-    }
+    return display_took(
+        cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0),
+        disposition == SYS_CAP_MOVE ? cap : 0);
+}
+
+/* A CLIENT or GPU_CELL message, with the end of a Channel that moves. */
+static void tell_display(
+    uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t end) {
+    display_took(tell(to_display, kind, cell, flags, path, end, 0), end);
 }
 
 static int64_t display_inbox(void) {
@@ -2014,28 +2035,26 @@ static void grant_display(void) {
     }
     compositor_clipboard = display_owner != home_cell && clipboard_admin != 0;
     if (display) { /* Packaged boot keeps both owners in init. */
-        display_cap(
+        display_away = display_cap(
             display,
             SYS_BOOT_DISPLAY,
             (gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0)
                 | (display_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0)
                 | (compositor_clipboard ? SYS_BOOT_DISPLAY_CLIPBOARD : 0),
             SYS_CAP_LEND);
-        display_away = 1;
     }
     int64_t input = cell_cap_clone(input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
     if (input < 0)
         fail("clone compositor Input");
-    display_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
-    if (tree != 0) {
-        display_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
-        tree_away = 1;
-    }
+    bool took = display_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
+    if (tree != 0)
+        tree_away = display_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
     if (display_gpu != 0)
-        tell_or_fail(to_display, SYS_BOOT_GPU_CELL, display_owner, 0, NULL, display_gpu);
+        tell_display(SYS_BOOT_GPU_CELL, display_owner, 0, NULL, display_gpu);
     say_cell(
         display_owner,
-        display_owner == home_cell
+        !took ? "closed its boot Channel before it took its grants"
+        : display_owner == home_cell
             ? "is Home: the Display and the Input"
             : "is the compositor: the Display and the Input");
 }
@@ -2072,7 +2091,7 @@ static void start_display(void) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
             uint32_t flags = k == home_cell ? BOOT_CLIENT_HOME : 0;
-            tell_or_fail(to_display, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
+            tell_display(SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
         }
     }
 }
@@ -5578,7 +5597,9 @@ static int64_t bank_hashes_load(uint8_t which) {
             for (uint32_t i = 0; i < s->program_count; i++) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
-                /* A managed reboot also needs the authenticated build row. */
+                /* No boot reads these services' build rows. They stay
+                 * until collection stops following rows
+                 * (docs/source_plan.md). */
                 if (!memcmp(p->code, approved.gateway, 32) || !memcmp(p->code, approved.vault, 32)
                     || !memcmp(p->code, approved.clipboard, 32))
                     memcpy(slot_hashes[slot_hash_count++], p->code, 32);
@@ -5866,6 +5887,7 @@ static int64_t stage_programs(struct staging_roots* candidate) {
             return r;
     }
     boot_binding(h, h->binding);
+    approval_tag(PREPARED, h->binding, h->approval);
     return 0;
 }
 
@@ -5939,8 +5961,10 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     return stage_write(&h);
 }
 
-/* Replacing just the header requires identical, checked inline regions. */
-static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes) {
+/* Replacing just the header requires identical, checked inline regions.
+ * The target's approval goes with it unless the caller has another. */
+static int64_t write_current(
+    const struct sys_boot_slot* target, uint64_t bytes, const uint8_t* approval) {
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
     int64_t               res = cell_space_prepare(current);
     if (res < 0)
@@ -5948,6 +5972,8 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
     memcpy(slot_save, current, bytes);
     if (current != target)
         memcpy(current, target, bytes);
+    if (approval)
+        memcpy(current->approval, approval, sizeof current->approval);
     current->attempts = 0;
     res = slots_commit();
     if (res < 0) {
@@ -5961,7 +5987,7 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
  * frozen Memory, zero for no catalog, or a refusal. The caller keeps
  * the Memory alive for as long as it uses the catalog. */
 static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset_catalog* out) {
-    if (s->version == SYS_BOOT_SLOT_SELECTION && !s->has_catalog)
+    if (boot_edges(s) && !s->has_catalog)
         return 0;
     const struct sys_boot_program* p = &s->programs[s->program_count - 1];
     if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
@@ -5979,7 +6005,7 @@ static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset
     }
     if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
         drop(mem);
-        return s->version == SYS_BOOT_SLOT_SELECTION ? INIT_E_ASSETS : 0;
+        return boot_edges(s) ? INIT_E_ASSETS : 0;
     }
     if (!system_assets_open(out, mem, e.size)) {
         drop(mem);
@@ -6025,6 +6051,34 @@ static int64_t check_build(const struct sys_boot_slot* target) {
     return r;
 }
 
+/* An approved good is kept: only another approved selection may take its
+ * place. Many disks have a key for one boot only, and one can be lost.
+ * Then nothing in the slots verifies and there is nothing to keep. */
+static bool good_approved(void) {
+    return root_header(slot_at(SYS_BOOT_SLOT_GOOD)) && tagged(slot_at(SYS_BOOT_SLOT_GOOD), CHOSEN);
+}
+
+/* Only the owner's own requests come here, for target's build. said is a
+ * copy of it whose approval counts, often target itself. Recovery and a
+ * return install an earlier choice, with the approval it has. What init did
+ * not prepare under this key it does not approve: it refuses, or without an
+ * approved good to keep installs a selection that gets no services. Another
+ * init gets no key from this image and its selections stay as they are. */
+static int64_t write_chosen(
+    const struct sys_boot_slot* target, const struct sys_boot_slot* said, uint64_t bytes) {
+    if (target->version != SYS_BOOT_SLOT_APPROVED)
+        return write_current(target, bytes, NULL);
+    uint8_t tag[32]; /* said can be current, which the copy overwrites */
+    memcpy(tag, said->approval, sizeof tag);
+    if (!memcmp(target->init_hash, approved.init, 32)) {
+        if (vouched(said))
+            approval_tag(CHOSEN, target->binding, tag);
+        else if (good_approved())
+            return INIT_E_UNTAGGED;
+    }
+    return write_current(target, bytes, tag);
+}
+
 /* Keep the checked inline bytes of the running system. Selection spends
  * no attempt and does not authorize a restart or confirmation. */
 static int64_t choose(const struct init_request* q) {
@@ -6035,7 +6089,7 @@ static int64_t choose(const struct init_request* q) {
         || !memcmp(trial->binding, launch_build, 32))
         return SYS_E_INVALID;
     int64_t r = check_build(trial);
-    return r < 0 ? r : write_current(trial, sizeof *trial);
+    return r < 0 ? r : write_chosen(trial, trial, sizeof *trial);
 }
 
 /* A boot from good normally leaves the failed selection for inspection.
@@ -6047,7 +6101,7 @@ static void recover_panel(void) {
     struct sys_boot_slot* saved = slot_at(SYS_BOOT_SLOT_GOOD);
     if (!running_slot(SYS_BOOT_SLOT_GOOD) || !root_header(current) || !same_owner(current, saved)
         || current->attempts != SYS_BOOT_ATTEMPTS_MAX || saved->attempts
-        || write_current(saved, sizeof *saved) < 0)
+        || write_current(saved, sizeof *saved, NULL) < 0)
     {
         SAY("init: running good without changing current\n");
         return;
@@ -6070,7 +6124,7 @@ static void restore_previous(void) {
         fail("boot dependency missing or invalid");
     if (r < 0)
         fail("previous program unavailable");
-    if (write_current(&target, sizeof target) < 0)
+    if (write_current(&target, sizeof target, NULL) < 0)
         fail("cannot commit previous build");
     SAY("init: previous build installed in current\n");
     halt(SYS_HALT_RESTART);
@@ -6079,25 +6133,28 @@ static void restore_previous(void) {
 /* ACTIVATE: the slot holding root, trial, good or current, copied to
  * current with no attempts and committed: 0, or the refusal with current
  * as it was. The caller restarts the run. */
-static int64_t activate(const uint8_t root[SHA256_SIZE]) {
-    static const uint32_t order[SYS_BOOT_SLOTS] = {
-        SYS_BOOT_SLOT_TRIAL,
-        SYS_BOOT_SLOT_GOOD,
-        SYS_BOOT_SLOT_CURRENT,
-    };
+static int64_t activate(const uint8_t hash[SHA256_SIZE]) {
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
-    int64_t k = -1;
-    for (uint32_t i = 0; k < 0 && i < SYS_BOOT_SLOTS; i++) {
-        if (slot_root(order[i]) && memcmp(slot_at(order[i])->root, root, SHA256_SIZE) == 0) {
-            k = order[i];
-        }
+    /* A source hash can name several builds and the owner means one. Copy it
+     * from trial, else good, since current's own bytes can be damaged. Of
+     * the approvals its copies have, take one that verifies now. Without the
+     * key none does, so what current says stays, then good. */
+    const struct sys_boot_slot *target = NULL, *said = NULL;
+    for (uint32_t i = 0; i < SYS_BOOT_SLOTS; i++) { /* current, good, trial */
+        const struct sys_boot_slot* s = slot_at(i);
+        if (!slot_root(i)
+            || (memcmp(s->root, hash, SHA256_SIZE)
+                && (!boot_source(s) || memcmp(s->binding, hash, SHA256_SIZE))))
+            continue;
+        if (target && memcmp(target->binding, s->binding, SHA256_SIZE))
+            return INIT_E_BUILDS;
+        if (!said || (!vouched(said) && vouched(s)))
+            said = s;
+        target = s;
     }
-    if (k < 0) {
-        return INIT_E_NOBINARY;
-    }
-    return write_current(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+    return target ? write_chosen(target, said, SYS_BLOCK_SIZE) : INIT_E_NOBINARY;
 }
 
 /* Rotate the single previous header in the same SYNC as good. Return
@@ -6761,8 +6818,7 @@ static void restore_desktop(void) {
             awaiting_frame = 1;
             grant_display();
         } else {
-            tell_or_fail(
-                to_display,
+            tell_display(
                 SYS_BOOT_CLIENT,
                 k,
                 r->home ? BOOT_CLIENT_HOME : 0,
@@ -7876,19 +7932,10 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
     return NONE;
 }
 
-/* A slot pins bytes. To grant authority, additionally require the local
- * program's authenticated build to name that very object. Never compile
- * while deciding which services can receive management endpoints. */
-static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
-    if (!source_approved || memcmp(code, expected, 32))
-        return false;
-    uint8_t             key[COMPILED_KEY];
-    struct build_result result;
-    compiled_key(key, code, active_toolchain);
-    const struct boot_program*   program = binaries[slot].program;
-    const struct prepared_entry* p = &booted.entries[program - boot_programs];
-    return !compiled_row(key, &result) && result.meta.size == program->size
-        && !memcmp(result.meta.binary, p->binary, 32);
+/* The owner's decision about the running selection. The boot line itself
+ * names an explicit trial, so there init's own preparation is enough. */
+static bool selection_approved(void) {
+    return tagged(slot_at(root_slot), root_slot == SYS_BOOT_SLOT_TRIAL ? PREPARED : CHOSEN);
 }
 
 /* sys.desktop.root.Services. Init keeps the administration channels. */
@@ -7907,10 +7954,13 @@ static void source_services(const struct services* q) {
     home_cell = display_owner = root_slot_for_role[ROLE_HOME];
     int64_t mounted = fs != NONE ? start_filesystem() : NONE;
     int64_t index = start_source();
-    system_root.managed = agent && verified_service(gateway, q->gateway, approved.gateway);
+    /* A slot pins bytes. To grant authority, additionally require the
+     * owner's approval of the whole selection and the image's own service. */
+    bool chosen = source_approved && selection_approved();
+    system_root.managed = agent && chosen && !memcmp(q->gateway, approved.gateway, 32);
     /* An offline desktop can run a local session. Only the authenticated
      * service may receive the device or serve operator-launched clients. */
-    if (!verified_service(clipboard, q->clipboard, approved.clipboard)) {
+    if (!chosen || memcmp(q->clipboard, approved.clipboard, 32)) {
         if (system_root.managed)
             fail("clipboard differs from boot manifest");
         drop(clipboard_device);
@@ -7918,7 +7968,7 @@ static void source_services(const struct services* q) {
     }
     if (system_root.managed && vault_port) {
         vault = source_role(ROLE_VAULT, q->vault, "vault");
-        if (!verified_service(vault, q->vault, approved.vault))
+        if (memcmp(q->vault, approved.vault, 32))
             fail("vault differs from boot manifest");
     }
     /* Reserve labels before switching from binary to live indices. */
@@ -8129,6 +8179,21 @@ static bool source_event(const struct sys_event* e) {
     if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
         || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
         fail("invalid source root message");
+    /* An unapproved selection spends its attempts, and an approved good
+     * stays a way back. With none, or no key to check with, what ran is
+     * confirmed. A selection approved again, after a lost key or an offline
+     * confirmation, takes its new approval to the good that holds it. */
+    if (selection_approved())
+        promote_source |=
+            root_slot == SYS_BOOT_SLOT_CURRENT && running_slot(SYS_BOOT_SLOT_GOOD)
+            && memcmp(
+                slot_at(SYS_BOOT_SLOT_CURRENT)->approval,
+                slot_at(SYS_BOOT_SLOT_GOOD)->approval,
+                32);
+    else if (promote_source && good_approved()) {
+        SAY("init: current was not chosen on this installation: good is unchanged\n");
+        promote_source = false;
+    }
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
     if (panel_trial && root_slot == SYS_BOOT_SLOT_GOOD)

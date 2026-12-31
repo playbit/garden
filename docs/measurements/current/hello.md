@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+Graviton4 `m8g.xlarge`, a Nitro Sandbox in direct mode,
+[Dec 29, the first hosted run](../hosted-graviton.md#start-ram-and-idle).
+Five boots measured 1,754 ns synchronous and 12 ns batched, medians.
+
 M4 Pro, [Dec 29, an installation's key without a Linux service](../installation-grant.md#hello).
 Ten alternating pairs on a busy Mac measured 1,315 → 1,294.5 ns synchronous
 and 6 → 6 ns batched, medians.
@@ -17,6 +21,10 @@ One headless pair measured 1,563 → 1,252 ns synchronous and 9 → 7 ns batched
 
 M5 Max, [Dec 27, Pi startup recovery](../pi5-touch-recovery.md#host-control).
 One headless VM pair measured 1,545 → 1,563 ns synchronous and 8 → 9 ns batched.
+
+M5 Max, [Dec 29, turns in a busy native cell](../native-turns.md).
+Twenty alternating pairs measured 1,102 → 1,099 ns synchronous and
+5 → 5 ns batched, medians.
 
 M5 Max, [Dec 26, editable Pi boot](../pi5-editable-boot.md#host-control).
 One headless VM run per version measured 1,432 → 1,577 ns synchronous
