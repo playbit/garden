@@ -22,8 +22,12 @@ that it finds or saves.
 
 The mean of 64 lookups a sample, records of 300 bytes. Three rounds, the two
 builds turn about, each on a fresh 256 MiB unencrypted disk. Each round has
-two or more starts with all records in place. A program that starts again has
-one snapshot to take before it knows that the store has an index.
+two or more starts with all records in place.
+
+A program that starts again takes a snapshot for each lookup until one finds
+a record. The last row is timed after that. Until then a lookup takes what it
+did before, so a program that first asks for many keys that are not there
+gains nothing for those.
 
 A mounted archive took 5–10 µs for no such key and 98–286 µs for the first
 bytes in one round each way, with no difference between the builds.

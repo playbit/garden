@@ -1,7 +1,7 @@
 # Record lookup and a project's mount, EL0
 
 A lookup in a program's default store takes 5 µs on an M5 Max, and 17–22 µs
-on average after a start. The first bytes of a record take about 0.1 ms.
+after a start once one lookup found a record. Those before it take 4 ms each. The first bytes of a record take about 0.1 ms.
 
 These are of an M4 Pro. A lookup in a mounted archive of 64 to 1,024 records
 takes 5 µs, and reading the first bytes of a record about 115 µs. A project
