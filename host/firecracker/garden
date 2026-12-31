@@ -30,6 +30,8 @@ import sys
 import threading
 import time
 
+from boots import orphan, running, state
+
 HERE = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("GARDEN_INSTANCES") or Path.home() / "garden-instances")
 WORD = re.compile(r"[A-Za-z0-9._/=:,+@-]+")
@@ -49,34 +51,6 @@ class Failure(Exception):
 def last_run(home):
     runs = [int(p.name[1:]) for p in home.glob("r*") if p.name[1:].isdigit()]
     return max(runs, default=0)
-
-
-def running(run):
-    """run.py holds its lock for as long as it lives."""
-    try:
-        with open(run / "lock") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        return False
-    except FileNotFoundError:
-        return False
-    except BlockingIOError:
-        return True
-
-
-def state(run):
-    try:
-        return json.loads((run / "state.json").read_text())
-    except (OSError, ValueError):
-        return {}
-
-
-def orphan(run):
-    """The VM of a runner that was killed. It keeps its memory and its store."""
-    pid = state(run).get("vm_pid")
-    if not pid or running(run):
-        return None
-    ps = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
-    return pid if str(run.resolve() / "config.json") in ps.stdout else None
 
 
 def tail(run, lines):
@@ -173,7 +147,7 @@ def halt(home, run, words):
     if not outcome:
         print(f"{home.name} had lost its runner: its VM was killed")
         return
-    tail(run, 5)
+    tail(run, 10)  # Firecracker has five last words of its own
     if not words and outcome not in ("halted", "completed"):
         raise Failure(f"{home.name} did not halt in order: {outcome}")
 
