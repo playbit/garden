@@ -14,9 +14,16 @@ struct binary_entry {
 #define BINARY_KEY    (1 + SHA256_SIZE)
 _Static_assert(sizeof(struct binary_entry) == 32, "an entry is 32 bytes");
 
+/* The first byte of a key and the hash after it. Every init since entry
+ * version 3 collects BINARY_ENTRY keys and passes over the other two. */
+enum { BINARY_ENTRY = 'i', SAVED_ENTRY = 'j', SAVED_RECORD = 'k' };
+
+static inline void cache_key(uint8_t key[BINARY_KEY], uint8_t kind, const uint8_t hash[32]) {
+    key[0] = kind;
+    memcpy(key + 1, hash, 32);
+}
 static inline void binary_key(uint8_t key[BINARY_KEY], const uint8_t hash[SHA256_SIZE]) {
-    key[0] = 'i';
-    memcpy(key + 1, hash, SHA256_SIZE);
+    cache_key(key, BINARY_ENTRY, hash);
 }
 
 /* An entry's value into *e: its binary's size, or KV_E_CORRUPT when the

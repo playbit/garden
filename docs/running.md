@@ -2505,6 +2505,26 @@ or installation key.
 3. A managed worker, which is init with the gateway, takes the same
    bytes over the agent port and starts them.
 
+#### Saved programs after an update
+
+After `gmake`, in a checkout with a short path, run
+`python3 -u tests/compiler/saved.py`. Each case has a disk of its own, so
+cases named on the command line can run beside each other.
+
+| Case | What it shows |
+|---|---|
+| `album` | Save from a draft, discard it, collect, replace the compiler. The app's encoder first starts offline. Unpinning frees every binary. |
+| `twins` | Two builds with the same entry bytes keep their own children. A damaged child refuses the start until the same bytes are pushed. |
+| `interrupted` | A power-off around a save leaves the whole program or none. |
+| `full` | A full device refuses a new save, keeps the old one and takes a repair after a collection. |
+| `rollback` | An older Garden starts its own pins and collects twice between runs of a newer one. |
+| `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime. |
+
+The last two need another built checkout in `GARDEN_OLDER` and
+`GARDEN_RUNTIME`. For the second, change the code of
+`cell/runtime/mem.c` in a copy and build that.
+[What is stored](store.md#saved-programs)
+
 #### Measuring what a restart forgets
 
 After `gmake`, in a checkout with a short path, run

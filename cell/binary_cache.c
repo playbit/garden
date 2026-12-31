@@ -48,10 +48,13 @@ int64_t cell_binary_read(
 /* The private Space inherits the store's rights. Read only committed
  * snapshots, without a writable KV view, cache edits or build resolver. */
 static int64_t cached_bytes(const uint8_t hash[SHA256_SIZE], uint64_t limit, int64_t* size) {
-    uint8_t key[BINARY_KEY];
-    binary_key(key, hash);
-    uint8_t row[sizeof(struct binary_entry)];
+    uint8_t key[BINARY_KEY], row[sizeof(struct binary_entry)];
+    cache_key(key, SAVED_ENTRY, hash);
     int64_t r = cell_kv_get_inline_snapshot(cell_store_handle(), key, sizeof key, row, sizeof row);
+    if (r == KV_E_NOTFOUND) {
+        binary_key(key, hash);
+        r = cell_kv_get_inline_snapshot(cell_store_handle(), key, sizeof key, row, sizeof row);
+    }
     if (r < 0)
         return r;
     struct binary_entry e;

@@ -259,7 +259,8 @@ let tools: [Tool] = [
     Tool(name: "garden_start",
          description: "Start a program by the checked code hash from garden_src hash, its full name at main, or a binary's byte hash. "
              + "Init verifies the cached build or builds it on a miss. A C binary must already be in the cache. "
-             + "The start replaces the cell at the label, retains its heap and default store, and pins the requested hash as app/<label>. "
+             + "The start replaces the cell at the label, retains its heap and default store, and saves the program under the pin app/<label>, with every "
+             + "program it can start later. Starting the pin's listed hash under the same label starts that saved program again. "
              + "Use client true for a compositor client. System labels and labels containing # are reserved.",
          properties: ["hash": prop("string", "a program or binary hash (64 hexadecimal digits), or a full program name at main"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
@@ -1520,7 +1521,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 let graphStartInstructions = "Use garden_src find main main to browse defaults, or select another function by name. Check it with hash main <function>. Use garden_start with the second (code) hash, a stable label, "
     + "and client true for a compositor client. You can also start a full program name at main or a cached C binary by hash. "
     + "Edit with garden_src, commit to main, select again and start the new hash under the same label. "
-    + "Init replaces the previous cell, keeps its state and pins the new hash as app/<label>. "
+    + "Init replaces the previous cell, keeps its state and saves the new program under the pin app/<label>. "
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","
