@@ -2639,7 +2639,7 @@ drawing's file. So:
 
 **Open** checks the selected file, its revision, its grant and the program's
 declaration again each time, held or not. A held revision starts only the
-binaries in its hold. If one is missing or damaged, the drawing stays closed
+binaries in its hold. If no good copy of one is left, the drawing stays closed
 and its file unchanged. It then reads **Not ready offline**, and **Keep
 Offline** builds the hold again if this Garden has its compiler.
 

@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "tests/compiler"))
 import source  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tests"))
-from desktop.recovery import caption_menu, select_window  # noqa: E402
+from desktop.recovery import caption_menu, press, select_window  # noqa: E402
 
 ENTRY = "sketch.window.main"
 OPTIONS = ("offscreen=1", "service=0", "network=0")
@@ -337,15 +337,28 @@ def released(d, facts, out):
     return result
 
 
-def damaged(d, facts, out):
-    """Damage the view's program on the disk. Nothing else may open the drawing, and Keep Offline repairs it."""
-    trailer = b"GRNPRG4\0" + bytes.fromhex(facts["sketch"][1])
+def damage(d, program, byte, most=None):
+    """Flip a byte of the program in its copies on the disk, or in the first few. A build leaves a copy beside the hold's until a collection."""
+    trailer = b"GRNPRG4\0" + bytes.fromhex(program)
+    at, copies = 0, 0
     with (d.profile / "disk.img").open("r+b") as disk, mmap.mmap(disk.fileno(), 0) as bytes_:
-        at = bytes_.find(trailer)
-        assert at > 0 and bytes_.find(trailer, at + 1) < 0
-        bytes_[at + len(trailer)] ^= 1
+        while copies != most and (at := bytes_.find(trailer, at + 1)) > 0:
+            bytes_[at + len(trailer) + byte] ^= 1
+            copies += 1
+    return copies
+
+
+def damaged(d, facts, out):
+    """Damage the view's program on the disk. Another copy of the same bytes may open the drawing, nothing else may, and Keep Offline repairs it."""
     d.build = d.bare
     d.relink()
+    assert damage(d, facts["sketch"][1], 0, most=1) == 1
+    d.boot()
+    d.open("Cove")
+    assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
+    d.halt()
+    # Another byte, since the same one again would mend the first copy.
+    assert damage(d, facts["sketch"][1], 1) > 1
     d.boot()
     d.refused("Cove", "The saved program is unavailable.")
     result = {"says": d.available("Cove")}
@@ -408,6 +421,12 @@ def full(d, facts, out):
 full.fixture = "unkept"
 
 
+def middle(tree, label):
+    at = re.search(r'glyph-run at [^\n]*? visible ([\d.]+),([\d.]+) ([\d.]+)x([\d.]+) color \w+ "' + re.escape(label) + '"', tree)
+    x, y, w, h = map(float, at.groups()) if at else (0, 0, 0, 0)
+    return (x + w / 2, y + h / 2) if at else None
+
+
 def replaced(d, facts, out):
     """Update Cove to a tested version of Sketch. Reed keeps its own and its hold, and each needs its own Keep Offline."""
     h = d.home
@@ -425,7 +444,8 @@ def replaced(d, facts, out):
     for step in ("Try Privately...", "Reload", "Try Privately...", "Try Cove"):
         h.click(step)
     h.wait('"Radius 5"', 155)
-    h.click("Discard...")
+    # The trial's window is still sliding in.
+    press(d.garden, lambda tree: middle(tree, "Discard..."), "Discard...")
     h.click("Discard")
     h.wait(r'\A(?![\s\S]*"Radius 5")')
     select_window(d.garden, "Cove")
@@ -591,11 +611,12 @@ def main():
         while waiting or running:
             while waiting and len(running) < args.jobs:
                 name = waiting.pop(0)
-                running[name] = subprocess.Popen(
+                process = subprocess.Popen(
                     [sys.executable, __file__, "--one", "--base", base, "--image", image, name, *(["--out", args.out] if args.out else [])])
-            for name, process in list(running.items()):
+                running[process] = name
+            for process, name in list(running.items()):
                 if process.poll() is not None:
-                    del running[name]
+                    del running[process]
                     if process.returncode:
                         failed.append(name)
             time.sleep(.1)

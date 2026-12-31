@@ -3064,7 +3064,7 @@ screenshots.
 | `unkept` | the same as `offline` without choosing **Keep Offline**. The drawing stays closed |
 | `keyless` | collection, then `buildport=0`, which removes the compiler and the installation's key, so that only the hold can open the drawing. A drop there, and again on a managed boot |
 | `released` | `garden src drop`, twice, and a collection |
-| `damaged` | one byte of the view's program changed on the disk, then repaired |
+| `damaged` | one byte of the view's program changed on the disk: in one copy, which still opens, then in every copy, then repaired |
 | `full` | a full binary cache while drawing and keeping. The hold is refused, then made after a collection |
 | `replaced` | one of the two drawings updated to a tested Sketch |
 
