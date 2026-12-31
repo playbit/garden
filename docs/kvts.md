@@ -395,63 +395,70 @@ sequenceDiagram
 ### Projects on one port
 
 A Garden has one port to another Garden, and Home may share up to eight
-projects. [A cell of its own](../src/sys/home/link.g) holds the port and
-starts one [transport](../src/sys/fs/transport.g) for each. That transport
-writes to the port itself. In front of every message it puts a mark, raw byte
-252 and the 16-byte filesystem ID as nibbles. The mark holds for all bytes up
-to the next one, since the port keeps no message bounds. The link cell reads
-the port, takes the marks out and hands the bytes on.
+projects. [A cell of its own](../src/sys/home/link.g) holds the port. It
+[pairs](pairing.md) with other Gardens, knows them again, and seals all that it
+sends. It also starts one [transport](../src/sys/fs/transport.g) for each project
+that both ends share with each other, and carries what those say.
 
 ```mermaid
 flowchart LR
   subgraph Anna["Anna's Garden"]
-    HA[Home] -- "share Weather" --> LA[link cell]
-    WA[Weather's cell] <--> TA[transport]
-    LA -- "bytes marked Weather" --> TA
+    HA[Home] -- "Weather is for Ben" --> LA[link cell]
+    VA[vault] -- "pair secret" --> LA
+    WA[Weather's cell] <--> TA[transport] <--> LA
   end
-  TA -- "mark Weather, record" --> P((port))
-  LA -- "mark zero, names" --> P
-  P --> LB
+  LA <-- "sealed frames" --> P((port)) <--> LB
   subgraph Ben["Ben's Garden"]
-    LB[link cell] -- "Weather is offered" --> HB[Home]
-    LB -- "bytes marked Weather" --> TB[transport]
-    TB <--> WB[Weather's cell]
+    LB[link cell] -- "Ben has Weather offered" --> HB[Home]
+    VB[vault] -- "pair secret" --> LB
+    LB <--> TB[transport] <--> WB[Weather's cell]
   end
 ```
 
-Bytes behind a mark of zeros are between the two link cells. `ASK` is answered
-with `LIST`, which carries eight filesystem IDs with their names, as nibbles.
-`NEWS` says that the sender's list has changed, and is answered with `ASK`. A
-link cell asks when it starts, again after 1, 2, 4 seconds and so on up to
-every 32, and when bytes come for a project that it doesn't carry. What was
-said as a link closed is lost, and somebody else may be there after the next
-one. The port keeps what is sent while nobody is linked, so names go out only
-when a Garden has just asked. If the link closes before that answer is read,
-the next one gets it. A garbled list is dropped. If a cut loses the start of a
-mark, the bytes behind it reach the project before it. They don't fit there,
-so that transport starts over, and a record is taken only if its digest is
-right. Home checks the names and IDs before it shows them.
+**A frame** starts and ends with byte 126. Inside it, 126 and 125 are escaped as in
+[RFC 1662](https://www.rfc-editor.org/rfc/rfc1662#section-4.2). It holds a kind, the
+8-byte number of a connection and a body. The port keeps no message bounds and a cut
+can lose any byte, so a reader goes on at the next 126. The caller makes up the
+number, and a frame with any other is dropped. That takes care of what the port
+kept while nobody was linked.
+
+| Kind | Body | Meaning |
+| --- | --- | --- |
+| `CALL` 1 | 1 if a person wants to meet, else 0 | A new connection. The answer is the first message of the [handshake](pairing.md). |
+| `SAY` 2 | A message of the handshake, or a sealed record | |
+| `NAMED` 3 | A made-up name | Sent every 2 seconds while a person looks for another Garden |
+| `BYE` 4 | | This connection is over. Anybody can say so. |
+
+**A sealed record** holds 0 to keep the connection up, 1 with the projects shared
+with the Garden at the other end, or 2 with a filesystem ID and what its transport
+says. The list always has room for eight, so its size tells nothing. A Garden sends
+it first of all and again when it changes.
+
+A Garden that knows others and has no connection calls after 1, 2, 4 seconds and so
+on up to every 32. If both call at once, the call of a person who pressed goes
+first, and then the lower number. An unproven end has 5 seconds for each message,
+and people have a minute to compare symbols. A connection is over after 15 silent
+seconds, and each end speaks at least every 5.
 
 A project that takes its bytes slowly holds up the ones behind it on the port,
 and whoever is at the other end may not read what is sent. Neither holds up a
 person who stops sharing. The link cell reads the port, writes to it and obeys
-Home in three coroutines, and a stop ends that project's transport at once.
-What the transport had already put in the port still goes out.
+Home in three coroutines, and a stop ends that project's transport at once. At most
+one record that was already on its way still goes out.
 
 If a transport ends, the link cell starts another a second later. The
 filesystem owner serves one at a time, and none for a project that it could
 not open. If the link cell itself cannot start, or ends, Home tries again
-every two seconds and then offers each shared project again.
+every two seconds and then says again who has which project.
 
-**Who may read and write.** Sharing a project gives it whole to whoever is at
-the other end, every branch and its history, and takes records of any writer
-from there. `fs.peer.whole` says so in the project's own cell. The one
-exception is a new record in the name of this mount. The other Garden is not
-identified. Whoever runs `garden link` on the Mac chooses it, and it can name
-any writer in what it sends. This is a paired link between Gardens that trust
-each other, not [membership](file_system.md). [Pairing](pairing_plan.md) is to tell
-them apart. A project that is not shared is
-never named and gets no transport. Personal cannot be shared.
+**Who may read and write.** Sharing a project with a Garden gives it the whole
+project, every branch and its history, and takes records of any writer from there.
+`fs.peer.whole` says so in the project's own cell. The one exception is a new record
+in the name of this mount. Pairing says which Garden is at the other end. It doesn't
+say who wrote a record, since that Garden can name any writer. This is a paired
+link between Gardens that trust each other, not [membership](file_system.md).
+Nobody else gets anything, and a Garden never hears of a project that is not shared
+with it. Personal cannot be shared.
 
 ## 6) Programs
 

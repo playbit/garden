@@ -16,7 +16,8 @@ store do no cryptography. What comes next is in the
 | Mac runner | The device secret | Items |
 | Bedrock | Every cell's memory. It copies the vault port's bytes and parses none. | A decision about items |
 | Init | Which cell gets which compartment | Keys |
-| Home | The control Channel, and an account key while the person types it | Items, the instance key |
+| Home | The control Channel, and an account key while the person types it. On a boot with the peer port, the Channel of the [pairs compartment](#secrets-shared-with-other-gardens), which it hands to its link cell | Items, the instance key |
+| [Link cell](../src/sys/home/link.g) | The pairs compartment's Channel and the pair secrets in it | Home's control Channel, another label's items |
 | `sys.vault` | The instance key, the selected account tier key, compartment keys, the secrets of key items, and the device secret it was given, kept for a reset | A network Channel, the Instance, an access list |
 | Ordinary program | A private compartment Channel when granted at start | Home’s control Channel, another label’s items |
 | `sys.ap` | Its compartment Channel and its identity | The account key, the signing seed, the instance key |
@@ -139,6 +140,22 @@ full, init keeps the slot until it can queue the end message. Init stages
 the binary pin before publishing a start's vault grant and commits the pin
 when the grant succeeds. Restart and replacement get a fresh Channel to the
 same items.
+
+### Secrets shared with other Gardens
+
+A [pairing](pairing.md) is a 32-byte secret in the vaults of two Gardens. On a boot with
+the [peer port](kvts.md#projects-on-one-port), init gives Home the Channel of one
+ordinary compartment with that port. Its label is `#pairs`, which no operator can start
+or retire, since init refuses a label with `#`. It takes one of the four slots. Each new
+Home gets a fresh Channel to the same items and the old Channel ends. A trial desktop
+gets none.
+
+Home passes the Channel to its link cell when it starts that cell. **Home could read the
+secrets, and doesn't.** The link cell keeps all eight pairings in one data item,
+`gardens`, so a change is stored whole or not at all. Each has a number that the Garden
+made up, the person's name for the other Garden, the secret, and which side this one
+was. Nobody else ever hears the number. If the vault is locked, absent or refuses to
+keep an item, this Garden pairs with nobody and connects to nobody.
 
 ### Retiring a program’s stored data
 

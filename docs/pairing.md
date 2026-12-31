@@ -2,8 +2,9 @@
 
 What two Gardens say to each other before either trusts the connection between
 them. [The plan](pairing_plan.md) says what it is for and what comes next.
-**Nothing in Garden uses it yet.** Two AI models have reviewed it. It still needs a
-review by a human cryptographer before it goes on a network.
+[Home](home.md) uses it between two Gardens that [`garden link`](kvts.md#projects-on-one-port)
+joins. Two AI models have reviewed it. It still needs a review by a human cryptographer
+before it goes on a network.
 
 Afterwards each end holds keys that only the two of them know, and one of these
 is true:

@@ -392,9 +392,7 @@ fn advance = {
   due = None
   if link.missing () then {
     if link.start () then {
-      for i in 0..count {
-        if all[i].mine > 0 && kept[all[i].mine - 1].sharing == On then { let _ = offer i true }
-      }
+      for i in 0..count { if all[i].mine > 0 then { let _ = offer i (who (all[i].mine - 1)) } }
     } else soon AGAIN
   }
   while mounted < kept.len && count < LIMIT {
@@ -497,7 +495,7 @@ fn mount i int -> bool = {
     let _ = supply kept[i].name std.fs.Root { tx }
     all[count - 1].mine = i + 1
     all[count - 1].links = Some attach
-    if kept[i].sharing == On then { let _ = offer (count - 1) true }
+    let _ = offer (count - 1) (who i)
     return true
   }
   false
@@ -541,27 +539,64 @@ fn keep pane ref files.Browser, k Kept = {
   std.ui.again ()
 }
 
--- ---- Projects of a linked Garden ----
+-- ---- Projects of a paired Garden ----
 
--- Tell the cell with the port to carry a project, or to stop.
-fn offer i int, on bool -> bool = {
+-- Who has a project, by the numbers that the vault keeps with the pairings.
+-- Home shares one with a Garden only while that number is here.
+type Shared = rec id arr 16 byte, who link.Who
+
+persist shared buffer Shared
+
+fn who k int -> link.Who = {
+  for s in shared { if std.ap.equal s.id kept[k].id then return s.who }
+  arr std.pair.LIMIT u64
+}
+
+-- Tell the cell with the port who may have a project.
+fn offer i int, w link.Who -> bool = {
   let p = ref all[i]
   let k = ref kept[p.mine - 1]
   let held = p.links
   if let volume = held then {
     p.links = Some (clone volume)
-    return link.put link.Lane { link.Offer { k.id, k.name }, on, Some volume }
+    return link.put { act = link.Carry, offer = link.Offer { k.id, k.name }, who = w, volume = Some volume }
   }
   false
 }
 
-fn share v int, on bool -> bool = {
-  let k = own v
-  if k < 0 || !offer (find (views.filesystem v)) on then return false
-  kept[k].sharing = if on then On else Stopped
-  commit kept
+-- An empty list also stands for a project that was never shared.
+fn write k int, w link.Who = {
+  var j = -1
+  for i in 0..shared.len { if std.ap.equal shared[i].id kept[k].id then j = i }
+  if j < 0 then push shared Shared { kept[k].id, w } else shared[j].who = w
+  commit shared
+}
+
+-- While the port's cell is gone nobody gets anything, so a stop always works.
+fn share k int, friend u64, on bool -> bool = {
+  var w = who k
+  if on then {
+    if link.has w friend then return true
+    var free = -1
+    for i in 0..w.len { if w[i] == 0 || link.friend w[i] < 0 then free = i }
+    if free < 0 then return false
+    w[free] = friend
+  } else for i in 0..w.len {
+    if w[i] == friend then w[i] = 0
+  }
+  if on then {
+    kept[k].sharing = On
+    commit kept
+  }
+  write k w
+  for i in 0..count { if all[i].mine == k + 1 && !offer i w && link.linked then link.stop () }
   std.ui.again ()
   true
+}
+
+-- A Garden that is gone from the vault is gone from every project.
+fn forget friend u64 = {
+  for k in 0..kept.len { if link.has (who k) friend then { let _ = share k friend false } }
 }
 
 -- Whether Home has a filesystem already, Personal included.
@@ -580,6 +615,7 @@ fn named text str -> bool = {
 -- other gave. One that joins starts at a random place far from where a
 -- project's first Garden counts. A File ID then has 16 digits at most.
 fn join pane ref files.Browser, o link.Offer = {
+  if link.news.live == 0 then return
   if count + kept.len - mounted >= LIMIT then return launch.note pane.window "Home holds as many projects as it can."
   var random = arr 8 byte
   if !randombytes random then return launch.note pane.window "Could not open the project. Try again."
@@ -594,22 +630,24 @@ fn join pane ref files.Browser, o link.Offer = {
     if !named k.name then break
     n = n + 1
   }
+  var w = arr std.pair.LIMIT u64
+  w[0] = link.news.live
+  push shared Shared { k.id, w }
+  commit shared
   keep pane k
 }
 
--- What the other Garden shares and this one does not have. Its Home says
+-- What the Garden that is connected shares and this one does not have. Its Home says
 -- what these are, so nothing about them is taken on trust.
 fn offered pane ref files.Browser = {
-  if let offers = link.offers then for i in 0..offers.len {
+  if !link.news.answered then return
+  for i in 0..link.news.offers.len {
     use std.ui
-    let o = offers[i]
+    let o = link.news.offers[i]
     if known o.filesystem || !valid o.name then continue
-    var text = buffer 128 byte
-    data.add128 (ref text) o.name
-    data.add128 (ref text) " is on the Garden linked to this one."
     ui.key (300 + i)
     ui.box (apart.card false) {
-      ui.para text look.colors.text
+      ui.para (pair.text o.name " is shared by " (pair.whose link.news.live)) look.colors.text
       ui.para "Open it to have it here too. Each Garden then gets what is saved on the other." look.colors.quiet
       if files.button 1 "Open Here" ui.icons.Plus true && pane.editing == files.Browse then join pane o
     }
@@ -617,26 +655,38 @@ fn offered pane ref files.Browser = {
 }
 
 -- Who has a project of this computer, on its own page.
-fn standing v int = {
+fn standing pane ref files.Browser, v int = {
+  use std.ui
   let k = own v
   if k < 0 then return
-  std.ui.box { w = std.ui.FILL, padx = 8, pady = 8 } {
-    std.ui.para (match kept[k].sharing {
-      On => if link.absent kept[k].id then "Every Garden linked to this one can have this project and change it. The one that is linked now has not opened it, or no longer shares it." else "Every Garden linked to this one can have this project and change it. While they are linked each gets what is saved on the other."
-      Stopped => "This project is no longer shared. A Garden that had it keeps what it got."
-      _ => "This project is not shared with anyone."
-    }) look.colors.quiet
+  let w = who k
+  var given = false
+  for f in link.news.friends { if link.has w f.id then given = true }
+  ui.box { w = ui.FILL, padx = 8, pady = 8, gap = 4 } {
+    ui.para (if given then "Each of these Gardens can change this project. While two are connected each gets what is saved on the other." else if kept[k].sharing == Never then "This project is not shared with anyone." else "This project is no longer shared. A Garden that had it keeps what it got.") look.colors.quiet
+    for i in 0..link.news.friends.len {
+      let f = link.news.friends[i]
+      let on = link.has w f.id
+      ui.key (420 + i)
+      ui.box { w = ui.FILL, h = 28, row = true, gap = 8, across = ui.Center } {
+        look.icon ui.icons.Window look.colors.text
+        files.caption f.name look.colors.text
+        ui.label (if !on then "Not shared" else if link.absent kept[k].id f.id then "Has not opened it, or no longer shares it" else if link.news.live == f.id then "Connected" else "Not connected") look.colors.quiet 11 false
+        ui.rect { w = ui.FILL }
+        if pane.editing == files.Browse then {
+          if on then {
+            if files.button 1 (pair.text "Stop Sharing with " f.name "") ui.icons.Cross false then {
+              let _ = share k f.id false
+            }
+          } else if files.button 2 (pair.text "Share with " f.name "...") ui.icons.CablePlug false then pair.edit pane files.ShareProject f.id ""
+        }
+      }
+    }
   }
 }
 
--- Offer to share only once another Garden has answered.
-fn sharing pane ref files.Browser, v int = {
-  let k = own v
-  if k < 0 then return
-  if kept[k].sharing == On then {
-    if files.button 58 "Stop Sharing" std.ui.icons.Cross false then if !share v false then tell pane (refusal std.fs.Busy)
-  } else if let _ = link.offers then if files.button 58 "Share..." std.ui.icons.CablePlug false then files.edit pane files.ShareProject ""
-}
+-- What the two questions about a Garden mean.
+fn promise pane ref files.Browser -> buffer 128 byte = if pane.editing == files.ShareProject then pair.text "It goes to " (pair.whose pane.friend) "." else pair.text "This is " (pair.whose pane.friend) ". To share with it again you both have to pair."
 
 -- The person who made a project may have gone elsewhere meanwhile.
 fn welcome p ref Project = {
@@ -856,7 +906,7 @@ fn busy v int -> bool = {
 fn warning action files.Action, v int -> str = match action {
   files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
   files.KeepVersion => if local v then "It becomes this file's text. The other versions stay in the project's history." else "It becomes this file for everyone who has this project. The other versions stay in the project's history."
-  files.ShareProject => "Every Garden linked to this one, now or later, can then have this whole project with its history, and change everything in it."
+  files.ShareProject => "That Garden can then have this whole project with its history, and change everything in it."
   files.CloseBranch => "Its saves stay in the project's history and its conversation can still be read. Windows open on it can no longer save."
   _ => "Links to it and its conversation keep working."
 }
@@ -901,7 +951,8 @@ fn submit pane ref files.Browser, action files.Action = {
   let i = find (views.filesystem v)
   if i < 0 || waits pane i then return
   if action == files.ShareProject then {
-    if !share v true then return tell pane (refusal std.fs.Busy)
+    let k = own v
+    if k < 0 || link.friend pane.friend < 0 || !share k pane.friend true then return tell pane (refusal std.fs.Busy)
     pane.editing = files.Browse
     return
   }

@@ -1,11 +1,173 @@
+-- run: home_link: met, and known again
+-- run: home_link: Carol gets nothing
+-- run: home_link: no pairing without two people
+-- run: home_link: a lost approval undoes nothing
+-- run: home_link: a stranger cannot hurry a meeting
 -- run: home_link: ok
 
--- What Home's link cell makes of the bytes that several projects and the
--- other Home send over one port. A message can end anywhere, a cut can lose
--- any byte, and nothing says that the other end is a Garden at all.
-type Ear = rec text buffer 4096 byte, rx rchan arr byte
+-- Gardens that meet over one port and share a project (docs/pairing.md). Each
+-- runs Home's link cell. This program is the people, the vaults and the wire.
+type Person = rec
+  who int,
+  orders wchan sys.home.link.Order,
+  heard rchan sys.home.link.News,
+  news sys.home.link.News,
+  child cell,
+  wire opt task int,
+  vault opt task int
 
-const NAMES str = "ab"
+const ANNA int = 0
+const BEN int = 1
+const CAROL int = 2
+
+-- Not a Garden. The test speaks for it.
+const MALLORY int = 3
+
+const PEOPLE int = 4
+
+type Side = rec tx opt wchan arr byte
+
+-- What each end reads from, and whom what it writes goes to.
+global sides arr PEOPLE Side
+
+global peer arr PEOPLE int
+
+-- Each one's vault holds one item. Full refuses to keep more, and Locked
+-- answers nothing.
+type Mood = enum#u32 Well#0 | Locked#1 | Full#2
+
+global items arr PEOPLE buffer 1024 byte
+global moods arr PEOPLE Mood
+
+-- The next frame with a body of this length is lost.
+global losing int
+
+-- One byte in this many is changed.
+global noise u64
+
+global seed u64 = 7
+
+-- Chunks on the wire, and those that had a word in them that anybody may read.
+global chunks int
+
+global readable int
+
+fn main = {
+  let ends = monotime () + 100sec
+  let _ = spawn coro limit ends
+  moods[BEN] = Locked
+  var anna = begin ANNA
+  var ben = begin BEN
+  meets (ref anna) (ref ben)
+  shares (ref anna) (ref ben)
+  noisy (ref anna) (ref ben)
+  ben = again ben
+  see (ref ben) Live
+  see (ref ben) Offered
+  see (ref anna) Live
+  print "home_link: met, and known again\n"
+  stranger (ref anna)
+  print "home_link: Carol gets nothing\n"
+  join ANNA BEN
+  see (ref anna) Live
+  loses (ref anna) (ref ben)
+  print "home_link: a lost approval undoes nothing\n"
+  forgets (ref anna) (ref ben)
+  declines (ref anna) (ref ben)
+  print "home_link: no pairing without two people\n"
+  anna = again anna
+  hurries (ref anna)
+  print "home_link: a stranger cannot hurry a meeting\n"
+  assert readable > 0
+  print "home_link: ok\n"
+  exit 0
+}
+
+fn limit ends MonoTime = {
+  select { until ends => { } }
+  panic "home_link: too slow"
+}
+
+-- ---- People ----
+
+type Want = enum#u32 Ready#0 | Here#1 | Compare#2 | Met#3 | Live#4 | Alone#5 | Offered#6 | Waits#7 | Shut#8 | Nobody#9
+
+fn is n ref sys.home.link.News, want Want -> bool = {
+  use sys.home.link
+  match want {
+    Ready => n.safe == link.Kept
+    Here => n.there.len > 0 && n.page == link.Waiting
+    Compare => n.page == link.Compare
+    Met => n.page == link.Met
+    Live => n.live != 0 && n.answered
+    Alone => n.live == 0
+    Offered => n.offers[0].name.len > 0 || n.offers[1].name.len > 0
+    Waits => n.page == link.Waiting && n.why == link.Ended
+    Shut => n.page == link.Closed
+    Nobody => n.friends.len == 0
+  }
+}
+
+fn see p ref Person, want Want = {
+  let late = monotime () + 25sec
+  loop {
+    if is (ref p.news) want then return
+    select {
+      recv p.heard news => p.news = try news
+      until late => {
+        print "home_link: who, wanted, page, why, safe, live, friends, chunks\n"
+        say4 p.who (int (u32 want)) (int (u32 p.news.page)) (int (u32 p.news.why))
+        say4 (int (u32 p.news.safe)) (int (p.news.live & 255)) p.news.friends.len chunks
+        panic "home_link"
+      }
+    }
+  }
+}
+
+fn say4 a int, b int, c int, d int = {
+  print a
+  print " "
+  print b
+  print " "
+  print c
+  print " "
+  print d
+  print "\n"
+}
+
+fn begin who int -> Person = {
+  use sys.home.link
+  let out, sent = channel arr byte 4
+  let tx, inbox = channel arr byte 4
+  let ask, asked = channel arr byte 1
+  let answer, answered = channel arr byte 1
+  let orders, rx = channel link.Order 16
+  let said, heard = channel link.News 1
+  sides[who].tx = Some tx
+  let line = spawn coro wire who sent
+  let safe = spawn coro keeper who asked answer
+  let child = try spawn cell garden link.Start { std.gateway.Peer { out, inbox }, Some ask, Some answered, rx, said }
+  Person { who, orders, heard, link.News { }, child, Some line, Some safe }
+}
+
+fn garden start sys.home.link.Start = sys.home.link.run start
+
+-- The old cell ends with its record.
+fn again p Person -> Person = {
+  let who = p.who
+  begin who
+}
+
+fn ask p ref Person, act sys.home.link.Act, friend u64 = {
+  assert send p.orders sys.home.link.Order { act = act, friend = friend, symbols = p.news.symbols }
+}
+
+fn join a int, b int = {
+  peer = arr PEOPLE int
+  for i in 0..PEOPLE { peer[i] = -1 }
+  peer[a] = b
+  peer[b] = a
+}
 
 fn id c byte -> arr 16 byte = {
   var out = arr 16 byte
@@ -13,234 +175,422 @@ fn id c byte -> arr 16 byte = {
   out
 }
 
-fn drain ear ref Ear = {
-  loop {
-    var more = false
+fn offer c byte, name str -> sys.home.link.Offer = {
+  var o = sys.home.link.Offer { filesystem = id c }
+  for b in name { push o.name b }
+  o
+}
+
+fn carry p ref Person, o sys.home.link.Offer, friend u64 -> rchan sys.fs.peer.Ends = {
+  let volume, links = channel sys.fs.peer.Ends 1
+  var who = arr std.pair.LIMIT u64
+  who[5] = friend
+  assert send p.orders sys.home.link.Order { offer = o, who = who, volume = Some volume }
+  links
+}
+
+fn kept who int -> sys.home.link.Saved = if items[who].len == 0 then sys.home.link.Saved { } else try decode sys.home.link.Saved items[who]
+
+-- What a page said before it was opened again may still be on its way.
+fn hears p ref Person, other ref Person = {
+  let late = monotime () + 10sec
+  while !is (ref p.news) Here || !std.ap.equal p.news.there other.news.name || !is (ref other.news) Here {
     select {
-      recv ear.rx message => if let bytes = message then {
-        for b in bytes { push ear.text b }
-        more = true
-      }
-      default => { }
+      recv p.heard news => p.news = try news
+      recv other.heard news => other.news = try news
+      until late => panic "home_link: two open pages do not meet"
     }
-    if !more then return
   }
 }
 
-fn put out ref buffer 4096 byte, bytes str = { for b in bytes { push out b } }
+-- Both look, one chooses, and both see the same symbols.
+fn compare a ref Person, b ref Person, again bool = {
+  use sys.home.link std.ap
+  ask a link.Enter (if again then a.news.friends[0].id else 0)
+  ask b link.Enter (if again then b.news.friends[0].id else 0)
+  hears a b
+  hears b a
+  ask a link.Choose 0
+  see a Compare
+  see b Compare
+  assert ap.equal a.news.symbols b.news.symbols
+}
 
-fn list offers sys.home.link.Offers -> buffer 4096 byte = {
-  var out = buffer 4096 byte
-  put (ref out) (sys.fs.transport.mark (arr 16 byte))
-  push out sys.home.link.LIST
-  for b in encode offers {
-    push out (b >> 4)
-    push out (b & 15)
+-- A press for symbols that are no longer there counts for nothing.
+fn meets a ref Person, b ref Person = {
+  use sys.home.link std.ap
+  join ANNA BEN
+  see a Ready
+  std.time.sleep 500ms
+  moods[BEN] = Well
+  see b Ready
+  compare a b false
+  assert items[ANNA].len == 0 && items[BEN].len == 0
+  var stale = link.Order { act = link.Match, symbols = a.news.symbols }
+  stale.symbols[2] = stale.symbols[2] ^ 1
+  assert send a.orders stale
+  ask b link.Match 0
+  std.time.sleep 300ms
+  assert items[ANNA].len == 0 && items[BEN].len == 0
+  ask a link.Match 0
+  see a Met
+  see b Met
+  see a Live
+  see b Live
+  assert ap.equal a.news.friends[0].name b.news.name
+  let x = kept ANNA
+  let y = kept BEN
+  assert x.entries.len == 1 && y.entries.len == 1
+  assert ap.equal x.entries[0].secret y.entries[0].secret && x.entries[0].side + y.entries[0].side == 3
+}
+
+-- Ben hears of the project that is shared with him and of no other. It is
+-- carried once he shares it too, until Anna stops.
+-- Nobody reads what the transport asks. It still ends when she stops.
+fn shares a ref Person, b ref Person = {
+  let friend = a.news.friends[0].id
+  let diary = carry a (offer 60 "Diary") 0
+  let weather = carry a (offer 1 "Weather") friend
+  see b Offered
+  var names = 0
+  for o in b.news.offers { if o.name.len > 0 then names = names + 1 }
+  assert names == 1
+  select {
+    recv weather _ => panic "carried before Ben has it"
+    until (monotime () + 300ms) => { }
   }
+  let his = carry b (offer 1 "Weather") b.news.friends[0].id
+  let nosy = carry b (offer 60 "Diary") b.news.friends[0].id
+  let ends = try recv weather
+  let _ = try recv his
+  let closed = carry a (offer 1 "Weather") 0
+  let late = monotime () + 5sec
+  loop {
+    select {
+      recv ends.asks more => if let _ = more then { } else break
+      until late => panic "a stopped project goes on"
+    }
+  }
+  select {
+    recv closed _ => panic "a stopped project started"
+    recv diary _ => panic "a project that is not shared started"
+    recv nosy _ => panic "a project that nobody shared started"
+    until (monotime () + 300ms) => { }
+  }
+  let _ = carry a (offer 1 "Weather") friend
+}
+
+-- Bytes change on the way. Both go on, and know each other when it is over.
+fn noisy a ref Person, b ref Person = {
+  noise = 40
+  std.time.sleep 3sec
+  noise = 0
+  see a Live
+  see b Live
+  assert (kept ANNA).entries.len == 1 && (kept BEN).entries.len == 1
+}
+
+-- Carol's Garden is on the same port now, and knows somebody else.
+-- Both call and neither gets in, whoever calls.
+fn stranger a ref Person = {
+  use sys.home.link
+  var carol = begin CAROL
+  see (ref carol) Ready
+  var other = link.Saved { version = link.FORMAT }
+  push other.entries link.Entry { id = 9, secret = sha256 "somebody else", side = 1 }
+  for b in encode other { push items[CAROL] b }
+  carol = again carol
+  see (ref carol) Ready
+  join ANNA CAROL
+  see a Alone
+  let before = chunks
+  std.time.sleep 4sec
+  latest (ref carol)
+  assert carol.news.live == 0 && !is (ref carol.news) Offered && chunks > before + 4
+  latest a
+  assert a.news.live == 0
+}
+
+fn latest p ref Person = {
+  loop {
+    select {
+      recv p.heard news => p.news = try news
+      default => return
+    }
+  }
+}
+
+-- Ben's page never hears that Anna agreed. She has two secrets then and he one,
+-- and they still know each other by the first. Pairing once more ends that.
+-- Data came under the first secret, which proves nothing about the second.
+fn loses a ref Person, b ref Person = {
+  use sys.home.link std.time std.ap
+  let first = (kept BEN).entries[0].secret
+  compare a b true
+  ask b link.Match 0
+  time.sleep 300ms
+  losing = std.pair.FRAME
+  ask a link.Match 0
+  see a Met
+  see b Waits
+  assert losing == 0 && (kept ANNA).entries.len == 2 && (kept BEN).entries.len == 1
+  assert ap.equal (kept BEN).entries[0].secret first
+  ask b link.Leave 0
+  see b Live
+  see a Live
+  time.sleep 500ms
+  assert (kept ANNA).entries.len == 2 && a.news.friends.len == 1
+  compare a b true
+  ask a link.Match 0
+  ask b link.Match 0
+  see a Met
+  see b Met
+  time.sleep 1sec
+  let x = kept ANNA
+  assert x.entries.len == 1 && (kept BEN).entries.len == 1 && !ap.equal x.entries[0].secret first
+  assert ap.equal x.entries[0].secret (kept BEN).entries[0].secret
+}
+
+-- He still knows her, and calls. She lets nobody in.
+fn forgets a ref Person, b ref Person = {
+  ask a sys.home.link.Forget a.news.friends[0].id
+  see a Nobody
+  see b Alone
+  assert (kept ANNA).entries.len == 0
+  std.time.sleep 3sec
+  latest b
+  assert b.news.live == 0
+  ask b sys.home.link.Forget b.news.friends[0].id
+  see b Nobody
+}
+
+-- The third time both agree, but one vault keeps nothing.
+fn declines a ref Person, b ref Person = {
+  use sys.home.link
+  compare a b false
+  ask b link.Match 0
+  ask a link.Differ 0
+  see a Waits
+  see b Waits
+  ask b link.Choose 0
+  see a Compare
+  see b Compare
+  ask a link.Match 0
+  ask b link.Differ 0
+  see a Waits
+  see b Waits
+  assert (kept ANNA).entries.len == 0 && (kept BEN).entries.len == 0
+  moods[ANNA] = Full
+  ask a link.Choose 0
+  see a Compare
+  see b Compare
+  ask a link.Match 0
+  ask b link.Match 0
+  see b Met
+  see a Shut
+  assert a.news.why == link.Unkept && a.news.friends.len == 0 && (kept ANNA).entries.len == 0
+  see a Alone
+  moods[ANNA] = Well
+}
+
+-- ---- Somebody else on the port ----
+
+type Ear = rec rx rchan arr byte
+type Call = rec id u64, p std.pair.Pair, out arr std.pair.REVEAL byte
+
+fn call id u64 -> Call = {
+  var c = Call { id = id }
+  assert std.pair.call (ref c.p) true
+  c
+}
+
+-- He asks to meet with many calls at once. Anna's Garden goes on with one at
+-- a time, and after three that showed him symbols her page closes.
+-- The newest of these gets an answer, and he takes it to the symbols.
+-- Now she takes no other call, however many he makes.
+-- He hangs up, as if the symbols were not the ones he wanted.
+fn hurries a ref Person = {
+  use sys.home.link
+  let tx, inbox = channel arr byte 16
+  sides[MALLORY].tx = Some tx
+  var ear = Ear { inbox }
+  join ANNA MALLORY
+  see a Ready
+  ask a link.Enter 0
+  var next = u64 1
+  var meet = arr 1 byte
+  meet[0] = 1
+  for tried in 0..3 {
+    var calls = buffer 4000 byte
+    for i in 0..5 { framed (ref calls) link.CALL (next + u64 i) meet }
+    next = next + 5
+    say calls
+    var c = call (next - 1)
+    take (ref c) (ref ear)
+    assert c.p.stage == std.pair.ANSWERED
+    say (letter c.id c.out[0..c.p.reply])
+    take (ref c) (ref ear)
+    assert c.p.stage == std.pair.ASKING
+    trim calls
+    for i in 0..5 { framed (ref calls) link.CALL (next + u64 i) meet }
+    next = next + 5
+    say calls
+    let quiet = monotime () + 500ms
+    loop {
+      select {
+        recv ear.rx bytes => {
+          let kind, id, _ = opened (try bytes)
+          assert kind != link.SAY || id == c.id
+        }
+        until quiet => break
+      }
+    }
+    var bye = buffer 4000 byte
+    framed (ref bye) link.BYE c.id ""
+    say bye
+    if tried < 2 then see a Waits
+  }
+  see a Shut
+  assert a.news.why == link.TooMany && (kept ANNA).entries.len == 0
+  var last = buffer 4000 byte
+  framed (ref last) link.CALL next meet
+  say last
+  let quiet = monotime () + 1sec
+  loop {
+    select {
+      recv ear.rx bytes => {
+        let kind, _, _ = opened (try bytes)
+        assert kind != link.SAY
+      }
+      until quiet => break
+    }
+  }
+}
+
+fn take c ref Call, e ref Ear = {
+  for bytes in e.rx {
+    let kind, id, body = opened bytes
+    if kind != sys.home.link.SAY || id != c.id then continue
+    var message = body
+    let known = arr std.pair.LIMIT std.pair.Pairing
+    assert std.pair.take (ref c.p) known[0..0] false message[0..message.len] c.out
+    return
+  }
+}
+
+fn letter id u64, body str -> buffer 4000 byte = {
+  var out = buffer 4000 byte
+  framed (ref out) sys.home.link.SAY id body
   out
 }
 
--- Marsaglia, "Xorshift RNGs", 2003.
-fn random seed u64 -> u64 = {
-  var x = seed
-  x = x ^ x << 13
-  x = x ^ x >> 7
-  x ^ x << 17
-}
-
--- Cut in two at every place, all of it arrives, and at its own project. With
--- any one byte lost, nothing reaches the other project. The first byte of a
--- mark is the exception, and there the transport starts over. A project not
--- carried here is asked about. The answer to a question names what is shared
--- here, and nothing else. Then come pieces of the stream in any order, with
--- noise in them, and nothing ends.
-fn main = {
-  bytes ()
-  stopped ()
-  unopened ()
-  print "home_link: ok\n"
-}
-
--- Nobody reads the port and a project takes nothing. The other end asks for
--- more all the time. Home can still stop the project, and its transport ends.
-fn stopped = {
-  use sys.home.link sys.fs
-  link.open = arr sys.home.projects.LIMIT link.Open
-  let out, _ = channel arr byte 1
-  let tx, inbox = channel arr byte 1
-  let lanes, orders = channel link.Lane 1
-  let heard, _ = channel link.Offers 1
-  let volume, links = channel fs.peer.Ends 1
-  let _ = spawn coro link.run link.Start { std.gateway.Peer { out, inbox }, orders, heard }
-  assert send lanes link.Lane { link.Offer { filesystem = id 1 }, true, Some volume }
-  let ends = try recv links
-  let end = monotime () + 2sec
-  var room = true
-  while room {
-    var bytes = buffer 4000 byte
-    for b in fs.transport.mark (id 60) { push bytes b }
-    for b in fs.transport.mark (id 1) { push bytes b }
-    push bytes 97
-    select {
-      send tx (copy bytes[0..bytes.len]) _ => { }
-      until end => room = false
-    }
-  }
-  assert send lanes link.Lane { link.Offer { filesystem = id 1 }, false, None }
-  let late = monotime () + 5sec
-  loop {
-    select {
-      recv ends.asks ask => if let _ = ask then { } else return
-      until late => panic "the transport of a stopped project goes on"
-    }
-  }
-}
-
--- A shared project whose store cannot be opened gets no transport. More of
--- its bytes than any channel holds do not keep the next message back. The
--- answer does not end the questions: another Garden may be linked later.
-fn unopened = {
-  use sys.home.link sys.home sys.home.drawings.volume std.fs
-  link.open = arr home.projects.LIMIT link.Open
-  let out, sent = channel arr byte 4
-  let tx, inbox = channel arr byte 1
-  let lanes, orders = channel link.Lane 1
-  let heard, told = channel link.Offers 1
-  let _, root = channel fs.Attach 1
-  let _, requests = channel volume.Request 1
-  let attach, links = channel sys.fs.peer.Ends 1
-  let _ = spawn coro volume.attach volume.Start { root, id 1, 2, try decode fs.Epoch (arr 16 byte), true, requests, links } fs.Damaged
-  let _ = spawn coro discard sent
-  let _ = spawn coro link.run link.Start { std.gateway.Peer { out, inbox }, orders, heard }
-  assert send lanes link.Lane { link.Offer { filesystem = id 1 }, true, Some attach }
-  std.time.sleep 100ms
-  for _ in 0..100 {
-    var bytes = buffer 100 byte
-    for b in sys.fs.transport.mark (id 1) { push bytes b }
-    push bytes 97
+fn say bytes buffer 4000 byte = {
+  let s = ref sides[ANNA]
+  let held = s.tx
+  if let tx = held then {
+    s.tx = Some (clone tx)
     assert send tx (copy bytes[0..bytes.len])
   }
-  let answer = list (arr home.projects.LIMIT link.Offer)
-  assert send tx (copy answer[0..answer.len])
-  let late = monotime () + 5sec
-  select {
-    recv told _ => { }
-    until late => panic "a project that cannot be opened holds up the port"
-  }
-  let before = said
-  std.time.sleep 3sec
-  if said == before then panic "nobody asks any more"
 }
 
-global said int
+-- ---- The wire ----
 
-fn discard sent rchan arr byte = { for _ in sent { said = said + 1 } }
+-- RFC 1662, 4.2, written a second time.
+fn framed out ref buffer 4000 byte, kind byte, id u64, body str = {
+  var all = buffer 4000 byte
+  var number = arr 8 byte
+  store number 0 id
+  push all kind
+  for b in number { push all b }
+  for b in body { push all b }
+  push out 0x7e
+  for b in all {
+    if b == 0x7e || b == 0x7d then {
+      push out 0x7d
+      push out (b ^ 0x20)
+    } else push out b
+  }
+  push out 0x7e
+}
 
-fn bytes = {
-  use sys.home.link sys.home sys.home.data sys.fs.transport
-  let out, sent = channel arr byte 4
-  let heard, told = channel link.Offers 4
-  let _, inbox = channel arr byte 1
-  let _, lanes = channel link.Lane 1
-  var s = link.Start { std.gateway.Peer { clone out, inbox }, lanes, heard }
-  let atx, arx = channel arr byte 8
-  let btx, brx = channel arr byte 8
-  var a = Ear { rx = arx }
-  var b = Ear { rx = brx }
-  var replies = Ear { rx = sent }
-  link.whose = link.NOBODY
-  link.digits = 32
-  link.open[0] = link.Open { offer = link.Offer { filesystem = id 1 }, tx = Some atx }
-  link.open[1] = link.Open { offer = link.Offer { filesystem = id 200 }, tx = Some btx }
-  var theirs = arr home.projects.LIMIT link.Offer
-  theirs[2].filesystem = id 90
-  for c in "Weather" { push theirs[2].name c }
-  var stream = buffer 4096 byte
-  put (ref stream) (transport.mark (id 1))
-  put (ref stream) "aaaa"
-  put (ref stream) (transport.mark (id 200))
-  put (ref stream) "bb"
-  put (ref stream) (list theirs)
-  put (ref stream) (transport.mark (id 1))
-  put (ref stream) "aa"
-  for cut in 0..stream.len + 1 {
-    link.sort stream[0..cut] (ref s)
-    link.sort stream[cut..stream.len] (ref s)
-    drain (ref a)
-    drain (ref b)
-    assert data.same a.text "aaaaaa" && data.same b.text "bb"
-    trim a.text
-    trim b.text
-    let list = try recv told
-    assert std.ap.equal list[2].filesystem (id 90) && data.same list[2].name "Weather"
-  }
-  assert link.settle (clone out)
-  drain (ref replies)
-  assert replies.text.len == 0
-  for lost in 0..stream.len {
-    if stream[lost] == transport.LANE then continue
-    link.sort stream[0..lost] (ref s)
-    link.sort stream[lost + 1..stream.len] (ref s)
-    drain (ref a)
-    drain (ref b)
-    for c in a.text { assert c == 97 }
-    for c in b.text { assert c == 98 }
-    assert a.text.len <= 6 && b.text.len <= 2
-    trim a.text
-    trim b.text
-    select {
-      recv told _ => { }
-      default => { }
+-- One whole frame, which is what the link cell writes when it is short.
+fn opened bytes str -> byte, u64, buffer 4000 byte = {
+  var all = buffer 4000 byte
+  var body = buffer 4000 byte
+  var escaped = false
+  assert bytes[0] == 0x7e && bytes[bytes.len - 1] == 0x7e
+  for b in bytes[1..bytes.len - 1] {
+    assert b != 0x7e
+    if b == 0x7d then {
+      escaped = true
+      continue
     }
-    assert link.settle (clone out)
-    drain (ref replies)
-    trim replies.text
+    push all (if escaped then b ^ 0x20 else b)
+    escaped = false
   }
-  link.sort (transport.mark (id 60)) (ref s)
-  link.sort "secret" (ref s)
-  assert link.settle (clone out)
-  drain (ref replies)
-  assert replies.text[33] == link.ASK
-  trim replies.text
-  link.sort (link.say link.NEWS) (ref s)
-  assert link.settle (clone out)
-  drain (ref replies)
-  assert data.same replies.text (link.say link.ASK) && replies.text.len == 34
-  trim replies.text
-  link.sort (link.say link.ASK) (ref s)
-  assert link.settle (clone out)
-  drain (ref replies)
-  var ours = arr home.projects.LIMIT link.Offer
-  ours[0].filesystem = id 1
-  ours[1].filesystem = id 200
-  assert data.same replies.text (list ours)
-  trim replies.text
-  var seed = u64 7
-  for _ in 0..4000 {
-    var noise = arr 64 byte
-    seed = random seed
-    let start = int (seed >> 40) % (stream.len - noise.len)
-    for i in 0..noise.len {
-      seed = random seed
-      noise[i] = if seed >> 58 == 0 then byte (seed >> 40 & 255) else stream[start + i]
+  for b in all[9..all.len] { push body b }
+  all[0], load u64 all 1, body
+}
+
+-- Marsaglia, "Xorshift RNGs", 2003.
+fn random -> u64 = {
+  seed = seed ^ seed << 13
+  seed = seed ^ seed >> 7
+  seed = seed ^ seed << 17
+  seed
+}
+
+fn wire who int, sent rchan arr byte -> int = {
+  for bytes in sent {
+    chunks = chunks + 1
+    if holds bytes "Weather" || holds bytes "Diary" then panic "home_link: a project's name is on the wire"
+    if holds bytes "Heron" || holds bytes "Owl" || holds bytes " " then readable = readable + 1
+    if losing > 0 && bytes.len < 100 then {
+      let kind, _, body = opened bytes
+      if kind == sys.home.link.SAY && body.len == losing then {
+        losing = 0
+        continue
+      }
     }
-    link.sort noise (ref s)
-    assert link.settle (clone out)
-    drain (ref a)
-    drain (ref b)
-    drain (ref replies)
-    trim a.text
-    trim b.text
-    trim replies.text
-    select {
-      recv told _ => { }
-      default => { }
+    if peer[who] < 0 then continue
+    var out = copy bytes[0..bytes.len]
+    if noise > 0 then for i in 0..out.len {
+      if random () % noise == 0 then out[i] = byte (random () >> 40 & 255)
+    }
+    let s = ref sides[peer[who]]
+    let held = s.tx
+    if let tx = held then {
+      s.tx = Some (clone tx)
+      let _ = send tx out
     }
   }
-  var stop = link.Lane { link.Offer { filesystem = id 1 }, false, None }
-  link.change (ref stop) (clone out)
-  assert link.settle (clone out)
-  drain (ref replies)
-  assert data.same replies.text (link.say link.NEWS) && replies.text.len == 34
-  trim replies.text
+  0
+}
+
+fn holds text str, word str -> bool = {
+  for i in 0..text.len - word.len + 1 {
+    if std.ap.equal text[i..i + word.len] word then return true
+  }
+  false
+}
+
+-- ---- Vaults ----
+
+fn keeper who int, asked rchan arr byte, answer wchan arr byte -> int = {
+  for bytes in asked {
+    use std.vault
+    let r = try decode vault.Request bytes
+    var reply = vault.Reply { serial = r.serial }
+    if moods[who] == Locked then reply.status = vault.Locked else if r.op == vault.Put then {
+      if moods[who] == Full then reply.status = vault.Full else {
+        trim items[who]
+        for b in r.data { push items[who] b }
+      }
+    } else if r.op == vault.Get then {
+      if items[who].len == 0 then reply.status = vault.Absent
+      for b in items[who] { push reply.data b }
+    } else reply.status = vault.Invalid
+    if !send answer (encode reply) then return 0
+  }
+  0
 }
