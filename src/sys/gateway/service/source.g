@@ -79,8 +79,12 @@ fn serve state ref gateway.State, out ref Output, payload str = {
 }
 
 -- Init's holds of a revision end when Source gives it up. Dropping one that
--- is absent also releases, since a restart can come between the two.
+-- is absent also releases, since a restart can come between the two, and a
+-- busy init refuses. A boot without init's management keeps the holds until
+-- the same drop on one that has it.
 fn release state ref gateway.State, out ref Output, revision str -> int = {
+  let managed = if state.service.initTx then true else false
+  if !managed then return 0
   var q = Request { kind = INIT_RELEASE }
   for i in 0..32 { q.hash[i] = byte (nibble revision[2 * i] * 16 + nibble revision[2 * i + 1]) }
   let answer = ask state out q ""

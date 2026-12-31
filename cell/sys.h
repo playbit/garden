@@ -1379,8 +1379,8 @@
  * (docs/source.md 6), SEND and RECV, whose records are cell/source.h's,
  * and as its cell the source cell's index. The gateway reads through
  * EOF. The source cell holds the other end as its boot capability.
- * In a verified installation, send also carries a delegable SEND grant
- * for explicit preparation (docs/source-build.md). */
+ * send also carries a delegable SEND grant for explicit preparation, on
+ * a boot without a compiler too (docs/source-build.md). */
 #define SYS_BOOT_SOURCE 16
 /* GPU_CELL, to the compositor on a line that has a GPU's cell too, after
  * its DISPLAY, whose flags say that it comes, its INPUT and its TREE, and

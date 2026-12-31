@@ -3036,8 +3036,9 @@ all drawings using that revision.
 The [offline test](../tests/home-offline.py) installs a desktop on a
 disposable profile, draws with one Sketch in two files, chooses **Keep
 Offline** in Home, collects and restarts with the compiler left out of the
-image and the network off. It compares the saved pages, the program hashes
-and the number of build jobs. Build the
+image and the network off. It compares the saved pages, the hash of the held
+editor, the size of the binary that the drawing's cells run and the number
+of build jobs. Build the
 [offline origin](#installed-ranges-with-an-offline-origin) first.
 
 ```sh
@@ -3054,10 +3055,10 @@ screenshots.
 | `offline` | collection, no compiler, an edit, another restart, the alias |
 | `warm`, `uncollected`, `collected` | the same with less taken away, for its first frame |
 | `unkept` | the same as `offline` without choosing **Keep Offline**. The drawing stays closed |
-| `keyless` | `buildport=0`, which removes the compiler and the installation's key |
+| `keyless` | collection, then `buildport=0`, which removes the compiler and the installation's key, so that only the hold can open the drawing. A drop there, and again on a managed boot |
 | `released` | `garden src drop`, twice, and a collection |
 | `damaged` | one byte of the view's program changed on the disk, then repaired |
-| `full` | a full binary cache while drawing and keeping |
+| `full` | a full binary cache while drawing and keeping. The hold is refused, then made after a collection |
 | `replaced` | one of the two drawings updated to a tested Sketch |
 
 Copy the checkout to a short path first if its own is long. A socket's path

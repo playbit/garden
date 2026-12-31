@@ -236,7 +236,7 @@ fn build = {
   std.ui.again ()
 }
 
--- Closing the dialog leaves a hold that init is making to finish. A file
+-- Closing the dialog leaves a hold that init has begun to finish. A file
 -- waiting for its program opens even when the program could not be held.
 fn held request int, status int = {
   if request != generation || phase != Building then return

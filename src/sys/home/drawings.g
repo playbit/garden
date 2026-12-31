@@ -457,6 +457,7 @@ fn launch live ref arr files.VIEWS Active, view int, root ref std.fs.Root, s ref
   var program = if tested then take (ref preparer) else if created then files.takeprogram (ref files.prepared) else None
   if !tested && !created then {
     let status, kept = prepare selected.entry
+    if status == sys.prepare.BUSY then return fs.Busy
     if status != 0 && status != sys.prepare.NOCOMPILER then return fs.Unavailable
     program = kept
   } else {

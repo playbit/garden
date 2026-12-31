@@ -97,6 +97,12 @@ class Desktop:
         """The hashes that init's cache lists."""
         return set(re.findall(r"binary ([a-f0-9]{64}):", self.garden("binaries")))
 
+    def held(self, pin):
+        """The editor that init holds for a revision: the hash of its bytes and their number."""
+        said = self.garden("binaries")
+        digest = re.search(rf"^pin offline/{pin}/[a-f0-9]{{64}}: ([a-f0-9]{{64}})$", said, re.M)[1]
+        return [digest, int(re.search(rf"^binary {digest}: (\d+) bytes;", said, re.M)[1])]
+
     def close(self):
         with contextlib.suppress(Exception):
             if (self.build / (self.name + ".pid")).exists():
@@ -245,6 +251,7 @@ def draw(profile, facts, out):
         facts["keep_ms"] = round((time.monotonic() - begin) * 1e3)
         d.shot(out, "kept")
         assert d.garden("src", "status", facts["pin"]).startswith("installed ")
+        facts["held"] = d.held(facts["pin"])
         d.halt()
     finally:
         d.close()
@@ -265,12 +272,17 @@ def offline(d, facts, out):
     result["boot_s"] = round(d.boot(), 2)
     # Without the compiler the list names a program by its bytes, not its code.
     kept = d.programs()
-    assert len(kept) >= len(facts["sketch"]) and "offline/" + facts["pin"] in d.garden("binaries")
+    assert len(kept) >= len(facts["sketch"]) and d.held(facts["pin"]) == facts["held"]
     result["says"] = d.available("Cove")
     d.shot(out, "offline")
     assert result["says"] == d.available("Reed") == "Available offline"  # one hold for both
+    before = len(d.log())
     result["first_ms"] = round(d.open("Cove"))
     assert d.page("cove") == saved(d.profile, "Cove")
+    # Init checked the bytes against that hash. The drawing's two cells, the
+    # editor and the view it starts from its own binary, run them.
+    ran = re.findall(r"bedrock: cell \d+: \S+#0(#\d+)?, (\d+) bytes", d.log()[before:])
+    assert [int(size) for _, size in ran] == [facts["held"][1]] * 2, ran
     d.shot(out, "reopened")
     d.home.stroke((90, 400), (300, 440))
     edited = d.page("edited")
@@ -286,7 +298,7 @@ def offline(d, facts, out):
     d.open("Shortcut")
     assert d.page("again") == edited
     assert d.jobs() == []
-    assert kept <= d.programs()
+    assert kept <= d.programs() and d.held(facts["pin"]) == facts["held"]
     d.halt()
     return result
 
@@ -350,6 +362,7 @@ def damaged(d, facts, out):
     d.home.click("Keep Offline")
     d.home.wait('"Available offline"', 60)
     result["jobs"] = len(d.jobs())
+    assert result["jobs"] == 1  # the damaged one
     d.open("Cove")
     assert d.page("cove") == saved(d.profile, "Cove")
     d.halt()
@@ -361,11 +374,12 @@ def full(d, facts, out):
     d.boot()
     filler = d.profile / "filler"
     pushed, size = 0, 4 << 20
-    while True:
+    while size >= 64 << 10:
         filler.write_bytes(os.urandom(size))
-        if "stored" not in d.garden("push", filler, ok=False):
-            break
-        pushed += size
+        if "stored" in d.garden("push", filler, ok=False):
+            pushed += size
+        else:
+            size //= 2
     result = {"filled_mib": pushed >> 20}
     d.open("Cove")
     d.home.stroke((90, 400), (300, 440))
@@ -373,15 +387,13 @@ def full(d, facts, out):
     d.home.close_drawing()
     assert d.available("Cove") == "On demand"
     d.home.click("Keep Offline")
-    said = d.home.wait('"(Available offline|The program is stored here, but [^"]*)"', 60)[1]
-    result["says"] = said
+    d.home.wait("there is no room left to keep it ready", 60)
     d.shot(out, "full")
-    if said != "Available offline":
-        d.home.click("Cancel")
-        assert d.available("Cove") == "Not ready offline"
-        d.garden("collect")
-        d.home.click("Keep Offline")
-        d.home.wait('"Available offline"', 60)
+    d.home.click("Cancel")
+    assert d.available("Cove") == "Not ready offline"
+    d.garden("collect")
+    d.home.click("Keep Offline")
+    d.home.wait('"Available offline"', 60)
     d.halt()
     d.manage("collect")
     d.build = d.bare
@@ -484,12 +496,21 @@ def collected(d, facts, out):
 
 
 def keyless(d, facts, out):
-    """Restart without the installation's key, as buildport=0 does, and without a collection."""
+    """Collect, and restart without the installation's key, as buildport=0 does. Init trusts no compiled program then, only the hold."""
+    d.manage("collect")
     d.boot("buildport=0")
     result = {"says": d.available("Cove"), "first_ms": round(d.open("Cove"))}
     assert result["says"] == "Available offline"
     assert d.page("cove") == saved(d.profile, "Cove") and d.jobs() == []
     d.shot(out, "keyless")
+    # This boot cannot manage init, so the hold outlives the revision until
+    # the same drop on a boot that can.
+    d.garden("src", "drop", facts["pin"])
+    d.halt()
+    d.garden("boot", *OPTIONS, *SERVICES)
+    assert d.held(facts["pin"]) == facts["held"]
+    d.garden("src", "drop", facts["pin"])
+    assert "offline/" not in d.garden("binaries")
     d.halt()
     return result
 

@@ -1680,6 +1680,7 @@ Trying the same revision again raises its window. A changed
 revision opens separately. **Show Branch** returns to the editable copy,
 while **Show Source** always shows the revision running in that window.
 **Keep Offline** saves that exact revision even if the draft has moved on.
+For a window program it keeps the source and assets, not the binaries.
 
 ### Share a function and play a pin
 
@@ -2632,7 +2633,8 @@ drawing's file. So:
   hold stays for the drawings that still use it.
 - Renaming, removing or updating a drawing releases nothing.
   `garden src drop <hash>` ends the installed revision, and then its hold.
-  The next collection deletes the bytes.
+  The next collection deletes the bytes. The same drop again ends a hold
+  that a restart or a busy Garden left behind.
 
 **Open** checks the selected file, its revision, its grant and the program's
 declaration again each time, held or not. A held revision starts only the

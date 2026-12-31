@@ -21,15 +21,16 @@ type Keep = rec
 
 fn keep service wchan arr byte, source Hash, declaration Hash, op Op -> int, opt cap prog T = call service (encode Keep { source, declaration, op, 0 }) source
 
--- Init is busy while it builds or starts something else. Ask again until
--- it answers.
+-- Init is busy while it builds or starts something else. Ask again for a
+-- while, as the caller may hold up a person's other work.
 fn call service wchan arr byte, message arr byte, source Hash -> int, opt cap prog T = {
+  let deadline = monotime () + 15sec
   loop {
     let writer, answers = channel (Reply T) 1
     if !sendraw service message writer then return -8, None
     var answer = if let a = recv answers then a else { return -8, None }
     for i in 0..32 { if answer.source[i] != source[i] then return -1, None }
-    if answer.status != BUSY then return answer.status, answer.program
+    if answer.status != BUSY || monotime () >= deadline then return answer.status, answer.program
     std.time.sleep 250ms
   }
 }
