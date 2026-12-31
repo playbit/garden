@@ -424,7 +424,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -482,7 +482,6 @@ def output(log, expected, main_bounds=None, *, control=False):
         "8 2 0 367 2": (3 if control else 12,),
         "kit 8192 extra none 4096 65536 9 5": (2, 2, 3, 4, 3),
         "moves closed open open closed": (4 if control else 23,),
-        "home_link: ok": (10 if control else 29,),
         "llm_talk: a conversation grew": (2,),
         "pair: two conversations match the independent Go program": (2 if control else 27,) * 4,
         "pair_middle: changed messages refused": (2 if control else 46,) * 4,
@@ -513,7 +512,11 @@ def output(log, expected, main_bounds=None, *, control=False):
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
-    if expected[0] in ("home_link: ok", "llm_talk: a conversation grew"):
+    if expected[0] == "home_link: met, and known again":
+        link, transport = (5, 13) if control else (26, 182)
+        starts = (link,) * 8
+        nested = {transport: link}
+    if expected[0] == "llm_talk: a conversation grew":
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
@@ -618,6 +621,9 @@ def output(log, expected, main_bounds=None, *, control=False):
             assert sorted(live) == sorted(stopped), rest
         else:
             assert not live, text
+        if expected[0].startswith("home_link:"):
+            # A connection that ends in the noise takes its transports with it.
+            seen = [tag for tag in seen if tag != transport]
         assert tuple(seen) == starts, text
         text = "".join(lines)
     if expected[-1] == WRITE_FAULT or root_guard(expected):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The story of tests/home-link.py with Anna's Garden on one Mac and Ben's on
-another, joined over a cable. Trusted cable only: nothing on it is encrypted
-and neither end proves who it is.
+another, joined over a cable. The two Gardens pair and seal all that they send,
+but no cryptographer has reviewed that yet, so a trusted cable only.
 
 This Mac tells the two what to do over ssh. What they do, and the timing,
 runs on their own Mac, each in a built checkout.
@@ -208,7 +208,7 @@ class Here(link.Garden):
             return min(best)
 
 
-def serve(who, shots, package):
+def serve(who, shots):
     """Answer one line of JSON with another until the other end goes away."""
     out = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
@@ -220,7 +220,7 @@ def serve(who, shots, package):
         profile = Path(directory)
         garden = Here(profile, Path(shots) if shots else None, who)
         try:
-            garden.install(Path(package) if package else None)
+            garden.install()
             print(json.dumps([True, garden.name]), file=out, flush=True)
             for line in sys.stdin:
                 name, args = json.loads(line)
@@ -250,7 +250,7 @@ class Far:
         self.shots = f"{self.host}:{shots}/" if shots else None
         command = (f"cd {shlex.quote(args.root)} && mkdir -p _build/two-macs && PATH=/opt/homebrew/bin:$PATH "
                    f"exec python3 -u tests/home-two-macs.py serve {who} "
-                   f"{'_build/two-macs' if shots else shlex.quote('')} {shlex.quote(args.package)}")
+                   f"{'_build/two-macs' if shots else shlex.quote('')}")
         self.process = subprocess.Popen(["ssh", "-o", "BatchMode=yes", self.host, command], text=True,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -376,7 +376,6 @@ def main():
     parser.add_argument("anna", help="login@mac=its address on the cable")
     parser.add_argument("ben")
     parser.add_argument("--root", required=True, help="the built checkout on both Macs")
-    parser.add_argument("--package", default="", help="a packaged Garden.app there, for its disk")
     parser.add_argument("--out", type=Path, help="keep screenshots here")
     parser.add_argument("--edits", type=int, default=20)
     parser.add_argument("--measure", action="store_true", help="only share a project, then time the edits")
