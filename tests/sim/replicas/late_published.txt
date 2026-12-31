@@ -1,0 +1,28 @@
+# Devices 1 and 2 publish joined saves on Anna after device 0 closed it. A
+# revision names three of the five, so what is offered first cuts across both.
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+2 sync 0 0
+0 close Anna
+1 fork Ben r0
+1 save Ben a 2
+1 save Ben b 4
+1 fork Dee r0
+1 save Dee a 2
+1 look Ben r1
+1 look Dee r3
+1 join r1 r3
+1 publish Anna r0 r1
+2 fork Ben r0
+2 save Ben c 6
+2 fork Cleo r0
+2 save Cleo b 4
+2 fork Dee r0
+2 save Dee a 2
+2 look Ben r1
+2 look Cleo r2
+2 look Dee r3
+2 join r1 r2
+2 join r1 r3
+2 publish Anna r0 r1

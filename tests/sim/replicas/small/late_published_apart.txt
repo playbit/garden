@@ -1,0 +1,26 @@
+# As late_published.txt, with more files than a branch can have. Going on from
+# one save of each publication leaves the other saves late.
+0 save Main a 0
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+2 sync 0 0
+0 close Anna
+1 fork Ben r0
+1 save Ben d/a 2
+1 fork Cleo r0
+1 save Cleo d/a 0
+1 save Cleo d/b 0
+1 look Ben r1
+1 look Cleo r2
+1 join r1 r2
+1 publish Anna r0 r1
+2 fork Ben r0
+2 save Ben d/a 2
+2 fork Cleo r0
+2 save Cleo d/a 0
+2 save Cleo d/b 0
+2 look Ben r1
+2 look Cleo r2
+2 join r1 r2
+2 publish Anna r0 r1

@@ -35,19 +35,20 @@
 #include "cell/sys.h"
 #include "lib/sha256.h"
 
-#define DEVICES   3
-#define OPS_MAX   96
-#define SAVES_MAX 512 /* the records of a scenario */
-#define SETS      (SAVES_MAX / 64)
-#define BRANCHES  64
-#define REGISTERS 4
-#define SLOTS     2
-#define MAIN      INT64_MAX /* std.fs.MAIN */
-#define PARTS_MAX 8         /* processes that share the work */
-#define BAD_MAX   5         /* failures after which a process stops */
-#define FACTS_MAX 4096      /* the revisions seen in a scenario */
-#define LACKS_MAX 64        /* contents that a device heard were given up */
-#define ADDED     720       /* a stop from here on is explore_stops', at write 0 to 23 */
+#define DEVICES    3
+#define OPS_MAX    96
+#define SAVES_MAX  512 /* the records of a scenario */
+#define SETS       (SAVES_MAX / 64)
+#define BRANCHES   64
+#define REGISTERS  4
+#define ORDERS_MAX 10000 /* of a kept scenario, for a minute at most */
+#define SLOTS      2
+#define MAIN       INT64_MAX /* std.fs.MAIN */
+#define PARTS_MAX  8         /* processes that share the work */
+#define BAD_MAX    5         /* failures after which a process stops */
+#define FACTS_MAX  4096      /* the revisions seen in a scenario */
+#define LACKS_MAX  64        /* contents that a device heard were given up */
+#define ADDED      720       /* a stop from here on is explore_stops', at write 0 to 23 */
 
 /* ---- scenarios ---- */
 
@@ -1427,6 +1428,7 @@ static int stops; /* cuts and refusals that struck in this scenario */
 static struct {
     _Atomic uint64_t scenarios, ops, deliveries, shows, boots, cuts, answers[KINDS][20];
     _Atomic uint64_t short_of[3], made_room; /* scenarios that ended so */
+    _Atomic uint64_t taken_up;               /* late revisions that got a branch at the end */
     _Atomic uint64_t digest;                 /* of every answer, so that two runs can be compared */
 }* totals;
 
@@ -3020,7 +3022,7 @@ struct maker {
     int      count;
     uint32_t weight[KINDS], sum, branch_max, path_max;
     /* What a person does next, one after another, with other things in between. */
-    struct op plan[8];
+    struct op plan[12];
     int       planned;
 };
 
@@ -3107,9 +3109,9 @@ static void plan(struct maker* m, const struct replica* r, struct op o) {
  * its work there then comes late. A sweep gives back what nothing needs, or
  * so it seems. */
 static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
-    int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES,
+    int32_t other = (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES, third = DEVICES - dev - other,
             kept = (int32_t)roll(REGISTERS);
-    bool    late = roll(3);
+    bool    late = roll(3), both = late && roll(3) == 0;
     if (!late && roll(2)) {
         /* Or it gets a save whose contents are gone before it hears of the close. */
         struct op last[] = {
@@ -3126,6 +3128,8 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
     }
     if (late)
         m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
+    if (both)
+        m->plan[m->planned++] = (struct op){ SYNC, third, { dev, (int32_t)roll(900) } };
     if (roll(3) == 0) /* it stays open here meanwhile */
         m->plan[m->planned++] = (struct op){ HOLD, dev, { (int32_t)roll(SLOTS), branch } };
     m->plan[m->planned++] = (struct op){ CLOSE, dev, { branch } };
@@ -3133,10 +3137,16 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
         m->plan[m->planned++] = (struct op){
             SAVE, other, { branch, (int32_t)roll(m->path_max), 2 * step + 60 + (int32_t)roll(2) }
         };
+    if (both)
+        m->plan[m->planned++] = (struct op){
+            SAVE, third, { branch, (int32_t)roll(m->path_max), 2 * step + 60 + (int32_t)roll(2) }
+        };
     if (roll(2))
         m->plan[m->planned++] = (struct op){ COLLECT, dev, { 0 } };
     if (late && roll(4)) {
         m->plan[m->planned++] = (struct op){ SYNC, dev, { other, (int32_t)roll(900) } };
+        if (both)
+            m->plan[m->planned++] = (struct op){ SYNC, dev, { third, (int32_t)roll(900) } };
         m->plan[m->planned++] = (struct op){ LATE, dev, { kept } };
         m->plan[m->planned++] = (struct op){ FORK, dev, { pick_name(m, &replica[dev]), kept } };
     }
@@ -3277,7 +3287,13 @@ static void check_kept(void) {
     bool            whole = true;
     for (int64_t id = 0; (id = next_late(text, id, &late, &covers)) != 0;) {
         set_join(&kept, &covers);
-        whole &= late.len < 80; /* the others come once these have a branch */
+        /* Others can come once these have a branch, if they are more than a
+         * revision names or more files than a view shows. */
+        struct set all = covers;
+        for (int i = 0; i < branch_count; i++)
+            if (branches[i].id == id)
+                set_join(&all, &branches[i].covers);
+        whole &= late.len < 80 && births(&all, -1) < files_most;
     }
     for (int i = 0; i < branch_count; i++) {
         size_t      size = 0;
@@ -3410,6 +3426,51 @@ static bool agree(uint32_t order) {
     return true;
 }
 
+/* Somebody goes on from all late work: a branch from what is offered, until
+ * nothing is. Then each save is on a branch or was. */
+static void take_late(struct replica* r) {
+    const int       d = (int)(r - replica);
+    struct revision late, last = { 0 };
+    struct set      covers;
+    int64_t         id, last_id = 0;
+    while ((id = next_late(r->shown, 0, &late, &covers)) != 0) {
+        const bool more = id == last_id;
+        for (uint32_t at = 8; more && at < last.len; at += 24)
+            if (set_has(&covers, save_find(last.bytes + at)))
+                fail(
+                    "older late work: device %d offered %s of branch %lld before what follows it",
+                    d,
+                    save_name(save_find(last.bytes + at)),
+                    (long long)id);
+        int name = 0;
+        while (name < NAMES && branch_shown(r, names[name], false))
+            name++;
+        if (name == NAMES || set_size(&r->have) + 2 > journal_most || r->left < 2)
+            return;
+        struct set had = r->have;
+        perform(r, &(struct op){ LATE, d, { 0 } });
+        if (more && late.len == 32 && last.len == 32) { /* one save each */
+            perform(r, &(struct op){ JOIN, d, { 1, 0 } });
+            perform(r, &(struct op){ FORK, d, { name, 1 } });
+            if (!set_equal(&had, &r->have))
+                fail(
+                    "split late work: device %d offered two saves of branch %lld one by one, and "
+                    "both fit",
+                    d,
+                    (long long)id);
+        }
+        perform(r, &(struct op){ LATE, d, { 1 } });
+        perform(r, &(struct op){ FORK, d, { name, 0 } });
+        if (set_equal(&had, &r->have))
+            return; /* contents given up, or a full catalogue: that answer was checked */
+        perform(r, &(struct op){ CLOSE, d, { name } });
+        totals->taken_up++;
+        last = late;
+        last_id = id;
+    }
+    check_kept();
+}
+
 /* Everyone deletes what they can in every branch. With fewer files there is
  * room for what others made, unless a journal is full. */
 static bool make_room(uint32_t order) {
@@ -3471,7 +3532,10 @@ static void settle(uint32_t order) {
                 ? 1
                 : why;
     totals->short_of[why] += !all;
-    totals->made_room += !all && make_room(order + 2);
+    const bool made = !all && make_room(order + 2);
+    totals->made_room += made;
+    if (all || made)
+        take_late(&replica[0]);
 }
 
 static void prologue(void) {
@@ -3699,6 +3763,15 @@ static void explore_orders(struct share* w, struct scenario* s, const int used[D
         }
 }
 
+/* How many orders those are. */
+static double orders_of(const struct scenario* s) {
+    double n = 1;
+    int    turns[DEVICES] = { 0 };
+    for (int i = 0; i < s->count; i++)
+        n = n * (i + 1) / ++turns[s->op[i].dev];
+    return n;
+}
+
 /* The power goes, or the store refuses, at every write of every operation.
  * After a cut the drive has none, one or two of the writes that it had not
  * said were durable. */
@@ -3769,6 +3842,8 @@ static int explore(struct share w) {
             (unsigned long long)totals->short_of[2],
             (unsigned long long)totals->made_room);
     printf(
+        "  late work taken up at the end: %llu revisions\n", (unsigned long long)totals->taken_up);
+    printf(
         "  %s: %llu scenarios passed, %llu operations, %llu deliveries, %llu looks, %llu starts, "
         "%llu power cuts in %.1f s, answers %016llx\n",
         w.how,
@@ -3823,7 +3898,10 @@ static int check(int count, char** paths, int parts, const char* out) {
             continue;
         }
         w.how = "orders";
-        bad |= explore(w);
+        if (orders_of(&w.base) <= ORDERS_MAX)
+            bad |= explore(w);
+        else
+            printf("  orders: %.0f are too many, so only the one given\n", orders_of(&w.base));
         w.how = "stops";
         bad |= explore(w);
     }
