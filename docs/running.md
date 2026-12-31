@@ -2517,12 +2517,13 @@ cases named on the command line can run beside each other.
 | `rollback` | An older Garden starts its own pins and collects twice between runs of a newer one. It finds what the newer one pinned by hash. |
 | `crowded` | A save that has to collect for room takes nothing that an older Garden's pin names. |
 | `staged` | A stage that has to collect for room keeps every role for the older Garden. |
+| `mended` | A start mends two parts from the build's own copies, though the first has to collect for room. |
 | `spare` | With two copies of a binary on disk, damage to either is mended from the other or by a push, and no Space is left behind. |
 | `slots` | An older Garden boots its own root, which starts the same encoder, after Album was saved and after it was released. |
 | `runtime` | The program still runs on a Garden whose Bedrock embeds another runtime, and a damaged runtime is named and mended by a push or a new save. |
 
-The last six need another built checkout. `spare` runs without one, less its
-last part. `GARDEN_OLDER` is one with
+All of these but `mended` need another built checkout, from `rollback` on.
+`spare` runs without one, less its last part. `GARDEN_OLDER` is one with
 the init to go back to and the same compiler, or the two would share no
 bytes and prove nothing. For `GARDEN_RUNTIME` add
 `__asm__ volatile("mov x9, x9");` to a function of `cell/runtime/mem.c` in

@@ -374,6 +374,14 @@ static int64_t saved_mend(const struct saved_name* name, const struct sys_boot_s
     uint32_t count = h->program_count - h->has_catalog;
     uint8_t  last[32] = { 0 };
     int64_t  whole = 0;
+    /* A write can collect, which spares the older entry of a part only
+     * once its own is gone. So drop what is damaged before the first. */
+    for (uint32_t i = 0; i < h->program_count && whole == 0; i++) { /* Bound: BOOT_PROGRAMS_MAX */
+        int64_t r = entry_sound(SAVED_ENTRY, h->programs[i].binary);
+        whole = r < 0 ? r : 0;
+    }
+    if (whole < 0)
+        return whole;
     for (uint32_t i = 0; i < h->program_count; i++) { /* Bound: BOOT_PROGRAMS_MAX */
         const struct sys_boot_program* p = &h->programs[i];
         uint8_t                        id[32];
