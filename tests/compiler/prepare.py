@@ -143,8 +143,8 @@ def compare(peer, tree, roots):
 
 def identities(peer, tree):
     """The hash of each definition covers every record it reaches."""
-    run = subprocess.run([test.BUILD / "snapshot", tree, "--identities"], check=True, capture_output=True, text=True)
-    want = [line.split() for line in run.stdout.splitlines()]
+    output = subprocess.check_output([test.BUILD / "snapshot", tree, "--identities"], text=True)
+    want = [line.split() for line in output.splitlines()]
     got = prepared(peer, tree, [name for _, name in want], hashes=True)
     bad = [(name, digest, data) for (digest, name), (status, data) in zip(want, got) if status or data.hex() != digest]
     print(f"{tree}: {len(want)} definitions, {len(bad)} differ", bad[:8], flush=True)
