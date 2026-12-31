@@ -55,28 +55,27 @@ whole suite available as an explicit build and in CI.
    [one test](running.md#build-and-boot) builds with the programs it
    starts. Test programs in C and the store fixtures still come in groups.
    Count which targets still generate C, including indirect prerequisites.
-2. **Avoid duplicate compilation.** Try a bounded, private disk cache
-   across trusted worktrees on one machine. Keep it independent of
-   [installed build reuse](source_plan.md#making-build-results-disposable).
-   It needs no installation key. Deleting it can cost time but must leave installed
-   software, grants and recovery unchanged. Use one build receipt for
-   local and shared hits. Check the root and exact output-affecting
-   inputs, including embedded source identities, direct requirements,
-   compiler, target, ordered SDK objects and runtime.
-   [They are listed here](source-build.md#what-determines-a-result). Verify the bytes
-   and expected program metadata on every hit. Publish complete results
-   atomically. A missing, corrupt or evicted entry is a miss. A concurrent
-   reader must never see a partial pair. Try lookups before booting the
-   compiler, then batch just the misses. Always run the requested tests.
+2. **Avoid duplicate compilation.** [Check roots together](measurements/check-each.md)
+   and use the [private worktree cache](measurements/program-cache.md)
+   before starting a compiler. Batch only misses. Preserve the
+   [exact inputs](source-build.md#what-determines-a-result) and verify
+   returned outputs. Keep this cache independent of installed build
+   reuse and installation keys. Always run the requested tests.
 3. **Bound concurrent work.** Compare one and two large builds per Mac
    under a shared CPU and memory budget. Include nested makes, VM workers
    and simulation processes. Start with limits in the outer runner and
    distribute batches over available machines. Measure time waiting as
    well as throughput. Defer a scheduler, new service or LTO conversion.
 4. **Run the same batch [on a hosted Garden](machines_plan.md#hosted-garden-for-development).**
-   Supply frozen inputs and collect per-root outputs and diagnostics.
-   Keep separate scratch state per job. Check the selected compiler,
-   target and returned bytes. A development receipt or a remote digest
+   First use the existing batch driver and an already running test
+   worker. Then try one G supervisor that builds and runs in the same
+   Garden. Give each job frozen inputs and private scratch state. Keep
+   binaries there unless the caller requests them. Check the selected
+   compiler and target, compare program bytes with the local control,
+   and return diagnostics, output and each test's actual completion.
+   Measure both paths including transfers, cache hits and startup.
+   Keep the smaller implementation that earns its cost.
+   A development receipt or a remote digest
    alone cannot authorize [installed publication](source-build.md#verified-installations).
    Require a clean offline build with the cache empty and no host service.
 

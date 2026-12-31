@@ -9,9 +9,9 @@ type Token = rec
   bad_escape bool
 
 -- The source budget excludes the delimiters around a quoted identifier.
-const MAX int = 3072 * 1024
+const MAX int = 2560 * 1024
 
-const SOURCE_MAX int = 12 * 1024 * 1024
+const SOURCE_MAX int = 10 * 1024 * 1024
 const EDIT_MAX int = SOURCE_MAX + 2 * MAX
 
 type Unit = rec
@@ -255,7 +255,7 @@ fn scan_at u ref Unit, s str, base int -> str = {
     }
     if i == s.len then {
       push u.tokens Token { u32 (base + i), 0, End, false }
-      if u.bytes + i - quotes > SOURCE_MAX then return "the source is larger than 12582912 bytes excluding identifier quotes"
+      if u.bytes + i - quotes > SOURCE_MAX then return "the source is larger than 10485760 bytes excluding identifier quotes"
       u.bytes = u.bytes + i
       u.quotes = quotes
       return ""
@@ -278,5 +278,5 @@ fn scan_at u ref Unit, s str, base int -> str = {
       pending = ends kind
     }
   }
-  "the source has more than 3145728 tokens"
+  "the source has more than 2621440 tokens"
 }

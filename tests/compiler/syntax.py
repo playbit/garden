@@ -6,10 +6,6 @@ import subprocess
 import lex
 import test
 
-# lang/ast.h: AST_NODES_MAX, OUT_MAX
-NODES = 3072 << 10
-TEXT = 18 << 20
-
 
 def rendered(data):
     size, = struct.unpack_from("<I", data)
@@ -65,7 +61,7 @@ def corpus(peer):
                     assert test.exchange(peer, payload, 0, expected, diagnostic_limit=len(expected)) == expected
                     errors += 1
                 else:
-                    limit = 12 + 28 * NODES + TEXT
+                    limit = 12 + 28 * lex.TOKENS_MAX + lex.EDIT_MAX
                     result = test.exchange(peer, payload, limit)
                     nodes += compare(control.stdout, result)
                     canonical, _ = rendered(result)
@@ -118,12 +114,6 @@ def boundaries(peer):
             walk(*shapes, roots, set(), 0)
 
 
-def full(left, end=",", size=5, item=None):
-    """Items that take all but `left` of a tree's nodes, `size` for each `item`."""
-    count, rest = divmod(NODES - left, size)
-    return (item or "spawn prog x" + end) * count + ("a" + end) * rest
-
-
 def check(peer):
     boundaries(peer)
     path = test.BUILD / "input.g"
@@ -165,9 +155,17 @@ def check(peer):
         result = test.exchange(peer, struct.pack("<I", 0xfffffffe) + text.encode(), 1 << 20)
         print(name, compare(control, result), "syntax nodes")
 
+    # Each leading comment adds one node. Fill the rest with spawns
+    # so the suffix reaches the same boundary as the unit limit grows.
+    def near_limit(head, part, nodes, remaining):
+        count, comments = divmod(lex.TOKENS_MAX - remaining, nodes)
+        return "-- a\n" * comments + head + part * count
+
+    await_args = near_limit("fn f = await ", "spawn prog x,", 5, 11)
+    deep = near_limit("fn f = ", "spawn prog x,", 5, 66)
     failures = [
         "type X = point " + "view " * 64 + "int",
-        "fn f = " + "{ " * 31 + "x;" * (TEXT // 64 + 1) + " }" * 31,
+        "fn f = " + "{ " * 31 + "x;" * (lex.EDIT_MAX // 62 + 1) + " }" * 31,
         "fn f = 0x" + "g" * 5000,
         b"fn f = \xff", "fn f = \u2028",
         "fn f x " + "a" * 5000 + " = 0",
@@ -189,15 +187,15 @@ def check(peer):
         "fn f = { use a.b.c.d.e.f.g.h.i; 0 }", "fn f = 0x10@ms", "fn f = go x",
         # Exhaust the node budget just before an invalid token, then
         # just after it. The first error must win in either order.
-        "fn f = " + full(2, size=14, item="spawn prog T{a=0},spawn prog x,") + "?",
-        "fn f = await " + full(11) + "try " * 8 + "if let x ? then 1",
-        "fn f = await " + full(11) + "try " * 6 + "select { ? }",
-        "fn f = await " + full(11) + "try " * 7 + "select { ? }",
-        "fn f = {" + full(12, ";") + "use a.b.c.d.e.f.g.h.i}",
-        "fn f = " + full(66) + "!" * 63 + "{}",
-        "fn f = " + full(66) + "!" * 64 + "x",
-        "fn f = " + full(66) + "!" * 63 + "(-- a\nx)",
-        "-- a\n" * 4 + "fn f = " + full(71) + "!" * 63 + "x[0]",
+        near_limit("fn f = ", "spawn prog T{a=0},spawn prog x,", 14, 2) + "?",
+        await_args + "try " * 8 + "if let x ? then 1",
+        await_args + "try " * 6 + "select { ? }",
+        await_args + "try " * 7 + "select { ? }",
+        near_limit("fn f = {", "spawn prog x;", 5, 16) + "a;" * 4 + "use a.b.c.d.e.f.g.h.i}",
+        deep + "!" * 63 + "{}",
+        deep + "!" * 64 + "x",
+        deep + "!" * 63 + "(-- a\nx)",
+        near_limit("fn f = ", "spawn prog x,", 5, 67) + "!" * 63 + "x[0]",
         "fn f = Pair { 1, 2", "fn f = Pair {",
         "fn main = { let x = 0; return (x }", "fn main = {", "fn main = x..y..z",
         "fn main x bad =", "fn main = { let x = ; }", "fn main = if x 1",

@@ -170,7 +170,7 @@ sequenceDiagram
   end
 ```
 
-Once the tree is resolved, the source cell reuses 18 MiB of its graph
+Once the tree is resolved, the source cell reuses 16 MiB of its graph
 workspace for canonical source, the compiler's input. The checker
 and compiler passes stay live beside it. Init and Source use `SYS_OP_CLOCK`
 for build deadlines and [wait for new arrivals](m3.md#2-waiting-and-waking)

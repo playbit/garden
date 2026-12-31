@@ -178,7 +178,7 @@ fn diagnostic p ref Parser, input ref Input, path str -> buffer byte = {
 fn add p ref Parser, k Kind, tok u32 -> u32 = {
   if p.fault != OK then return 0
   if p.nodes.len + p.reused == lex.MAX then {
-    report p Limit "more than 3145728 nodes"
+    report p Limit "more than 2621440 nodes"
     return 0
   }
   let id = u32 p.nodes.len
@@ -422,7 +422,7 @@ fn qualifier p ref Parser, input ref Input, chain u32 -> u32 = {
 -- separately, even when we reuse the name's slot for the latter.
 fn repurpose p ref Parser, id u32, tag Kind = {
   if p.nodes.len + p.reused == lex.MAX then {
-    report p Limit "more than 3145728 nodes"
+    report p Limit "more than 2621440 nodes"
     return
   }
   p.reused = p.reused + 1

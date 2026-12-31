@@ -310,7 +310,7 @@ graph a.store import uses "$OUT/short" >/dev/null
 # At the stored text limit, editable backticks must neither exhaust the byte
 # budget nor wrap a 99-column line and insert another semicolon token. Sixteen
 # files share the limit, each definition under a graph object.
-source_bytes=$((12288 * 1024))
+source_bytes=$((10 * 1024 * 1024))
 limit=$OUT/legacy-limit
 mkdir -p "$limit/use"
 for ns in a b use/yy d e f g h i j k l m n o p; do
@@ -344,7 +344,7 @@ mkdir -p "$dense/longnamespace"
 echo 'fn `use` longnamespace int -> int = { @longnamespace.fs.n () + @longnamespace.fs.n () }' >"$dense/app.g"
 echo 'fn n -> int = 1' >"$dense/longnamespace/fs.g"
 # The two files above take 36 tokens, each wrapper 9, each line 2.
-tokens=$((3072 * 1024))
+tokens=$((2560 * 1024))
 lines=$(((tokens - 36 - 8 * 9) / 2))
 for ns in b c d e f g h i; do
   awk -v ns="$ns" -v lines="$lines" 'BEGIN {
