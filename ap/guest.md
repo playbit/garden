@@ -412,6 +412,23 @@ an idle service joining a separate topic before canceling it.
 It measures the live Channels and cuts both directions and each
 direction alone through lease expiry. [Channel rules](../docs/concurrency.md#across-two-instances)
 
+## Opening a provider service
+
+**Proposed.** Use [service streams](protocol.md#proposed-service-streams)
+over the existing admitted connection. The AP cell borrows a stream
+through [the link owner](../src/sys/ap/link.g) for the confirmed account
+and connection generation. Check both again before delivering the
+opened stream to the trusted provider client. Retire outstanding opens
+on sign-out or account change. Do not expose arbitrary authenticated
+stream creation to a program given permission for one job.
+
+The [hosting client](../docs/machines_plan.md#26-playbits-cloud) carries
+all initial service traffic here. Existing HTTP/3 reads from
+`blob.garden` remain independent. Use another service stream for an
+independent conversation. Reserve no permanent slot per service.
+Exercise [stream pressure](../docs/quic.md#stream-capacity) with an
+upload, instance discovery, store and Source active together.
+
 ## Account custody
 
 The vault signs the Garden login proof. The AP cell holds the account ID,
