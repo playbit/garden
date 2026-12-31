@@ -3937,7 +3937,7 @@ grant returns `Denied`. Publishing close returns `Conflict` if the file or
 the parent of a staged creation has disappeared.
 
 The service supports ten concurrent sessions, sixteen live handles including
-list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
+list iterators, 16,384 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
@@ -4161,6 +4161,18 @@ For the cancellation case, submit `hold for discard`, discard that thread
 after its helper appears, and submit a new request from main. The fixture
 reports the dropped conversation and answers the new thread while the helper stays
 in the discarded thread's draft.
+
+### A project as large as Garden
+
+```sh
+gmake _build/storeverify _build/tests/fs_pack.g.bin
+python3 -B tests/fs-pack.py
+```
+
+One cell saves ten packs of 393 entries, 34 MB of random bytes in all, on
+a fresh disk. It first sends five wrong packs, and none leaves anything
+behind. A second boot finds every file, compares 280 of them and saves
+one more. The test prints how long each step took and what the store holds.
 
 ### Waiting for a file to change
 

@@ -313,8 +313,8 @@ showed before, with the other devices and with the records in its store.
 has it.
 
 `_build/replicas-small` is the same explorer over the same filesystem, compiled
-with room for 9 files, 48 saves and 28 changes of files in place of 4,096, 1,024
-and 11,268. So one scenario in four ends with a device that has no room for what
+with room for 9 files, 48 saves and 28 changes of files in place of 16,384, 1,024
+and 35,844. So one scenario in four ends with a device that has no room for what
 the others made, because of a [limit of a project](file_system.md#branches-of-a-project).
 
 ```sh

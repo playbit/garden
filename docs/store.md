@@ -1281,7 +1281,7 @@ unchanged. Replay gives it the same events as its arrival did. So a disk from be
 and another replica's older saves still join. New saves are always
 `GRDNFIL9`, which an earlier reader refuses. The journal key, the generation
 limit and the File ID interval are shared by all branches. A record after
-which a branch would show more than 4,096 files and folders, its root
+which a branch would show more than 16,384 files and folders, its root
 included, is `Full` and is not stored, whether or not that branch is open.
 So is one after which the catalogue would have had more than 1,024 entries
 besides Main, closed ones included.
