@@ -184,7 +184,8 @@ fn ready answer opt Prepared = {
     var prepared = value
     if prepared.status != 0 then {
       cancel ()
-      return note window (if prepared.status == sys.prepare.NOCOMPILER then look.words NOTREADY else look.num "Preparation failed. Check the program source. Status " prepared.status)
+      if prepared.status == sys.prepare.NOCOMPILER then return note window NOTREADY
+      return note window (look.num "Preparation failed. Check the program source. Status " prepared.status)
     }
     if let program = prepared.entry then {
       if !drawings.room () then {

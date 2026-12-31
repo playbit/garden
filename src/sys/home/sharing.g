@@ -115,8 +115,8 @@ fn keep hash arr 32 byte = {
 }
 
 -- Install only the exact program whose status the person saw.
--- No file grant or launch follows this request. A program that opens
--- drawings is also held ready to run.
+-- No file grant or launch follows this request. With opener, asked from a
+-- drawing or its versions, the program is also held ready to run.
 fn pin hash arr 32 byte, opener bool = {
   start Pin
   holds = opener

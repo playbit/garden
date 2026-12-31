@@ -210,7 +210,7 @@ def install(profile, origin):
         d.home.close_drawing()
         added = d.programs() - desktop
         assert len(added) == 2 and code in added, added
-        sketch = [code, *(added - {code})]  # the editor and the view it starts
+        sketch = [code, *(added - {code})]  # the editor and the view program it can start
         d.halt()
         d.garden("boot", *OPTIONS, "gateway=0", "source=1", "fs=2", *SERVICES[2:], origin)
         assert "installed" in d.garden("src", "add", pin)

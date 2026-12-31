@@ -21,7 +21,7 @@ network.
 
 Eight samples each, except main without a compiler. The ranges of the first
 row overlap and the change makes no claim there. The two jobs are the editor
-and the view it starts.
+and the separate view program it can start.
 
 Machine: the [M5 Max Garden VM](README.md#november-2026-mac-setups) with cells as
 EL0 processes, on AC power, with an offscreen display at 60 Hz. The Mac was
