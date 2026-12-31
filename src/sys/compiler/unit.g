@@ -656,10 +656,10 @@ fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table
   }
   if lex.same message "stored call result" then {
     let root = tree.definitions[int t.subject - 1]
-    parse.put out tree.input.source[root.name..root.end]
+    parse.put out (parse.spelling tree.input root.token)
     parse.put out " -> the result of "
     let target = tree.definitions[int t.actual - 1]
-    parse.put out tree.input.source[target.name..target.end]
+    parse.put out (parse.spelling tree.input target.token)
     return true
   }
   if lex.same message "ambiguous link" then {
@@ -1040,7 +1040,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out " across a suspension point"
   } else if lex.same message "coroutine result" then {
     let root = tree.definitions[int t.subject - 1]
-    parse.put out tree.input.source[root.name..root.end]
+    parse.put out (parse.spelling tree.input root.token)
     parse.put out " -> the coroutine's result"
   } else if lex.same message "unknown type operand" || lex.same message "unbound type" || lex.same message "unbound type letter" then {
     push out 34
@@ -1380,7 +1380,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     let def = if lex.same message "reference changes root" then t.actual else t.subject
     if def != 0 then {
       let root = s.definitions[int def - 1]
-      parse.put out tree.input.source[root.name..root.end]
+      parse.put out (parse.spelling tree.input root.token)
     } else if t.subject != 0 then parse.put out (instance.local_name tree t.subject) else parse.put out "a temporary"
     parse.put out " -> "
     if lex.same message "stored borrow of a shrinkable global" && t.actual != 0 then {

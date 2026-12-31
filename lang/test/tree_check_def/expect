@@ -23,5 +23,11 @@ suspends fn lib.refill
 suspends fn lib.stepper
 suspends fn lib.fresh
 coro fn lib.step
+$ check lib.stowed
+= 1
+E021 lib.stowed:1 RootEscapes kept -> the result of span
+$ check lib.handed
+= 1
+E021 lib.handed:1 RootEscapes kept -> the coroutine's result
 $ fmt
 = 0

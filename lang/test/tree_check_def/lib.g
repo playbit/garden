@@ -58,3 +58,20 @@ fn refill = {
   stepper ()
   doc.items = fresh ()
 }
+
+type Span = rec v view int
+
+fn span v view int -> Span = Span { v }
+
+-- A message names a global without its namespace.
+fn stowed = {
+  let s = span kept[0..1]
+  assert s.v.len == 1
+}
+
+fn lends -> view int = kept[0..1]
+
+fn handed = {
+  let t = spawn coro lends ()
+  let _ = await t
+}
