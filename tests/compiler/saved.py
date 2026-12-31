@@ -72,6 +72,15 @@ fn main n int = {
 '''
 
 
+SYSTEM = '''fn main ready wchan int = {
+  bedrock platform.BEDROCK
+  let child = try spawn prog encoder.main 20
+  print "encoder says " (try await child) "\\n"
+  try send ready 1
+}
+'''
+
+
 def encoder(k):
     return f"fn main n int = {{\n  var b = buffer int\n  push b ({k} * n)\n  exit b[0]\n}}\n"
 
@@ -155,7 +164,7 @@ class Garden:
 
     def damage(self, wanted, others=()):
         """Flip a byte of every copy on disk of a page only wanted has. The Garden is halted."""
-        pages = [wanted[i:i + 4096] for i in range(0, len(wanted) - 4095, 4096)]
+        pages = [wanted[i:i + 4096].ljust(4096, b"\0") for i in range(0, len(wanted), 4096)]
         page = next(p for p in pages if any(p) and not any(p in o for o in others))
         count = at = 0
         with self.disk.open("r+b") as f, mmap.mmap(f.fileno(), 0) as m:
@@ -180,12 +189,17 @@ def fresh(build):
 def seed(g, more={}):
     """Two versions of Album: main's encoder doubles and the draft's triples."""
     tree = g.profile / "src"
-    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
+    # Without tests and c the whole import stays far from the token limit.
+    shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base", "tests", "c"))
     (tree / "album.g").write_text(ALBUM)
     (tree / "encoder.g").write_text(encoder(2))
     for name, text in more.items():
         (tree / (name + ".g")).write_text(text)
     g.garden("src", "import", tree)
+    draft(g)
+
+
+def draft(g):
     g.garden("src", "open", "main", "trip")
     g.garden("src", "put", "trip", "encoder", stdin=encoder(3))
 
@@ -386,6 +400,7 @@ def rollback(build):
         # The new Garden saves the program of the old pins, whose bytes the
         # older one has to find where it left them.
         assert g.start(code, "shared") == "saved"
+        assert g.listing()[1]["app/shared"] == legacy, "GARDEN_OLDER has another compiler, so nothing is shared"
         g.garden("run", "album.main", "main")
         new = g.listing()[1]["app/album.main@main"]
         g.garden("src", "abort", "trip")
@@ -404,6 +419,35 @@ def rollback(build):
             said = g.start(new, "album.main@main")
             assert (said if said != "saved" else g.start(new, "album.main@main")) == "40", said
             g.halt()
+
+
+def slots(build):
+    """An older Garden's root starts the encoder too. It still boots after Album was saved, and after its release."""
+    source.image(build, MAC, "frozen")
+    with other("GARDEN_OLDER") as older, fresh(build) as g:
+        if not older:
+            return
+        g.use(older)
+        g.boot()
+        bedrock = (older / "grants").read_bytes()[:32].hex()
+        shutil.copyfile(Path(os.environ["GARDEN_OLDER"]) / "_build/bedrock", older / "bedrock")  # for stage
+        seed(g, {"platform": f'const BEDROCK str = "{bedrock}"\n', "system": SYSTEM})
+        root = re.findall(HASH, g.garden("src", "hash", "main", "system.main"))[0]
+        assert f"trial: root {root}" in g.garden("stage", root)
+        g.halt()
+
+        def act(*acts):
+            g.use(build)
+            g.boot()
+            for op, *args in acts:
+                g.garden(op, *args)
+            g.halt()
+            g.use(older)
+            log = g.garden("boot", "console=1", "buildport=0", "system=" + root)
+            assert "encoder says 40" in log and "init: G root ready" in log, log[-2500:]
+
+        act(("run", "album.main", "main"), ("collect",))
+        act(("unpin", "app/album.main@main"), ("collect",))
 
 
 def runtime(build):
@@ -429,9 +473,34 @@ def runtime(build):
         g.use(build)
         g.offline()
         assert g.start(saved) == "60"
+        g.halt()
+        # Damage to the runtime shows on the Garden that has to read it.
+        artifact = (MAC.parent / "linker/runtime.bin").read_bytes()
+        push = g.profile / "runtime.bin"
+        push.write_bytes(artifact)
+        for mend in ("push", "run"):
+            g.damage(artifact)
+            g.use(later)
+            g.offline()
+            g.refused(saved)
+            said = f"is saved without its runtime {source.digest(artifact).hex()}"
+            wait(lambda: said in g.console.read_text(errors="replace"), said)
+            if mend == "push":
+                assert "stored" in g.garden("push", push)
+            else:
+                g.halt()
+                g.use(build)  # Its own program again, from the source.
+                g.boot()
+                draft(g)
+                assert g.save("trip", "60") == saved
+                g.halt()
+                g.use(later)
+                g.offline()
+            assert g.start(saved) == "60", mend
+            g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, slots, runtime)}
 
 
 def main():
