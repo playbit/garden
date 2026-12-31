@@ -47,7 +47,7 @@ def keep(path, properties, command):
     run = command[command.index("--dir") + 1]
     ps = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True).stdout
     for line in ps.splitlines():
-        if run + "/config.json" in line:
+        if line.endswith(f"--config-file {run}/config.json"):
             os.kill(int(line.split()[0]), signal.SIGKILL)
     if result == "success" and main.returncode == 0:
         path.unlink()  # a transient unit that ended well is forgotten

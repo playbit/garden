@@ -337,11 +337,13 @@ def use(bench):
     for kind, what in ((8, "halt"), (11, "start"), (17, "activate"), (13, "unpin"), (33, "set up an account")):
         said = agent.guest(kind)
         check(f"its stream does not {what}", said == [(108, struct.pack("<IIII", kind, 0, 1, 0))], said)
+    os.truncate(bench.run(a) / "console.log", 4 << 20)  # it printed a lot
     end = c.release(a)
     check("a release ends it", end.state == ENDED and end.reason == RELEASED and not bench.alive(a), end)
     check("and its streams", agent.s.recv(1) == b"", "")
     check("a second release says the same", Client(bench).release(a).ended == end.ended, end)
     span = end.ended - end.ready
+    check("a little of its console is kept", (bench.run(a) / "console.log").stat().st_size == 64 << 10, "")
     check("the use is counted once, from ready to released", 0 < span < 60000 and end.vcpu_ms == span
           and end.byte_s == SMALL * span // 1000, end)
     kept = Client(bench).outcome(a, ask)
@@ -465,6 +467,18 @@ def runner(bench):
     until("the VM goes with its runner", lambda: not bench.alive(a))
     until("and its capacity comes back", lambda: c.inspect(a).state == ENDED)
     check("it was lost", c.inspect(a).reason == LOST, c.inspect(a))
+    # A configuration that no longer has the worker's system.
+    c, a = bench.worker()
+    systems = bench.config["systems"]
+    systems["renamed"] = systems.pop("worker")
+    bench.kill()
+    bench.start()
+    check("a service goes on with a worker whose system is gone", Client(bench).inspect(a).state == READY, "")
+    check("which can be used", Client(bench).ask(CONNECT, a.id, a.boot, AGENT, 0) == (OK, []), "")
+    check("and released", Client(bench).release(a).reason == RELEASED, "")
+    systems["worker"] = systems.pop("renamed")
+    bench.kill()
+    bench.start()
     c, a = bench.worker()
     pid = boots.state(bench.run(a))["runner_pid"]
     bench.kill()
@@ -473,6 +487,28 @@ def runner(bench):
     bench.start()
     until("which finds out when it is back", lambda: Client(bench).inspect(a).state == ENDED)
     check("that it was lost", Client(bench).inspect(a).reason == LOST, "")
+
+    # The parent loses power: every process, and what systemd knew of the unit.
+    c, a = bench.worker()
+    bench.kill()
+    went = time.time() * 1000
+    if sys.platform == "darwin":
+        unit = Path(bench.env["STANDIN_UNITS"]) / f"garden-{a.id.hex()}.service"
+        os.kill(json.loads(unit.read_text())["pid"], signal.SIGKILL)
+        os.kill(boots.state(bench.run(a))["runner_pid"], signal.SIGKILL)
+        until("its VM is alone", lambda: boots.orphan(bench.run(a)))
+        os.kill(boots.orphan(bench.run(a)), signal.SIGKILL)
+        unit.unlink()
+    else:
+        bench.unit(a, "kill", "--signal=KILL")
+        until("systemd has it as failed", lambda: "failed" in bench.unit(a, "is-active").stdout)
+        bench.unit(a, "reset-failed")
+    time.sleep(4)
+    bench.start()
+    until("a parent that was off gives its workers up", lambda: Client(bench).inspect(a).state == ENDED)
+    end = Client(bench).inspect(a)
+    check("and counts none of the time it was off", end.reason == LOST and end.ended <= went
+          and end.vcpu_ms == end.ended - end.ready, (went, end))
     idle(bench)
 
 
@@ -648,16 +684,48 @@ def hangup(bench):
         os.kill(bench.service.pid, signal.SIGCONT)
         check(f"{sent} of a client that is gone makes no worker", c.ask(LIST) == (OK, []), "")
     c, a = bench.worker()
-    agent = bench.give(a)
-    before = cells(agent)
-    target = max(before.items())
+    agent = bench.give(a, "cell_stop.main")
+    guest = bench.agent(a)
+    for label in (b"one", b"two"):  # to stop, and to stay
+        guest.guest(START, start(bench.program("cell_stop.main"), label))
+    mine = {name: (i, n) for i, (n, name) in cells(agent).items()}
+    agent.guest(4, struct.pack("<IIQ", mine["one"][0], 0, mine["one"][1]))
+    before, target = cells(agent), mine["two"]
+    check("a client that stays can stop a program", mine["one"][0] not in before and target[0] in before, before)
     late = bench.give(a)
     os.kill(bench.service.pid, signal.SIGSTOP)
-    late.s.sendall(hosting.record(4, struct.pack("<IIQ", target[0], 0, target[1][0])))
+    late.s.sendall(hosting.record(4, struct.pack("<IIQ", target[0], 0, target[1])))
     late.close()
     os.kill(bench.service.pid, signal.SIGCONT)
     time.sleep(.3)
     check("nor does one reach its guest", cells(agent) == before, cells(agent))
+    # The same while run.py holds it for the answer that another client waits for.
+    late, vm = bench.give(a), boots.state(bench.run(a))["vm_pid"]
+    os.kill(vm, signal.SIGSTOP)
+    agent.s.sendall(hosting.record(5))
+    time.sleep(.3)
+    late.s.sendall(hosting.record(4, struct.pack("<IIQ", target[0], 0, target[1])) + hosting.record(5) * 40)
+    time.sleep(.3)
+    late.close()
+    time.sleep(.3)
+    os.kill(vm, signal.SIGCONT)
+    while agent.read()[0] != 107:
+        pass
+    time.sleep(.5)
+    check("also with more behind it", cells(agent) == before, cells(agent))
+    # More than the service holds, before the client reads an answer.
+    late = bench.give(a)
+    os.kill(vm, signal.SIGSTOP)
+    piece = struct.pack("<QQ", size := (1 << 20) - 16, 0) + bytes(size)
+    sender = threading.Thread(target=late.s.sendall, args=(hosting.record(10, piece) * 24,))
+    sender.start()
+    time.sleep(2)
+    os.kill(vm, signal.SIGCONT)
+    said = []
+    while said.count(107) < 24:
+        said.append(late.read()[0])
+    sender.join()
+    check("a client that sends 24 MiB at once waits and loses nothing", 108 not in said, said)
 
 
 def lives(bench):
@@ -732,6 +800,7 @@ def compiler(bench):
         near, _ = listener.accept()
         far = Client(bench)
         check("its peer stream opens", far.ask(CONNECT, a.id, a.boot, PEER, 0)[0] == OK, "")
+        check("to one client", c.ask(CONNECT, a.id, a.boot, PEER, 0)[0] == E_BUSY, "")
         far.s.settimeout(None)
 
         def pump(source, sink):
