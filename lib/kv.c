@@ -654,6 +654,8 @@ void kv_stat(const struct kv* s, struct kv_stat* st) {
     st->txn = m->txn;
     for (uint32_t r = 0; r < KV_ROOTS_MAX; r++) {
         st->roots += m->roots[r].txn != 0;
+        if (m->roots[r].txn > st->last_write)
+            st->last_write = m->roots[r].txn;
     }
 }
 
