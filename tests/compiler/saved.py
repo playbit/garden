@@ -166,10 +166,14 @@ class Garden:
     def fill(self, size):
         """Push garbage until the cache holds size bytes."""
         junk = self.profile / "junk.bin"
-        while (left := size - sum(map(int, self.listing()[0].values()))) > 0:
+        for _ in range(size // (64 << 20) + 2):
+            left = size - sum(map(int, self.listing()[0].values()))
+            if left <= 0:
+                return
             n = min(left, 64 << 20)
             junk.write_bytes((uuid.uuid4().bytes * (n // 16 + 1))[:n])
             assert "stored" in self.garden("push", junk)
+        raise AssertionError("a push collected what fills the cache")
 
     def damage(self, wanted, others=(), copy=None):
         """Flip a byte of a page only wanted has, in every copy on disk or in one. The Garden is halted."""
@@ -491,6 +495,27 @@ def staged(build):
         assert all(source.digest(p).hex() in kept for p in parts.values()), "the older Garden lost a part of the slot"
 
 
+def mended(build):
+    """A mend that has to collect for room keeps the older copy of each part whose own is gone."""
+    source.image(build, MAC, "frozen")
+    with fresh(build) as g:
+        os.truncate(g.disk, 4 << 30)
+        g.boot()
+        seed(g)
+        saved = g.save("trip")
+        parts = [g.export("album.main", "trip"), g.export("encoder.main", "trip")]
+        g.garden("src", "abort", "trip")
+        g.halt()
+        for part in parts:
+            assert g.damage(part, parts[:parts.index(part)], copy=1) == 2  # The save's, as the next start shows.
+        g.boot()
+        for part in parts:  # Its first reader drops it.
+            assert "corrupt cache entry" in g.garden("start", source.digest(part).hex(), "reader", ok=None)
+        g.fill(CACHE_MAX - len(parts[0]) // 2)
+        assert g.start(saved) == "60"
+        assert sum(map(int, g.listing()[0].values())) < 64 << 20, "the mend did not collect"
+
+
 def spare(build):
     """A binary that a pin by hash and a saved program both keep is on disk twice. Either copy mends the other."""
     source.image(build, MAC, "frozen")
@@ -627,7 +652,7 @@ def runtime(build):
             g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, spare, slots, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, mended, spare, slots, runtime)}
 
 
 def main():
