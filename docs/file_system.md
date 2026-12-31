@@ -1394,6 +1394,16 @@ fresh key. A receiver takes a private copy, verifies the tag and token,
 rechecks its grant, alias path and leaf, and verifies every supplied body
 before retaining any of them. Recover a completed result through the destination grant.
 
+**A program can save many new files at once.** It fills a
+[`std.fs.pack`](../src/std/fs/pack.g) with a folder and what is under it, and
+sends it to a new path. The packet is the one that a copy uses, without the
+tag. That is safe because every body comes with the packet and is
+checked against its Blob ID, and a pack with an alias is refused. A reader sees all of
+the files or none, and the pack is one of the project's saves. Its files carry the date that the
+program gives them, which `std.fs.pack` makes the time it was begun. One pack holds up to 16 MiB,
+names included, and 4,096 different bodies. The bodies reach the disk together,
+with the record that shows them.
+
 An enrolled private destination accepts a tree whose immediate alias targets
 are all included. Its enrolled writer allocates the new File IDs and signs
 the births under the destination epoch. Each distinct source descriptor,
@@ -1520,7 +1530,7 @@ sequenceDiagram
   use it. Everything else returns `Full` until enough is given back. A write that
   finds the disk full removes what it needs before it returns, and the
   project's other sessions wait meanwhile. The
-  1,024 saves and 9,216 file changes that a project's journal can hold are
+  1,024 saves and 35,844 file changes that a project's journal can hold are
   a limit that closing branches does not lift.
 - **Files keep their File IDs across branches**, and new files get
   distinct ones. Receipts belong to the branch the request was made on, and
@@ -1540,13 +1550,17 @@ sequenceDiagram
   that were given back. A save there returns `Missing`, or `Unavailable` over a file
   that was given back. After the close it returns the same.
 - **Sessions on the same view share it.** Exact views take no `wait` or
-  `recover`. A branch holds up to 4,096 files and folders, and all open views
-  together the same number. The catalogue has room of its own for 1,024 entries
+  `recover`. A branch holds up to 16,384 files and folders with its root, and
+  all open views together the same number. The table of names, the largest by far, grows with what the open views hold. The catalogue has room of its own for 1,024 entries
   besides Main, closed ones included. Opening a view returns `Full` when its
   files do not fit beside the others. A save that adds files can also return
   `Full` while somebody else's view is open, and its handle is then gone. So
   can a new branch, once merges have moved some thousand files in open views. Two different views of a
-  project with more than about 2,000 files cannot be open together.
+  project with more than about 8,000 files cannot be open together.
+- **Devices that filled a branch apart keep their own files.** Where the files
+  of both do not fit into one branch, each device takes only those of the
+  other's saves that fit. The rest are sent again later, and are taken once
+  enough files are deleted on both.
 
 [The stored records](store.md#projects-with-branches-grdnfil9) ·
 [Two branches](../tests/fixtures/fs-store/fs_project_branches.g) ·
@@ -1617,7 +1631,7 @@ memberships atomically with the forward entry. The index is rebuildable
 from the filesystem and can be searched across the caller's granted roots.
 The global blob service has no public index of filenames or accounts.
 
-On the local mount, `std.fs.refs(session, blob)` returns an iterator for
+On the local mount, `std.fs.refs(session, blob)` returns `Full` for more than 4,096 files, or an iterator for
 that session's grant. Use `next` and `close` as for a listing. Each result
 identifies the physical entry with its immediate alias, revision, parent
 ID and name at the query generation. A match at the grant root has an

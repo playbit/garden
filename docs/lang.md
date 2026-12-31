@@ -1041,7 +1041,7 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.display.present d k` | `opt int` | Present a buffer and return its frame number. Also gives `None` while a previous present is outstanding. |
 | `std.display.frames T` | `rchan T` | Presentations that reached the screen. `T` has the frame event layout, three `u64` fields for frame number, time shown and period (24 bytes). |
 | `std.instance.spaces instance label` | `int, opt cap Space, opt cap Space` | Only the first cell with Instance WRITE can open a labelled heap and default store. Returns zero and both grants or an error and neither. |
-| `std.instance.open_boot instance header target` | `int` | Open the v4 selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
+| `std.instance.open_boot instance header target` | `int` | Open the selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
 | `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
@@ -2530,7 +2530,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 2,621,440 tokens and 10 MiB of text, excluding
+A source unit holds up to 3,145,728 tokens and 12 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables
