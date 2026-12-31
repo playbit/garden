@@ -61,6 +61,7 @@ fn play job sys.llm.Job = {
   assert says ask "Passage:\noffset_minutes = "
   if says ask "Instruction: fail" then return llm.finish (ref j) std.llm.Failed "asked to fail" 0 0
   if says ask "Instruction: late" then {
+    if !llm.piece (ref j) "offset_minutes" then return
     time.sleep 6sec
     return llm.finish (ref j) std.llm.Failed "asked to fail late" 0 0
   }

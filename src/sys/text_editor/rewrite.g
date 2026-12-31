@@ -47,6 +47,9 @@ global text arr document.LIMIT byte
 
 global field std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI }
 
+-- The new text's field has the keys.
+global typing bool
+
 fn say why str = {
   trim note
   for b in why { if note.len < 192 then push note b }
@@ -163,6 +166,7 @@ fn begin = {
   say "Asking the model..."
   let _ = std.ui.set (ref field) text ""
   phase = Working
+  typing = false
   job.task = Some (spawn coro converse models)
 }
 
@@ -184,15 +188,14 @@ fn close = {
 -- ended without its whole text leaves the person at what they asked for,
 -- unless they are in the file by now.
 fn advance = {
-  use std.ui
   if phase != Working then return
-  let shown = answer[0..ui.min answer.len document.LIMIT]
-  let _ = ui.set (ref field) text shown[0..whole shown]
+  let shown = answer[0..std.ui.min answer.len document.LIMIT]
+  let _ = std.ui.set (ref field) text shown[0..whole shown]
   if !over then return
   job.task = None
   if note.len == 0 then fit ()
   phase = if note.len == 0 then Ready else Asking
-  if phase == Asking then grab = ui.focus == 0 || ui.focus == field.id
+  if phase == Asking then grab = std.ui.focus == 0 || typing
 }
 
 fn blank b byte -> bool = b == 32 || b == 9 || b == 10
@@ -306,6 +309,7 @@ fn panel = {
         let _ = ui.latin.field 14 (ref field) text { w = ui.FILL, maxh = ui.max 48 (ui.winh / 3), pad = 14, color = PAPER, radius = 6 } INK "" DIM (ui.latin.medium ()) { op _ bytes =>
           clip op bytes (ref field) text
         }
+        typing = ui.keyed ()
       }
       ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
         ui.box { w = ui.FILL } { ui.cut note DIM ui.Start }

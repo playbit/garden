@@ -121,7 +121,20 @@ def beside_a_thread(shot):
     click("Cancel")
     print("Answers that failed left the text as it was, and Stop reached the model")
 
-    # An answer that fails late leaves the keys with the person who types.
+    # An answer that fails while the person is in the new text, which goes,
+    # gives the keys back to the instruction.
+    ask("late")
+    click("offset_minutes")
+    type_("7")
+    wait('"[a-z_]*7[a-z_]*"')
+    assert '"Stop"' in garden("tree"), "the answer failed before the person typed"
+    wait('"The model could not answer: asked to fail late"')
+    type_("r")
+    wait('"later"')
+    click("Cancel")
+    wait('"Rewrite[.]{3}"')
+
+    # In the file they keep the keys.
     ask("late")
     wait('"Stop"')
     click("offset_minutes = 60", first=True)
@@ -142,7 +155,14 @@ def beside_a_thread(shot):
     wait('"Replace"')
     click("offset_minutes = 60", first=False)
     command(30, "a")
+    shown = garden("tree").count('"offset_minutes = 60"')
     garden("input", "key 14 down", "key 14 up")
+    for _ in range(100):
+        if garden("tree").count('"offset_minutes = 60"') < shown:
+            break
+        settings.time.sleep(.1)
+    else:
+        raise AssertionError("the new text was not emptied")
     type_("offset_minutes = 45")
     wait('"offset_minutes = 45"')
     click("Discard")
