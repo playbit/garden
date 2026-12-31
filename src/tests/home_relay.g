@@ -69,8 +69,37 @@ fn tested text str, digest arr 32 byte = {
 -- A size past the memory's end.
 -- A cell that takes the place of one whose question is still out would
 -- get the answer to it.
-fn main = {
+-- Source gathers one set of files at a time, so a cell that has sent a
+-- part of its set goes first until the last part is answered.
+fn together = {
   use sys.home.relay std.gateway
+  var files = buffer byte
+  for _ in 0..1200000 { push files 122 }
+  let digest = sha256 files
+  let first = gateway.preview "weather.main" files digest 0 true
+  let last = gateway.preview "weather.main" files digest (gateway.next 0 files.len) true
+  assert relay.unfinished first && !relay.unfinished last
+  assert relay.unfinished (gateway.review files digest 0) && !relay.unfinished (gateway.review files digest (gateway.next 0 files.len))
+  assert !relay.unfinished (gateway.preview "weather.main" "G1" (sha256 "G1") 0 true)
+  for i in 0..relay.slots.len { relay.slots[i] = relay.Slot { owed = true } }
+  assert relay.next relay.RUN && relay.next relay.TEST
+  relay.slots[relay.TEST].part = true
+  assert !relay.next relay.RUN && !relay.next relay.REVIEW && relay.next relay.TEST
+  relay.answered relay.TEST gateway.SOURCE_CONTINUE 0
+  assert !relay.next relay.RUN
+  relay.take relay.TEST None
+  assert relay.next relay.RUN
+  relay.slots[relay.TEST].part = true
+  relay.answered relay.TEST 6 1
+  assert relay.next relay.RUN
+}
+
+-- A long message would push the rest of the person's page out of sight.
+fn main = {
+  use sys.home.relay std.gateway sys.home.tests
+  together ()
+  assert tests.readable "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12"
+  assert !tests.readable "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"
   let text = "module weather"
   let digest = sha256 text
   let review = gateway.review text digest 0

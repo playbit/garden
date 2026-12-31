@@ -446,7 +446,7 @@ let tools: [Tool] = [
          description: "Ask the person to review one revision of a project's branch, which a test ran at. They see the message and that test's "
              + "result on the branch's page, and only they can begin, finish or merge the review. A later request takes the place of this one.",
          properties: ["thread": prop("integer", "the thread's number"), "revision": prop("string", "the revision that was tested"),
-                      "message": prop("string", "what changed and what the test shows, at most \(TEST_MESSAGE_MAX) bytes")],
+                      "message": prop("string", "what changed and what the test shows, at most \(TEST_MESSAGE_MAX) bytes in \(TEST_MESSAGE_LINES) lines")],
          required: ["thread", "revision", "message"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its Bedrock binary, init, line and attempts, and "

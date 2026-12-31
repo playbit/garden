@@ -2370,7 +2370,7 @@ shares with Main.
 | Exit code 0, and it printed what the `-- run:` lines in its source say | Passed |
 | Exit code 0, and its source has no such lines | Ended with code 0 |
 | Exit code 0 and other text, another code, or a crash | That, with what it printed |
-| The source did not build | Did not build, with the diagnostics |
+| It did not build | Did not build, with what the compiler said, also when the compiler itself failed |
 | It was stopped, by the agent, a person or the clock | Stopped, and after one minute if that was why |
 | Home ended first, or another cell took its place in Bedrock's log | Result lost. That is no failure, and Home does not run it again |
 | It was built and not started | Not started, and why |
@@ -2388,16 +2388,29 @@ revision that was run.
 **Stop Agents** and closing the branch. A permission that was taken back
 does not come back with the other one. **Stop This Test** ends only the
 program. The gateway holds the program to its minute even if Home does
-not, and stops it when Home ends.
+not, and stops it when Home ends. Bedrock stops every cell that the program
+started in the same step as the program's own first cell. A program that
+passed can have had such a cell crash without saying so, since the result is
+of its first cell.
+
+The permission is looked at when the agent asks, when the files are read and
+when Home sends them to be built and started. Taken back later than that, a
+program that was already being built starts and is stopped at once. While
+Source builds something else a stop waits for it, at the most until the
+program's minute is over. While init itself waits for a build that somebody
+asked for on the agent port, the minute waits too.
 
 An agent can ask for a review of a revision that was tested on the branch.
 The request has that revision, the one it shares with Main, the run and a
 message, and never changes. A later request for the branch replaces it.
 The page shows the message with the result, and says when there are newer
 saves. **Review This...** opens a [review](#several-versions-of-one-project)
-of exactly that revision, whose page shows the results at it. Only a person
-opens, finishes or merges a review. The tools give the request and the
-results only while both permissions last, so read them before **Stop Agents**.
+of exactly that revision, whose page shows the results at it. When Main has
+other changes, what the review puts together is not what was tested, and the
+page says so. The request is over once Main has the revision or the branch is
+closed. Only a person opens, finishes or merges a review. The tools give the
+request and the results only while both permissions last, so read them before
+**Stop Agents**.
 
 An agent that the service starts for such a conversation has these tools,
 the conversation's own and `garden_src`, which only reads

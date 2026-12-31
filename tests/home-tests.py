@@ -38,7 +38,7 @@ fn main = { print "goodbye\\n" }
 QUIET = 'fn main = { print "done\\n" }\n'
 SLOW = '''-- run: old
 fn main = {
-  select { until (monotime () + 6sec) => { } }
+  select { until (monotime () + 10sec) => { } }
   print "old\\n"
 }
 '''
@@ -56,11 +56,16 @@ FAULT = '''fn main = {
 '''
 WORDY = '''fn main = { for i in 0..100 { print "line " i "\\n" } }
 '''
-# Half as long again as the text of a result, and all of it is compared.
-LONG = "".join(f"-- run: line {i}{'.' * 150}\n" for i in range(20)) + '''fn main = {
+# Half as long again as the text of a result, and all of it is compared but
+# what Bedrock says.
+LONG = "-- run: bedrock: cell <n>: stopped\n" + "".join(f"-- run: line {i}{'.' * 150}\n" for i in range(20)) + '''fn main = {
   for i in 0..20 { print "line " i "%s\\n" }
 }
 ''' % ("." * 150)
+
+
+# More unresolved names than a result has room for.
+MANY = "fn main = {\n" + "".join(f"  missing{i} ()\n" for i in range(150)) + "}\n"
 
 
 def person(d, name, label):
@@ -203,7 +208,7 @@ def grant(d):
 def results(d, agent, thread):
     """Each way a run can end, with the branch's files as they are."""
     for path, text in (("std/greeting.g", LIBRARY), ("tests/greeting.g", GREETING), ("tests/wrong.g", WRONG), ("tests/quiet.g", QUIET),
-                       ("tests/slow.g", SLOW), ("tests/endless.g", ENDLESS), ("tests/faulty.g", FAULT), ("tests/wordy.g", WORDY), ("tests/long.g", LONG), ("tests/longer.g", LONG.replace("-- run: line 0.", "-- run: line 1."))):
+                       ("tests/slow.g", SLOW), ("tests/endless.g", ENDLESS), ("tests/faulty.g", FAULT), ("tests/wordy.g", WORDY), ("tests/long.g", LONG), ("tests/many.g", MANY), ("tests/longer.g", LONG.replace("-- run: line 0.", "-- run: line 1."))):
         save(agent, thread, path, text)
     at = agent("thread_tests", thread=thread)
     assert at["runs_left"] == 20 and not at["runs"] and at["revision"], at
@@ -222,15 +227,17 @@ def results(d, agent, thread):
     assert long["passed"] and long["checked"] and long["cut"] and long["text"].startswith("line ") and long["text"].endswith("line 19" + "." * 150 + "\n"), long
     longer = test(agent, thread, "tests.longer.main")
     assert longer["code"] == 0 and longer["checked"] and longer["cut"] and not longer["passed"], longer
+    many = test(agent, thread, "tests.many.main")
+    assert many["state"] == "rejected" and many["cut"] and "missing0" in many["text"], many
     none = test(agent, thread, "tests.nothing.main")
-    assert none["state"] == "rejected" and none["text"], none
+    assert none["state"] == "rejected" and "tests.nothing.main" in none["text"], none
     window = test(agent, thread, "app.main")
     assert not window["passed"] and window["state"] in ("refused", "faulted", "exited"), window
     agent.refused("not at that revision", "thread_test", thread=thread, program="tests.quiet.main", revision=good["base"])
     for name in "tests", "tests..main", ".main", "tests/quiet.main", "tests.quiet.main\n":
         agent.refused("not a program's full name", "thread_test", thread=thread, program=name, revision=at["revision"])
     left = agent("thread_tests", thread=thread)
-    assert left["runs_left"] == 11 and len(left["runs"]) == 9, left
+    assert left["runs_left"] == 10 and len(left["runs"]) == 10, left
     save(agent, thread, "std/greeting.g", 'fn hello -> str = missing\n')
     broken = test(agent, thread, "tests.greeting.main")
     assert broken["state"] == "rejected" and "missing" in broken["text"], broken
@@ -239,7 +246,7 @@ def results(d, agent, thread):
     d.see('"Did not build, this version"[\\s\\S]*missing')
     d.shot("diagnostics")
     print("A pass, wrong output, a crash, too much output and errors in the source are each told apart", flush=True)
-    for left in range(9, -1, -1):
+    for left in range(8, -1, -1):
         test(agent, thread, "tests.quiet.main")
         assert agent("thread_tests", thread=thread)["runs_left"] == left
     agent.refused("no runs are left", "thread_test", thread=thread, program="tests.quiet.main", revision=broken["revision"])
@@ -281,12 +288,14 @@ def moves(d, agent, thread):
     save(agent, thread, "tests/quiet.g", QUIET + "\n")
     now = agent("thread_tests", thread=thread)
     agent.refused("no test of that revision", "thread_review", thread=thread, revision=now["revision"], message="untested")
+    agent.refused("more than 12 lines", "thread_review", thread=thread, revision=at, message="x\n" * 12)
     asked = agent("thread_review", thread=thread, revision=at, message="Say old.\nThe test passes.")
     assert asked == {"revision": at, "run": number}, asked
     held = agent("thread_tests", thread=thread)["review"]
     assert held == {"run": number, "revision": at, "base": r["base"], "message": "Say old.\nThe test passes."}, held
     page(d, "Evening")
-    d.see('"An agent asks you to review an earlier save[\\s\\S]*Say old[\\s\\S]*tests.slow.main at that version: Passed')
+    # An agent's words come after what stops agents.
+    d.see('"Stop Tests"[\\s\\S]*"An agent asks you to review an earlier save[\\s\\S]*Say old[\\s\\S]*tests.slow.main at that version: Passed')
     d.shot("asked")
     print("A save during a run left the result with the revision that was run, and that one can be reviewed", flush=True)
 
@@ -307,7 +316,7 @@ def stops(d, agent, thread):
     assert end()["state"] == "stopped"
     began = time.monotonic()
     late = test(agent, thread, "tests.endless.main", at)
-    assert late["state"] == "stopped" and 55 < time.monotonic() - began < 90, late
+    assert late["state"] == "stopped" and late["late"] and 55 < time.monotonic() - began < 90, late
     d.see('"Stopped after one minute, this version"')
     d.shot("late")
     cells = d("cells")
@@ -318,10 +327,40 @@ def stops(d, agent, thread):
 def review(d):
     page(d, "Evening")
     d.click("Review This...")
-    d.see('"Weather   /   Review of Evening"[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed"', 60)
+    d.see('"Weather   /   Review of Evening"[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, in Evening"', 60)
     d.see('"Nothing here needs an answer[^"]*"', 60)
+    # Main did not move, so the result is what was tested.
+    assert "was not tested" not in d("tree")
     d.shot("review")
     print("The person opened the review of the tested revision, with its result beside it", flush=True)
+
+
+def moved(d, agent, thread):
+    """Main takes one branch, so the review of another has a result that nobody tested."""
+    d.click("Finish Review")
+    d.see('"Main has this result[^"]*"', 60)
+    # Its request is over, and the branch's later saves do not bring it back.
+    page(d, "Evening")
+    d.see('"Stop Tests"')
+    wait(lambda: "An agent asks" not in d("tree"), "the end of the request")
+    at = agent("thread_tests", thread=thread)
+    assert "review" not in at and len(at["runs"]) > 1, at
+    agent.refused("Main has that revision", "thread_review", thread=thread, revision=at["runs"][0]["revision"], message="again")
+    agent.end()
+    thread = talk(d, "Morning")
+    person(d, "Morning", EDIT)
+    person(d, "Morning", TEST)
+    agent = Agent(d)
+    save(agent, thread, "other.g", QUIET)
+    r = test(agent, thread, "other.main")
+    assert r["passed"], r
+    agent("thread_review", thread=thread, revision=r["revision"], message="Another one.")
+    agent.end()
+    page(d, "Morning")
+    d.click("Review This...")
+    d.see('"These tests ran in Morning[\\s\\S]*was not tested."[\\s\\S]*"other.main"[\\s\\S]*"[^"]*, in Morning"', 60)
+    d.shot("moved")
+    print("A review says that its result was not tested once Main has other changes", flush=True)
 
 
 def revoked(d, agent, thread):
@@ -408,6 +447,7 @@ def ends(d, agent, thread):
 def tested(d, agent, thread):
     moves(d, agent, thread)
     review(d)
+    moved(d, agent, thread)
 
 
 def one(part, profile, shots, thread):

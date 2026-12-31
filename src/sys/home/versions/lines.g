@@ -1,11 +1,14 @@
--- What a test's own source says that it prints, as tests/suite/suite.g reads
--- it: its `-- run: ` lines, in order and nothing else.
+-- What a test's own source says that it prints: its `-- run: ` lines, in
+-- order and nothing else, as tests/compiler/catalog.py reads them. A line
+-- that begins with "bedrock: " is what Bedrock says about a cell. That is
+-- not among what the program printed, so nothing is compared with it.
 --
 -- No program could print more and be compared: Bedrock's log keeps 32
 -- pieces of 256 bytes.
 const MAX int = 8192
 
 const MARK str = "-- run: "
+const BEDROCK str = "bedrock: "
 
 -- False when there are more bytes than MAX.
 fn expected files str, program str, out ref buffer byte -> bool = {
@@ -25,6 +28,7 @@ fn expected files str, program str, out ref buffer byte -> bool = {
     pos = end + 1
     if line.len < MARK.len || !std.ap.equal line[0..MARK.len] MARK then continue
     let said = line[MARK.len..line.len]
+    if said.len >= BEDROCK.len && std.ap.equal said[0..BEDROCK.len] BEDROCK then continue
     if out.len + said.len + 1 > MAX then return false
     for c in said { push out c }
     push out 10

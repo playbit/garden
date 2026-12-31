@@ -141,8 +141,12 @@ fn program name str -> bool = {
 }
 
 fn readable text str -> bool = {
-  for c in text { if c < 32 && c != 10 || c == 127 then return false }
-  true
+  var lines = 1
+  for c in text {
+    if c == 10 then lines = lines + 1
+    if c < 32 && c != 10 || c == 127 then return false
+  }
+  lines <= std.gateway.TEST_MESSAGE_LINES
 }
 
 fn serve g ref std.gateway.Gateway, q std.gateway.ThreadTests, text str = {
@@ -377,6 +381,7 @@ fn advance g ref std.gateway.Gateway = {
     pending = None
     answer g p
   }
+  if reviews.len > 0 then settle ()
   if job.number == 0 then return
   if !job.stopping && !held () then cancel ()
   if job.cell < 0 then {
@@ -394,8 +399,10 @@ fn due -> opt MonoTime = if job.number != 0 && job.cell >= 0 && !job.asked then 
 
 -- A run that an earlier Home began. The gateway ended it with that Home,
 -- and nobody kept what it had printed.
+-- The two permissions are kept one after the other.
 fn recover = {
   awake = true
+  prune ()
   var lost = false
   for i in 0..results.len {
     let r = ref results[i]
@@ -431,6 +438,7 @@ fn built = {
   let r = ref results[numbered job.number]
   let s = ref relay.slots[relay.TEST]
   let made = ref job.report
+  r.cut = made.cut
   r.input = made.input
   r.base = made.base
   std.ui.again ()
@@ -438,8 +446,8 @@ fn built = {
     r.state = Running
     job.cell = s.cell
     job.incarnation = s.incarnation
-    job.began = monotime ()
-    job.poll = job.began
+    job.began = s.since
+    job.poll = monotime ()
     commit results
     return
   }
@@ -475,6 +483,7 @@ fn finish = {
 
 -- An answer to AskLog, a sys_log_header and its chunks (cell/sys.h). What
 -- Bedrock added is shown, and is not the program's output.
+-- The gateway began to count a little before Home heard of the start.
 fn logged id int, incarnation u64, result int, s str = {
   if job.number == 0 || id != job.cell || incarnation != job.incarnation then return
   job.asked = false
@@ -502,7 +511,7 @@ fn logged id int, incarnation u64, result int, s str = {
   tail r all
   r.state = if code == -1 then Stopped else if code == -2 then Faulted else Exited
   r.code = code
-  r.late = r.state == Stopped && !job.stopping && monotime () - job.began >= std.gateway.TEST_SECONDS * 1sec
+  r.late = r.state == Stopped && !job.stopping && monotime () - job.began >= (std.gateway.TEST_SECONDS - 1) * 1sec
   r.checked = whole && job.known && want.len > 0
   r.passed = code == 0 && whole && job.known && (want.len == 0 || versions.lines.matches (line want) (line own))
   finish ()
@@ -525,7 +534,33 @@ fn asked r ref Result -> bool = {
 -- and the branch is there.
 fn wanted w ref Review -> bool = {
   let v = views.find { filesystem = w.filesystem, branch = w.branch }
-  v >= 0 && !views.all[v].closed && !views.all[v].merged
+  v >= 0 && !over v w.revision
+}
+
+-- The branch is closed, or Main has it, or the review of this revision was
+-- finished. Main can have a revision while its branch has later saves.
+fn over v int, revision std.fs.Digest -> bool = {
+  if views.all[v].closed || views.all[v].merged then return true
+  let name = review.name views.all[v].selector.branch revision
+  for i in views.PERSONAL + 1..views.all.len {
+    if views.all[i].merged && std.ap.equal views.all[i].selector.filesystem views.all[v].selector.filesystem && data.same views.all[i].review name then return true
+  }
+  false
+}
+
+-- A request that is over does not come back with the branch's next save.
+-- Until Home has looked at the project a request stays.
+fn settle = {
+  var left = buffer REVIEWS Review
+  for i in 0..reviews.len {
+    let w = ref reviews[i]
+    let v = views.find { filesystem = w.filesystem, branch = w.branch }
+    if v < 0 || !over v w.revision then push left reviews[i]
+  }
+  if left.len == reviews.len then return
+  reviews = left
+  commit reviews
+  std.ui.again ()
 }
 
 -- The revision's last run on this branch goes with it.
@@ -536,17 +571,14 @@ fn request t int, revision std.fs.Digest, message str -> int = {
     if ended r && here r.filesystem r.branch t && std.ap.equal r.revision revision && (newest < 0 || r.number > results[newest].number) then newest = i
   }
   if newest < 0 then return std.gateway.TESTS_UNTESTED
+  settle ()
+  let v = views.find { filesystem = data.threads[t].filesystem, branch = data.threads[t].branch }
+  if over v revision then return std.gateway.TESTS_MERGED
   let r = ref results[newest]
   var w = Review { filesystem = r.filesystem, branch = r.branch, base = r.base, revision = revision, run = r.number }
   for b in message { push w.message b }
   var place = -1
-  for i in 0..reviews.len {
-    if here reviews[i].filesystem reviews[i].branch t then {
-      place = i
-      break
-    }
-    if !wanted (ref reviews[i]) then place = i
-  }
+  for i in 0..reviews.len { if here reviews[i].filesystem reviews[i].branch t then place = i }
   if place >= 0 then reviews[place] = w else if reviews.len < REVIEWS then push reviews w else return std.gateway.FILES_FULL
   commit reviews
   std.ui.again ()
@@ -610,7 +642,7 @@ fn view v int = {
 fn requests pane ref files.Browser, v int = {
   for i in 0..reviews.len {
     let w = ref reviews[i]
-    if !of v w.filesystem w.branch w.revision || !wanted (ref reviews[i]) || views.all[v].source != views.PERSONAL then continue
+    if !of v w.filesystem w.branch w.revision || !wanted (ref reviews[i]) || views.exact v || views.all[v].source != views.PERSONAL then continue
     std.ui.key (200 + i)
     asking pane v w
   }
@@ -637,6 +669,7 @@ fn list pane ref files.Browser, v int = {
     last = r.number
     if !of v r.filesystem r.branch r.revision then continue
     shown = shown + 1
+    if shown == 1 && !views.exact v && views.all[v].source != views.PERSONAL && !current v r.revision then apartfrom v
     if shown > FEW && !whole then continue
     std.ui.key (100 + n)
     row pane v r
@@ -645,6 +678,17 @@ fn list pane ref files.Browser, v int = {
     whole = !whole
     std.ui.again ()
   }
+}
+
+fn branchof v int -> str = views.all[views.all[v].source].name
+
+-- A review puts two versions together, and an agent tested only one.
+fn apartfrom v int = {
+  var text = buffer 512 byte
+  data.addtext (ref text) "These tests ran in "
+  data.addtext (ref text) (branchof v)
+  data.addtext (ref text) ", at the version under review. The result below was not tested."
+  std.ui.para text look.colors.quiet
 }
 
 -- A page of a revision has what was run at it. A review's name has the
@@ -698,10 +742,15 @@ fn row pane ref files.Browser, v int, r ref Result = {
   let busy = r.number == job.number
   ui.box { w = ui.FILL, gap = 6 } {
     let p = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if open then look.colors.button else 0) } {
-      look.icon (if r.passed then ui.icons.Checkmark else if busy then ui.icons.Play else if ended r || r.state == Rejected then ui.icons.Cross else ui.icons.Circle) look.colors.text
+      look.icon (if r.passed && r.checked then ui.icons.Checkmark else if r.passed then ui.icons.Circle else if busy then ui.icons.Play else if ended r || r.state == Rejected then ui.icons.Cross else ui.icons.Circle) look.colors.text
       ui.cuttitle r.program look.colors.text ui.Start
       var note = verdict r
-      if views.all[v].source == views.PERSONAL && !views.exact v then data.add (ref note) (if current v r.revision then ", this version" else ", an earlier save")
+      if !views.exact v then {
+        if views.all[v].source == views.PERSONAL then data.add (ref note) (if current v r.revision then ", this version" else ", an earlier save") else {
+          data.add (ref note) ", in "
+          data.add (ref note) (branchof v)
+        }
+      }
       ui.label note look.colors.quiet 11 false
     }
     if p.clicked then {
@@ -715,8 +764,8 @@ fn row pane ref files.Browser, v int, r ref Result = {
       if r.text.len > 0 then ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well } {
         ui.para r.text look.colors.text
       }
-      if r.text.len == 0 && ended r then ui.para "It printed nothing." look.colors.quiet
-      if r.cut then ui.para "It printed more than is shown here." look.colors.quiet
+      if r.text.len == 0 && !r.cut && ended r then ui.para "It printed nothing." look.colors.quiet
+      if r.cut then ui.para (if r.state == Rejected || r.state == Refused then "There is more than is shown here." else "It printed more than is shown here.") look.colors.quiet
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then {
         let i = projects.find r.filesystem
         let made = if i < 0 then -1 else projects.reveal i r.revision

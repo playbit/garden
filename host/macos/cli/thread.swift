@@ -228,7 +228,7 @@ func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], r
 // at one revision, and answers a request at once, so a run is asked for
 // until it has ended.
 let TESTS_RESULTS: UInt32 = 1, TESTS_RUN: UInt32 = 2, TESTS_STOP: UInt32 = 3, TESTS_REVIEW: UInt32 = 4
-let TEST_NAME_MAX = 128, TEST_MESSAGE_MAX = 1024, TEST_SECONDS = 60, TEST_MIB = 256
+let TEST_NAME_MAX = 128, TEST_MESSAGE_MAX = 1024, TEST_MESSAGE_LINES = 12, TEST_SECONDS = 60, TEST_MIB = 256
 let testStates = ["?", "building", "running", "exited", "faulted", "stopped", "rejected", "unknown", "refused", "review"] // AGENT_TEST_*
 
 // AGENT_TESTS_*, and what an AGENT_FILES_* means here.
@@ -242,6 +242,7 @@ let testsRefusals: [Int64: String] = [
     -323: "no runs are left. The person can allow more on the branch's page. Say so in the conversation and stop",
     -324: "another test is running, of this branch or of another. Try again when it has ended",
     -325: "no test of that revision ended on this branch, so there is nothing to review. Test it first",
+    -326: "Main has that revision already, so there is nothing to review and nobody was asked",
 ]
 
 struct TestRecord { // struct agent_thread_test and its texts
@@ -282,10 +283,10 @@ struct TestRecord { // struct agent_thread_test and its texts
     }
     var lines: [String] {
         ["run \(run): \(oneLine(program)) at revision \(revision): \(verdict)"]
-            + (text.isEmpty ? [] : [text]) + (flags & 2 != 0 ? ["more was printed than is shown"] : [])
+            + (text.isEmpty ? [] : [text]) + (flags & 2 != 0 ? [state == "rejected" || state == "refused" ? "there is more than is shown" : "more was printed than is shown"] : [])
     }
     var json: [String: Any] {
-        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0,
+        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0,
          "revision": revision, "input": input, "base": base, "text": text]
             .merging(state == "exited" ? ["code": Int(code)] : [:]) { a, _ in a }
     }
@@ -296,6 +297,7 @@ func threadTestsRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, run: In
     let name = Array(program.utf8), text = Array(message.utf8)
     if name.count > TEST_NAME_MAX { throw Failure("the program's name is \(name.count) bytes: at most \(TEST_NAME_MAX)") }
     if text.count > TEST_MESSAGE_MAX { throw Failure("the message is \(text.count) bytes: at most \(TEST_MESSAGE_MAX)") }
+    if text.filter({ $0 == 10 }).count >= TEST_MESSAGE_LINES { throw Failure("the message has more than \(TEST_MESSAGE_LINES) lines") }
     guard run >= 0, let number = UInt32(exactly: run) else { throw Failure("run: a run's number") }
     var id = [UInt8](repeating: 0, count: 32)
     if let revision {

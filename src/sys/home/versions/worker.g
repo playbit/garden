@@ -17,7 +17,8 @@ type Start = rec
 -- to choose. said is why none ran. input names the files that Source was
 -- given. For a test base is what this version and Main share. Once it runs
 -- size bytes of the memory in Start are the lines that its source says it
--- prints, and more says that they are not all there.
+-- prints, and more says that they are not all there. cut says that said is
+-- only the start of what there was to say.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
@@ -29,7 +30,8 @@ type Report = rec
   input std.fs.Digest,
   base std.fs.Digest,
   size int,
-  more bool
+  more bool,
+  cut bool
 
 fn main start Start = {
   var s = start
@@ -78,7 +80,8 @@ fn run start ref Start -> Report = {
   }
 }
 
--- What the gateway answers when Source refused the build (INIT_E_BUILD).
+-- What the gateway answers when Source refused the build (INIT_E_BUILD),
+-- also when the compiler took too long. What it said tells them apart.
 const REJECTED int = -37
 
 fn untested answer int -> str = if answer == REJECTED then "This could not be built." else if answer == -5 then "There is no room to run a test now." else "This was built, but it could not be started. A test gets no window, no files and no other access."
@@ -98,7 +101,9 @@ fn stopped status std.fs.Status -> Report = {
 }
 
 fn note r ref Report, text str = {
-  for b in text[0..look.fit text std.gateway.TEST_OUTPUT_MAX] { push r.said b }
+  let end = look.fit text std.gateway.TEST_OUTPUT_MAX
+  for b in text[0..end] { push r.said b }
+  r.cut = end < text.len
 }
 
 fn first names str -> int = {

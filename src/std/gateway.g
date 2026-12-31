@@ -543,6 +543,7 @@ type TestsOp = enum#u32 TestsResults#1 | TestsRun#2 | TestsStop#3 | TestsReview#
 
 const TEST_NAME_MAX int = 128
 const TEST_MESSAGE_MAX int = 1024
+const TEST_MESSAGE_LINES int = 12
 const TEST_OUTPUT_MAX int = 2048
 const TEST_REVIEW u32 = 9
 const TEST_PASSED u32 = 1
@@ -559,6 +560,7 @@ const TESTS_STALE int = -322
 const TESTS_SPENT int = -323
 const TESTS_BUSY int = -324
 const TESTS_UNTESTED int = -325
+const TESTS_MERGED int = -326
 
 -- A thread request, decoded, with what follows its fields beside it.
 type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte | Files q ThreadFiles, text arr byte | Tests q ThreadTests, text arr byte

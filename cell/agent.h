@@ -480,20 +480,24 @@ struct agent_thread_test {
 #define AGENT_TEST_REVIEW   9 /* no run: the person was asked to review revision. run tested it, */
                               /* and the text is the message */
 
-#define AGENT_TEST_PASSED  1 /* exit code 0, and all it printed is what its source says */
-#define AGENT_TEST_CUT     2 /* the text has only the end of what was printed */
+#define AGENT_TEST_PASSED 1 /* exit code 0, and nothing it printed differs from what its source */
+                            /* says. Without CHECKED its source says nothing about that */
+#define AGENT_TEST_CUT \
+    2 /* the text has only the end of what was printed, or the start of what is wrong */
 #define AGENT_TEST_LATE    4 /* stopped because its time was up */
 #define AGENT_TEST_CHECKED 8 /* all it printed was compared with what its source says */
 
-#define AGENT_TEST_NAME_MAX    128
-#define AGENT_TEST_MESSAGE_MAX 1024
-#define AGENT_TEST_OUTPUT_MAX  2048
+#define AGENT_TEST_NAME_MAX      128
+#define AGENT_TEST_MESSAGE_MAX   1024
+#define AGENT_TEST_MESSAGE_LINES 12 /* so that the person's page stays in sight */
+#define AGENT_TEST_OUTPUT_MAX    2048
 
 #define AGENT_TESTS_DENIED   (-321) /* the person does not let agents run tests here */
 #define AGENT_TESTS_STALE    (-322) /* the branch is no longer at that revision */
 #define AGENT_TESTS_SPENT    (-323) /* no runs are left until the person allows more */
 #define AGENT_TESTS_BUSY     (-324) /* Home runs another test. It runs one at a time */
 #define AGENT_TESTS_UNTESTED (-325) /* no test of that revision ended on this branch */
+#define AGENT_TESTS_MERGED   (-326) /* Main has that revision, so there is nothing to review */
 
 /* A text of a thread, whichever way it goes, at most what one message of
  * the home's Channel holds beside a THREAD_MESSAGE's header and fields,

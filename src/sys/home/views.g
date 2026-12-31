@@ -607,13 +607,15 @@ fn view pane ref files.Browser, w int = {
     if n.kind == State then {
       review.standing pane n.view
       versions.runlist pane n.view
-      tests.requests pane n.view
     }
   }
   if n.kind == State then {
     agents.view n.view
     tests.view n.view
-    ui.box { w = ui.FILL, padx = 20, gap = 6 } { tests.list pane n.view }
+    ui.box { w = ui.FILL, padx = 20, gap = 6 } {
+      tests.requests pane n.view
+      tests.list pane n.view
+    }
   }
   if n.state == data.Unasked then want id
   let closed = n.kind != Project && all[n.view].closed
