@@ -162,6 +162,60 @@ Choose the smallest replacement that serves the edit.
 None requires moving a live stack, patching instructions or transferring
 arbitrary capabilities between revisions.
 
+### D0. One change through Garden alone
+
+**First daily use, toward [M14](project.md#6-milestones-after-m0).**
+I give an agent a branch of Garden and ask it to fix a bug in `std.fs`.
+It reads the design, writes a failing regression test, fixes the bug,
+runs the affected tests and submits the change for review. I can open
+the revision it tested and repeat the failure on the earlier one.
+Another agent can work on Home at the same time.
+
+After provisioning, the agent needs only `garden` over CLI or MCP.
+On a Mac the VM runs Garden. No checkout, Make, Python, host language
+tools or build daemon on the agent's machine. No hidden shell build
+behind an MCP call. On hardware the same work runs locally. The
+development program takes the same inputs from an editor inside Garden.
+
+```mermaid
+flowchart LR
+  A[Agent] -->|garden MCP| B[Assigned project branch]
+  E[Editor in Garden] -->|Save| B
+  B -->|Pin directory revision| P[Prepare selected roots]
+  G[Owner] -->|Bounded execution grant| T[G supervisor]
+  P -->|Prepared programs| T
+  T -->|Fresh resources per run| C[Test cells]
+  C -->|Output and exact completion| T
+  B -->|Base and proposed revision| R[Review]
+  T -->|Results for that revision| R
+  R -->|Approved changes| X[Git export]
+```
+
+Keep one warm development Garden for compatible work. Give each agent
+its own branch and bound total CPU and memory across agents. Keep the
+installation, project and review history through shutdown. Prepared
+state is disposable. Run each compiler job and test in a fresh cell.
+Give a test private mutable resources, including any writable directory.
+Account for descendants and release temporary grants even on cancellation.
+Only a test explicitly exercising retained state gets it across runs.
+
+Start with a versioned foundation, working compiler, target inputs and
+runtime already installed. An ordinary G edit must leave them alone.
+Try a new compiler beside the working one with isolated results.
+Boot and recovery tests need disposable instances. Test a changed
+foundation on the candidate itself. Keep native builds and host
+integration checks with their owners while those dependencies remain.
+An external builder can bridge this period. [Full self-hosting](lang_plan.md#what-d5-and-d6-must-prove)
+still requires rebuilding and recovering locally on physical hardware.
+
+**Switch when proven.** Start with one real change, then concurrent
+branches, then a representative suite. Record the fraction of G changes
+completed entirely through Garden, including review submission, and every
+reason for leaving it. Once repeatable, change the default G workflow
+in [AGENTS.md](../AGENTS.md) and retire each superseded host driver
+with its last caller. Keep foundation build, Hello and integration
+qualification in CI and on their target machines.
+
 ## Booting a staged system offline
 
 **G bootstrap, v4.** A successful stage leaves everything needed for

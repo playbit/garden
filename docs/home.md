@@ -2330,6 +2330,12 @@ Garden's own source there (`garden mcp project`). It cannot press
 buttons or start programs. Without the grant the agent port says only
 that such a conversation exists and how many messages it has.
 
+**Planned for [D0](system.md#d0-one-change-through-garden-alone).**
+Keep **Let Agents Edit** as it is. Separately let the owner grant
+[bounded runs](m6.md#developing-through-garden) on this branch. Show the
+tested revision beside the review. If a newer edit arrives, keep the
+old result with the old revision. A local run must work offline.
+
 In a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, except **Let
 Agents Edit**. Home ignores a click there if an agent, or another program
