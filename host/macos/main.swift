@@ -1499,6 +1499,11 @@ final class Delegate: NSObject, VZVirtualMachineDelegate, VZVirtioConsoleDeviceD
         if standalone != nil && CommandLine.arguments.count == 1 && !shuttingDown && !(agent?.haltWasAsked ?? false) { standaloneStopped() }
         standaloneExit(0) // exit, and by itself the pid file with it
     }
+    func virtualMachine(_ vm: VZVirtualMachine, networkDevice: VZNetworkDevice,
+                        attachmentWasDisconnectedWithError error: Error) {
+        FileHandle.standardError.write(
+            "vzrun: network: the interface failed: \(error.localizedDescription)\n".data(using: .utf8)!)
+    }
     func virtualMachine(_ vm: VZVirtualMachine, didStopWithError error: Error) {
         runLock.withLock { guestRuns = false }
         DispatchQueue.main.async {
@@ -1526,7 +1531,13 @@ func startVM() {
     }
     runLock.withLock { guestRuns = true }
     vmQueue.async {
-        vm.start(completionHandler: didStart)
+        let silentBefore = network ? silentVmenets() : []
+        vm.start { result in
+            if network, case .success = result {
+                watchNetwork(vm, queue: vmQueue, before: silentBefore, tries: 3)
+            }
+            didStart(result)
+        }
     }
     if let seconds = pauseSeconds {
         // The guest's counter stops while the VM is paused, as it does while

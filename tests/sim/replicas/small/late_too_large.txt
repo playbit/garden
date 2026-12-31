@@ -1,0 +1,16 @@
+# Devices 1 and 2 save on Anna after device 0 closed it. The work of each fits,
+# and both together do not. So nobody can open what is offered, or go on from
+# it.
+# fails: late work too large
+0 save Main a 0
+0 save Main b 0
+0 save Main c 0
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+2 sync 0 0
+0 close Anna
+1 save Anna d/a 0
+1 save Anna d/b 0
+2 save Anna d/a 0
+2 save Anna d/b 0

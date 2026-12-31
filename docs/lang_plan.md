@@ -281,6 +281,7 @@ Each demonstration should leave the current system usable.
 
 | Step | Acceptance |
 |---|---|
+| D0 | [One change through Garden alone](system.md#d0-one-change-through-garden-alone). Give an agent a project branch and bounded compute. Fix, test and submit a real G change using only `garden` on the client. |
 | D1 | [Run an edited draft](source_plan.md#run-a-draft-locally) inside Garden with the Mac agent disabled. |
 | D2 | Debug and restart a [desktop inside a window](scene.md#a-desktop-in-a-window) from the surrounding desktop. |
 | D3 | [Replace Home](scene.md#who-manages-windows) while the same two clients keep running. |
