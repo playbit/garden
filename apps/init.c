@@ -4249,14 +4249,18 @@ static bool candidate_named(const uint8_t hash[32]) {
         && !memcmp(hash, h->programs[s->count].binary, 32);
 }
 
-/* What a cell or this request uses, whichever of its entries that is. */
-static bool in_use(const uint8_t hash[SHA256_SIZE]) {
-    return running_binary(hash) || candidate_named(hash)
-        || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
+/* What this request uses, and copies from one entry to the other. */
+static bool request_names(const uint8_t hash[SHA256_SIZE]) {
+    return candidate_named(hash) || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
+}
+
+/* What an older init, or Bedrock's boot of a slot, can look up by itself. */
+static bool older_needs(const uint8_t hash[SHA256_SIZE]) {
+    return pins_naming(hash) != 0 || slot_named(hash);
 }
 
 static bool rooted(const uint8_t hash[SHA256_SIZE]) {
-    return in_use(hash) || pins_naming(hash) != 0 || slot_named(hash);
+    return request_names(hash) || older_needs(hash) || running_binary(hash);
 }
 
 static int64_t object_holding(const uint8_t hash[SHA256_SIZE]);
