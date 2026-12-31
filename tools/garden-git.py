@@ -16,8 +16,8 @@ import functools
 import hashlib
 import os
 from pathlib import Path
-import posixpath
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -32,7 +32,7 @@ class Refused(Exception):
 
 
 def git(*args, data=None, index=None, ok=(0,)):
-    # Attributes and filters never apply: only these plumbing commands run.
+    # Only merge-tree reads attributes. No filter converts a file's bytes.
     # A path that a Mac or Windows checkout would take for .git is refused.
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_LITERAL_PATHSPECS")}
     if index:
@@ -53,7 +53,9 @@ def commit_id(name):
 
 
 def show(path):
-    return path.decode(errors="backslashreplace")
+    """A path on one line. Its name comes from an agent and may hold a newline or ESC."""
+    text = path.decode(errors="backslashreplace")
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in text)
 
 
 def listing(tree):
@@ -126,6 +128,8 @@ def write(tree, directory):
     if os.path.lexists(directory):
         raise Refused(f"{directory}: already exists")
     entries = listing(tree)
+    # A name that propose would refuse is refused here, before Garden has it.
+    tree_of(entries, {}, {blob for _, blob in entries.values()})
     blobs = git("cat-file", "--batch", data="".join(blob + "\n" for _, blob in entries.values()).encode())
     partial = Path(tempfile.mkdtemp(prefix=f".{directory.name}.partial-", dir=directory.parent))
     try:
@@ -180,12 +184,20 @@ def modes(old, files, stated):
     return result
 
 
-def check_link(path, target):
-    """A new target stays inside the tree. Nothing here ever follows it."""
-    text = target.decode(errors="replace")
-    end = posixpath.normpath(posixpath.join(posixpath.dirname(show(path)), text))
-    if not text or re.search(r"[\0\n]", text) or text.startswith("/") or end.split("/")[0] == "..":
-        raise Refused(f"{show(path)}: the symlink target {text!r} does not name a path in the tree")
+def check_link(path, target, entries):
+    """A new target is a path of the tree, through no other symlink. Nothing here follows it."""
+    at = path.split(b"/")[:-1]
+    inside = target and not target.startswith(b"/")
+    for part in target.split(b"/"):
+        if part == b"..":
+            inside = inside and at
+            at = at[:-1]
+        elif part not in (b"", b"."):
+            at.append(part)
+        inside = inside and entries.get(b"/".join(at), (None,))[0] != SYMLINK
+    end = b"/".join(at)
+    if not inside or not any(other == end or other.startswith(end + b"/") for other in entries):
+        raise Refused(f"{show(path)}: the symlink target {show(target)} is not a path in the tree")
 
 
 def tree_of(entries, files, known):
@@ -229,7 +241,7 @@ def propose(args):
     new = {path: (mode, blob_id(files[path][0])) for path, mode in modes(old, files, stated).items()}
     for path, entry in new.items():
         if entry[0] == SYMLINK and entry != old.get(path):
-            check_link(path, files[path][0])
+            check_link(path, files[path][0], new)
 
     tree = tree_of(new, files, {blob for _, blob in old.values()})
     print(f"base {base}\ntree {tree}")
@@ -243,10 +255,15 @@ def propose(args):
             note = f" was {old[path][0]}" if letter == "M" and mode != old[path][0] else ""
             print(f"{letter} {mode} {show(path)}{note}")
 
-    message = git("interpret-trailers", "--trailer", f"Garden-Revision: {args.revision}",
-                  data=Path(args.message).read_bytes().rstrip() + b"\n")
+    message = Path(args.message).read_bytes().strip() + b"\n"
+    if message == b"\n":
+        raise Refused(f"{args.message}: no message")
+    message = git("interpret-trailers", "--no-divider", "--if-exists", "replace",
+                  "--trailer", f"Garden-Revision: {args.revision}", data=message)
     # The branch is the only thing published, once, and never moved.
-    existing = line("for-each-ref", "--format=%(objectname)", branch)
+    # The pattern also matches the branches under fix/ when asked for fix.
+    refs = dict(row.split() for row in line("for-each-ref", "--format=%(refname) %(objectname)", branch).splitlines())
+    existing = refs.get(branch)
     if existing:
         header, _, text = git("cat-file", "commit", existing).partition(b"\n\n")
         lines = header.decode(errors="replace").split("\n")
@@ -283,8 +300,8 @@ def merge(args):
         merged, upstream = write(tree, args.directory), listing(onto)
         print("review and run this candidate, then propose it on the new base")
         for path in sorted(merged):
-            if merged[path][0] != upstream.get(path, (FILE,))[0]:
-                print(f"--mode {merged[path][0]} {show(path)}")
+            if merged[path][0] != upstream.get(path, (None,))[0]:
+                print(f"--mode {merged[path][0]} {shlex.quote(show(path))}")
 
 
 def main():
@@ -309,6 +326,7 @@ def main():
     p.add_argument("directory")
     p.set_defaults(run=merge)
     args = parser.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")
     try:
         args.run(args)
     except (Refused, OSError) as error:

@@ -3262,8 +3262,11 @@ directory. Until a project can be exported, use a copy of the seeded
 directory. The tool has these rules:
 
 - A directory holds each path's exact Git bytes as an ordinary file, and a
-  symlink as a file with its target. No attribute or filter applies. The
-  tool follows no link.
+  symlink as a file with its target. No filter converts them. The tool
+  follows no link.
+- `after` is committed as it is. Nothing in a directory says which revision
+  it came from or that it is whole, so take it from an export that finished,
+  and read the `A`, `M` and `D` lines before you push.
 - `before` must be the base commit byte for byte. A revision that started
   from another commit is refused, since its difference would take back what
   upstream did in between.
@@ -3271,10 +3274,10 @@ directory. The tool has these rules:
   with `--mode 100755 PATH`. This is required for new paths when an
   executable or symlink is gone, as after a rename, and for a new file that
   starts with `#!`.
-- Links, pipes, empty folders, `.git`, names that are not UTF-8, submodules
-  and new symlink targets outside the tree are refused by name. So is a
-  seed that the disk cannot hold, such as two names that differ in case on
-  a Mac.
+- Links, pipes, empty folders, `.git`, names that are not UTF-8 and
+  submodules are refused by name. So is a new symlink whose target is not a
+  path in the tree or goes through another symlink, and a seed that the
+  disk cannot hold, such as two names that differ in case on a Mac.
 - The new branch appears last, with the whole commit. After an interruption
   run the same command again. It returns the commit it already made and
   never replaces another. The checkout, its index and other branches stay
@@ -3289,10 +3292,15 @@ tools/garden-git.py merge fix origin/main candidate
 ```
 
 When the merged tree is the one that was reviewed, it says so. Otherwise it
-writes the merged files to `candidate` and commits nothing. Import them on a
-Garden branch, review and run that revision, then `propose` it with
-`--base origin/main` and the `--mode` options that `merge` printed. When both
-sides changed the same lines it names the files. Seed the newer commit and
+writes the merged files to `candidate` and commits nothing. Then:
+
+1. Seed `origin/main` and bring it into the project as the new base.
+2. Import `candidate` on a Garden branch. Review and run that revision.
+3. `propose` it with `--base origin/main`, the new base as `before`, and the
+   `--mode` options that `merge` printed.
+
+Git does this merge, with the merge attributes and settings of the checkout.
+When it finds a conflict the tool names the files. Seed the newer commit and
 [settle them in Garden](#reviewing-a-branch-in-home).
 
 `python3 tests/garden-git.py` takes 20 seconds. It checks each rule in

@@ -7,6 +7,7 @@ commit holds. The last case is this checkout's own tree at HEAD.
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -148,6 +149,22 @@ def round_trip(tmp):
 
     # Asked again, the same answer. A different proposal never takes its place.
     assert repo.propose(base, before, after) == out
+    message = repo.message.read_bytes()
+    repo.message.write_bytes(b"Say goodbye\n")
+    repo.propose(base, before, after, refused="already holds another commit")
+    # The rule line would end the message for git interpret-trailers.
+    repo.message.write_bytes(b"Say hello\n\n---\n\nMore.\n\nGarden-Revision: old\n")
+    repo.propose(base, before, after, "again")
+    assert repo.git("log", "-1", "--format=%(trailers:key=Garden-Revision,valueonly)", "again") == REVISION
+    assert "old" not in repo.git("log", "-1", "--format=%B", "again")
+    repo.message.write_bytes(b"\n")
+    repo.propose(base, before, after, "empty", refused="no message")
+    repo.message.write_bytes(message)
+    other = repo.git("commit-tree", "-m", "The same files", base + "^{tree}")
+    repo.propose(other, before, after, refused="already holds another commit")
+    # A branch under the name is another branch, and Git cannot hold both.
+    repo.propose(base, before, after, "deep/one")
+    repo.propose(base, before, after, "deep", refused="git update-ref")
     (after / "src/a.g").write_bytes(b"later\n")
     repo.propose(base, before, after, refused="already holds another commit")
     assert "commit " + repo.git("rev-parse", "fix") in out
@@ -172,9 +189,16 @@ def mode_changes(tmp):
     repo.propose(base, before, after, "bits", modes=[("100755", "src/b.g")])
     assert repo.changes(base, "bits")[0].split()[:2] == [":100644", "100755"]
     (after / "src/b.g").chmod(0o644)
-    (after / "alias").write_bytes(b"src/b.g")
-    repo.propose(base, before, after, "link", modes=[("120000", "alias")])
-    assert repo.git("ls-tree", "link", "alias").startswith("120000")
+    (after / "src/alias").write_bytes(b"../src/./b.g")
+    (after / "folder").write_bytes(b"src/std")
+    repo.propose(base, before, after, "link", modes=[("120000", "src/alias"), ("120000", "folder")])
+    assert repo.git("ls-tree", "link", "src/alias").startswith("120000")
+
+    # A name from an agent prints on one line and moves no cursor.
+    (after / "z\ncommit 0\x1b[1A\u202e").write_bytes(b"")
+    out = repo.propose(base, before, after, "names", modes=[("120000", "src/alias"), ("120000", "folder")],
+                       env={"PYTHONIOENCODING": "ascii"})
+    assert "\nA 100644 z\\ncommit 0\\x1b[1A\\u202e\n" in out and "\x1b" not in out, out
 
 
 def refusals(tmp):
@@ -191,7 +215,8 @@ def refusals(tmp):
         change(copy)
         repo.propose(base, before, copy, modes=modes, refused=refused)
         assert repo.branches() == refs, refused
-        subprocess.run(["rm", "-rf", copy], check=True)
+        (copy / "src").chmod(0o755)
+        shutil.rmtree(copy)
 
     def link(target):
         return lambda copy: (copy / "fixtures/license").write_bytes(target)
@@ -209,10 +234,17 @@ def refusals(tmp):
         def hidden(copy):
             (copy / name).mkdir()
             (copy / name / "config").write_bytes(b"[core]\n")
-        case(name + "/config: Git does not take this path", hidden)
-    for target in (b"", b"/etc/passwd", b"../../key", b"../secret\n", b"../a/../../../key"):
-        case("does not name a path in the tree", link(target))
-    case("does not name a path in the tree", lambda copy: (copy / "l").write_bytes(b"../x"), [("120000", "l")])
+        case(name.replace("\u200c", "\\u200c") + "/config: Git does not take this path", hidden)
+    for target in (b"", b"/etc/passwd", b"/src/b.g", b"../../key", b"../../secret", b"../secret\n",
+                   b"../src/../../../key", b"../.git/config", b"..", b"../absent"):
+        case("is not a path in the tree", link(target))
+
+    def through(copy):
+        (copy / "up").write_bytes(b"src/std")
+        (copy / "l").write_bytes(b"up/../secret")
+    case("l: the symlink target", through, [("120000", "up"), ("120000", "l")])
+    if os.getuid():
+        case("Permission denied", lambda copy: (copy / "src").chmod(0))
     repo.tool("propose", "--base", base, "--revision", "5e" * 32, "--message", repo.message, "--branch", "fix",
               before, after, refused="--revision takes")
     repo.propose(base, before, after, branch="a..b", refused="check-ref-format")
@@ -241,6 +273,11 @@ def refusals(tmp):
     for refused, rows in odd.items():
         repo.tool("seed", committed(rows), repo.tmp / "odd", refused=refused)
         assert not [p for p in repo.tmp.iterdir() if "odd" in p.name], "part of a seed was left"
+    inner = repo.git("mktree", data=f"100644 blob {blob}\tconfig\n".encode())
+    outer = repo.git("mktree", data=f"040000 tree {inner}\t.git\n".encode())
+    repo.tool("seed", repo.git("commit-tree", "-m", "Odd", outer), repo.tmp / "odd",
+              refused=".git/config: Git does not take this path")
+    assert not (repo.tmp / "odd").exists()
     assert repo.branches() == refs
 
 
@@ -273,6 +310,21 @@ def moved_upstream(tmp):
     assert "tree " + repo.git("rev-parse", "fix-2^{tree}") in out, "what was reviewed is not what was committed"
     repo.git("reset", "-q", "--hard", "fix-2")
     assert "upstream has this change" in repo.tool("merge", "fix", "main", repo.tmp / "unused")
+
+    # Every path that upstream lacks gets its mode, since propose will ask.
+    repo.git("reset", "-q", "--hard", base)
+    second = repo.tmp / "second"
+    shutil.copytree(before, second)
+    (second / "run.sh").rename(second / "it's.sh")
+    (second / "note").write_bytes(b"")
+    stated = [("100644", "it's.sh"), ("100644", "note")]
+    repo.propose(base, before, second, "second", modes=stated)
+    onto = repo.commit({"Makefile": b"new:\n"})
+    out = repo.tool("merge", "second", onto, repo.tmp / "candidate-2")
+    words = [shlex.split(row) for row in out.splitlines() if row.startswith("--mode")]
+    assert words == [["--mode", *pair] for pair in stated], out
+    repo.tool("seed", onto, repo.tmp / "now-2")
+    repo.propose(onto, repo.tmp / "now-2", repo.tmp / "candidate-2", "second-2", modes=[w[1:] for w in words])
 
     # Both changed one line, then one side removed the file.
     repo.git("reset", "-q", "--hard", base)

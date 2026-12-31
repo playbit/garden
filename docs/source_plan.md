@@ -272,8 +272,8 @@ it if the merge changed the inputs.
 Use a single integration checkout while GitHub holds upstream. Import
 a known commit as the project base. Edit only the Garden branch. [Carry the
 reviewed revision to Git](running.md#send-a-garden-revision-to-git) with
-[garden-git.py](../tools/garden-git.py), which commits exactly the tree
-that was reviewed, on the commit it started from. If upstream moved, keep
+[garden-git.py](../tools/garden-git.py), which commits the exported files
+as they are, on the commit they started from. If upstream moved, keep
 the proposal, take the merged candidate back into Garden, and review and
 run it there. No live two-way mirror or Git credentials in a test.
 
