@@ -15,11 +15,10 @@
 -- it is a new one, which ends the other.
 -- Four surfaces a scene, the ended ones too.
 -- A surface of another scene ends them all; and a host ends every one.
--- An end that did not go, its program's queue being full, is kept and
--- goes at the next telling, once though the surface was deleted, put
--- and ended again meanwhile; one whose surface was deleted since is
--- told to nobody. A frame is asked for once for what was ended. A list
--- of ends that is full of surfaces deleted since has room for the next.
+-- An end is told once, though its surface was deleted, put and ended
+-- again before the telling; one whose surface was deleted since is told
+-- to nobody. A frame is asked for once for what was ended. A list of ends
+-- that is full of surfaces deleted since has room for the next.
 -- An ended surface takes nothing of the pointer in the frame that still
 -- shows it, and that frame is no chain. A scene's surfaces are counted
 -- through deletes, a put as another kind and back, and a scene's end.
@@ -156,20 +155,17 @@ fn main = {
   assert !desktop.chainkey (pressed 33 1) && !desktop.chainkey (pressed 33 0)
   let fwdtx, _ = channel host.Fwd
   var peers = host.PeerCaps { fwdtx = fwdtx }
-  peers.txs[1] = Some (deaf ())
-  host.dirty = false
-  host.tellends peers
-  assert host.dirty && store.nends == 1
-  host.dirty = false
-  host.tellends peers
-  assert !host.dirty && store.nends == 1
   assert store.delete 1 7 && store.put 1 { id = 7, kind = scene.Surface, w = 9, h = 9 } "" 0 ok == ok
   store.endall ()
   assert store.nends == 1
   let tx, rx = channel scene.Msg 2
   peers.txs[1] = Some tx
+  host.dirty = false
   host.tellends peers
   assert host.dirty && store.nends == 0
+  host.dirty = false
+  host.tellends peers
+  assert !host.dirty
   let heard = try decode scene.Ended (try recv rx)
   assert heard.kind == scene.MsgEnded && heard.node == 7 && select {
     recv rx _ => false
@@ -222,12 +218,6 @@ fn main = {
   store.clearnodes 1
   store.nends = 0
   print "scene_surface: a surface was placed over everything, kept on the display and out of its parent's clip; a new one ended the others but those it is in; an ended one stayed away until it was put anew; a fifth was refused; a key pressed while one showed was the compositor's until it was up\n"
-}
-
--- A program's Channel that takes nothing: its reader is gone.
-fn deaf -> wchan std.scene.Msg = {
-  let tx, _ = channel std.scene.Msg 2
-  tx
 }
 
 -- Key code as the input port says it: value 1 pressed, 2 repeated, 0 up.

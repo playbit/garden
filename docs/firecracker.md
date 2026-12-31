@@ -68,8 +68,8 @@ python3 run.py --dir r1 --store store Image hello.cpio "-- /hello"
 - **A staged system** boots from its store with `root.cpio` and the line
   `system=ROOT`. [`stage.py`](../tests/firecracker/stage.py) stages one on a
   Mac, where the trusted build is. The root is the caller's choice and the
-  boot no [verified installation](source-build.md#verified-installations): an
-  earlier copy of the store, put back, boots just as well.
+  boot is not a [verified installation](source-build.md#verified-installations):
+  an earlier copy of the store, put back, boots just as well.
 - **RUN/agent.sock** carries the guest's [agent records](../cell/agent.h).
   [`agentport.py`](../host/firecracker/agentport.py) shares the one guest
   stream among up to 32 clients, a request at a time, as `vzrun` does.
@@ -151,3 +151,27 @@ another machine through a forwarded socket.
 python3 run.py --dir r2 --store scratch --memory 2048 --timeout 0 Image compiler.cpio "peer=0 first=1 -- /batch /first"
 python3 tools/native-build.py --connect peer.sock --jobs 1 --tree src --out DIR tests.hello.main
 ```
+
+## One disposable parent
+
+[`parent.py`](../host/firecracker/parent.py) launches a single Graviton EC2
+instance ready for sandboxes and takes it down. **It spends money.** Agree
+the account, the region and the limit first.
+
+```sh
+python3 host/firecracker/parent.py up --profile P --region R --subnet S
+python3 host/firecracker/parent.py down --profile P --region R
+```
+
+`up` refuses to run while an earlier parent exists and prints the ssh command
+of the new one. The machine powers off by its own timer `--minutes` after its
+first boot, and powering off terminates it with its disk. Until `up` has seen
+that timer, `up` is what ends the machine, whether it fails or is stopped. If
+this Mac is cut off in those first minutes, run `down` as soon as it is back.
+`down` ends the machine at once and fails unless nothing is left in that
+region of that account.
+
+Nitro sets sandbox memory aside at boot (`nitro_enclaves.mempool=` on the
+parent's kernel line) and gives a VM all of its RAM and vCPUs from its start
+to its end. `/dev/nitro_enclaves` belongs to root: use `sudo`, or give the
+file's group to the login that `garden host` runs as.
