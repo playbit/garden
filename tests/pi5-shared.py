@@ -83,6 +83,14 @@ def exercise(profile):
     with upgrade.machine(profile, installed=True, desktop=b) as (garden, _):
         assert "trial: root " + edited in garden("roots")
     second = shared.confirm(profile, b, edited)
+    # Only B's slots name its edited Home and the frame that Home starts.
+    # Save that frame from A, release it and collect. B's own entry must
+    # survive, as the boots of B below show.
+    with upgrade.machine(profile, installed=True, desktop=a) as (garden, _):
+        garden("start", garden("src", "hash", "main", "sys.home.frame.main").split()[1], "mine", "client")
+        assert "pin app/mine: " in garden("binaries")
+        garden("unpin", "app/mine")
+        garden("collect")
     for image, expected in ((a, initial), (b, second), (a, initial)):
         with upgrade.machine(profile, installed=True, desktop=image) as (garden, _):
             assert upgrade.selection(garden("roots"), expected["root"], True) == expected

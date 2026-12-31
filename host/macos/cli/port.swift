@@ -53,6 +53,7 @@ let AGENT_PUSH_MORE: Int64 = 2 // cell/agent.h: a PUSH's piece was taken and is 
 let PIN_NAME_MAX = 240 // INIT_PIN_NAME_MAX
 let INIT_E_NOGBOOT: Int64 = -41
 let INIT_E_NOBINARY: Int64 = -32, INIT_E_TOOBIG: Int64 = -33, INIT_E_ROLE: Int64 = -34
+let INIT_E_INCOMPLETE: Int64 = -45
 let INIT_E_ASSETS: Int64 = -35
 let SYS_E_FULL: Int64 = -5, KV_E_CORRUPT: Int64 = -71
 let SYS_E_INVALID: Int64 = -1, SYS_E_BUSY: Int64 = -7
@@ -1980,6 +1981,7 @@ func start(_ c: Connection, hash program: String, label: String, client: Bool, d
         throw Failure(sourceRefusal(c, result))
     case -36: throw Failure("\(hash): no kept build, and nothing here can make one: this boot is not a verified installation, its Source is not the one its image names, or its installation has no compiler")
     case -37: throw Failure("\(hash): checked build failed verification")
+    case INIT_E_INCOMPLETE: throw Failure("\(label) is saved, but a part of it is missing or damaged, so it was not started: garden console names the part. garden push the same bytes, or garden run the program again to save it anew")
     case INIT_E_TOOBIG: throw Failure("\(hash): the program's built binary is larger than the 16,777,184 bytes a build gives init")
     case INIT_E_NOBINARY: throw Failure("the binary cache holds no binary \(hash): garden push it first")
     case SYS_E_FULL: throw Failure("\(hash): the start was refused (-5): no free cell slot, label pin or requested service port, the starts waiting for a slot at their limit, all 16 binary objects in use by live cells and cells they spawned, or a binary whose static data the machine's memory or the slot's share of memory does not hold")
@@ -2029,6 +2031,7 @@ func collect(_ c: Connection) throws -> (deleted: Int64, us: UInt64) {
     if result == SYS_E_INVALID {
         throw Failure("the collection was refused (-1), and nothing was deleted: a slot of the boot space holds a root this init cannot read, another version's or one whose line has a word it does not know, and it cannot tell which binaries that root names")
     }
+    if result == INIT_E_INCOMPLETE { throw Failure("the collection was refused (-45), and nothing was deleted: the record of a saved program is damaged, so what it keeps is not known. garden binaries shows the pins; start that program anew or garden unpin it") }
     if result == -36 { throw Failure("collection needs a verified installation to authenticate cached dependencies") }
     if result == SYS_E_FULL { throw Failure("the collection was refused (-5), and deleted no binary: the store's device is too full to retire a binary or to write the cache's map, or the cache's compiled rows reach more than 4,096 keys. For a full device, garden collect again once the store has reclaimed what earlier collections retired; refused still, the room has to come from something else on the device") }
     if result < 0 { throw Failure("the collection was refused: \(result)") }

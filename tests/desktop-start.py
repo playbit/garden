@@ -313,7 +313,7 @@ fn writer out wchan int = {
         assert len(live) == 1 and f"cell {live[0]} runs notes" in out, out
         assert any(f"cell/{live[0]}/node/" in row and f'"clicked: {revision} at {visit}"' in row
                    for row in garden("tree").splitlines()), out
-        assert f"pin app/notes: {code}" in garden("binaries")
+        assert re.search(r"pin app/notes: [0-9a-f]{64}$", garden("binaries"), re.M)
         print("edition", revision, "visit", visit, "builds", jobs(), out.strip(), flush=True)
         return live[0]
 
@@ -369,6 +369,7 @@ fn writer out wchan int = {
         assert "is paused" in garden("pause", cell)
         assert "is running" in garden("resume", cell)
         assert jobs() == 3
+        pin = re.search("pin app/notes: .*", garden("binaries"))[0]
         garden("src", "open", "main", "broken")
         garden("src", "put", "broken", "editor", stdin="fn revision -> int = false\n")
         failed = garden("src", "build", "editor.main", "broken", ok=False)
@@ -379,7 +380,7 @@ fn writer out wchan int = {
         assert missing in refused and "no checked local program" in refused, refused
         assert jobs() == 3
         assert f"cell {cell}: notes, " in garden("cells")
-        assert f"pin app/notes: {two}" in garden("binaries")
+        assert pin in garden("binaries").splitlines()
         assert "(-7)" in garden("retire", "notes", ok=False)
         garden("start", one, "closing", "client")
         # Keep this client alive on scene closure until we explicitly stop it.

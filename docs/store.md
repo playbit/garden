@@ -1912,7 +1912,9 @@ apart by the key:
 |---|---|
 | `0x69` (`i`) and the binary's byte hash B, 33 bytes | a binary's entry, version 3, below |
 | `0x69` (`i`), program code hash P and toolchain T, 65 bytes | a compiled row, version 2, below |
-| `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes |
+| `0x6a` (`j`) and B, 33 bytes | the same entry, for a binary that a [saved program](#saved-programs) keeps |
+| `0x6b` (`k`) and a saved program's binding S, 33 bytes | its record, a version 4 slot header, 1,280 bytes |
+| `0x70` (`p`) and a name of 1 to 240 bytes, no NUL | a pinned hash, 32 bytes: B, P or S |
 | `0x72` (`r`) and the confirmed successor's 32-byte build binding | the previous confirmed [version 3 or 4 slot header](#the-boot-space), 1,280 bytes |
 
 Only the boot owner writes the optional `r` entry. No PIN or PUSH
@@ -1927,8 +1929,9 @@ refuses to add an entry if the index remains at the cap.
 
 The `i` is the letter of a binary's earlier name, image; the byte is
 stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets
-a named pin. A successful named START sets `app/<label>` to the
-requested code or byte hash. A disposable preview skips this step.
+a named pin. A successful named START sets `app/<label>` to what it
+[saved](#saved-programs). A start by bytes that no compiled row describes
+pins those bytes. A disposable preview skips this step.
 UNPIN removes either kind of pin.
 A cell exiting leaves its label pin in place. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing
@@ -2025,7 +2028,7 @@ build-on-miss path. The compiler's binary is at most 4 MiB
 from the Memory that the compiler wrote it in and stores it in one commit.
 [Build identity and key delivery](source-build.md)
 
-Collection starts from pins, boot slots, the previous header indexed by
+Collection starts from pins, [saved programs](#saved-programs), boot slots, the previous header indexed by
 good's exact binding, running and waiting cells, and the request being served. Published program targets stay live for their
 catalog's lifetime. Code edges carry their parent's T through the traversal.
 
@@ -2041,7 +2044,8 @@ cache entry. These header checks determine retention only. Starting a cell
 still verifies the complete bytes against both hashes and checks the ABI.
 
 An app pin therefore keeps its runtime after exit, including across
-desktop recovery and reboot. Moving or removing the last pin lets
+desktop recovery and reboot. A start by bytes also stores the embedded
+runtime, for a later Garden with another one. Moving or removing the last pin lets
 collection reclaim both once no other root reaches them. The existing
 entry layout and hash keys are unchanged. Init refuses a traversal over
 4,096 distinct reachable keys before sweeping. A boot
@@ -2115,6 +2119,80 @@ cache had not written, and costs a pin or a push again. A stage, an
 activation and a `GOOD` commit the store with the boot space in one
 transaction, with `SYNC`: a root's binaries are the first thing in this
 store that must not be lost.
+
+### Saved programs
+
+A named start of a G program saves everything the program can start. Its
+pin holds S, and the record under S is the [version 4 header](#the-boot-space)
+of that choice: each program's P and B, its direct children as a mask and
+the packed catalog of their blobs. The root, Bedrock, init and approval
+fields are zero, since a saved program selects no system and has no
+privileges. S is the header's own binding, so the key checks the record.
+
+```mermaid
+flowchart LR
+  p["p ‖ app/album"] -- S --> k["k ‖ S<br/>P, B and children"]
+  k --> a["j ‖ B of Album"]
+  k --> e["j ‖ B of its encoder"]
+  k --> c["j ‖ packed blobs"]
+  a -- "Runtime digest in the header" --> r["j ‖ R"]
+  e --> r
+```
+
+A start by the label's saved bytes opens that record. It reads no
+compiled row and needs neither Source, the compiler nor the installation
+key, so every child is the one that was chosen, however late it first
+starts. A start by P still resolves the current build. When nothing can
+build it, the label's record is used if its root has that P. `BINARIES`
+shows the pin by its root's B, which is what a client starts.
+
+**Publishing.** Init first writes the parts, the packed blobs and copies
+of the runtimes, Bedrock's own included, which a later Garden may not
+have. One `COMMIT` with `SYNC` then moves each binary's entry from `i` to
+`j`, adds the record and sets the pin, before the start is answered. A
+stop at any point leaves the previous pin whole. What was written before
+that commit is garbage for the next collection.
+
+**A missing part.** A start with a part gone, damaged or of another size
+answers `INIT_E_INCOMPLETE` (-45). The console names each part. A damaged
+one is dropped. The pin stays and a push of the same bytes completes the
+program again. Nothing is ever started in place of a missing part. A
+damaged record cannot say what it kept, so it refuses the collection until
+its label is unpinned or started anew.
+
+**Older inits.** Every init since entry version 3 collects the keys that
+start with `i` and passes over the others. It keeps a saved program and
+cannot start it. It still needs `i` entries for what it reaches itself.
+A binary that a pin by hash or a slot in either bank also names therefore
+has an entry under both keys, each with its own Space. While a pin by hash
+reaches compiled rows, that goes for every binary a start saves, since
+those rows can lead to any of them. The spare copies go once no such pin
+is left. A stage makes the `i` entries its slot needs.
+
+**Collection** marks a saved program's parts from its record, with no
+compiler and no compiled row. Pins that name a P or a B are not converted,
+since a hash does not say which build was meant. They keep the rows of
+every toolchain that has one, and what those rows reach. A row of the
+current toolchain whose binary is saved stays too, so that the next start
+from source is still a cache hit. Its edges keep nothing.
+
+**Holds.** Home keeps an installed program that has no cell the same way.
+A `build_choice` with `BUILD_HOLD` on its
+[preparation Channel](source-build.md#where-a8g-and-g2-meet) saves what
+that program can start under the pin `offline/<H>/<D>`, both in hex, and
+answers once it is on disk. A later open of H and D uses the hold before
+it asks Source or a compiler. `BUILD_HOLD_STATUS` answers 1 for a complete
+hold, 0 for none and -45 for one that lacks a part, builds nothing and is
+answered while init is busy. It looks at entries, so a byte damaged on
+disk shows at the next open. A new hold replaces an incomplete one or
+leaves it alone. `INIT_RELEASE` deletes every hold of H. Like UNPIN it is
+in memory until the next commit. Holds, labels and other pins share the
+64 places of the pin table.
+
+A program is pinned by hash as before, with a line on the console, when
+it reaches over 16 programs and blob catalogs or has a blob that cannot
+be packed. Large installed ranges are kept as their descriptors and come
+from the running Garden, as at a boot.
 
 ## A persistent root's entry
 

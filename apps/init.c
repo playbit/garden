@@ -186,7 +186,18 @@ static struct {
     struct display_start owner;
     struct cell*         attempt; /* grants only, the G supervisor owns its Cell */
 } system_root;
-static const struct staging_roots* staging; /* cache roots while filling a candidate */
+/* What a stage or a named start has chosen so far: roots of a collection
+ * while a build or an asset write can run one. */
+struct staging_roots {
+    struct sys_boot_slot*     slot;
+    struct prepared_selection selection;
+    uint32_t                  runtime_count;
+    uint8_t                   runtimes[BOOT_PROGRAMS_MAX][32];
+    bool                      write; /* the record is not in the cache yet */
+};
+static const struct staging_roots* staging; /* a boot slot's */
+static struct staging_roots*       saving;  /* a saved program's (apps/init_saved.h) */
+static int64_t                     saved_put(int64_t writer, const struct sys_boot_slot* h);
 static int64_t                     fs = NONE, fs_client = NONE, fs_accept, fs_first, fs_last;
 static uint64_t                    fs_nonce[2], fs_started;
 static int                         fs_retried;
@@ -776,15 +787,17 @@ static int64_t place_blobs(
     struct cell_asset_place*          places,
     bool                              remote,
     bool                              installed_ok,
-    bool                              packed) {
+    const struct cell_asset_catalog*  local) {
     int64_t  session = 0, r = 0;
-    uint32_t held = packed ? 1 : 0;
+    uint32_t held = local ? 1 : 0;
     uint64_t in_catalog = CELL_ASSET_EMPTY;
     for (uint32_t i = 0; i < m->count && r >= 0; i++) { /* Bound: SYS_ASSETS_MAX */
         const uint8_t* id = m->slots + i * sizeof(struct sys_asset_slot);
         uint64_t       length;
         places[i] = (struct cell_asset_place){ .object = CELL_ASSET_EMPTY };
-        if (packed && !cell_asset_find(&catalog, id, &length, 1)) {
+        if (local && !cell_asset_find(&catalog, id, &length, 1)
+            && (fs == NONE || cell_asset(local, id, &length)))
+        {
             places[i].object = 0; /* the verified, manifest-local catalog */
             continue;
         }
@@ -842,9 +855,15 @@ static int64_t place_blobs(
 
 /* A frozen blob table of the manifest's slots (cell/assets.h), its objects
  * bound while it is written: the sole capability to it, as CELL_SPAWN's
- * assets takes one. A table refused drops what was bound with it. */
+ * assets takes one. packed is zero or the manifest's own copy of the blobs
+ * that local has, which this takes. A table refused drops what was bound
+ * with it. */
 static int64_t blob_table(
-    const struct cell_asset_manifest* m, bool remote, bool installed_ok, int64_t packed) {
+    const struct cell_asset_manifest* m,
+    bool                              remote,
+    bool                              installed_ok,
+    int64_t                           packed,
+    const struct cell_asset_catalog*  local) {
     static struct cell_asset_place places[SYS_ASSETS_MAX];
     uint64_t                       count = m->count;
     int64_t  mem = cell_mem_create(cell_asset_memory_size(cell_asset_least_size(m->count)));
@@ -857,7 +876,7 @@ static int64_t blob_table(
             r = bind_object(mem, packed);
     }
     if (r >= 0)
-        r = place_blobs(m, mem, places, remote, installed_ok, packed != 0);
+        r = place_blobs(m, mem, places, remote, installed_ok, packed ? local : NULL);
     if (r >= 0) {
         memcpy(table, CELL_ASSET_TABLE_MAGIC, 8);
         memcpy(table + 8, &count, 8);
@@ -945,7 +964,7 @@ static int64_t binary_assets(
     if (retained_leaf && cell_public_assets(&retained, &m, descriptors))
         return cell_manifest_blobs(&retained, &m);
     private_program_assets |= catalog_entry;
-    return blob_table(&m, remote, installed_ok, 0);
+    return blob_table(&m, remote, installed_ok, 0, NULL);
 }
 
 /* Each catalog entry has its own admission result. Keep attempting later
@@ -2326,37 +2345,31 @@ static void start_gateway(void) {
             fail("the gateway's AP setup grant");
     }
     if (source_end != 0) {
-        if (build_jobs) {
-            /* The writer alone can request a prepared entry. It conveys no
-             * authority to edit source, manage cells or choose a boot. */
-            int64_t writer;
-            preparations = cell_channel_create(
-                SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
-            if (preparations < 0)
-                fail("preparation Channel");
-            if (home_cell != NONE && home_cell == display_owner) {
-                home_prepare = cell_cap_clone(writer, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
-                if (home_prepare < 0)
-                    fail("Home preparation writer");
-            }
-            struct sys_boot_message m = {
-                .kind = SYS_BOOT_SOURCE,
-                .cell = (uint32_t)source_cell,
-                .send.tag = 1,
-                .gpu_send.tag = 1
-            };
-            struct sys_attachment caps[] = {
-                { (uint64_t)writer, SYS_RIGHT_SAME, SYS_CAP_MOVE },
-                { (uint64_t)source_end,
-                  system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
-                  SYS_CAP_MOVE }
-            };
-            if (cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
-                fail("Source and preparation grants");
-            cell_msg_recv(preparations, 1);
-        } else {
-            tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        /* The writer alone can request a prepared entry. It conveys no
+         * authority to edit source, manage cells or choose a boot. What is
+         * held opens on a boot without a compiler too. */
+        int64_t writer;
+        preparations = cell_channel_create(
+            SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
+        if (preparations < 0)
+            fail("preparation Channel");
+        if (home_cell != NONE && home_cell == display_owner) {
+            home_prepare = cell_cap_clone(writer, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+            if (home_prepare < 0)
+                fail("Home preparation writer");
         }
+        struct sys_boot_message m = {
+            .kind = SYS_BOOT_SOURCE, .cell = (uint32_t)source_cell, .send.tag = 1, .gpu_send.tag = 1
+        };
+        struct sys_attachment caps[] = {
+            { (uint64_t)writer, SYS_RIGHT_SAME, SYS_CAP_MOVE },
+            { (uint64_t)source_end,
+              system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
+              SYS_CAP_MOVE }
+        };
+        if (cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
+            fail("Source and preparation grants");
+        cell_msg_recv(preparations, 1);
         source_end = 0;
     }
     /* A root's home: a Channel between it and the gateway, the gateway's
@@ -3399,6 +3412,7 @@ _Static_assert(OBJECTS_MAX < UINT8_MAX, "1 + an object's index fits a record's f
 
 struct pin {
     uint8_t  hash[SHA256_SIZE];
+    uint8_t  root[SHA256_SIZE]; /* a saved program's root binary, else hash: what a listing names */
     uint32_t len;
     char     name[INIT_PIN_NAME_MAX + 8];
 };
@@ -3509,21 +3523,50 @@ static int64_t cache_read(void) {
     return r < 0 ? r : kv_begin_read(cache, 0);
 }
 
-/* The entry under hash into *e: 0, INIT_E_NOBINARY when the cache holds
- * none, KV_E_CORRUPT for a value that is no entry of this version, or the
- * store's error. */
-static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
-    uint8_t key[BINARY_KEY];
-    binary_key(key, hash);
+/* The entry under hash into *e and its key into key, a saved program's
+ * before the one that older inits read: 0, INIT_E_NOBINARY when the cache
+ * holds none, KV_E_CORRUPT for a value that is no entry of this version,
+ * or the store's error. */
+static int64_t entry_find(
+    const uint8_t hash[SHA256_SIZE], uint8_t key[BINARY_KEY], struct binary_entry* e) {
     int64_t t = cache_read();
     if (t < 0) {
         return t;
     }
     const uint8_t* value;
-    int64_t        n = kv_get(cache, t, key, BINARY_KEY, &value);
-    int64_t        r = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_read(value, n, e);
+    cache_key(key, SAVED_ENTRY, hash);
+    int64_t n = kv_get(cache, t, key, BINARY_KEY, &value);
+    if (n == KV_E_NOTFOUND) {
+        binary_key(key, hash);
+        n = kv_get(cache, t, key, BINARY_KEY, &value);
+    }
+    int64_t r = n == KV_E_NOTFOUND ? INIT_E_NOBINARY : n < 0 ? n : entry_read(value, n, e);
     (void)kv_end_read(cache, t);
     return r < 0 ? r : 0;
+}
+
+static int64_t entry_get(const uint8_t hash[SHA256_SIZE], struct binary_entry* e) {
+    uint8_t key[BINARY_KEY];
+    return entry_find(hash, key, e);
+}
+
+static bool saved_header(
+    const uint8_t* value, int64_t len, const uint8_t id[32], struct sys_boot_slot* h) {
+    if (len != sizeof *h)
+        return false;
+    memcpy(h, value, sizeof *h);
+    return h->magic == SYS_BOOT_SLOT_MAGIC && h->state == SYS_BOOT_SLOT_ROOT
+        && h->version == SYS_BOOT_SLOT_SELECTION && boot_bound(h) && !memcmp(h->binding, id, 32);
+}
+
+/* The record under id: 0, KV_E_NOTFOUND for none, INIT_E_INCOMPLETE for one
+ * that is not what its key says, or the store's error. */
+static int64_t saved_find(struct kv* s, int64_t t, const uint8_t id[32], struct sys_boot_slot* h) {
+    uint8_t key[BINARY_KEY];
+    cache_key(key, SAVED_RECORD, id);
+    const uint8_t* value;
+    int64_t        n = kv_get(s, t, key, sizeof key, &value);
+    return n < 0 ? n : saved_header(value, n, id, h) ? 0 : INIT_E_INCOMPLETE;
 }
 
 /* Every pin into pins[], in transaction txn: 0, or SYS_E_FULL for more
@@ -3547,6 +3590,8 @@ static int64_t pins_load(struct kv* s, int64_t txn) {
             struct pin* q = &pins[pin_count++];
             memset(q, 0, sizeof *q);
             memcpy(q->hash, c.value, SHA256_SIZE);
+            struct sys_boot_slot h;
+            memcpy(q->root, saved_find(s, txn, q->hash, &h) ? q->hash : h.programs[0].binary, 32);
             q->len = c.key_len - 1;
             memcpy(q->name, c.key + 1, q->len);
         }
@@ -3616,10 +3661,10 @@ static int64_t cache_bytes(struct kv* s) {
         return t;
     }
     struct kv_cursor c;
-    uint8_t          i = 'i';
+    uint8_t          i = BINARY_ENTRY;
     int64_t          bytes = 0;
     int64_t          r = kv_seek(s, t, &c, &i, 1);
-    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == 'i'; turn++) {
+    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] <= SAVED_ENTRY; turn++) {
         struct binary_entry e;
         if (c.key_len == BINARY_KEY && entry_read(c.value, c.value_len, &e) > 0) {
             bytes += (int64_t)e.size;
@@ -3985,7 +4030,8 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
         return r;
     }
     int64_t i = pin_find(name, len);
-    if (i >= 0 && memcmp(pins[i].hash, hash, SHA256_SIZE) == 0) {
+    bool    saves = saving && saving->write && !memcmp(hash, saving->slot->binding, SHA256_SIZE);
+    if (!saves && i >= 0 && memcmp(pins[i].hash, hash, SHA256_SIZE) == 0) {
         return 0;
     }
     if (i < 0 && pin_count == PINS_MAX) {
@@ -4006,20 +4052,36 @@ static int64_t prepare_pin(const char* name, uint32_t len, const uint8_t hash[SH
     if (writer < 0)
         return writer;
     r = kv_put(cache, writer, key, 1 + len, hash, SHA256_SIZE);
+    if (r >= 0 && saves)
+        r = saved_put(writer, saving->slot);
     if (r < 0)
         return cache_abort(writer, store_error(r));
     garbage |= i >= 0;
     return writer;
 }
 
+/* The store's meta page before a change whose COMMIT can be refused. */
+static uint8_t meta_before[KV_PAGE_SIZE];
+static int64_t entries_restore(struct kv* s, int64_t result);
+
+/* A saved program is on disk, whole and under its name, before its start
+ * is answered. Any other pin waits for the cache's next commit. */
 static int64_t finish_pin(int64_t writer, int64_t result) {
-    if (writer > 0) {
-        if (result < 0)
-            return cache_abort(writer, result);
-        cell_assert(kv_commit(cache, writer) >= 0);
-        changed();
+    if (writer <= 0)
+        return writer < 0 ? writer : result;
+    if (result < 0)
+        return cache_abort(writer, result);
+    memcpy(meta_before, cache->base, sizeof meta_before);
+    cell_assert(kv_commit(cache, writer) >= 0);
+    changed();
+    if (saving && saving->write) {
+        int64_t store = cell_store_handle();
+        int64_t r = cell_commit(&store, 1, SYS_COMMIT_SYNC);
+        if (r < 0)
+            return entries_restore(cache, r);
+        dirty = 0;
     }
-    return writer < 0 ? writer : result;
+    return result;
 }
 
 /* The pin name deleted: 0, INIT_E_NOBINARY for no such pin, or the error. */
@@ -4121,6 +4183,14 @@ static uint32_t pins_naming(const uint8_t hash[SHA256_SIZE]) {
     return n;
 }
 
+/* The pins a listing shows on the binary or program hash. */
+static uint32_t pins_showing(const uint8_t hash[SHA256_SIZE]) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < pin_count; i++)
+        n += memcmp(pins[i].root, hash, SHA256_SIZE) == 0;
+    return n;
+}
+
 static int64_t objects_held(void);
 static uint8_t object_held[OBJECTS_MAX];
 static int     slot_named(const uint8_t hash[SHA256_SIZE]);
@@ -4136,9 +4206,32 @@ static int running_binary(const uint8_t hash[SHA256_SIZE]) {
     return cells_running(hash) != 0;
 }
 
-static int rooted(const uint8_t hash[SHA256_SIZE]) {
-    return pins_naming(hash) != 0 || running_binary(hash) || slot_named(hash)
+static bool candidate_named(const uint8_t hash[32]) {
+    const struct staging_roots* c = saving ? saving : staging;
+    if (!c)
+        return false;
+    const struct sys_boot_slot*      h = c->slot;
+    const struct prepared_selection* s = &c->selection;
+    if (!memcmp(hash, h->init_hash, 32) || !memcmp(hash, h->bedrock_hash, 32))
+        return true;
+    for (uint32_t i = 0; i < s->count; i++)
+        if (!memcmp(hash, s->entries[i].binary, 32) || !memcmp(hash, s->entries[i].code, 32))
+            return true;
+    for (uint32_t i = 0; i < c->runtime_count; i++)
+        if (!memcmp(hash, c->runtimes[i], 32))
+            return true;
+    return h->program_count > s->count /* packed assets */
+        && !memcmp(hash, h->programs[s->count].binary, 32);
+}
+
+/* What an older init, or Bedrock's boot of a slot, can look up by itself. */
+static int older_needs(const uint8_t hash[SHA256_SIZE]) {
+    return pins_naming(hash) != 0 || slot_named(hash) || (!saving && candidate_named(hash))
         || (held != NULL && memcmp(held, hash, SHA256_SIZE) == 0);
+}
+
+static int rooted(const uint8_t hash[SHA256_SIZE]) {
+    return older_needs(hash) || running_binary(hash) || candidate_named(hash);
 }
 
 static int64_t object_holding(const uint8_t hash[SHA256_SIZE]);
@@ -4158,8 +4251,9 @@ struct doomed {
 static struct doomed doomed[SYS_TX_DELETES_MAX];
 
 /* The next entries a sweep deletes, strictly after at, into doomed[],
- * SYS_TX_DELETES_MAX at the most: an 'i' entry that is not a binary's
- * valid entry that is rooted or marked, nor a compiled row that is marked.
+ * SYS_TX_DELETES_MAX at the most: an entry that is not a binary's valid
+ * entry that is marked, nor a compiled row or a saved program's record that
+ * is.
  * Keep the last key even when the batch has to be deferred. An empty
  * cursor starts at the first index key. Errors keep no handle. */
 static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX], uint32_t* at_len) {
@@ -4172,14 +4266,15 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX], uint32_t* at_len
     int64_t          r = kv_seek(s, t, &c, at, *at_len ? *at_len : 1);
     if (!r && *at_len && c.key_len == *at_len && !memcmp(c.key, at, *at_len))
         r = kv_next(s, &c);
-    for (uint64_t turn = 0; r == 0 && n < SYS_TX_DELETES_MAX && c.key[0] == 'i'; turn++) {
+    for (uint64_t turn = 0; r == 0 && n < SYS_TX_DELETES_MAX && c.key[0] <= SAVED_RECORD; turn++) {
         if (turn == ENTRIES_MAX) {
             fail("a sweep past ENTRIES_MAX");
         }
         struct binary_entry e = { 0 };
         uint32_t            len = c.key_len;
-        int64_t             size = len == BINARY_KEY ? entry_read(c.value, c.value_len, &e) : 0;
-        int                 keeps = (size > 0 || len == COMPILED_KEY) && marked(c.key, len);
+        bool                record = c.key[0] == SAVED_RECORD;
+        int64_t size = len == BINARY_KEY && !record ? entry_read(c.value, c.value_len, &e) : 0;
+        int     keeps = (size > 0 || record || len == COMPILED_KEY) && marked(c.key, len);
         memcpy(at, c.key, len);
         *at_len = len;
         if (!keeps) {
@@ -4210,8 +4305,6 @@ static int64_t sweep_pick(struct kv* s, uint8_t at[KV_KEY_MAX], uint32_t* at_len
 /* doomed[]'s first n keys deleted in one transaction of the store, in
  * memory: 0, or the error with the store as it was. The meta page as it
  * was before is kept, for entries_restore. */
-static uint8_t meta_before[KV_PAGE_SIZE];
-
 static int64_t entries_delete(struct kv* s, uint32_t n) {
     int64_t w = cache_writer();
     int64_t r = w;
@@ -4318,7 +4411,7 @@ static int64_t sweep_delete(struct kv* s, uint32_t n) {
     return r;
 }
 
-/* Every 'i' entry that is no root's and that no kept compiled row names
+/* Every binary, compiled row and saved record that no root reaches
  * deleted, with the Space of each binary's entry: the count of binaries'
  * entries deleted, which a compiled row is not, or the first error, what
  * was deleted before it staying deleted. On a device too full to retire
@@ -4343,7 +4436,7 @@ static int64_t sweep(struct kv* s, int* whole) {
      * for its own index write. Advance past it to find a Space that can,
      * then revisit deferred entries once, with the same mark set. */
     for (unsigned pass = 0; pass < 2; pass++) {
-        uint8_t  at[KV_KEY_MAX] = { 'i' };
+        uint8_t  at[KV_KEY_MAX] = { BINARY_ENTRY };
         uint32_t at_len = 0;
         bool     deferred = false;
         int64_t  n = SYS_TX_DELETES_MAX;
@@ -4359,7 +4452,7 @@ static int64_t sweep(struct kv* s, int* whole) {
             if (r < 0)
                 return r == SYS_E_FULL && deleted > 0 ? deleted : r;
             for (int64_t i = 0; i < r; i++)
-                deleted += doomed[i].key_len == BINARY_KEY;
+                deleted += doomed[i].key_len == BINARY_KEY && doomed[i].key[0] != SAVED_RECORD;
             if (r < n)
                 return deleted;
         }
@@ -4663,9 +4756,10 @@ static int64_t object_holding(const uint8_t hash[SHA256_SIZE]) {
  * 0, or the error with the entry as it was. */
 static int64_t entry_drop(const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e = { 0 };
-    binary_key(doomed[0].key, hash);
     doomed[0].key_len = BINARY_KEY;
-    (void)entry_get(hash, &e);
+    int64_t t = entry_find(hash, doomed[0].key, &e);
+    if (t < 0 && t != INIT_E_NOBINARY && t != KV_E_CORRUPT)
+        return t;
     int64_t h = entry_spaced(&e) ? cell_space_open(cell_store_handle(), e.space) : 0;
     doomed[0].space = h > 0 ? h : 0;
     int64_t r = h < 0 && h != SYS_E_INVALID ? h : sweep_delete(cache, 1);
@@ -4815,12 +4909,12 @@ static int64_t draft_write(struct draft* d, const uint8_t* src, uint64_t n) {
  * COMMIT without SYNC: 0, or the error with the entry taken back. An
  * entry that could not be taken back names a Space that goes with the
  * draft, and is dropped where it is next read. */
-static int64_t draft_commit(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
+static int64_t draft_commit(struct draft* d, uint8_t kind, const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e = {
         .version = ENTRY_VERSION, .size = d->size, .space = { d->id[0], d->id[1] }
     };
     uint8_t key[BINARY_KEY];
-    binary_key(key, hash);
+    cache_key(key, kind, hash);
     int64_t r = cache_write(key, BINARY_KEY, (const uint8_t*)&e, sizeof e);
     if (r < 0) {
         return r;
@@ -4845,6 +4939,7 @@ static int64_t draft_commit(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
  * the hash is dropped first, so that a push repairs, and the draft
  * committed (draft_commit) when the caps have room for it (room): 0. Or
  * the error with the cache as it was. */
+static uint8_t repair_kind(const uint8_t hash[32]);
 static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
     struct binary_entry e;
     int64_t             r = d->space != 0 && d->at == d->size ? entry_get(hash, &e) : SYS_E_INVALID;
@@ -4867,7 +4962,7 @@ static int64_t draft_store(struct draft* d, const uint8_t hash[SHA256_SIZE]) {
         draft_kept_runtime = false;
         r = room(d->size);
         if (r == 0)
-            r = draft_commit(d, hash);
+            r = draft_commit(d, repair_kind(hash), hash);
         /* A refused draft never installs the edge that just protected
          * this runtime. Let the next write reclaim it under pressure. */
         if (r < 0 && draft_kept_runtime)
@@ -4894,6 +4989,52 @@ static int64_t store_artifact(const uint8_t* bytes, uint64_t size, const uint8_t
         r = SYS_E_INVALID;
     }
     draft_drop(d);
+    return r;
+}
+
+static int64_t entry_has(uint8_t kind, const uint8_t hash[32]) {
+    uint8_t key[BINARY_KEY];
+    cache_key(key, kind, hash);
+    int64_t t = cache_read();
+    if (t < 0)
+        return t;
+    const uint8_t* value;
+    int64_t        n = kv_get(cache, t, key, sizeof key, &value);
+    (void)kv_end_read(cache, t);
+    return n >= 0 ? 1 : n == KV_E_NOTFOUND ? 0 : n;
+}
+
+/* Bytes that hash to hash, committed under a key of kind that is free. */
+static int64_t entry_add(
+    uint8_t kind, const uint8_t hash[32], const uint8_t* bytes, uint64_t size) {
+    struct draft* d = &built_draft;
+    int64_t       r = draft_begin(d, size);
+    if (!r)
+        r = draft_write(d, bytes, size);
+    if (!r)
+        r = room(size);
+    if (!r)
+        r = draft_commit(d, kind, hash);
+    draft_drop(d);
+    return r;
+}
+
+/* The binary under hash in an entry of kind too, its bytes checked. A
+ * saved program and an older init each delete their own entry. */
+static int64_t entry_copy(uint8_t kind, const uint8_t hash[32], int64_t keep) {
+    int64_t r = entry_has(kind, hash);
+    if (r)
+        return r < 0 ? r : 0;
+    struct binary_entry e;
+    r = entry_get(hash, &e);
+    int64_t mem = r < 0 ? r : frozen_copy(hash, &e, keep);
+    if (mem == KV_E_CORRUPT)
+        (void)entry_drop(hash);
+    if (mem < 0)
+        return mem;
+    const uint8_t* bytes = cell_mem_frozen(mem, NULL);
+    r = bytes ? entry_add(kind, hash, bytes, e.size) : SYS_E_FULL;
+    drop(mem);
     return r;
 }
 
@@ -5080,12 +5221,6 @@ static int64_t store_build(
     return r;
 }
 
-/* Cache roots while a build or asset write can trigger collection. */
-struct staging_roots {
-    struct sys_boot_slot*     slot;
-    struct prepared_selection selection;
-};
-
 static int64_t build_on_miss(const uint8_t key[COMPILED_KEY], const uint8_t* source) {
     if (!build_jobs || !compiler)
         return INIT_E_COMPILER;
@@ -5175,10 +5310,10 @@ static int64_t resolve_code(
  * or 0; past MARKS_MAX rows the rest are not marked, and are listed. */
 static int64_t mark_built(struct kv* s, int64_t t) {
     struct kv_cursor c;
-    uint8_t          i = 'i';
+    uint8_t          i = BINARY_ENTRY;
     int64_t          r = kv_seek(s, t, &c, &i, 1);
     mark_count = 0;
-    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == 'i'; turn++) {
+    for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX && c.key[0] == i; turn++) {
         struct build_metadata meta;
         uint8_t               binary[BINARY_KEY];
         if (c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
@@ -5194,18 +5329,27 @@ static int64_t mark_built(struct kv* s, int64_t t) {
 
 /* The listing into init's object, made at the first BINARIES with its READ
  * clone for the reply: the count of binaries, or SYS_E_FULL when they do not
- * fit, or the error. An entry that is not this version's is not listed, nor
- * is a binary that a listed compiled row names and no pin does: it is
- * listed as its program. */
+ * fit, or the error. An entry that is not this version's is not listed. A
+ * binary has one line: a compiled one is listed as its program, or as its
+ * bytes once a pin shows those. */
 static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
     struct kv_cursor c;
-    uint8_t          i = 'i';
+    uint8_t          i = BINARY_ENTRY;
     int64_t          n = 0;
     int64_t          r = mark_built(s, t);
     r = r < 0 ? r : kv_seek(s, t, &c, &i, 1);
     for (uint64_t turn = 0; r == 0 && turn < ENTRIES_MAX; turn++) {
-        if (c.key[0] != 'i') {
+        if (c.key[0] > SAVED_ENTRY) {
             break;
+        }
+        uint8_t key[BINARY_KEY];
+        if (c.key[0] == SAVED_ENTRY && c.key_len == BINARY_KEY) {
+            const uint8_t* other;
+            binary_key(key, c.key + 1);
+            if (kv_get(s, t, key, sizeof key, &other) >= 0) {
+                r = kv_next(s, &c); /* both entries of one binary are one line */
+                continue;
+            }
         }
         struct binary_entry   e;
         int64_t               size = entry_read(c.value, c.value_len, &e);
@@ -5213,14 +5357,23 @@ static int64_t list_binaries(struct kv* s, int64_t t, uint64_t* at) {
         int                   compiled =
             c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
             && authenticated(c.key, c.value, c.value_len, &meta);
-        if (compiled)
+        if (compiled) {
+            const uint8_t* own;
             size = meta.size;
+            binary_key(key, meta.binary);
+            bool held = kv_get(s, t, key, sizeof key, &own) >= 0;
+            key[0] = SAVED_ENTRY;
+            if (pins_showing(meta.binary) && (held || kv_get(s, t, key, sizeof key, &own) >= 0))
+                size = 0;
+        }
+        if (c.key_len == BINARY_KEY)
+            binary_key(key, c.key + 1);
         int built =
-            c.key_len == BINARY_KEY && marked(c.key, BINARY_KEY) && pins_naming(c.key + 1) == 0;
+            c.key_len == BINARY_KEY && marked(key, BINARY_KEY) && pins_showing(c.key + 1) == 0;
         if ((c.key_len == BINARY_KEY || compiled) && size > 0 && !built) {
             struct init_binary m = { .size = (uint64_t)size };
             memcpy(m.hash, c.key + 1, SHA256_SIZE);
-            m.pins = pins_naming(m.hash);
+            m.pins = pins_showing(m.hash);
             m.cells = cells_running(compiled ? meta.binary : m.hash);
             if (*at + sizeof m + pin_count * sizeof(struct init_pin) > INIT_TRANSFER_SIZE) {
                 return SYS_E_FULL;
@@ -5271,7 +5424,7 @@ static int64_t binaries_request(void) {
     for (uint32_t i = 0; i < pin_count; i++) { /* room checked by list_binaries */
         struct init_pin p;
         memset(&p, 0, sizeof p);
-        memcpy(p.hash, pins[i].hash, SHA256_SIZE);
+        memcpy(p.hash, pins[i].root, SHA256_SIZE);
         memcpy(p.name, pins[i].name, pins[i].len);
         memcpy(listing + at, &p, sizeof p);
         at += sizeof p;
@@ -5608,17 +5761,6 @@ static int64_t slot_hashes_load(void) {
 }
 
 static int slot_named(const uint8_t hash[SHA256_SIZE]) {
-    if (staging) {
-        const struct sys_boot_slot*      h = staging->slot;
-        const struct prepared_selection* s = &staging->selection;
-        if (!memcmp(hash, h->init_hash, 32) || !memcmp(hash, h->bedrock_hash, 32))
-            return 1;
-        for (uint32_t i = 0; i < s->count; i++)
-            if (!memcmp(hash, s->entries[i].binary, 32) || !memcmp(hash, s->entries[i].code, 32))
-                return 1;
-        if (h->program_count > s->count && !memcmp(hash, h->programs[s->count].binary, 32))
-            return 1; /* packed assets */
-    }
     for (uint32_t i = 0; i < slot_hash_count; i++) {
         if (memcmp(slot_hashes[i], hash, SHA256_SIZE) == 0) {
             return 1;
@@ -5815,39 +5957,18 @@ static int64_t ask_source(const void* request, uint32_t size, void* answer, uint
     return r < 0 ? r : r == capacity ? 0 : INIT_E_BUILD;
 }
 
-/* Ask only the verified Source on init's private build endpoint. A PUSH
- * and a self-reported binary trailer cannot identify a source closure. */
-static int64_t stage_programs(struct staging_roots* candidate) {
-    struct sys_boot_slot* h = candidate->slot;
-    struct build_root     root;
-    int64_t               r = ask_source(h->root, 32, &root, sizeof root);
-    if (r < 0 || root.offline > 1)
-        return r < 0 ? r : INIT_E_BUILD;
-    memcpy(h->bedrock_hash, approved.bedrock, 32);
-    memcpy(h->init_hash, root.offline ? approved.offline : approved.init, 32);
-    /* Ask for just the selected image before building. A listed image
-     * may have lost its Space during a full-disk sweep. A normal push
-     * repairs it. Stage still checks the final copy. */
-    const uint8_t* corrupt = NULL;
-    r = stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, NULL, &corrupt);
-    if (r == INIT_E_NOBINARY || r == KV_E_CORRUPT || r == INIT_E_TOOBIG)
-        return root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
+/* The header of a complete choice, with its blobs packed into one stored
+ * leaf after the programs, and the binding over all of it. */
+static int64_t retain_choice(
+    struct sys_boot_slot* h, const struct prepared_selection* s, struct boot_blobs* blobs) {
+    int64_t r = boot_retain(h, s);
     if (r < 0)
         return r;
-    struct prepared_selection* s = &candidate->selection;
-    struct boot_blobs          blobs = { 0 };
-    r = prepare_selection(candidate, &root, &blobs);
-    if (r < 0)
-        return r;
-
-    r = boot_retain(h, s);
-    if (r < 0)
-        return r;
-    if (blobs.count) {
+    if (blobs->count) {
         if (h->program_count == BOOT_PROGRAMS_MAX)
             return INIT_E_TOOBIG;
         uint64_t size;
-        int64_t  mem = pack_blobs(&blobs, &size);
+        int64_t  mem = pack_blobs(blobs, &size);
         if (mem < 0)
             return mem;
         struct cell_asset_catalog checked;
@@ -5867,6 +5988,35 @@ static int64_t stage_programs(struct staging_roots* candidate) {
     }
     boot_binding(h, h->binding);
     return 0;
+}
+
+/* Ask only the verified Source on init's private build endpoint. A PUSH
+ * and a self-reported binary trailer cannot identify a source closure. */
+static int64_t stage_programs(struct staging_roots* candidate) {
+    struct sys_boot_slot* h = candidate->slot;
+    struct build_root     root;
+    int64_t               r = ask_source(h->root, 32, &root, sizeof root);
+    if (r < 0 || root.offline > 1)
+        return r < 0 ? r : INIT_E_BUILD;
+    memcpy(h->bedrock_hash, approved.bedrock, 32);
+    memcpy(h->init_hash, root.offline ? approved.offline : approved.init, 32);
+    /* Ask for just the selected image before building. A listed image
+     * may have lost its Space during a full-disk sweep. A normal push
+     * repairs it. Stage still checks the final copy. */
+    const uint8_t* corrupt = NULL;
+    r = stage_binary(h->init_hash, SYS_BOOT_SLOT_INIT_MAX, NULL, &corrupt);
+    if (r == INIT_E_NOBINARY || r == KV_E_CORRUPT || r == INIT_E_TOOBIG)
+        return root.offline ? INIT_E_NOGBOOT : INIT_E_NOBINARY;
+    if (r < 0)
+        return r;
+    struct boot_blobs blobs = { 0 };
+    r = prepare_selection(candidate, &root, &blobs);
+    if (r == 0)
+        r = retain_choice(h, &candidate->selection, &blobs);
+    /* A slot can boot an older init, which has no saved entries. */
+    for (uint32_t i = 0; i < h->program_count && r == 0; i++)
+        r = entry_copy(BINARY_ENTRY, h->programs[i].binary, -1);
+    return r;
 }
 
 /* A stays in good even after the operator chooses B. Only a verified
@@ -5924,6 +6074,8 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
             if (kept == KV_E_CORRUPT) {
                 (void)entry_drop(r.hash[k]);
             }
+            if (kept == 0 && r.has[k])
+                kept = entry_copy(BINARY_ENTRY, r.hash[k], -1);
             if (kept < 0) {
                 return kept;
             }
@@ -6934,7 +7086,59 @@ static int64_t retire_data(const char* name) {
     return init_data->retiring[0] ? INIT_E_RETIRING : r;
 }
 
-static int64_t prepare_target(const struct sys_program_key*, const struct build_choice*);
+static int64_t prepare_target(
+    const struct sys_program_key*, const struct build_choice*, struct prepared_selection*);
+
+#include "apps/init_saved.h"
+
+/* The binary object of a start by name or hash and, when it starts
+ * others, a Program that holds them all. What was chosen is saved, and
+ * pinned becomes its name. Bytes that no compiled row describes are kept as
+ * those bytes and their runtime. */
+static int64_t start_choice(
+    const struct init_request* q, bool linked, struct boot_program* program, uint8_t pinned[32]) {
+    int64_t             o = object_for(q->hash);
+    struct build_result result;
+    bool                preview = (q->flags & INIT_START_PREVIEW) != 0;
+    /* A replacement was linked for the running cell it names. */
+    if (!linked && o >= 0 && q->incarnation)
+        linked = linked_row(o, q->hash, &result) == 0;
+    if (!linked) {
+        /* A raw byte start never consults the compiler. Only a missing
+         * byte hash can be a request to build a program by code hash. */
+        if (o >= 0 && !preview)
+            return keep_bytes(o);
+        if (o != INIT_E_NOBINARY || q->incarnation || preview)
+            return o;
+        o = resolve_code(q->hash, NULL, &result);
+    }
+    if (o < 0)
+        return o;
+    if (linked) {
+        /* The gateway has just linked by name. Authenticate P -> B
+         * before following any edges from the returned byte hash. */
+        int64_t r = linked_row(o, q->hash, &result);
+        if (r < 0)
+            return r;
+    }
+    struct sys_program trailer;
+    if (objects[o].size < sizeof trailer)
+        return INIT_E_BUILD;
+    object_trailer(o, &trailer);
+    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8)
+        || (!linked && memcmp(trailer.key.code, q->hash, 32)))
+        return INIT_E_BUILD;
+    preparing_object = o;
+    int64_t r = chosen_program(preview ? NULL : q->name, &trailer.key, &result, pinned);
+    preparing_object = -1;
+    if (r < 0)
+        return r;
+    if (r > 0)
+        *program = (struct boot_program){
+            .handle = r, .key = trailer.key, .direction = trailer.direction
+        };
+    return o;
+}
 
 /* START's checks before anything is made, then its binary object: its
  * index, or the refusal. A label with '#' is refused, so that a name
@@ -6947,7 +7151,7 @@ static int64_t prepare_target(const struct sys_program_key*, const struct build_
  * system cell's label is refused, since its heap and store are the
  * system's. */
 static int64_t start_prepare(
-    const struct init_request* q, bool linked, struct boot_program* program) {
+    const struct init_request* q, bool linked, struct boot_program* program, uint8_t pinned[32]) {
     uint64_t n = length(q->name, sizeof q->name);
     int      hash_sign = 0;
     for (uint64_t i = 0; i < n; i++) {
@@ -6989,52 +7193,18 @@ static int64_t start_prepare(
     if (!cell_room() && !live_label(q->name)) {
         return SYS_E_FULL; /* INIT_CELLS_MAX cells of init's run: no record for one more */
     }
-    int64_t             o = object_for(q->hash);
-    struct build_result result;
-    if (!linked) {
-        /* A raw byte start never consults the compiler. Only a missing
-         * byte hash can be a request to build a program by code hash. */
-        if (o != INIT_E_NOBINARY || q->incarnation || (q->flags & INIT_START_PREVIEW))
-            return o;
-        o = resolve_code(q->hash, NULL, &result);
-        if (o < 0 || !result.meta.count)
-            return o;
-    }
-    if (o < 0)
+    memcpy(pinned, q->hash, 32);
+    bool    preview = (q->flags & INIT_START_PREVIEW) != 0;
+    int64_t o =
+        linked || preview ? KV_E_NOTFOUND : saved_start(q->name, q->hash, false, program, pinned);
+    if (o != KV_E_NOTFOUND)
         return o;
-    struct sys_program trailer;
-    if (objects[o].size < sizeof trailer)
-        return INIT_E_BUILD;
-    object_trailer(o, &trailer);
-    if (memcmp(trailer.magic, SYS_PROGRAM_MAGIC, 8))
-        return INIT_E_BUILD;
-    if (linked) {
-        /* The gateway has just linked by name. Authenticate P -> B
-         * before following any edges from the returned byte hash. */
-        if (!installation_granted)
-            return INIT_E_COMPILER;
-        uint8_t key[COMPILED_KEY];
-        compiled_key(key, trailer.key.code, active_toolchain);
-        int64_t r = compiled_row(key, &result);
-        if (r < 0)
-            return r;
-        if (memcmp(result.meta.binary, q->hash, 32) || result.meta.size != objects[o].size
-            || !compatible_build(&result.meta))
-            return INIT_E_BUILD;
-        if (!result.meta.count)
-            return o;
-    } else if (memcmp(trailer.key.code, q->hash, 32))
-        return INIT_E_BUILD;
-    /* Native spawn only admits a declared child in the caller's selection.
-     * Prepare the complete graph before retiring an existing launch. */
-    preparing_object = o;
-    int64_t handle = prepare_target(&trailer.key, NULL);
-    preparing_object = -1;
-    if (handle < 0)
-        return handle;
-    program->handle = handle;
-    program->key = trailer.key;
-    program->direction = trailer.direction;
+    o = start_choice(q, linked, program, pinned);
+    /* The code under this name is saved and nothing here can build it. */
+    if (o == INIT_E_COMPILER && !linked && !preview) {
+        int64_t saved = saved_start(q->name, q->hash, true, program, pinned);
+        o = saved == KV_E_NOTFOUND ? o : saved;
+    }
     return o;
 }
 
@@ -7072,7 +7242,8 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
     struct boot_program program = { 0 };
     bool                linked = (q->flags & INIT_START_LINKED) != 0;
     q->flags &= ~(uint32_t)INIT_START_LINKED;
-    int64_t o = start_prepare(q, linked, &program);
+    uint8_t pinned[32];
+    int64_t o = start_prepare(q, linked, &program, pinned);
     if (o < 0) {
         return o;
     }
@@ -7098,7 +7269,7 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
             q->size,
             &made,
             &resource_refused,
-            q->hash,
+            pinned,
             NULL,
             SYS_SPACE_OPEN_DEFAULT_STORE);
         if (resource_refused)
@@ -7120,7 +7291,7 @@ static int64_t start_request(struct init_request* q, uint64_t* incarnation) {
         fail("bug: no record for a started cell after start_prepare found one");
     }
     *incarnation = made.incarnation;
-    r = finish_start(c, q->flags, &made, e0, q->name, q->hash, (uint32_t)o, q->size);
+    r = finish_start(c, q->flags, &made, e0, q->name, pinned, (uint32_t)o, q->size);
     if (is_client)
         c->launch.program = program;
     else
@@ -7140,7 +7311,7 @@ static int request_fields(const struct init_request* q) {
     int                  uses_name =
         k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_RETIRE || k == INIT_STAGE;
     int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
-                 || k == INIT_ACTIVATE || k == INIT_CHOOSE;
+                 || k == INIT_ACTIVATE || k == INIT_CHOOSE || k == INIT_RELEASE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
     bool     conditional = k == INIT_STAGE_SOURCE && q->flags == INIT_STAGE_IF;
     return (conditional || k == INIT_START || q->flags == 0
@@ -7254,11 +7425,15 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
     collected_held = 0;
     diagnostic_size = 0;
     switch (kind) {
-        case INIT_RETIRE:       result = retire_data(q.name); break;
-        case INIT_START:        result = start_request(&q, &incarnation); break;
+        case INIT_RETIRE: result = retire_data(q.name); break;
+        case INIT_START:
+            result = start_request(&q, &incarnation);
+            saving = NULL;
+            break;
         case INIT_PUSH:         result = push(&q, hash); break;
         case INIT_PIN:
         case INIT_UNPIN:        result = pin_request(&q); break;
+        case INIT_RELEASE:      result = hold_release(q.hash); break;
         case INIT_BINARIES:     result = binaries_request(); break;
         case INIT_COLLECT:      result = collect(); break;
         case INIT_STAGE_SOURCE:
@@ -7312,8 +7487,13 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
  * object itself. Leave the pool slot only for independent init users. */
 static int64_t managed_image(
     const struct sys_image_id* id, const uint8_t* key, const struct build_metadata* meta) {
-    bool    content = !meta;
-    int64_t r = hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)id, 0, 0, 0, content);
+    bool                content = !meta;
+    int64_t             r = hcall(SYS_OP_PROGRAM_IMAGE, instance_, (uintptr_t)id, 0, 0, 0, content);
+    struct binary_entry e;
+    if (r > 0 && saving && entry_get(id->binary, &e) == INIT_E_NOBINARY) {
+        drop(r); /* live, but without the bytes that a saved program has to keep */
+        r = 0;
+    }
     if (r)
         return r;
     if (content && (r = prepare_content(id->binary)) < 0)
@@ -7388,66 +7568,90 @@ static int64_t managed_entry(struct prepared_selection* s, uint32_t i, const uin
 /* Open the exact bindings while all Images are held. A selected caller
  * also needs a final authorization from Source after any compilation. */
 static int64_t prepare_target(
-    const struct sys_program_key* key, const struct build_choice* choice) {
+    const struct sys_program_key* key,
+    const struct build_choice*    choice,
+    struct prepared_selection*    s) {
     if (!installation_granted)
         return INIT_E_COMPILER;
-    struct prepared_selection s;
-    struct sys_program_row    rows[SYS_SELECTION_MAX];
-    selection_begin(&s, key->code);
+    struct sys_program_row rows[SYS_SELECTION_MAX];
+    selection_begin(s, key->code);
     int64_t  r = INIT_E_BUILD;
     uint32_t n = 0;
-    for (; n < s.count; n++) {
-        r = managed_entry(&s, n, choice ? choice->source : NULL);
+    for (; n < s->count; n++) {
+        r = managed_entry(s, n, choice ? choice->source : NULL);
         if (r < 0)
             break;
         rows[n].image = (uint64_t)r;
     }
-    if (n == s.count && choice) {
+    if (n == s->count && choice) {
         struct sys_program_key current;
         r = ask_source(choice, sizeof *choice, &current, sizeof current);
         if (!r && memcmp(&current, key, sizeof current))
             r = INIT_E_CHANGED;
     }
-    if (n == s.count && r >= 0)
-        r = cell_selection_select(instance_, &s, key, rows);
+    if (n == s->count && r >= 0)
+        r = cell_selection_select(instance_, s, key, rows);
     while (n)
         drop(rows[--n].image);
+    return r;
+}
+
+/* The Program Home opens an installed revision with: exactly what a hold
+ * keeps, else the current build. */
+static int64_t prepare_choice(const struct build_choice* choice) {
+    int64_t r = hold_open(choice);
+    if (r != KV_E_NOTFOUND)
+        return r;
+    struct sys_program_key    key;
+    struct prepared_selection chosen;
+    r = ask_source(choice, sizeof *choice, &key, sizeof key);
+    if (r < 0)
+        return r;
+    held = key.code;
+    r = prepare_target(&key, choice, &chosen);
+    held = NULL;
     return r;
 }
 
 /* One private reply writer per request. A closed or full destination
  * must never retain an unsent Program or affect another caller. */
 static void prepare_request(const struct sys_event* e, uint32_t index, bool available) {
-    struct build_choice choice;
-    if (e->size != sizeof choice || e->ncaps != 1) {
+    struct build_hold q = { 0 };
+    if ((e->size != sizeof q.choice && e->size != sizeof q) || e->ncaps != 1) {
         for (uint32_t i = 0; i < e->ncaps; i++)
             drop((int64_t)e->caps[i]);
         cell_event_remove(index);
         cell_msg_recv(preparations, 1);
         return;
     }
-    memcpy(&choice, e->payload, sizeof choice);
+    bool opens = e->size == sizeof q.choice;
+    memcpy(&q, e->payload, e->size);
     int64_t reply = (int64_t)e->caps[0];
     cell_event_remove(index);
-    struct sys_program_key key;
-    int64_t r = available ? ask_source(&choice, sizeof choice, &key, sizeof key) : SYS_E_BUSY;
-    if (!r) {
-        held = key.code;
-        r = prepare_target(&key, &choice);
-        held = NULL;
-    }
+    int64_t r = SYS_E_INVALID, status, program = 0;
+    if (!opens && q.op == BUILD_HOLD_STATUS && !q.zero)
+        r = hold_status(&q.choice);
+    else if (!available)
+        r = SYS_E_BUSY;
+    else if (opens)
+        r = program = prepare_choice(&q.choice);
+    else if (q.op == BUILD_HOLD && !q.zero)
+        r = hold_make(&q.choice);
+    status = program > 0 ? 0 : r;
     struct {
         uint8_t             source[32];
         int64_t             status;
         struct sys_cap_slot program;
-    } answer = { .status = r > 0 ? 0 : r, .program.tag = r > 0 };
+    } answer = { .status = status, .program.tag = program > 0 };
     _Static_assert(sizeof answer == 56, "one optional Program");
-    memcpy(answer.source, choice.source, sizeof answer.source);
-    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
-    int64_t               sent = cell_msg_send_attached(
-        reply, &answer, sizeof answer, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);
-    if (sent < 0 && r > 0)
-        drop(r);
+    memcpy(answer.source, q.choice.source, sizeof answer.source);
+    struct sys_attachment a = {
+        (uint64_t)program, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE
+    };
+    int64_t sent = cell_msg_send_attached(
+        reply, &answer, sizeof answer, program > 0 ? &a : NULL, program > 0, SYS_MSG_NOW);
+    if (sent < 0 && program > 0)
+        drop(program);
     drop(reply);
     cell_msg_recv(preparations, 1);
 }
@@ -7472,8 +7676,9 @@ static int target_request(const struct sys_event* e, uint32_t index, int availab
     memcpy(&key, m.path, sizeof key);
     int64_t r = SYS_E_BUSY;
     if (available) {
+        struct prepared_selection chosen;
         held = key.code;
-        r = prepare_target(&key, NULL);
+        r = prepare_target(&key, NULL, &chosen);
         held = NULL;
     }
     struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
@@ -8183,10 +8388,10 @@ static int64_t boot_assets(
     if (ranges) {
         prepare_installed_ranges(true);
         if (cell_public_assets(&catalog, &image.manifest, true))
-            return blob_table(&image.manifest, false, true, 0);
+            return blob_table(&image.manifest, false, true, 0, NULL);
     }
     r = cell_manifest_blobs(&retained, &image.manifest);
-    return r > 0 && ranges ? blob_table(&image.manifest, false, true, r) : r;
+    return r > 0 && ranges ? blob_table(&image.manifest, false, true, r, &retained) : r;
 }
 
 static void source_boot(const struct sys_boot_slot* s) {

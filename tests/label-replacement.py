@@ -109,6 +109,7 @@ def main():
             src("open", "main", "edit")
             run = start(first, client=True)
             assert "first_frame" in run and len(live()) == 1, run
+            saved = [p for p in call("binaries")["pins"] if p["name"] == "app/" + label]
             # Unavailable code, a non-executable and an image too large for
             # its requested share all leave the old writer in place.
             old = live()[0]
@@ -117,8 +118,8 @@ def main():
             for candidate, options in [("ed" * 32, {}), (text_hash, {}), (large, {"ram": 2})]:
                 start(candidate, error=True, **options)
                 assert live()[0]["incarnation"] == old["incarnation"]
-                assert {"name": "app/" + label, "hash": first} in call("binaries")["pins"]
-            assert call("collect")["deleted"] == 2
+                assert saved == [p for p in call("binaries")["pins"] if p["name"] == "app/" + label]
+            assert call("collect")["deleted"] == 3  # with the runtime that large's start kept
             seen = {first}
             elapsed = []
             for revision in range(1, 101):
@@ -174,9 +175,10 @@ def main():
             assert collected["deleted"] == 100, collected
             listing = call("binaries")
             roots = {p["name"]: p["hash"] for p in listing["pins"]}
-            assert roots == {"app/" + label: digest, "app/plain": src("hash", "main", "plain.main")["output"].split()[1],
-                             "app/counter": byte}, roots
-            assert {b["hash"] for b in listing["binaries"]} == set(roots.values()), listing
+            assert roots.keys() == {"app/" + label, "app/plain", "app/counter"} and roots["app/counter"] == byte, roots
+            # Each pin's own binary, and the one runtime they share.
+            others = [b for b in listing["binaries"] if b["hash"] not in roots.values()]
+            assert len(listing["binaries"]) == 4 and [b["bytes"] < 4300 for b in others] == [True], listing
             print("collection", collected, "remaining", len(roots), flush=True)
             cli("halt")
             boot()

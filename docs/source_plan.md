@@ -755,16 +755,12 @@ Once these pass, delete the compiler-row read in `verified_service`
 and its dependency on the active toolchain. Do not add a fallback
 that grants access on a cache hit. Preserve the [stored-data contract](store.md#the-boot-space).
 
-**2. Make retained choices self-contained.** In parallel, prove that a
-named app and a saved drawing reopen their exact programs and delayed
-children after collection, without the original draft or compiler.
-Keep the runtime even when only the old Bedrock supplied it. Account
-for both banks, pending starts, builds in progress and live holds.
-Handle old P-only pins without guessing between builds. Prove an older
-collector cannot sweep the new records' bytes after rollback and that
-a full store can still repair or release an incomplete choice. Refuse
-unsafe collection. Only then retire traversal by historical toolchain
-for those owners.
+**2. Make retained choices self-contained.** A named app start now
+[saves its exact programs, delayed children, blobs and runtime](store.md#saved-programs)
+and collection keeps them from that record alone. Give a saved drawing
+the same hold. Pins made before this name only a P or a B, so they keep
+the rows of every toolchain. Retire that traversal once no supported
+store has such pins.
 
 **3. Reconsider reuse separately.** Repeat the restart trace with real
 retained choices, including after collection. Include a changed gateway
