@@ -2251,6 +2251,9 @@ hash. People who saved the same bytes made one version. Home shows up to
 four versions. Of a file with more it shows four of them in no set order,
 and it settles none.
 
+Until somebody settles them no review takes the branch. **Run** stops only at
+one that the build needs, and names it.
+
 A branch can also be apart when nobody changed the same file. Then the
 next save in any of its files joins what was saved apart. Until then it
 cannot run. When more than three were made apart, it cannot be reviewed

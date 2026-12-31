@@ -340,8 +340,8 @@ fn lost i int = {
 
 fn text p ref Page, row Row -> str = p.texts[row.start..row.end]
 
--- On a version's page, the files that wait for somebody. Nothing runs from a
--- branch with such a file, and no review takes it.
+-- On a version's page, the files that wait for somebody. No build takes such
+-- a file, and no review takes a branch that has one.
 fn standing pane ref files.Browser, v int = {
   use std.ui
   check pane v 1
@@ -357,7 +357,7 @@ fn standing pane ref files.Browser, v int = {
       if review.line (1 + i) ui.icons.File path "" true then show pane v row.file path
     }
     if p.more > 0 then ui.para (look.num2 p.more " more are not shown here.") look.colors.quiet
-    if !views.exact v then ui.para "Someone has to settle them before this branch can run or be reviewed." look.colors.quiet
+    if !views.exact v then ui.para "Someone has to settle them before this branch can be reviewed. Until then it runs only if its programs need none of them." look.colors.quiet
   }
 }
 

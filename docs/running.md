@@ -3138,9 +3138,10 @@ their records together while Home runs, which no peer connection does here.
 Two texts, a file in a folder, a file that is no text and a drawing are each
 settled by keeping one version or by a save in the text editor. A third
 version arrives after the person chose, and that older choice must not
-replace it. The branch must then be read for a run and reviewed. After a
-restart the late saves must still be reported, and no more once a branch has
-them.
+replace it. **Run** must stop at such a file while a constant names it, and
+not at one that no program needs. With all of them settled the branch must
+run and be reviewed. After a restart the late saves must still be reported,
+and no more once a branch has them.
 
 ### A project on an installed Garden
 
