@@ -153,9 +153,11 @@ def round_trip(tmp):
     repo.message.write_bytes(b"Say goodbye\n")
     repo.propose(base, before, after, refused="already holds another commit")
     # The rule line would end the message for git interpret-trailers.
-    repo.message.write_bytes(b"Say hello\n\n---\n\nMore.\n\nCo-Authored-By: C <c@example.com>\nGarden-Revision: old\ngarden-revision: older\n")
+    repo.message.write_bytes(b"Say hello\n\n---\n\nMore.\n\nCo-Authored-By: C <c@x>\nGarden-Revision: old\n"
+                             b"garden-revision : older\nCo-Authored-By: D <d@x>\n")
     repo.propose(base, before, after, "again")
-    assert repo.git("log", "-1", "--format=%(trailers:key=Garden-Revision,valueonly)", "again") == REVISION
+    assert repo.git("log", "-1", "--format=%(trailers)", "again").splitlines() == [
+        "Co-Authored-By: C <c@x>", "Co-Authored-By: D <d@x>", "Garden-Revision: " + REVISION]
     assert "old" not in repo.git("log", "-1", "--format=%B", "again")
     repo.message.write_bytes(b"\n")
     repo.propose(base, before, after, "empty", refused="no message")
@@ -296,6 +298,7 @@ def moved_upstream(tmp):
     # The old revision on the new base would take upstream's changes back.
     repo.propose(onto, before, after, "stale", refused="before is not the base commit: 3 paths differ")
     out = repo.tool("merge", "fix", "main", candidate)
+    assert out.startswith(f"base {onto}\n"), "the later steps need the commit, since main moves"
     assert "review and run this candidate" in out and "--mode 100755:src/b.g" in out, out
     assert (candidate / "src/a.g").read_bytes() == b"ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n"
     assert (candidate / "art/icon.png").read_bytes() == BINARY[1:]

@@ -253,7 +253,7 @@ def propose(args):
             print(f"{letter} {mode} {show(path)}{target}{note}")
 
     # A message used before names the revision it was for.
-    message = re.sub(rb"(?im)^garden-revision:.*$", b"", Path(args.message).read_bytes()).strip() + b"\n"
+    message = re.sub(rb"(?im)^garden-revision[ \t]*:.*\n?", b"", Path(args.message).read_bytes()).strip() + b"\n"
     if message == b"\n":
         raise Refused(f"{args.message}: no message")
     message = git("interpret-trailers", "--no-divider", "--where", "end", "--if-exists", "add",
