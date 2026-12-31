@@ -3003,6 +3003,36 @@ with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
 to the same script. Both runs check that removing the program updates
 all drawings using that revision.
 
+### Reopen kept drawings offline
+
+The [offline test](../tests/home-offline.py) installs a desktop on a
+disposable profile, draws with one Sketch in two files, chooses **Keep
+Offline** in Home, collects and restarts with the compiler left out of the
+image and the network off. It compares the saved pages, the program hashes
+and the number of build jobs. Build the
+[offline origin](#installed-ranges-with-an-offline-origin) first.
+
+```sh
+python3 tests/home-offline.py --origin _build/installed-blobs/fs.g.bin
+```
+
+Each case works on its own clone of one installed disk, two at a time.
+Name the cases to run fewer. `--base` keeps the installed disk for the next
+run, in a folder outside the checkout, and `--out` writes screenshots.
+
+| Case | What happens between keeping and reopening |
+|---|---|
+| `offline` | collection, no compiler, an edit, another restart, the alias |
+| `warm`, `uncollected`, `collected` | the same with less taken away, for its first frame |
+| `keyless` | `buildport=0`, which removes the compiler and the installation's key |
+| `released` | `garden src drop`, twice, and a collection |
+| `damaged` | one byte of the view's program changed on the disk, then repaired |
+| `full` | a full binary cache while drawing and keeping |
+| `replaced` | one of the two drawings updated to a tested Sketch |
+
+Copy the checkout to a short path first if its own is long. A socket's path
+has at most 104 bytes.
+
 **Try a private pen**
 
 Use the [installed desktop](#use-an-installed-development-desktop).
