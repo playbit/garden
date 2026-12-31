@@ -42,11 +42,38 @@ returns a binary or a diagnostic per root.
 
 ### Shortening the development cycle
 
-**Start now alongside the image switch.** I edit one test, build and
-run it. Another worktree at the same revision can run it without
-starting another compiler. Changing the test recompiles the affected
-roots. A change to Bedrock boots the changed foundation. Keep the
-whole suite available as an explicit build and in CI.
+**First priority alongside the image switch.** Run a real suite
+[through Garden alone](system.md#d0-one-change-through-garden-alone).
+Use one G supervisor locally and [on a hosted worker](machines_plan.md#hosted-garden-for-development).
+Give it a frozen project revision, roots, compiler and budget. Compile
+misses where the tests run. Keep prepared programs there. Export bytes
+only for an explicit consumer such as image assembly. Run every requested
+test even on a complete build hit.
+
+For each execution collect its exact Cell completion and required output.
+Keep the existing output comparisons, including a wrong answer with exit
+zero. Distinguish failure from incomplete evidence. A lost completion,
+refused start or missing output makes the batch incomplete even if another
+test failed. An inspector's bounded log can truncate. Never infer success
+from VM shutdown or automatically repeat an uncertain start.
+
+Compare a warm test Garden, keeping the compiler VM across batches,
+combined execution and retaining the prepared directory for the same
+immutable revision. [The batch reader](../tools/compiler/batch.g) already
+shares one read within a batch, then ends. Across revisions, unchanged
+text can resolve differently after a namespace edit. Require agreement
+with cold preparation before reusing bindings. Leave a second incremental
+graph, host daemon and new cache out of the first implementation.
+
+Measure cold, unchanged, one edit and branch switch with one and several
+clients. Include waiting, idle memory, total CPU and edit to result.
+Check resource growth over repeated runs, a failed compiler, a lost
+client and a succeeding next batch. Move ordinary cases from
+[the corpus](../tests/compiler/corpus.py) as they qualify. Retain fresh
+boots for recovery and actual foundation changes.
+
+**While building from checkouts.** Keep the whole suite available as an
+explicit build and in CI.
 
 1. **Build what runs.** The development image holds no program. A boot
    reads the ones it names from the share, or from a
@@ -66,15 +93,10 @@ whole suite available as an explicit build and in CI.
    and simulation processes. Start with limits in the outer runner and
    distribute batches over available machines. Measure time waiting as
    well as throughput. Defer a scheduler, new service or LTO conversion.
-4. **Run the same batch [on a hosted Garden](machines_plan.md#hosted-garden-for-development).**
-   First use the existing batch driver and an already running test
-   worker. Then try one G supervisor that builds and runs in the same
-   Garden. Give each job frozen inputs and private scratch state. Keep
-   binaries there unless the caller requests them. Check the selected
-   compiler and target, compare program bytes with the local control,
-   and return diagnostics, output and each test's actual completion.
-   Measure both paths including transfers, cache hits and startup.
-   Keep the smaller implementation that earns its cost.
+4. **Qualify the transition.** Compare the selected compiler, target
+   and program bytes against the existing batch driver. Retire binary
+   round trips, per-test VM launches and host receipts as their last
+   consumers move. Keep the retained seed independent of the test runner.
    A development receipt or a remote digest
    alone cannot authorize [installed publication](source-build.md#verified-installations).
    Require a clean offline build with the cache empty and no host service.
