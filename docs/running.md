@@ -3231,6 +3231,16 @@ with the branch.
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
 
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.

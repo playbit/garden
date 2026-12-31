@@ -51,7 +51,7 @@ var graphOnly = false
 // The person let agents edit one branch, and Garden's source is not in it.
 // Input would let the agent press what the person did not let it do.
 var projectOnly = false
-let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "src"]
+let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_save", "thread_tests", "thread_test", "thread_test_stop", "thread_review", "src"]
 let projectSource = ["show", "list", "find", "check", "hash", "log", "diff"]
 var servedInstance: String? = nil
 var ending: sig_atomic_t = 0 // set by the host's signal; the loop ends the server
@@ -425,6 +425,29 @@ let tools: [Tool] = [
                       "text": prop("string", "the whole file, at most \(THREAD_FILE_MAX) bytes"),
                       "revision": prop("string", "the revision that was read; none for a new file")],
          required: ["thread", "path", "text"], readOnly: false),
+    Tool(name: "garden_thread_tests",
+         description: "The revision that a project's branch is at, how many test runs are left, and the results of the last ones on it, each with the "
+             + "revision it was run at: how it ended, and what it printed or what is wrong with the source. Refused unless the person "
+             + "pressed Let Agents Run Tests on the branch's page, as garden_thread_test and garden_thread_review are.",
+         properties: ["thread": prop("integer", "the thread's number")], required: ["thread"], readOnly: true),
+    Tool(name: "garden_thread_test",
+         description: "Build a project's branch and run one program from it, then wait for its end. The revision is the one that garden_thread_tests "
+             + "gives, and is refused if somebody saved since. The program gets \(TEST_SECONDS) seconds, \(TEST_MIB) MiB and no window, file or "
+             + "network, so choose one that needs none and ends by itself. The result is of exactly that revision. Each call uses one of "
+             + "the runs that the person allowed, also when the source does not build. Home runs one test at a time.",
+         properties: ["thread": prop("integer", "the thread's number"), "program": prop("string", "the program's full name, as tests.greeting.main"),
+                      "revision": prop("string", "the branch's revision")],
+         required: ["thread", "program", "revision"], readOnly: false),
+    Tool(name: "garden_thread_test_stop",
+         description: "Stop a test that is running on a project's branch.",
+         properties: ["thread": prop("integer", "the thread's number"), "run": prop("integer", "the run's number")],
+         required: ["thread", "run"], readOnly: false),
+    Tool(name: "garden_thread_review",
+         description: "Ask the person to review one revision of a project's branch, which a test ran at. They see the message and that test's "
+             + "result on the branch's page, and only they can begin, finish or merge the review. A later request takes the place of this one.",
+         properties: ["thread": prop("integer", "the thread's number"), "revision": prop("string", "the revision that was tested"),
+                      "message": prop("string", "what changed and what the test shows, at most \(TEST_MESSAGE_MAX) bytes")],
+         required: ["thread", "revision", "message"], readOnly: false),
     Tool(name: "garden_roots",
          description: "The instance's boot space: the roots in current, good and trial, each with its Bedrock binary, init, line and attempts, and "
              + "which one holds the running build, if any.",
@@ -1342,6 +1365,36 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let revision = try threadSave(try connection(try a.instance), thread: UInt32(thread), path: path, bytes: Array(text.utf8),
                                       revision: try a.string("revision"))
         return ToolResult(lines: ["\(oneLine(path)): saved, revision \(revision)"], structured: ["path": path, "revision": revision])
+    case "garden_thread_tests":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        let all = try threadTestsRequest(try connection(try a.instance), UInt32(thread), TESTS_RESULTS).records
+        guard let branch = all.first(where: { $0.run == 0 }) else { throw Failure("Home did not say what the branch is at. Ask again") }
+        let review = all.first { $0.state == "review" }
+        let runs = all.filter { $0.run != 0 && $0.state != "review" }.sorted { $0.run < $1.run }
+        let at = branch.revision.isEmpty ? "the branch has no one revision now" : "the branch is at revision \(branch.revision)"
+        return ToolResult(lines: ["\(at), \(branch.code) runs left"] + runs.flatMap { $0.lines }
+                              + (review.map { ["the person was asked to review revision \($0.revision), which run \($0.run) tested", $0.text] } ?? []),
+                          structured: ["revision": branch.revision, "runs_left": Int(branch.code), "runs": runs.map { $0.json }]
+                              .merging(review.map { ["review": ["run": $0.run, "revision": $0.revision, "base": $0.base, "message": $0.text] as [String: Any]] } ?? [:]) { a, _ in a })
+    case "garden_thread_test":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let program = try a.string("program") else { throw RPCError(-32602, "program: the program's full name") }
+        guard let revision = try a.string("revision") else { throw RPCError(-32602, "revision: the branch's revision") }
+        let c = try connection(try a.instance)
+        let run = try threadTestsRequest(c, UInt32(thread), TESTS_RUN, revision: revision, program: program).result
+        let r = try threadTestEnded(c, thread: UInt32(thread), run: Int(run))
+        return ToolResult(lines: r.lines, structured: r.json)
+    case "garden_thread_test_stop":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let run = try a.int("run"), run > 0 else { throw RPCError(-32602, "run: the run's number") }
+        _ = try threadTestsRequest(try connection(try a.instance), UInt32(thread), TESTS_STOP, run: run)
+        return ToolResult(lines: ["run \(run) is being stopped"])
+    case "garden_thread_review":
+        guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
+        guard let revision = try a.string("revision") else { throw RPCError(-32602, "revision: the revision that was tested") }
+        guard let message = try a.string("message") else { throw RPCError(-32602, "message: what changed and what the test shows") }
+        let run = try threadTestsRequest(try connection(try a.instance), UInt32(thread), TESTS_REVIEW, revision: revision, message: message).result
+        return ToolResult(lines: ["the person was asked to review revision \(revision), with the result of run \(run)"], structured: ["revision": revision, "run": Int(run)])
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
         return ToolResult(lines: list.flatMap { $0.lines } + (list.contains { $0.booted } ? [] : ["no slot holds the running build"]),
@@ -1591,7 +1644,7 @@ func dispatch(_ method: String, _ params: [String: Any]) throws -> [String: Any]
     case "initialize":
         return ["protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": (projectOnly ? ["tools": [:], "logging": [:]] : ["tools": [:], "resources": [:], "logging": [:]]) as [String: Any],
-                "serverInfo": ["name": "garden", "version": "M6"], "instructions": projectOnly ? "Use garden_thread_files, garden_thread_file and garden_thread_save for the files of the conversation's branch, and garden_src to read Garden's own source, as with find main main." : graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
+                "serverInfo": ["name": "garden", "version": "M6"], "instructions": projectOnly ? "Use garden_thread_files, garden_thread_file and garden_thread_save for the files of the conversation's branch, garden_thread_tests and garden_thread_test to test it where the person allows that, garden_thread_review to ask them to review a tested revision, and garden_src to read Garden's own source, as with find main main." : graphOnly ? "Use garden_src to edit and commit on the thread’s own session and ref. Run that revision with garden_run at the session or ref. The person chooses when to merge it into main. Browse defaults with garden_src find main main. Use garden_start for a named function at main." : standalone ? standaloneInstructions : instructions]
     case "ping": return [:]
     case "tools/list": return ["tools": tools.map(toolJSON)]
     case "tools/call": return try callTool(params)

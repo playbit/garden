@@ -80,7 +80,7 @@ fn run g ref std.gateway.Gateway, program str, set str -> Answer = {
   let digest = sha256 set
   var sent = 0
   loop {
-    let r = tell g (std.gateway.preview program set digest sent)
+    let r = tell g (std.gateway.preview program set digest sent false)
     sent = std.gateway.next sent set.len
     if sent == set.len then return r
     assert r.status == std.gateway.SOURCE_CONTINUE
@@ -125,10 +125,10 @@ fn refusals g ref std.gateway.Gateway, set str, large str = {
   assert (tell g (gateway.message gateway.MsgStart (encode share)[8..280] q)).status == -1
   let grants = gateway.AskStart { kind = gateway.MsgStart, flags = gateway.CLIENT | 2 }
   assert (tell g (gateway.message gateway.MsgStart (encode grants)[8..280] q)).status == -1
-  var other = gateway.preview "app.main" set (sha256 set) 0
+  var other = gateway.preview "app.main" set (sha256 set) 0 false
   other[other.len - 9] = other[other.len - 9] ^ 1
   let changed = tell g other
-  let named = tell g (gateway.preview "weather" set (sha256 set) 0)
+  let named = tell g (gateway.preview "weather" set (sha256 set) 0 false)
   assert named.status < 0 && named.incarnation == 0 && review.same review.said[0..review.said.len] "source: weather is not a program\n"
   assert changed.status < 0 && changed.incarnation == 0
   print "review: refused what Home may not ask for\n"

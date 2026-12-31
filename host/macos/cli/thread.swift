@@ -8,8 +8,8 @@ import CryptoKit
 import Foundation
 
 let AGENT_THREADS: UInt32 = 23, AGENT_THREAD_READ: UInt32 = 24, AGENT_THREAD_SAY: UInt32 = 25, AGENT_THREAD_SET: UInt32 = 26
-let AGENT_THREAD_FILES: UInt32 = 40
-let AGENT_THREAD: UInt32 = 119, AGENT_THREAD_MESSAGE: UInt32 = 120, AGENT_THREAD_FILE: UInt32 = 130
+let AGENT_THREAD_FILES: UInt32 = 40, AGENT_THREAD_TESTS: UInt32 = 41
+let AGENT_THREAD: UInt32 = 119, AGENT_THREAD_MESSAGE: UInt32 = 120, AGENT_THREAD_FILE: UInt32 = 130, AGENT_THREAD_TEST: UInt32 = 131
 let AGENT_E_NOHOME: UInt32 = 4
 let THREAD_TEXT_MAX = 3944 // AGENT_THREAD_TEXT_MAX: what one message of the home's Channel holds beside a THREAD_MESSAGE's fields
 let THREAD_AUTHOR_MAX = 31 // the author's field of 32 bytes, NUL-terminated
@@ -222,6 +222,100 @@ func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], r
         }
         offset = end
     }
+}
+
+// Tests of that branch (struct agent_thread_tests). Home runs one program
+// at one revision, and answers a request at once, so a run is asked for
+// until it has ended.
+let TESTS_RESULTS: UInt32 = 1, TESTS_RUN: UInt32 = 2, TESTS_STOP: UInt32 = 3, TESTS_REVIEW: UInt32 = 4
+let TEST_NAME_MAX = 128, TEST_MESSAGE_MAX = 1024, TEST_SECONDS = 60, TEST_MIB = 256
+let testStates = ["?", "building", "running", "exited", "faulted", "stopped", "rejected", "unknown", "refused", "review"] // AGENT_TEST_*
+
+// AGENT_TESTS_*, and what an AGENT_FILES_* means here.
+let testsRefusals: [Int64: String] = [
+    -1: "not a project's conversation, or not a program's full name, a revision or a message as this tool takes them",
+    -303: "there is no such run on this branch, or it has ended",
+    -306: "people saved here while they were apart, so the branch has no one revision. The next save on it joins them",
+    -309: "Home holds as many requests for a review as it can. A person has to review or close another branch first",
+    -321: "the person does not let agents run tests on this branch, or stopped it. Letting agents edit is not enough. They can allow it with Let Agents Run Tests on the branch's page. Say so in the conversation, and do not ask again and again",
+    -322: "the branch is not at that revision any more, and nothing was run. garden_thread_tests says what it is at now",
+    -323: "no runs are left. The person can allow more on the branch's page. Say so in the conversation and stop",
+    -324: "another test is running, of this branch or of another. Try again when it has ended",
+    -325: "no test of that revision ended on this branch, so there is nothing to review. Test it first",
+]
+
+struct TestRecord { // struct agent_thread_test and its texts
+    let run: Int
+    let state: String
+    let code: Int64
+    let revision, input, base: String // base58, as Home writes them; empty for none
+    let flags: UInt32
+    let program, text: String
+    init?(_ p: [UInt8]) {
+        guard p.count >= 120 else { return nil }
+        let name = Int(u32(p[116..<120]))
+        guard name <= p.count - 120 else { return nil }
+        func id(_ at: Int) -> String { p[at..<at + 32].contains { $0 != 0 } ? hashBase58(Array(p[at..<at + 32])) : "" }
+        run = Int(u32(p[0..<4]))
+        let s = Int(u32(p[4..<8]))
+        state = s < testStates.count ? testStates[s] : "state \(s)"
+        code = Int64(bitPattern: u64(p[8..<16]))
+        revision = id(16)
+        input = id(48)
+        base = id(80)
+        flags = u32(p[112..<116])
+        program = String(decoding: p[120..<120 + name], as: UTF8.self)
+        text = String(decoding: p[(120 + name)...], as: UTF8.self)
+    }
+    var ended: Bool { state != "building" && state != "running" }
+    var passed: Bool { flags & 1 != 0 }
+    var verdict: String {
+        switch state {
+        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 2 != 0 ? "not a pass, it printed too much to check" : "failed, its source says that it prints something else")
+        case "faulted": return "crashed"
+        case "stopped": return flags & 4 != 0 ? "stopped after \(TEST_SECONDS) seconds" : "stopped before it ended"
+        case "rejected": return "did not build"
+        case "unknown": return "result lost: neither a pass nor a failure"
+        case "refused": return "not started"
+        default: return state
+        }
+    }
+    var lines: [String] {
+        ["run \(run): \(oneLine(program)) at revision \(revision): \(verdict)"]
+            + (text.isEmpty ? [] : [text]) + (flags & 2 != 0 ? ["more was printed than is shown"] : [])
+    }
+    var json: [String: Any] {
+        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0,
+         "revision": revision, "input": input, "base": base, "text": text]
+            .merging(state == "exited" ? ["code": Int(code)] : [:]) { a, _ in a }
+    }
+}
+
+func threadTestsRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, run: Int = 0, revision: String? = nil, program: String = "",
+                        message: String = "") throws -> (records: [TestRecord], result: Int64) {
+    let name = Array(program.utf8), text = Array(message.utf8)
+    if name.count > TEST_NAME_MAX { throw Failure("the program's name is \(name.count) bytes: at most \(TEST_NAME_MAX)") }
+    if text.count > TEST_MESSAGE_MAX { throw Failure("the message is \(text.count) bytes: at most \(TEST_MESSAGE_MAX)") }
+    guard run >= 0, let number = UInt32(exactly: run) else { throw Failure("run: a run's number") }
+    var id = [UInt8](repeating: 0, count: 32)
+    if let revision {
+        guard let hex = bootSourceHash(revision) else { throw Failure("\(oneLine(revision)): not a revision that garden_thread_tests gave") }
+        id = try parseHash(hex)
+    }
+    let r = try request(c, AGENT_THREAD_TESTS, le32(thread) + le32(op) + le32(number) + le32(UInt32(name.count)) + id + name + text, wholeMs: 10000)
+    if r.result < 0 { throw Failure("thread \(thread): " + (testsRefusals[r.result] ?? filesRefusals[r.result] ?? "refused (\(r.result))")) }
+    return (r.records.filter { $0.type == AGENT_THREAD_TEST }.compactMap { TestRecord($0.payload) }, r.result)
+}
+
+// Follow one run to its end. Home stops a program after TEST_SECONDS, and a
+// build has no more than the rest.
+func threadTestEnded(_ c: Connection, thread: UInt32, run: Int) throws -> TestRecord {
+    for _ in 0..<600 {
+        guard let r = try threadTestsRequest(c, thread, TESTS_RESULTS, run: run).records.first else { break }
+        if r.ended { return r }
+        usleep(500_000)
+    }
+    throw Failure("run \(run) has not ended. garden_thread_tests says how it goes on. Do not start it again before it has a result")
 }
 
 let threadUsage = "usage: garden thread [-n <name>] [--] list | read <thread> [<from>] | say [-a <author>] <thread> <text> | "

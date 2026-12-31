@@ -10,6 +10,7 @@ type Line = rec asks wchan Asked, answers rchan int, answer cap Memory
 
 const REVIEW int = 0
 const RUN int = 1
+const TEST int = 2
 
 -- The longest message that the gateway takes from Home. It would read the
 -- rest of a longer one as further requests.
@@ -101,7 +102,7 @@ type Slot = rec
   cell int,
   incarnation u64
 
-global slots arr 2 Slot
+global slots arr 3 Slot
 
 -- A new cell in slot i. While the last cell's question is out there can be
 -- none, or it would get that answer.
@@ -118,18 +119,20 @@ fn connect i int -> opt Line = {
 -- One whole message of a kind that this cell is for. Both compare, which
 -- also names the programs that a set of files has. Run hands over the files
 -- that it read, in pieces, and starts one of them as any program with a
--- window. On a Garden whose Home manages applications the gateway would
--- take every other START too.
+-- window. A test's cell does the same without a window, and asks for no
+-- comparison. Home looks at the grant again before it starts one. On a
+-- Garden whose Home manages applications the gateway would take every other
+-- START too.
 fn allowed i int, message str -> bool = {
   use std.gateway
   if message.len < 8 + 272 + 8 || message.len > ASKED || 8 + int (load u32 message 4) != message.len then return false
   let kind = load u32 message 0
   let p = message[8..message.len]
-  if kind == u32 gateway.MsgSource && source p gateway.SourceReview 0 then return true
-  if i != RUN then return false
+  if i != TEST && kind == u32 gateway.MsgSource && source p gateway.SourceReview 0 then return true
+  if i == REVIEW then return false
   if kind == u32 gateway.MsgSource then return source p gateway.SourceDerive gateway.SOURCE_LINK
-  let start = encode gateway.AskStart { kind = gateway.MsgStart, flags = gateway.CLIENT }
-  kind == u32 gateway.MsgStart && std.ap.equal p[0..272] start[8..280] && source p[272..p.len] gateway.SourceDerive gateway.SOURCE_LINK
+  let start = encode (gateway.previewed (i == TEST))
+  (i != TEST || tests.admits ()) && kind == u32 gateway.MsgStart && std.ap.equal p[0..272] start[8..280] && source p[272..p.len] gateway.SourceDerive gateway.SOURCE_LINK
 }
 
 fn source p str, op std.gateway.SourceOp, flags u32 -> bool = {

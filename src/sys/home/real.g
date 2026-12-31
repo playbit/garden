@@ -364,6 +364,7 @@ fn finish result int = {
   }
   let name = a.name
   let here = data.same a.where data.listedat
+  if a.kind == AskLog then tests.logged a.cell a.inc result text
   let redraw = a.kind != AskLog || home.cell.readlog a.cell a.inc result text
   if a.kind == AskCells then {
     cells result

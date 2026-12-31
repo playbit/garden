@@ -33,6 +33,36 @@ fn header kind std.gateway.MessageKind, op std.gateway.SourceOp, flags u32, size
   out
 }
 
+-- A test's cell may only have files built and start one program without a
+-- window, while a person allows it.
+fn tested text str, digest arr 32 byte = {
+  use sys.home.relay sys.home sys.home.tests std.gateway std.fs
+  let review = gateway.review text digest 0
+  let window = gateway.preview "weather.main" text digest 0 false
+  let test = gateway.preview "weather.main" text digest 0 true
+  let tx, _ = channel fs.Attach 1
+  let filesystem = digest[0..16]
+  let v = home.views.supply { filesystem = try decode arr 16 byte filesystem, branch = 60 } "Weather" "Evening" fs.Root { tx } home.views.PERSONAL
+  assert v > 0 && !asks relay.TEST test
+  tests.job = tests.Job { number = 1, filesystem = try decode arr 16 byte filesystem, branch = 60, cell = -1 }
+  assert !asks relay.TEST test
+  home.agents.allow v
+  assert !asks relay.TEST test
+  tests.allow v
+  assert asks relay.TEST test && !asks relay.TEST window && !asks relay.TEST review
+  assert !asks relay.RUN test && !asks relay.REVIEW test
+  var more = copy test[0..test.len]
+  store more 44 (gateway.TEST_MIB + 1)
+  assert !asks relay.TEST more
+  tests.job.stopping = true
+  assert !asks relay.TEST test
+  tests.job.stopping = false
+  home.agents.stop v
+  home.agents.allow v
+  assert !tests.allowed v && !asks relay.TEST test
+  tests.job = tests.Job { }
+}
+
 -- A second request behind the first, and one that promises more than it has.
 -- Nothing else that Home may ask, for either cell.
 -- A START as another kind of program than one with a window.
@@ -44,7 +74,7 @@ fn main = {
   let text = "module weather"
   let digest = sha256 text
   let review = gateway.review text digest 0
-  let start = gateway.preview "weather.main" text digest 0
+  let start = gateway.preview "weather.main" text digest 0 false
   assert asks relay.REVIEW review && asks relay.RUN review
   assert asks relay.RUN start && !asks relay.REVIEW start
   var long = buffer byte
@@ -68,6 +98,7 @@ fn main = {
   var other = copy start[0..start.len]
   store other 40 (load u32 other 40 | 2)
   assert !asks relay.RUN other
+  tested text digest
   let short = try memcreate 4096
   assert memwrite short 0 review[0..review.len]
   relay.slots[0] = relay.Slot { }

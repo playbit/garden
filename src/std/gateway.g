@@ -104,7 +104,7 @@ fn ends first ref Boot, second ref Boot -> opt Home = {
 -- The records of cell/agent.h: a header, then size bytes.
 type Header = rec kind MessageKind, size u32
 
-type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgThreadFiles#40 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126 | MsgThreadFile#130
+type MessageKind = enum#u32 MsgPing#1 | MsgStop#4 | MsgCells#5 | MsgCaps#6 | MsgTree#7 | MsgSpaces#9 | MsgStart#11 | MsgBinaries#14 | MsgSource#22 | MsgThreads#23 | MsgThreadRead#24 | MsgThreadSay#25 | MsgThreadSet#26 | MsgPause#30 | MsgResume#31 | MsgLog#36 | MsgPropose#38 | MsgThreadFiles#40 | MsgThreadTests#41 | MsgLogData#127 | MsgPong#101 | MsgCell#102 | MsgCap#103 | MsgTreeHeader#104 | MsgNode#105 | MsgDone#107 | MsgError#108 | MsgSpace#109 | MsgBinary#110 | MsgPinned#111 | MsgSourceOut#115 | MsgSourceErr#116 | MsgThread#119 | MsgThreadMessage#120 | MsgCellsChanged#121 | MsgSourceChanged#122 | MsgShareChanged#125 | MsgStarted#126 | MsgThreadFile#130 | MsgThreadTest#131
 
 -- A MsgError's reasons: a type the gateway does not know, a size not the
 -- type's, a request the gateway serves the port and not a home, a thread
@@ -418,11 +418,18 @@ fn review text str, digest arr 32 byte, offset int -> buffer byte = message MsgS
 -- The program gets temporary storage and no access to the project, as a
 -- draft's does. The last piece carries the START, which answers as launch
 -- does.
-fn preview program str, files str, digest arr 32 byte, offset int -> buffer byte = {
+fn preview program str, files str, digest arr 32 byte, offset int, test bool -> buffer byte = {
   let q = piece SourceDerive SOURCE_LINK program files digest offset
   if next offset files.len < files.len then return message MsgSource "" q
-  message MsgStart (encode AskStart { kind = MsgStart, flags = CLIENT })[8..280] q
+  message MsgStart (encode (previewed test))[8..280] q
 }
+
+-- A test has no window. The gateway starts one at a time for Home, with
+-- this much memory, and stops it after this long.
+fn previewed test bool -> AskStart = if test then AskStart { kind = MsgStart, rammib = TEST_MIB } else AskStart { kind = MsgStart, flags = CLIENT }
+
+const TEST_MIB u32 = 256
+const TEST_SECONDS int = 60
 
 -- Send a message that another cell may have made.
 fn forward g ref Gateway, bytes str -> bool = rest g bytes 0
@@ -522,8 +529,39 @@ const FILES_BUSY int = -310
 const FILES_OFFLINE int = -311
 const FILES_NAME int = -312
 
+-- struct agent_thread_tests: what an agent asks about tests of the branch
+-- that a project's conversation belongs to. The program's name follows it,
+-- then a message for the person who reviews.
+type ThreadTests = rec
+  thread u32,
+  op u32,
+  run u32,
+  name u32,
+  revision arr 32 byte
+
+type TestsOp = enum#u32 TestsResults#1 | TestsRun#2 | TestsStop#3 | TestsReview#4
+
+const TEST_NAME_MAX int = 128
+const TEST_MESSAGE_MAX int = 1024
+const TEST_OUTPUT_MAX int = 2048
+const TEST_REVIEW u32 = 9
+const TEST_PASSED u32 = 1
+const TEST_CUT u32 = 2
+const TEST_LATE u32 = 4
+const TEST_CHECKED u32 = 8
+const TEST_TEXTS int = TEST_NAME_MAX + TEST_OUTPUT_MAX
+
+-- Why a request about tests was refused, beside the FILES_ reasons
+-- (cell/agent.h, AGENT_TESTS_*).
+const TESTS_DENIED int = -321
+
+const TESTS_STALE int = -322
+const TESTS_SPENT int = -323
+const TESTS_BUSY int = -324
+const TESTS_UNTESTED int = -325
+
 -- A thread request, decoded, with what follows its fields beside it.
-type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte | Files q ThreadFiles, text arr byte
+type Asked = enum Threads | Read q ThreadRead | Say q ThreadSay, text arr byte | Set q ThreadSet, text arr byte | Files q ThreadFiles, text arr byte | Tests q ThreadTests, text arr byte
 
 -- The thread request m is: None for a record that is none, or one the
 -- gateway would not have sent, which it checked as these do.
@@ -535,6 +573,7 @@ fn asked m str -> opt Asked = {
   if k == u32 MsgThreadSay && p.len > 40 && p.len <= 40 + THREAD_TEXT_MAX then if let q = decode ThreadSay p[0..40] then return Some Say { q, copy p[40..p.len] }
   if k == u32 MsgThreadSet && p.len >= 8 && p.len <= 8 + THREAD_TEXT_MAX then if let q = decode ThreadSet p[0..8] then return Some Set { q, copy p[8..p.len] }
   if k == u32 MsgThreadFiles && p.len >= 88 && p.len <= 88 + THREAD_PATH_MAX + THREAD_PIECE_MAX then if let q = decode ThreadFiles p[0..88] then return Some Files { q, copy p[88..p.len] }
+  if k == u32 MsgThreadTests && p.len >= 48 && p.len <= 48 + TEST_NAME_MAX + TEST_MESSAGE_MAX then if let q = decode ThreadTests p[0..48] then return Some Tests { q, copy p[48..p.len] }
   None
 }
 
@@ -627,6 +666,35 @@ fn threadfile g ref Gateway, revision fs.Token, length int, folder bool, text st
   blit a.bytes[0..text.len] text
   let b = encode a
   send g.out (copy b[0..48 + text.len])
+}
+
+-- struct agent_thread_test with its header and room for the program's name
+-- and the text after it.
+type TellTest = rec
+  kind MessageKind,
+  size u32,
+  run u32,
+  state u32,
+  code int,
+  revision arr 32 byte,
+  input arr 32 byte,
+  base arr 32 byte,
+  flags u32,
+  name u32,
+  bytes arr TEST_TEXTS byte
+
+-- first has every field but the size and the bytes.
+fn threadtest g ref Gateway, first TellTest, name str, text str -> bool = {
+  if name.len > TEST_NAME_MAX || text.len > TEST_OUTPUT_MAX then return false
+  var a = first
+  let end = name.len + text.len
+  a.kind = MsgThreadTest
+  a.size = u32 (120 + end)
+  a.name = u32 name.len
+  blit a.bytes[0..name.len] name
+  blit a.bytes[name.len..end] text
+  let b = encode a
+  send g.out (copy b[0..128 + end])
 }
 
 -- struct agent_done with its header.
