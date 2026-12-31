@@ -7,6 +7,7 @@ const LAST_OP u32 = 36
 const FILE u32 = 117
 const BASE u32 = 118
 const HEADER int = 1376
+const DROP u32 = 25
 const BUILD u32 = 30
 const LINK u32 = 0x800
 const DRAFT u32 = LINK | std.gateway.SOURCE_IF_SESSION
@@ -73,8 +74,21 @@ fn serve state ref gateway.State, out ref Output, payload str = {
     return
   }
   let result = call state out payload
-  done out (u32 std.gateway.MsgSource) result.status
+  let status = if op == DROP && result.status == 0 then release state out payload[120..184] else result.status
+  done out (u32 std.gateway.MsgSource) status
 }
+
+-- Init's holds of a revision end when Source gives it up. Dropping one that
+-- is absent also releases, since a restart can come between the two.
+fn release state ref gateway.State, out ref Output, revision str -> int = {
+  var q = Request { kind = INIT_RELEASE }
+  for i in 0..32 { q.hash[i] = byte (nibble revision[2 * i] * 16 + nibble revision[2 * i + 1]) }
+  let answer = ask state out q ""
+  answer.result
+}
+
+-- Source has checked the digits.
+fn nibble c byte -> int = if c <= 57 then int c - 48 else int c - 87
 
 -- A selected START owns the gateway turn through both operations. No
 -- COLLECT can reach init between publishing the pair and starting it.

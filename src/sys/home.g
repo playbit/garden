@@ -277,6 +277,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv relay.slots[1].asks question => relay.take 1 question
         recv versions.reports report => versions.take report
         recv files.preparing result => files.built result
+        recv devices.desk.reports held => devices.answered held
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
         recv launch.started child => launch.open child

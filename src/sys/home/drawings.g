@@ -876,6 +876,7 @@ fn snapshot s ref std.fs.Session -> std.fs.Status, std.session.Record = {
 }
 
 fn request service wchan arr byte, entry arr 32 byte -> int, opt cap prog std.open_file.OpenFile = sys.prepare.ask service entry (sourceof std.open_file.OpenFile)
+fn hold service wchan arr byte, entry arr 32 byte, op sys.prepare.Op -> int, opt cap prog std.open_file.OpenFile = sys.prepare.keep service entry (sourceof std.open_file.OpenFile) op
 
 fn prepare hash arr 32 byte -> opt cap prog std.open_file.OpenFile = {
   let service = if let tx = writer (ref preparer) then tx else return None

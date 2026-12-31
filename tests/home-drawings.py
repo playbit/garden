@@ -601,7 +601,8 @@ fn main = {{
     wait('"My Garden"')
     caption_menu(garden)
     click("Devices")
-    wait('"1 of 2 available offline"')
+    # Both sources are installed. Without init's service nothing is held.
+    wait('"0 of 2 available offline"')
     click("Offline Drawings")
     wait('"Incompatible program"')
     open_drawing("Other")

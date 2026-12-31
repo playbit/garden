@@ -259,7 +259,7 @@ fn footer pane ref files.Browser, w int = {
       }
       if !std.ap.equal item.hash (arr 32 byte) then {
         if w >= 438 && look.button 204 "Show Source" false then begin window sharing.Read
-        if !kept item.hash && !programs.requested && w >= 350 && look.button 205 "Keep Offline" false then sharing.pin item.hash
+        if !kept item.hash && !programs.requested && w >= 350 && look.button 205 "Keep Offline" false then sharing.pin item.hash false
         if look.button 206 "Open on Laptop" true then begin window sharing.Window
       }
     }

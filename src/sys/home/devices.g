@@ -1,7 +1,7 @@
 -- Personal currently has one local store. A presence row is a running
 -- instance on the account, never evidence of a second copy of a file.
 -- Check program retention separately from the file and its open view.
-type Availability = enum#u32 Checking#0 | Installed#1 | OnDemand#2 | Missing#3 | Fetching#4 | Failed#5 | Unknown#6 | Verifying#7 | Incompatible#8
+type Availability = enum#u32 Checking#0 | Installed#1 | OnDemand#2 | Missing#3 | Fetching#4 | Failed#5 | Unknown#6 | Verifying#7 | Incompatible#8 | Unready#9
 
 global states arr files.LIMIT Availability
 
@@ -12,6 +12,66 @@ global generation int = -2
 
 global waiting bool
 global next int
+
+-- Source keeps the program's source. Init separately holds the binaries
+-- that open it without a compiler. A hold belongs to the revision, for
+-- every drawing and alias that uses it. It outlives each of them.
+type Held = rec
+  op prepare.Op,
+  request int,
+  hash arr 32 byte,
+  status int
+
+-- The one check and the one Keep Offline that init can be answering.
+type Desk = rec
+  checking opt task bool,
+  keeping opt task bool,
+  reporter opt wchan Held,
+  reports opt rchan Held
+
+global desk Desk
+
+fn writer value ref Desk -> wchan Held = {
+  if let tx = value.reporter then {
+    value.reporter = Some (clone tx)
+    return tx
+  }
+  let tx, rx = channel Held 2
+  value.reporter = Some (clone tx)
+  value.reports = Some rx
+  tx
+}
+
+fn ask op prepare.Op, request int, hash arr 32 byte -> bool = {
+  if let service = home.drawings.writer (ref home.drawings.preparer) then {
+    let work = spawn coro work service (writer (ref desk)) Held { op, request, hash, 0 }
+    if op == prepare.Hold then desk.keeping = Some work else desk.checking = Some work
+    return true
+  }
+  false
+}
+
+fn work service wchan arr byte, reply wchan Held, held Held -> bool = {
+  let status, _ = home.drawings.hold service held.hash held.op
+  send reply Held { held.op, held.request, held.hash, status }
+}
+
+fn answered report opt Held = {
+  let held = try report
+  if held.op == prepare.Hold then {
+    refresh ()
+    return sharing.held held.request held.status
+  }
+  waiting = false
+  if held.request == generation then settle held.hash (if held.status == 1 then Installed else if held.status == 0 || held.status == BROKEN then Unready else Unknown)
+}
+
+-- A part of the hold is gone. Keep Offline replaces it.
+const BROKEN int = -45
+
+fn settle hash arr 32 byte, status Availability = {
+  for i in 0..files.rows.len { if std.ap.equal files.rows[i].program hash then states[i] = status }
+}
 
 fn refresh = {
   generation = generation - 1
@@ -58,13 +118,16 @@ fn checked request real.Ask, result int, text str = {
   if request.kind == real.AskOpener then {
     let entry = files.binding result text
     if !std.ap.equal entry.argument (arr 32 byte) then {
-      status = if std.ap.equal entry.argument (sourceof std.open_file.OpenFile) then Installed else Incompatible
+      if std.ap.equal entry.argument (sourceof std.open_file.OpenFile) then {
+        waiting = ask prepare.Status generation hash
+        if waiting then return
+      } else status = Incompatible
     }
   } else {
     status = retention result text
     if status == Installed then status = Verifying
   }
-  for i in 0..files.rows.len { if std.ap.equal files.rows[i].program hash then states[i] = status }
+  settle hash status
 }
 
 fn state i int -> Availability = {
@@ -80,6 +143,7 @@ fn label i int -> str = {
     Checking | Verifying => "Checking..."
     Incompatible => "Incompatible program"
     Installed => "Available offline"
+    Unready => "Not ready offline"
     OnDemand => "On demand"
     Missing => "Program missing"
     Fetching => "Downloading..."
@@ -91,8 +155,8 @@ fn label i int -> str = {
 fn keep i int = {
   if files.busy || sharing.receiving () then return
   let pin = state i
-  if pin != OnDemand && pin != Failed then return
-  if files.button 56 (if pin == Failed then "Retry" else "Keep Offline") std.ui.icons.DiskDrive false then sharing.pin files.rows[i].program
+  if pin != OnDemand && pin != Failed && pin != Unready then return
+  if files.button 56 (if pin == Failed then "Retry" else "Keep Offline") std.ui.icons.DiskDrive false then sharing.pin files.rows[i].program true
 }
 
 fn summary -> buffer 64 byte = {
