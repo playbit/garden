@@ -3267,6 +3267,10 @@ directory. The tool has these rules:
 - `after` is committed as it is. Nothing in a directory says which revision
   it came from or that it is whole, so take it from an export that finished,
   and read the `A`, `M` and `D` lines before you push.
+- G files are not put in the standard layout. When a reviewed one is not in
+  it, the next `gmake` in a checkout of the commit rewrites that file. Put it
+  in the layout in Garden, then review and run that revision. A change made
+  after the review is not what was reviewed.
 - `before` must be the base commit byte for byte. A revision that started
   from another commit is refused, since its difference would take back what
   upstream did in between.
