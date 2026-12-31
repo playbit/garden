@@ -184,6 +184,7 @@ class Garden(project.Desktop):
         self.see('"Your name for this Garden"')
         self.keys(name + "\n")
         self.see(f'"{name}"[\\s\\S]*"Connected"')
+        self.gone('"Paired with[^"]*"')  # which asks for a name
 
     def accept(self, name, friend):
         self.outline("File Systems")
@@ -446,7 +447,7 @@ def stranger(anna, carol, link):
     assert len(tap.bytes[0]) > 30, "Anna's Garden did not call"
     for word in (b"Weather", b"Diary", b"Clock", b"Evening", b"Anna", b"Ben", b"greeting"):
         assert word not in tap.bytes[0], word
-    carol.halt()
+    finish(carol)
     link.join()
     anna.pairing()
     anna.see('"Ben"[\\s\\S]*"Connected"', 60)
@@ -503,7 +504,7 @@ def one_mac(tmp, shots):
         for garden in gardens:
             garden.install()
         story(*gardens[:2], link, gardens[2])
-        for garden in gardens:
+        for garden in gardens[:2]:
             finish(garden)
     finally:
         link.part()

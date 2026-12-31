@@ -923,6 +923,7 @@ fn obey orders rchan Order = {
         for i in 0..saved.entries.len {
           if saved.entries[i].id == o.friend then saved.entries[i].name = o.name
         }
+        if page == Met && met == o.friend then page = Closed
         let _ = save ()
       }
       Forget => {

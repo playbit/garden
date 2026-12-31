@@ -61,7 +61,7 @@ fn list pane ref files.Browser = {
   let n = ref link.news
   if n.page == link.Met then {
     let i = link.friend n.met
-    if i >= 0 then ui.para (text "Paired with " n.friends[i].name ". Rename it to something you will know it by. Nothing is shared with it yet.") look.colors.text
+    if i >= 0 then ui.para (text "Paired with " n.friends[i].name ". Rename it to something you will know it by. It gets only the projects that you share.") look.colors.text
   } else if n.why != link.Fine then ui.para (reason n.why) look.colors.text
   if n.friends.len == 0 then ui.para "Pair with another person's Garden to share projects with it." look.colors.quiet
   for i in 0..n.friends.len {
