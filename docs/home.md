@@ -2352,8 +2352,9 @@ with anyone.
 **Pair with a Garden...** is on the Instances page of a Garden that
 `garden boot` started. While it is open the Garden goes by a made-up name such
 as Blue Heron, and lists the name of another one that is also looking. One of the
-two people chooses the other. Then both screens show the same four pictures with
-their words, and each person presses **They Match**. From then on the two Gardens
+two people chooses the other. Then both screens show the same four words, each under
+its picture if the emoji font is there, and each person presses **They Match**. From
+then on the two Gardens
 [know each other](pairing.md) wherever they are linked, and each person can rename
 the other's. After three attempts without a pairing the page closes and says that
 somebody may be interfering. A Garden knows at most eight others.
@@ -2373,7 +2374,7 @@ its name and the projects shared with it. If Ben's disk is lost, he and Anna pai
 again, he opens Weather and has his own old saves back.
 
 Only a person's press opens the pairing page, chooses a Garden, says that the
-pictures match or shares a project. Home ignores an agent's.
+words match or shares a project. Home ignores an agent's.
 
 The names of projects that are not shared stay on this computer. A project
 opened from another Garden gets another name if Home has one of that name.

@@ -38,7 +38,15 @@ UNPAIRED = "home: only a person can pair Gardens"
 SHARED = '"Each of these Gardens can change this project[^"]*"'
 
 # From the heading of the pairing page to the left end of a button's label.
-WHERE = {"Pair with a Garden...": (0, 0), "choose": (0, 0), "choose again": (0, 0), "They Match": (0, 0)}
+WHERE = {"Pair with a Garden...": (29, 52), "choose": (29, 76), "choose again": (29, 116), "They Match": (29, 140)}
+LINE = 24  # and one more line above them says with whom she pairs again
+# With input= a Garden is no verified installation: the desktop on its disk gets
+# no vault, and nothing is built. So the person's comes from the Mac, with the
+# same data, and so does what Home starts.
+PARTS = {"home": "programs/sys/home/drawings.g", "gpu": "apps/gpu.g", "gateway": "apps/gateway.g",
+         "vault": "apps/vault.g", "clipboard": "apps/clipboard.g"}
+STARTS = [f"sys/home/{name}" for name in
+          ("document", "projects", "drawings/volume", "launch/starter", "review/worker", "versions/worker")]
 NAME = "(?:Blue|Green|Red|Golden|Silver|White|Black|Purple|Orange|Pink|Brown|Gray|Yellow|Copper|Violet|Amber) [A-Z][a-z]+"
 
 
@@ -62,8 +70,21 @@ class Garden(project.Desktop):
     def shot(self, name):
         super().shot(f"{name}-{self.who}")
 
-    def install(self, package):
-        super().install(package)
+    ENTRY = "paired.main"
+
+    def copy(self, tree):
+        """The same desktop under the label that a start with PARTS gives its data."""
+        super().copy(tree)
+        (tree / "paired.g").write_text("""fn main ready wchan int = {
+  use sys.desktop.root
+  bedrock sys.platform.BEDROCK
+  try sendraw ready (encode (prog sys.fs.main)) None
+  root.run ready (binary sys.platform.SOURCE) root.Start { prog sys.home.drawings.session, root.Drawings } None
+}
+""")
+
+    def install(self):
+        super().install(None)
         subprocess.run(["cp", "-c", self.profile / "disk.img", self.profile / "blank.img"], check=True)
 
     def lose(self):
@@ -120,7 +141,9 @@ class Garden(project.Desktop):
         script.write_text("".join(f"{round(1000 * seconds) + 100 * i} {event}\n" for seconds, (x, y) in presses
                                   for i, event in enumerate((f"move {round(x)} {round(y)}", "down left", "up left"))))
         try:
-            self.boot(f"input={script.relative_to(ROOT)}")
+            self.boot(f"input={script.relative_to(ROOT)}", "peer=0", *(f"{role}={i}" for i, role in enumerate(PARTS)),
+                      *(f"prog{i}=/garden/_build/programs/{path}.g.bin" for i, path in enumerate(STARTS)),
+                      *(f"_build/{path}.bin" for path in PARTS.values()))
         finally:
             script.unlink()
 
@@ -150,11 +173,11 @@ class Garden(project.Desktop):
     def symbols(self):
         return re.findall('color \\w+ "([A-Z][a-z]+)"', self("tree").partition('"Do both screens')[2])[:4]
 
-    def button(self, label, name):
+    def button(self, label, name, down=0):
         """This button has to be where the person will press."""
         self.see(f'"{label}"')
         (x, y), (left, top) = self.corner(label), self.corner("Paired Gardens")
-        assert (x - left, y - top) == WHERE[name], f"{name} is at {(x - left, y - top)}, not {WHERE[name]}"
+        assert (x - left, y - top - down) == WHERE[name], f"{name} is at {(x - left, y - top - down)}, not {WHERE[name]}"
 
     def rename(self, name):
         self.click("Rename...")
@@ -254,19 +277,19 @@ def again(link, *gardens):
     link.join()
 
 
-def pair(anna, ben, link, first, doubt=False):
+def pair(anna, ben, link, first, doubt=False, down=0):
     """Both open the page, Anna chooses Ben's Garden, and both agree. With doubt
     Ben does not the first time."""
     link.part()
     for garden in (anna, ben):
         garden.halt()
     left, top = anna.heading
-    at = {name: (left + x + 5, top + y) for name, (x, y) in WHERE.items()}
+    at, his = ({name: (left + x + 5, top + y + d) for name, (x, y) in WHERE.items()} for d in (down, 0))
     start = time.monotonic() + 75
     late = start + 40 if doubt else start + 10
     chosen = [(start + 10, at["choose"]), (late, at["choose again"])] if doubt else [(late, at["choose"])]
-    agree = (late + 20, at["They Match"])
-    for garden, presses in ((anna, [(start, first), *chosen, agree]), (ben, [(start, at["Pair with a Garden..."]), agree])):
+    for garden, presses in ((anna, [(start, first), *chosen, (late + 20, at["They Match"])]),
+                            (ben, [(start, his["Pair with a Garden..."]), (late + 20, his["They Match"])])):
         garden.person(*((when - time.monotonic(), place) for when, place in presses))
     for garden in (anna, ben):
         garden.outline("Instances")
@@ -274,7 +297,7 @@ def pair(anna, ben, link, first, doubt=False):
     link.join()
     names = [garden.called(max(1, start - time.monotonic()) + 20) for garden in (anna, ben)]
     anna.see(f'"{names[1]} is here[^"]*"')
-    anna.button(f"Pair with {names[1]}", "choose")
+    anna.button(f"Pair with {names[1]}", "choose", down)
     anna.shot("found")
     if doubt:
         for garden in (anna, ben):
@@ -287,7 +310,7 @@ def pair(anna, ben, link, first, doubt=False):
     symbols = []
     for garden in (anna, ben):
         garden.see('"Do both screens show[^"]*"', max(1, late - time.monotonic()) + 20)
-        garden.button("They Match", "They Match")
+        garden.button("They Match", "They Match", down if garden is anna else 0)
         garden.shot("symbols")
         symbols.append(garden.symbols())
     assert len(symbols[0]) == 4 and symbols[0] == symbols[1], symbols
@@ -439,7 +462,7 @@ def lose(anna, ben, link):
     link.join()
     anna.pairing()
     x, y = anna.corner("Pair Again")
-    pair(anna, ben, link, (x + 5, y))
+    pair(anna, ben, link, (x + 5, y), down=LINE)
     anna.pairing()
     assert len(re.findall('"Pair Again"', anna("tree"))) == 1, "Ben is there twice"
     ben.rename("Anna")
@@ -469,7 +492,7 @@ def finish(garden):
     garden.halt()
 
 
-def one_mac(tmp, shots, package):
+def one_mac(tmp, shots):
     gardens = []
     for who in ("anna", "ben", "carol"):
         profile = tmp / who
@@ -478,7 +501,7 @@ def one_mac(tmp, shots, package):
     link = Link(*gardens[:2])
     try:
         for garden in gardens:
-            garden.install(package)
+            garden.install()
         story(*gardens[:2], link, gardens[2])
         for garden in gardens:
             finish(garden)
@@ -492,10 +515,9 @@ def one_mac(tmp, shots, package):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="keep screenshots here")
-    parser.add_argument("--package", type=Path, help="use the disk that this packaged Garden.app gives a person")
     args = parser.parse_args()
     if args.out:
         args.out = args.out.resolve()
         args.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="garden-link-") as directory:
-        one_mac(Path(directory), args.out, args.package)
+        one_mac(Path(directory), args.out)

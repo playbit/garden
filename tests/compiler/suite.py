@@ -471,7 +471,6 @@ def output(log, expected, main_bounds=None, *, control=False):
         "8 2 0 367 2": (3 if control else 12,),
         "kit 8192 extra none 4096 65536 9 5": (2, 2, 3, 4, 3),
         "moves closed open open closed": (4 if control else 23,),
-        "home_link: ok": (10 if control else 29,),
         "llm_talk: a conversation grew": (2,),
         "room: 40 senders on a queue of 16 slots in this cell, 21 more in another":
             (3, 5, 6, 7) if control else (3, 5, 7, 8),
@@ -494,7 +493,11 @@ def output(log, expected, main_bounds=None, *, control=False):
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
-    if expected[0] in ("home_link: ok", "llm_talk: a conversation grew"):
+    if expected[0] == "home_link: met, and known again":
+        starts = (5, 5, 13, 13, 5, 5, 5, 5)
+        nested = {13: 5}
+        child_ends = ("0", "0", None, None, None, "0", None, None)
+    if expected[0] == "llm_talk: a conversation grew":
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")

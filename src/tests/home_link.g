@@ -1,7 +1,7 @@
 -- run: home_link: met, and known again
 -- run: home_link: Carol gets nothing
--- run: home_link: no pairing without two people
 -- run: home_link: a lost approval undoes nothing
+-- run: home_link: no pairing without two people
 -- run: home_link: a stranger cannot hurry a meeting
 -- run: home_link: ok
 
@@ -49,6 +49,9 @@ global seed u64 = 7
 
 -- Chunks on the wire, and those that had a word in them that anybody may read.
 global chunks int
+
+-- Anna's vault has a new secret and has not said yet that it cannot keep it.
+global deciding bool
 
 global readable int
 
@@ -205,7 +208,7 @@ fn hears p ref Person, other ref Person = {
 
 -- Both look, one chooses, and both see the same symbols.
 fn compare a ref Person, b ref Person, again bool = {
-  use sys.home.link std.ap
+  use sys.home.link
   ask a link.Enter (if again then a.news.friends[0].id else 0)
   ask b link.Enter (if again then b.news.friends[0].id else 0)
   hears a b
@@ -213,7 +216,7 @@ fn compare a ref Person, b ref Person, again bool = {
   ask a link.Choose 0
   see a Compare
   see b Compare
-  assert ap.equal a.news.symbols b.news.symbols
+  assert std.ap.equal a.news.symbols b.news.symbols
 }
 
 -- A press for symbols that are no longer there counts for nothing.
@@ -545,6 +548,10 @@ fn wire who int, sent rchan arr byte -> int = {
     chunks = chunks + 1
     if holds bytes "Weather" || holds bytes "Diary" then panic "home_link: a project's name is on the wire"
     if holds bytes "Heron" || holds bytes "Owl" || holds bytes " " then readable = readable + 1
+    if deciding && who == ANNA then {
+      let kind, _, body = opened bytes
+      if kind == sys.home.link.SAY && body.len > std.pair.FRAME then panic "home_link: she used a secret that she had not kept"
+    }
     if losing > 0 && bytes.len < 100 then {
       let kind, _, body = opened bytes
       if kind == sys.home.link.SAY && body.len == losing then {
@@ -582,7 +589,12 @@ fn keeper who int, asked rchan arr byte, answer wchan arr byte -> int = {
     let r = try decode vault.Request bytes
     var reply = vault.Reply { serial = r.serial }
     if moods[who] == Locked then reply.status = vault.Locked else if r.op == vault.Put then {
-      if moods[who] == Full then reply.status = vault.Full else {
+      if moods[who] == Full then {
+        deciding = true
+        std.time.sleep 300ms
+        deciding = false
+        reply.status = vault.Full
+      } else {
         trim items[who]
         for b in r.data { push items[who] b }
       }

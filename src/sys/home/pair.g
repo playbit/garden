@@ -100,6 +100,8 @@ fn reason why link.Why -> str = match why {
 
 -- Both people have this open. The symbols are only here while this end waits
 -- for a press on them.
+-- Without a network the emoji may not have arrived. The words say the same.
+-- The height stays, so that a late font does not move the buttons.
 fn meeting = {
   use std.ui
   let n = ref link.news
@@ -107,13 +109,14 @@ fn meeting = {
   ui.para (text "This is " n.name ". Open this page on the other Garden too.") look.colors.text
   if n.why != link.Fine then ui.para (reason n.why) look.colors.text
   if n.page == link.Compare || n.page == link.Pressed then {
-    ui.para (if n.page == link.Compare then "Do both screens show the same four symbols, in the same order?" else "Waiting for the person at the other Garden...") look.colors.text
+    ui.para (if n.page == link.Compare then "Do both screens show the same four words, in the same order?" else "Waiting for the person at the other Garden...") look.colors.text
+    let drawn = std.text.noto.FONT.len > 0
     ui.box { row = true, gap = 12 } {
       for i in 0..4 {
         ui.key i
-        ui.box { w = 80, gap = 4, across = ui.Center } {
-          ui.label (nth PICTURES (int n.symbols[i])) look.colors.text 32 false
-          ui.label (nth WORDS (int n.symbols[i])) look.colors.text 12 false
+        ui.box { w = 88, h = 56, gap = 4, along = ui.Center, across = ui.Center } {
+          if drawn then ui.label (nth PICTURES (int n.symbols[i])) look.colors.text 32 false
+          ui.label (nth WORDS (int n.symbols[i])) look.colors.text (if drawn then 12 else 15) false
         }
       }
     }
