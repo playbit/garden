@@ -108,6 +108,40 @@ fn settle what Moment = {
 fn issue -> std.compute.Grant = try sys.home.workers.issue number (arr 16 byte)
 fn asked kind u32 -> int = hosting.asked[int kind]
 
+-- Init may send Home every optional grant at once. Each has its own place,
+-- and none is left on the Channel.
+fn grants = {
+  use std.gateway
+  let boot, inbox = channel gateway.Boot 8
+  let scene, scenes = channel std.scene.Msg 1
+  let bytes, reader = channel arr byte 1
+  let models, _ = channel std.llm.Open 1
+  let services, _ = channel std.service.Open 1
+  let client = u32 sys.BootClient
+  try send boot gateway.Boot { kind = client, flags = 0x80000000, gpusend = Some (clone bytes), gpurecv = Some (clone reader) }
+  try send boot gateway.Boot { kind = client, flags = 0x08000000, gpusend = Some (clone bytes), gpurecv = Some (clone reader) }
+  try send boot gateway.Boot { kind = client, flags = 0x04000000, gpusend = Some (clone bytes), gpurecv = Some (clone reader) }
+  try send boot gateway.Boot { kind = client, send = Some (clone scene), recv = Some (clone scenes) }
+  try send boot gateway.Boot { kind = client, flags = 0x40000000, send = Some (clone scene), recv = Some (clone scenes) }
+  try send boot gateway.Boot { kind = client, flags = 0x10000000, models = Some models }
+  try send boot gateway.Boot { kind = client, flags = 0x20000000, service = Some services }
+  var home = gateway.Home { out = scene, inbox = scenes }
+  assert gateway.optionalgrants (clone inbox) (ref home)
+  select {
+    recv inbox _ => panic "home_workers: a grant was not read\n"
+    default => { }
+  }
+  var held = 0
+  if let _ = home.clipboard then held = held + 1
+  if let _ = home.peer then held = held + 1
+  if let _ = home.pairs then held = held + 1
+  if let _ = home.account then held = held + 1
+  if let _ = home.vault then held = held + 1
+  if let _ = home.llm then held = held + 1
+  if let _ = home.service then held = held + 1
+  assert held == 7
+}
+
 fn main = {
   use sys.home.workers
   workers.pace = 40ms
@@ -119,6 +153,7 @@ fn main = {
   workers.supply binary
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
+  grants ()
   vectors ()
   logs ()
   simple ()

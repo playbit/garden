@@ -15,7 +15,8 @@ type Home = rec
   llm opt wchan llm.Open,
   service opt wchan service.Open,
   clipboard opt clipboard.Link,
-  peer opt Peer
+  peer opt Peer,
+  pairs opt Peer
 
 -- The bytes to and from another Garden, on a boot that has the port
 -- (docs/kvts.md, "Projects on one port").
@@ -65,9 +66,10 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 -- The llm cell's is the Channel to open conversations on (SYS_BOOT_CLIENT_LLM).
 -- The access point's opens them with the hosting service (SYS_BOOT_CLIENT_SERVICE).
--- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.fs.transport).
+-- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.home.link), and
+-- the last is the compartment of the vault for its secrets (SYS_BOOT_CLIENT_PAIRS).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..6 {
+  for _ in 0..7 {
     select {
       recv boot message => if let next = message then {
         var grant = next
@@ -79,11 +81,14 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
           0x08000000 => {
             if let tx = grant.gpusend then if let rx = grant.gpurecv then home.peer = Some Peer { out = tx, inbox = rx }
           }
+          0x04000000 => {
+            if let tx = grant.gpusend then if let rx = grant.gpurecv then home.pairs = Some Peer { out = tx, inbox = rx }
+          }
           0x40000000 => {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
           }
           0x10000000 => { if let tx = grant.models then home.llm = Some tx }
-          0x04000000 => { if let tx = grant.service then home.service = Some tx }
+          0x20000000 => { if let tx = grant.service then home.service = Some tx }
           _ => if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
         }
       } else break
