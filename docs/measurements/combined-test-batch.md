@@ -3,9 +3,9 @@
 After an edit to one of nine tests, a Garden that compiles and runs the batch
 itself gave the result sooner than compiling in a VM of its own and running on
 an instance that stays up. It was 1.1 s sooner on this Mac, in 7 of 8 rounds,
-and 1.4 s on another, in 8 of 8. **Compile where the tests run.** The other Mac
-adds to that only when this one is slow. With nothing to compile, nine tests
-gained 0.2 s.
+and 1.4 s on another, in 8 of 8. **Compile where the tests run.** With nine
+tests the other Mac beat a worker of its size here only in rounds where this one
+was slow, with 48 in 3 of 4. With nothing to compile, nine tests gained 0.2 s.
 
 Both Macs were busy with other work. An idle one was not measured, and nothing
 ran on Graviton. The supervisor is an experiment on a branch, not on main.
@@ -88,7 +88,8 @@ After an edit, in the same round:
 
 Rounds differ by a factor of four, and the recorded load does not predict which. In
 the four where building here was fastest, the supervisor here took 1.33 to 1.57 s and
-the one there 1.49 to 1.80 s. In the other four the one there was ahead.
+the one there 1.49 to 1.80 s. In the other four the one there was ahead of the
+one here of its size.
 
 *Cold* is a worker just booted with an empty store, and an empty program cache here.
 Boots are not in the table: 0.40 s here, 0.52 s there. A halt took 0.36 s and 0.57 s.
@@ -147,7 +148,7 @@ to each round trip. Seconds for the whole command, medians of two to five rounds
 | 40 ms | 3.29 | 1.66 | 11.05 | 4.32 |
 | 120 ms | 6.49 | 2.83 | 20.66 | 5.49 |
 
-A test started from here costs 2 to 3 round trips. One submission costs 12 to 18 for
+A test started from here costs 2 to 3 round trips. One submission costs 15 to 19 for
 the whole batch, most of them `ssh` connecting. So the delay of each test is gone, and
 that of the batch stays.
 
