@@ -237,6 +237,7 @@ fn view pane ref files.Browser, w int = {
     if p.message.len > 0 then ui.para p.message look.colors.text
     if submit then {
       ui.letgo ()
+      ui.again ()
       if !std.ap.equal item.hash (arr 32 byte) && !dialog () && !sharing.receiving () && launch.owner == 0 then begin window sharing.Window
     }
   }
