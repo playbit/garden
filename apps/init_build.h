@@ -125,7 +125,7 @@ struct build_mark {
 static struct build_mark marks[MARKS_MAX];
 static uint32_t          mark_count;
 static int               marked(const uint8_t* key, uint32_t len) {
-    for (uint32_t i = 0; i < mark_count; i++)
+    for (uint32_t i = 0; i < mark_count; i++) /* Bound: MARKS_MAX */
         if (marks[i].len == len && !memcmp(marks[i].key, key, len))
             return 1;
     return 0;
@@ -154,6 +154,11 @@ static const uint8_t* runtime_digest(const uint8_t* image, uint64_t size) {
         || shared > size)
         return NULL;
     return image + SYS_BINARY_RUNTIME;
+}
+
+/* The other entry that the binary under key can have. */
+static void twin_key(uint8_t other[BINARY_KEY], const uint8_t key[BINARY_KEY]) {
+    cache_key(other, key[0] == SAVED_ENTRY ? BINARY_ENTRY : SAVED_ENTRY, key + 1);
 }
 
 #define CACHE_PREFIX (SYS_BINARY_SHARED + sizeof(uint64_t))
@@ -192,51 +197,156 @@ static int64_t cache_prefix(
     return r < 0 ? r : (int64_t)e.size;
 }
 
+/* The same for a mark. Both entries of a binary hold the same bytes, so a
+ * header that cannot be read in the one is read in the other, and damage to
+ * a copy stops no collection. Twin then says that the other has to stay
+ * too: only a start or a push reads whole bytes, and mends from it. */
+static int64_t mark_prefix(
+    struct kv*    s,
+    int64_t       t,
+    const uint8_t key[BINARY_KEY],
+    uint8_t       prefix[CACHE_PREFIX],
+    bool*         twin) {
+    int64_t size = cache_prefix(s, t, key, prefix);
+    *twin = false;
+    if (size != SYS_E_IO)
+        return size;
+    uint8_t other[BINARY_KEY];
+    twin_key(other, key);
+    int64_t again = cache_prefix(s, t, other, prefix);
+    *twin = again > 0;
+    return *twin ? again : size;
+}
+
+static bool mark_twin(const uint8_t key[BINARY_KEY]) {
+    uint8_t other[BINARY_KEY];
+    twin_key(other, key);
+    return mark_key(other, BINARY_KEY);
+}
+
+/* The entry of a binary. An older init finds only a BINARY_ENTRY, so what
+ * it can need keeps that one. Anything else is content with a saved
+ * program's. A hash the cache does not hold needs no mark. */
+static int64_t mark_binary(struct kv* s, int64_t t, const uint8_t hash[32], bool older) {
+    uint8_t key[BINARY_KEY];
+    for (uint32_t i = 0; i < 2; i++) {
+        cache_key(key, older == !i ? BINARY_ENTRY : SAVED_ENTRY, hash);
+        const uint8_t* value;
+        int64_t        n = kv_get(s, t, key, sizeof key, &value);
+        if (n >= 0)
+            return mark_key(key, sizeof key) ? 0 : SYS_E_FULL;
+        if (n != KV_E_NOTFOUND)
+            return n;
+    }
+    return 0;
+}
+
+/* Everything a saved program keeps, from its record alone. A pin on a
+ * code or byte hash has no record. One that is damaged says nothing of what
+ * it kept, so nothing may be deleted until its name is released. */
+static int64_t mark_saved(struct kv* s, int64_t t, const uint8_t id[32]) {
+    struct sys_boot_slot h;
+    uint8_t              key[BINARY_KEY];
+    cache_key(key, SAVED_RECORD, id);
+    int64_t r = marked(key, sizeof key) ? KV_E_NOTFOUND : saved_find(s, t, id, &h);
+    if (r < 0)
+        return r == KV_E_NOTFOUND ? 0 : r;
+    if (!mark_key(key, sizeof key))
+        return SYS_E_FULL;
+    for (uint32_t i = 0; i < h.program_count && !r; i++) /* Bound: BOOT_PROGRAMS_MAX */
+        r = mark_binary(s, t, h.programs[i].binary, false);
+    return r;
+}
+
 /* One terminal edge per reachable executable. A digest can name bytes
  * absent from the cache (in particular the embedded runtime). Check the
  * tag before retaining anything. A start still hashes the complete pair
  * and Bedrock validates the ABI. */
-static int64_t mark_runtime(struct kv* s, int64_t t, const uint8_t* id) {
+static int64_t mark_runtime(struct kv* s, int64_t t, const uint8_t* id, bool older) {
     if (!id)
         return 0;
     uint8_t key[BINARY_KEY], prefix[CACHE_PREFIX];
-    binary_key(key, id);
-    if (marked(key, BINARY_KEY))
-        return 0;
-    int64_t size = cache_prefix(s, t, key, prefix);
-    if (size < 0)
-        return size;
-    if (size <= SYS_RUNTIME_HEADER || (uint64_t)size > SYS_RUNTIME_MAX
-        || memcmp(prefix, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
-        return 0;
-    return mark_key(key, BINARY_KEY) ? 0 : SYS_E_FULL;
+    bool    twin;
+    for (uint32_t i = 0; i < 2; i++) {
+        cache_key(key, older == !i ? BINARY_ENTRY : SAVED_ENTRY, id);
+        if (marked(key, BINARY_KEY))
+            return 0;
+        int64_t size = mark_prefix(s, t, key, prefix, &twin);
+        if (size < 0)
+            return size;
+        if (size > SYS_RUNTIME_HEADER && (uint64_t)size <= SYS_RUNTIME_MAX
+            && !memcmp(prefix, SYS_RUNTIME_TAG, sizeof SYS_RUNTIME_TAG))
+            return mark_key(key, BINARY_KEY) && (!twin || mark_twin(key)) ? 0 : SYS_E_FULL;
+    }
+    return 0;
 }
 
-static int64_t mark_cache(struct kv* s, int64_t t) {
-    mark_count = 0;
+/* A row that a collection starts from. A pin that is no saved program's can
+ * name the code or the bytes of builds by several compilers. Which of them
+ * it meant is not known, so it keeps them all. */
+static bool rooted_row(const uint8_t key[COMPILED_KEY], const struct build_metadata* m) {
+    return (rooted(key + 1) && !memcmp(key + BINARY_KEY, active_toolchain, 32))
+        || running_binary(m->binary) || pins_naming(key + 1) || pins_naming(m->binary);
+}
+
+static int64_t mark_roots(struct kv* s, int64_t t) {
     struct kv_cursor c;
-    uint8_t          prefix = 'i';
+    uint8_t          prefix = BINARY_ENTRY;
     int64_t          r = kv_seek(s, t, &c, &prefix, 1);
-    for (uint64_t entries = 0; !r && c.key[0] == prefix; entries++) {
+    for (uint64_t entries = 0; !r && c.key[0] <= SAVED_ENTRY; entries++) {
         if (entries == ENTRIES_MAX)
             return SYS_E_FULL;
         /* Without the authenticated edges even v1 children may be live.
          * Refuse before the sweep writes anything. A v1-only store still collects. */
         if (c.key_len == COMPILED_KEY && !installation_granted)
             return INIT_E_COMPILER;
-        if (c.key_len == BINARY_KEY && rooted(c.key + 1) && !mark_key(c.key, c.key_len))
-            return SYS_E_FULL;
+        if (c.key_len == BINARY_KEY && request_names(c.key + 1))
+            r = mark_key(c.key, c.key_len) ? 0 : SYS_E_FULL;
+        else if (c.key_len == BINARY_KEY && rooted(c.key + 1))
+            r = mark_binary(s, t, c.key + 1, older_needs(c.key + 1));
         struct build_metadata m;
         if (c.key_len == COMPILED_KEY && authenticated(c.key, c.value, c.value_len, &m)
-            && ((rooted(c.key + 1) && !memcmp(c.key + BINARY_KEY, active_toolchain, 32))
-                || running_binary(m.binary)))
+            && rooted_row(c.key, &m) && !mark_key(c.key, c.key_len))
+            r = SYS_E_FULL;
+        if (r < 0)
+            return r;
+        r = kv_next(s, &c);
+    }
+    if (r < 0 && r != KV_E_NOTFOUND)
+        return r;
+    r = 0;
+    for (uint32_t i = 0; i < pin_count && !r; i++)
+        r = mark_saved(s, t, pins[i].hash);
+    return r;
+}
+
+/* This compiler's row of a binary that a saved program keeps, so that a
+ * collection does not cost the build again. Its edges keep nothing. */
+static int64_t mark_reuse(struct kv* s, int64_t t) {
+    struct kv_cursor c;
+    uint8_t          prefix = BINARY_ENTRY;
+    int64_t          r = kv_seek(s, t, &c, &prefix, 1);
+    for (uint64_t entries = 0; !r && c.key[0] == prefix; entries++) {
+        if (entries == ENTRIES_MAX)
+            return SYS_E_FULL;
+        struct build_metadata m;
+        uint8_t               key[BINARY_KEY];
+        if (c.key_len == COMPILED_KEY && !memcmp(c.key + BINARY_KEY, active_toolchain, 32)
+            && authenticated(c.key, c.value, c.value_len, &m))
         {
-            if (!mark_key(c.key, c.key_len))
+            cache_key(key, SAVED_ENTRY, m.binary);
+            if (marked(key, sizeof key) && !mark_key(c.key, c.key_len))
                 return SYS_E_FULL;
         }
         r = kv_next(s, &c);
     }
-    if (r < 0 && r != KV_E_NOTFOUND)
+    return r == KV_E_NOTFOUND ? 0 : r;
+}
+
+static int64_t mark_cache(struct kv* s, int64_t t) {
+    mark_count = 0;
+    int64_t r = mark_roots(s, t);
+    if (r < 0)
         return r;
     for (uint32_t i = 0; i < mark_count; i++) {
         struct build_mark* mark = &marks[i];
@@ -251,34 +361,42 @@ static int64_t mark_cache(struct kv* s, int64_t t) {
         struct build_metadata m;
         if (!authenticated(mark->key, row, len, &m))
             continue;
-        uint8_t binary[BINARY_KEY]; /* its executable, the cache's binary under its own hash */
-        binary_key(binary, m.binary);
-        if (!mark_key(binary, BINARY_KEY))
-            return SYS_E_FULL;
+        /* An older init follows the same rows, to its own entries. */
+        r = mark_binary(s, t, m.binary, true);
+        if (r < 0)
+            return r;
         for (uint32_t j = 0; j < m.count; j++) {
             struct build_edge edge;
             memcpy(&edge, row + BUILD_TAG_SIZE + sizeof m + j * sizeof edge, sizeof edge);
             uint8_t key[COMPILED_KEY];
             compiled_key(key, edge.hash, mark->key + BINARY_KEY);
-            if (!mark_key(key, edge.kind == BUILD_CODE ? COMPILED_KEY : BINARY_KEY))
-                return SYS_E_FULL;
+            r = edge.kind != BUILD_CODE ? mark_binary(s, t, edge.hash, true)
+              : mark_key(key, sizeof key)
+                  ? 0
+                  : SYS_E_FULL;
+            if (r < 0)
+                return r;
         }
     }
     /* Stop at the original frontier. Runtime artifacts have no children. */
     uint32_t count = mark_count;
     for (uint32_t i = 0; i < count; i++) {
-        if (marks[i].len != BINARY_KEY)
+        if (marks[i].len != BINARY_KEY || marks[i].key[0] == SAVED_RECORD)
             continue;
         uint8_t prefix[CACHE_PREFIX];
-        int64_t size = cache_prefix(s, t, marks[i].key, prefix);
+        bool    twin;
+        int64_t size = mark_prefix(s, t, marks[i].key, prefix, &twin);
         if (size < 0)
             return size;
-        r = mark_runtime(s, t, runtime_digest(prefix, (uint64_t)size));
+        if (twin && !mark_twin(marks[i].key))
+            return SYS_E_FULL;
+        r = mark_runtime(
+            s, t, runtime_digest(prefix, (uint64_t)size), marks[i].key[0] == BINARY_ENTRY);
         if (r < 0)
             return r;
     }
     uint32_t stored = mark_count;
-    r = mark_runtime(s, t, draft_runtime);
+    r = mark_runtime(s, t, draft_runtime, true);
     draft_kept_runtime = mark_count > stored;
-    return r;
+    return r < 0 ? r : mark_reuse(s, t);
 }
