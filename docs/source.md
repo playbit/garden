@@ -1255,6 +1255,9 @@ Init delivers restricted grants directly to the recipient.
   a verified installation. Init keeps clipboard administration and gives
   each Home a fresh private port. The root cannot register clients or
   unlock the vault.
+- With the [peer port](kvts.md#projects-on-one-port) each Home also gets the
+  vault compartment for [pair secrets](vault.md#secrets-shared-with-other-gardens),
+  except on a trial slot. It gets no control of the vault.
 
 ### Desktop recovery
 
