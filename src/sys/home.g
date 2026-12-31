@@ -215,8 +215,8 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
   }
-  let _ = if let door = h.service then {
-    workers.offer door
+  if let door = h.service then workers.offer door
+  let _ = if workers.offered then {
     workers.open ()
     Some (spawn coro workers.keeper)
   } else None
