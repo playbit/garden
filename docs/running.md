@@ -3646,7 +3646,8 @@ fits in one submission. The panel test opens the
 sign-in dialog over a history with thousands of lines. Its emoji cases need
 the color font from an [offline origin](#installed-ranges-with-an-offline-origin):
 place [the original](../tests/noto/README.md#run) at `_build/noto/Noto-COLRv1.ttf`,
-from which the last recipe builds the origin. A boot without it stops with `no color font`.
+from which the last recipe builds the origin. With a filesystem that has no origin,
+the test stops with `no color font`.
 The panel test ends with `a trial and its private base are both visible` and
 `cell 0: exit 0`. `run.sh` returns 0 even when a cell faults, so read both. The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
