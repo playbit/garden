@@ -219,6 +219,15 @@ fn row k int, indent int, focused bool, onpath bool, body (fn std.ui.Press) -> s
   }
 }
 
+-- Say after a field whether it has the keys. Its edge is described before
+-- it, by what the last description kept, so a change describes it again.
+fn keepkeyed kept ref bool = {
+  if copy kept != std.ui.keyed () then {
+    kept = std.ui.keyed ()
+    std.ui.again ()
+  }
+}
+
 -- Ink on a row or a button: on a focused one, what reads on the accent.
 fn ink focused bool -> u64 = if focused then colors.accenttext else colors.text
 
