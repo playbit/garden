@@ -2438,11 +2438,11 @@ window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
-The **Share** that answers **Share...** is guarded in the same way. **Open
+The **Share** that answers **Share with Ben...** is guarded in the same way. **Open
 Here** takes any click, since nothing that was in this Garden before leaves it.
 
-**Debt:** this guards four buttons. Such an agent can still change what is
-on screen before a person clicks. It can also move the pointer, which a
+**Debt:** this guards the buttons that give something away. Such an agent can
+still change what is on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
 Garden or replace its Home decides what it runs.
@@ -2511,18 +2511,34 @@ start is done again at the next one. Home keeps eight projects and cannot
 delete or rename one. The pages of a new project say that it is not shared
 with anyone.
 
-**Share...** is on a project's page once this Garden is
-[linked](kvts.md#projects-on-one-port) to another one. Home asks first,
-because it cannot tell who is at the other end. Every Garden that somebody
-links to this one can then have the whole project and change it. Say Anna
-shares Weather. File Systems' page in Ben's Home says that Weather is on the
-Garden linked to his, and **Open Here** makes it one of his projects. From
-then on each gets what the other saves while the two are linked, and what was
-saved apart when they meet again. Neither has to be there for the other to
-work. If Ben's disk is lost he opens Weather again and has his own old saves
-back. **Stop Sharing** ends that at Anna's side. Ben keeps what he got, and
-his page says that the Garden linked to his no longer shares it, or has not
-opened it. Home cannot tell which.
+**Pair with a Garden...** is on the Instances page of a Garden that
+`garden boot` started. While it is open the Garden goes by a made-up name such
+as Blue Heron, and lists the name of another one that is also looking. One of the
+two people chooses the other. Then both screens show the same four words, each under
+its picture if the emoji font is there, and each person presses **They Match**. From
+then on the two Gardens
+[know each other](pairing.md) wherever they are linked, and each person can rename
+the other's. If one says that they don't match, both have to press **Look Again**
+before there are other words. After three attempts without a pairing the page closes
+and says that somebody may be interfering. A Garden knows at most eight others.
+
+**Share with Ben...** is on a project's page, once for each paired Garden. Home asks
+first. Ben's Garden can then have the whole project and change it. Say Anna shares
+Weather. File Systems' page in Ben's Home says so, and **Open Here** makes it one of
+his projects. From then on each gets what the other saves while the two are
+connected, and what was saved apart when they meet again. Neither has to be there
+for the other to work. **Stop Sharing with Ben** ends that at Anna's side. Ben keeps
+what he got, and his page says that her Garden has not opened the project or no
+longer shares it. Home cannot tell which.
+
+**Forget...** ends every share with that Garden and deletes what the two know each
+other by. **Pair Again** is for a Garden that lost that, say with its disk. It keeps
+its name and the projects shared with it. If Ben's disk is lost, he and Anna pair
+again, he opens Weather and has his own old saves back.
+
+Only a person's press opens the pairing page, chooses a Garden, looks again, says
+that the words match, renames a Garden or shares a project. Home ignores an agent's.
+An agent can forget a Garden.
 
 The names of projects that are not shared stay on this computer. A project
 opened from another Garden gets another name if Home has one of that name.
