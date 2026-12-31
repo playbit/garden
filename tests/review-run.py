@@ -55,7 +55,9 @@ def exercise(tmp):
         # A temporary store cannot own a durable child, but its program is ready.
         assert re.findall(r"pair: (\w+)", text) == ["alone"], text[-3000:]
         cells = re.findall(r"^cell (\d+): (preview-\w+),", garden("cells"), re.M)
-        assert len(cells) == len(set(label for _, label in cells)) == 6, cells
+        # Three tests ran. The next one and Home's STOP ended two of them.
+        assert len(re.findall(r"^bedrock: cell \d+: preview-", text, re.M)) == 9, text[-3000:]
+        assert len(cells) == len(set(label for _, label in cells)) == 7, cells
         # An ordinary start would have taken an application pin.
         assert "app/" not in garden("binaries"), garden("binaries")
         for slot, _ in cells:
@@ -63,6 +65,13 @@ def exercise(tmp):
             # Its artwork is memory that it can read and nothing else.
             held = re.findall(r"^slot \d+: (\w+) ([\w|]+)", caps, re.M)
             assert held and all(k in ("Space", "Channel") or (k, r) == ("Memory", "READ") for k, r in held), caps
+        # The gateway ends a test with Home's link, and no program that a
+        # person runs.
+        assert subprocess.run([BUILD / "garden", "thread", "-n", name, "list"], cwd=ROOT, capture_output=True, timeout=30).returncode
+        ended = time.monotonic()
+        wait(lambda: len(re.findall(r": preview-", garden("cells"))) == 6)
+        # Long before its minute is over.
+        assert time.monotonic() - ended < 20
         garden("halt")
         assert vm.wait(timeout=15) == 0
         print("\n".join(re.findall(r"(?:review|app|pair): .*", text)))

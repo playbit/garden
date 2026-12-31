@@ -76,23 +76,24 @@ fn ask g ref std.gateway.Gateway, text str = {
   }
 }
 
-fn run g ref std.gateway.Gateway, program str, set str -> Answer = {
+fn run g ref std.gateway.Gateway, program str, set str, test bool -> Answer = {
   let digest = sha256 set
   var sent = 0
   loop {
-    let r = tell g (std.gateway.preview program set digest sent false)
+    let r = tell g (std.gateway.preview program set digest sent test)
     sent = std.gateway.next sent set.len
     if sent == set.len then return r
     assert r.status == std.gateway.SOURCE_CONTINUE
   }
 }
 
-fn started g ref std.gateway.Gateway, program str, set str = {
-  let r = run g program set
+fn started g ref std.gateway.Gateway, program str, set str -> Answer = {
+  let r = run g program set false
   if r.status < 0 || r.incarnation == 0 then {
     print "review: not started, status " r.status "\n" sys.review.said[0..sys.review.said.len]
     panic "no run"
   }
+  r
 }
 
 -- Check a candidate as a review does, and take the bytes it answered for.
@@ -134,6 +135,37 @@ fn refusals g ref std.gateway.Gateway, set str, large str = {
   print "review: refused what Home may not ask for\n"
 }
 
+const WAITS str = "fn main = {\n  print \"waits: started\\n\"\n  loop { std.time.sleep 1000000000 }\n}\n"
+
+fn stop g ref std.gateway.Gateway, a ref Answer -> int = {
+  assert std.gateway.stop g a.cell a.incarnation
+  (answer g).status
+}
+
+-- Home may have one program without a window, with exactly a test's memory.
+-- The last one runs on, to end with Home's link. This Home manages
+-- applications. tests.home_source has what one that does not may stop.
+fn tests g ref std.gateway.Gateway, bindings str = {
+  use std.gateway
+  var set = buffer byte
+  sys.review.add (ref set) "bindings" bindings
+  sys.review.add (ref set) "waits.g" WAITS
+  let q = gateway.piece gateway.SourceDerive gateway.SOURCE_LINK "waits.main" set (sha256 set) 0
+  for i in 0..4 {
+    let mib = if i == 0 then 0 else if i == 1 then gateway.TEST_MIB - 1 else if i == 2 then gateway.TEST_MIB + 1 else gateway.TEST_MIB
+    let ask = gateway.AskStart { kind = gateway.MsgStart, flags = (if i == 3 then gateway.CLIENT else 0), rammib = mib }
+    assert (tell g (gateway.message gateway.MsgStart (encode ask)[8..280] q)).status == -1
+  }
+  var first = run g "waits.main" set true
+  assert first.status >= 0 && first.incarnation != 0
+  var second = run g "waits.main" set true
+  assert second.status >= 0 && stop g (ref first) != 0
+  assert stop g (ref second) == 0
+  let third = run g "waits.main" set true
+  assert third.status >= 0
+  print "review: one test at a time\n"
+}
+
 -- The head of main, the sessions and the installed roots that Source has.
 fn kept g ref std.gateway.Gateway -> buffer byte = {
   var out = buffer byte
@@ -163,19 +195,20 @@ fn alone bindings str = {
 -- it. A person edits it, and what was reviewed stays what runs. The edit
 -- runs too once it is checked, and so does Main as it is, with nothing
 -- published. A program that does not check cannot run. Source gets no
--- commit, session or installed root from any of them.
+-- commit, session or installed root from any of them. The first request for
+-- threads ends this Home.
 fn main startup rchan std.gateway.Boot = {
-  use sys.review
-  let opened = std.gateway.open startup
+  use sys.review std.gateway
+  let opened = gateway.open startup
   var home = try opened
   let held = home.gateway
   var g = try held
   var bindings = buffer byte
   review.put (ref bindings) "G1\n"
-  for i in 0..3 {
-    let name = if i == 0 then "printbytes" else if i == 1 then "printint" else "std.start.Grants"
+  for i in 0..4 {
+    let name = if i == 0 then "printbytes" else if i == 1 then "printint" else if i == 2 then "std.start.Grants" else "std.time.sleep"
     loop {
-      assert std.gateway.source g std.gateway.SourceHash 0 "" "main" name "" ""
+      assert gateway.source g gateway.SourceHash 0 "" "main" name "" ""
       if (answer g).status == 0 then break
       std.time.sleep 200000000
     }
@@ -192,27 +225,27 @@ fn main startup rchan std.gateway.Boot = {
   weather review.CANDIDATE bindings "20" "2" LARGE
   var reviewed = buffer byte
   checked g (ref reviewed)
-  started g "app.main" reviewed
+  let _ = started g "app.main" reviewed
   revisions bindings
   weather review.CANDIDATE bindings "20" "5" LARGE
-  started g "app.main" reviewed
+  let _ = started g "app.main" reviewed
   var edited = buffer byte
   checked g (ref edited)
-  started g "app.main" edited
-  started g "pair.main" edited
+  let _ = started g "app.main" edited
+  let _ = started g "pair.main" edited
   print "review: ran the result and its edit\n"
   var large = buffer byte
   review.put (ref large) edited
   var filler = buffer byte
   for _ in 0..1200000 { push filler 122 }
   review.add (ref large) "zz.txt" filler
-  started g "app.main" large
+  let _ = started g "app.main" large
   refusals g reviewed large
   alone bindings
   var main = buffer byte
   checked g (ref main)
   assert review.items.len == 0
-  started g "app.main" main
+  let _ = started g "app.main" main
   revisions bindings
   weather review.CANDIDATE bindings "true" "5" LARGE
   ask g (review.request (source_review.none ()))
@@ -220,13 +253,14 @@ fn main startup rchan std.gateway.Boot = {
   let broken = review.sets[review.CANDIDATE]
   var bad = buffer byte
   review.put (ref bad) review.revisions[broken.start..broken.end]
-  let r = run g "app.main" bad
+  let r = run g "app.main" bad false
   assert r.status < 0 && r.incarnation == 0 && lines review.said == 1
   weather review.CANDIDATE bindings "10\n\nfn odd a Lost = {}" "5" LARGE
   ask g (review.request (source_review.none ()))
   assert review.outcome == review.Unchecked && lines review.said == 1
   let after = kept (ref g)
   assert review.same before after
+  tests g bindings
   print "review: passed\n"
-  for _ in g.inbox { }
+  for m in g.inbox { if gateway.kind m == u32 gateway.MsgThreads then return }
 }

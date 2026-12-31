@@ -2395,7 +2395,8 @@ message, and never changes. A later request for the branch replaces it.
 The page shows the message with the result, and says when there are newer
 saves. **Review This...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. Only a person
-opens, finishes or merges a review.
+opens, finishes or merges a review. The tools give the request and the
+results only while both permissions last, so read them before **Stop Agents**.
 
 An agent that the service starts for such a conversation has these tools,
 the conversation's own and `garden_src`, which only reads
