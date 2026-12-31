@@ -75,13 +75,16 @@ fn sound q std.gateway.ThreadFiles, text str -> bool = {
   if !answers.oneline text[0..int q.path] then return false
   let piece = text.len - int q.path
   if q.op == u32 gateway.FilesSave then return piece <= gateway.THREAD_PIECE_MAX && q.offset >= 0 && q.size >= 0 && q.offset <= q.size - piece && (piece > 0 || q.size == 0)
-  (q.op == u32 gateway.FilesList || q.op == u32 gateway.FilesRead) && piece == 0 && q.offset == 0 && q.size == 0
+  if q.op == u32 gateway.FilesPack then return piece > 0 && piece <= gateway.THREAD_PIECE_MAX && q.offset >= 0 && q.offset <= q.size - piece
+  q.op >= u32 gateway.FilesList && q.op <= u32 gateway.FilesPublish && piece == 0 && q.offset == 0 && q.size == 0
 }
 
 fn serve g ref std.gateway.Gateway, q std.gateway.ThreadFiles, text str = {
   use std.gateway
   let t = int q.thread
-  var why = if sound q text then gate t else gateway.FILES_INVALID
+  var why = if sound q text then 0 else gateway.FILES_INVALID
+  if why == 0 && q.op >= u32 gateway.FilesBegin then return seed g q text
+  if why == 0 then why = gate t
   if why == 0 && q.size > gateway.THREAD_FILE_MAX then why = gateway.FILES_LARGE
   if why == 0 then {
     let i = projects.find data.threads[t].filesystem
@@ -90,6 +93,26 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadFiles, text str = {
       return
     }
     why = gateway.FILES_BUSY
+  }
+  answers.done g gateway.MsgThreadFiles why
+}
+
+-- A whole directory becomes a new project, which no conversation has yet. The
+-- path begins with the project's name. Only a project whose Main has nothing
+-- takes one, so this reads and changes nothing that a person has.
+fn seed g ref std.gateway.Gateway, q std.gateway.ThreadFiles, text str = {
+  use std.gateway
+  let path = text[0..int q.path]
+  let name = path[0..projects.seed.split path]
+  var why = if q.thread != 0 || q.size > std.fs.pack.LIMIT then gateway.FILES_LARGE else gateway.FILES_BUSY
+  if q.op == u32 gateway.FilesBegin && !projects.named name && !projects.fresh name then why = gateway.FILES_FULL
+  if why == gateway.FILES_BUSY then for i in 0..projects.count {
+    if data.same projects.all[i].name name && projects.all[i].mine > 0 && projects.all[i].heard then {
+      if projects.order i { kind = projects.Files, ask = q, text = text } 0 0 then {
+        pending = Some Pending { thread = 0, project = i, save = true }
+        return
+      }
+    }
   }
   answers.done g gateway.MsgThreadFiles why
 }
