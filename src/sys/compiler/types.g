@@ -81,6 +81,7 @@ type Table = rec
   letters arr 26 u32,
   in_body bool,
   pending ref buffer u32,
+  stores ref buffer instance.Store,
   checked int,
   refused_holder bool,
   invalid_schema u16,

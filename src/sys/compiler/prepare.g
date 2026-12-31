@@ -180,7 +180,8 @@ fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree) -> 
   var concrete = buffer placement.Concrete
   var layouts = buffer placement.Value
   var pending = buffer u32
-  var table = types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var stores = buffer instance.Store
+  var table = types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending, stores = ref stores }
   push table.items types.Type { }
   var known = texts ()
   var work = resolve.Work { }
