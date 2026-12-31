@@ -20,8 +20,9 @@ The starter already chooses a root's data.
 [the two together](#from-reachability-to-discard),
 [bounded mailbox unbinding](#bounded-mailbox-unbinding),
 [final endpoint pair teardown](#final-endpoint-pair-teardown),
-[all three discard passes](#discard-unbinding-and-pair-teardown-together) and
-[reachability through pair teardown](#reachability-through-pair-teardown).
+[all three discard passes](#discard-unbinding-and-pair-teardown-together),
+[reachability through pair teardown](#reachability-through-pair-teardown) and
+[capability drop through pair teardown](#capability-drop-through-pair-teardown).
 
 ## Track A. The core under test
 
@@ -730,6 +731,49 @@ Bedrock stays in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-sweep.md)
+
+### Capability drop through pair teardown
+
+The [discard trial](../bedrock/test/discard.c) also starts at
+`CAP_DROP`. It follows `op_cap_drop` in [cell.c](../bedrock/cell.c)
+and `cell_cap_close`, `cap_release` and `mailbox_discard` in
+[mailbox.c](../bedrock/mailbox.c). One thread owns a private table
+step and its receiver records. No cell runs.
+
+```mermaid
+flowchart LR
+  A["Drop slot 1 on endpoint 2"] --> B["Retire slot and detach receiver"]
+  B --> C["Offer peer 3 and close queue 2"]
+  C --> D["Drain 2, then 4"]
+  D --> E["Unbind tables and release SEND on 3 and 5"]
+  E --> F["Free both pairs and request store notification"]
+```
+
+The two [drop callers](../bedrock/test/drop.h) save the object index
+before the slot becomes a free-list link. A bad submission or stale
+handle returns `SYS_E_INVALID` without starting any pass. Otherwise
+[the next G decision](../bedrock/test/mailbox_close.g) takes the kind,
+close mask, remaining senders and receivers, discard flag and stack
+count. The last SEND requests an offer to the peer. The last RECV
+lists the queue and requests the three service closes unless it was
+already listed. A SEND on the same endpoint can keep it alive after
+its queue closes.
+
+The [last-hold decision](../bedrock/test/mailbox_finish.g) then lists
+an unheld endpoint or releases a blob table and saves its binding list.
+All three passes run even when the drop adds no queue. No reachability
+walk runs on a single drop. An invariant failure stops the trial with
+earlier effects intact.
+
+The trial includes a dormant reservation, a charged Space snapshot
+with another holder and a last blob table hold. It records requests
+to offer, close, report a Space capability gone and notify the store.
+The dropped slot has no mappings, outstanding sends, borrower claim
+or pending return notice. Device callbacks, final Space destruction,
+live synchronization and the live C path are outside this comparison.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-close.md)
 
 ### C1. Lean from G
 

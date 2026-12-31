@@ -1966,6 +1966,20 @@ static int plain(int64_t k) {
         && k != store_owner && k != llm_cell;
 }
 
+/* The display's owner runs before its grants are sent. SYS_E_CLOSED says
+ * that its boot Channel has no receiver: it has ended, or runs on without
+ * the Channel. A refused send leaves its capability here: a loan stays home
+ * and a move is dropped. What follows is as if the owner had closed the
+ * Channel just after the grants: when it ends, ENDED decides. */
+static bool display_took(int64_t sent, int64_t moved) {
+    if (sent >= 0)
+        return true;
+    if (sent != SYS_E_CLOSED)
+        fail("a grant to the display's owner");
+    drop(moved);
+    return false;
+}
+
 /* The compositor, and every plain binary as its client: the CLIENT
  * messages before the clients start, so that it knows them all at once,
  * the home's with BOOT_CLIENT_HOME, the one client that
@@ -1975,17 +1989,24 @@ static int plain(int64_t k) {
  * client, so before anything it could draw for: it is that cell's
  * client (gpu_clients). A holder of the Display that reads its first two
  * messages and no more, as tests/framebuffer does, never meets it. */
-static void display_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
+static bool display_cap(int64_t cap, uint32_t kind, uint32_t flags, uint32_t disposition) {
     struct sys_boot_message m = { .kind = kind, .cell = (uint32_t)display_owner, .flags = flags };
     const struct sys_attachment a = {
         .handle = (uint64_t)cap,
         .rights = kind == SYS_BOOT_INPUT ? SYS_RIGHT_READ : SYS_RIGHT_SAME,
         .disposition = disposition
     };
-    if (sys_boot_slots(&m, 1) < 0 || cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0) < 0)
-    {
+    if (sys_boot_slots(&m, 1) < 0)
         fail("device grant to the compositor");
-    }
+    return display_took(
+        cell_msg_send_attached(to_display, &m, sizeof m, &a, 1, 0),
+        disposition == SYS_CAP_MOVE ? cap : 0);
+}
+
+/* A CLIENT or GPU_CELL message, with the end of a Channel that moves. */
+static void tell_display(
+    uint32_t kind, int64_t cell, uint32_t flags, const char* path, int64_t end) {
+    display_took(tell(to_display, kind, cell, flags, path, end, 0), end);
 }
 
 static int64_t display_inbox(void) {
@@ -2014,28 +2035,26 @@ static void grant_display(void) {
     }
     compositor_clipboard = display_owner != home_cell && clipboard_admin != 0;
     if (display) { /* Packaged boot keeps both owners in init. */
-        display_cap(
+        display_away = display_cap(
             display,
             SYS_BOOT_DISPLAY,
             (gateway != NONE ? SYS_BOOT_DISPLAY_STAY : 0)
                 | (display_gpu != 0 ? SYS_BOOT_DISPLAY_GPU : 0)
                 | (compositor_clipboard ? SYS_BOOT_DISPLAY_CLIPBOARD : 0),
             SYS_CAP_LEND);
-        display_away = 1;
     }
     int64_t input = cell_cap_clone(input_read, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER);
     if (input < 0)
         fail("clone compositor Input");
-    display_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
-    if (tree != 0) {
-        display_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
-        tree_away = 1;
-    }
+    bool took = display_cap(input, SYS_BOOT_INPUT, 0, SYS_CAP_MOVE);
+    if (tree != 0)
+        tree_away = display_cap(tree, SYS_BOOT_TREE, 0, SYS_CAP_LEND);
     if (display_gpu != 0)
-        tell_or_fail(to_display, SYS_BOOT_GPU_CELL, display_owner, 0, NULL, display_gpu);
+        tell_display(SYS_BOOT_GPU_CELL, display_owner, 0, NULL, display_gpu);
     say_cell(
         display_owner,
-        display_owner == home_cell
+        !took ? "closed its boot Channel before it took its grants"
+        : display_owner == home_cell
             ? "is Home: the Display and the Input"
             : "is the compositor: the Display and the Input");
 }
@@ -2072,7 +2091,7 @@ static void start_display(void) {
             int64_t e0;
             pair_or_fail(&e0, &client_boot[k]);
             uint32_t flags = k == home_cell ? BOOT_CLIENT_HOME : 0;
-            tell_or_fail(to_display, SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
+            tell_display(SYS_BOOT_CLIENT, k, flags, binaries[k].path, e0);
         }
     }
 }
@@ -6795,8 +6814,7 @@ static void restore_desktop(void) {
             awaiting_frame = 1;
             grant_display();
         } else {
-            tell_or_fail(
-                to_display,
+            tell_display(
                 SYS_BOOT_CLIENT,
                 k,
                 r->home ? BOOT_CLIENT_HOME : 0,

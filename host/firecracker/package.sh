@@ -7,7 +7,8 @@
 #   service.cpio   Bedrock, the launcher, init and the gateway a CLI talks to
 #   root.cpio      Bedrock and the launcher. The store has the system to boot.
 #   compiler.cpio  the compiler image tools/native-build.py feeds
-#   run.py         the runner
+#   run.py         the runner, and agentport.py, its agent stream
+#   garden         what the Mac's garden runs here over ssh
 #   SHA256SUMS     of all the above
 #
 # No key, store, desktop, test corpus or path of this checkout goes in.
@@ -38,5 +39,5 @@ for name in root hello service; do
 done
 cp _build/linux-firecracker/Image "$OUT/Image"
 cp _build/native/seed/image.cpio "$OUT/compiler.cpio"
-cp host/firecracker/run.py "$OUT/run.py"
-(cd "$OUT" && shasum -a 256 Image compiler.cpio hello.cpio root.cpio run.py service.cpio > SHA256SUMS && cat SHA256SUMS)
+cp host/firecracker/run.py host/firecracker/agentport.py host/firecracker/garden "$OUT/"
+(cd "$OUT" && shasum -a 256 Image agentport.py compiler.cpio garden hello.cpio root.cpio run.py service.cpio > SHA256SUMS && cat SHA256SUMS)
