@@ -136,6 +136,10 @@ global offered bool
 
 global connected bool
 
+-- The last try to reach the service failed. The keeper hangs up between two
+-- questions as well, which is no trouble.
+global away bool
+
 -- The service's workers for this account. They are its inventory, which
 -- says nothing about which instances the access point sees.
 global rows buffer hosting.ROWS hosting.Allocation
@@ -700,6 +704,7 @@ fn keeper = {
       who = arr 16 byte
       hangup ()
       revoke ()
+      away = false
       delay = pace
       due = monotime ()
     }
@@ -718,6 +723,7 @@ fn keeper = {
         connect ()
         connected
       }
+      away = !ok
       if !ok then {
         due = monotime () + delay
         delay = if delay < pace * 16 then delay * 2 else pace * 30

@@ -10,6 +10,7 @@ const DATA u32 = 1
 const CLOSE u32 = 2
 const PROGRAM u32 = 3
 const CUT u32 = 4
+const WATCH u32 = 5
 
 type Frame = rec kind u32, line u32, size u32
 type Port = rec tx wchan arr byte
@@ -19,6 +20,9 @@ type Mouth = rec to opt wchan arr byte
 global line u32
 global mouth Mouth
 global account byte = 1
+
+-- This guest is a second Home of the same person and starts nothing.
+global second bool
 
 -- The host drops the line as soon as the service has the launch.
 fn main startup cap Mailbox = {
@@ -30,7 +34,11 @@ fn main startup cap Mailbox = {
   let hearing = spawn coro hear Ear { clone link.rx }
   let serving = spawn coro serve asked Port { clone link.tx }
   let keeping = spawn coro workers.keeper
-  while !workers.supplied { std.time.sleep 20ms }
+  while !workers.supplied && !second { std.time.sleep 20ms }
+  if second then {
+    watch ()
+    return
+  }
   sign 1
   run "a run"
   assert workers.rows.len == 1
@@ -46,6 +54,27 @@ fn main startup cap Mailbox = {
   drop hearing
   drop serving
   drop keeping
+}
+
+-- Both workers come and go here too. A stop that names another boot of one
+-- does nothing to it.
+fn watch = {
+  use sys.home.workers sys.hosting
+  sign 1
+  var stale = false
+  while workers.rows.len < 2 || workers.live (ref workers.rows[0]) || workers.live (ref workers.rows[1]) {
+    if !stale && workers.rows.len > 0 && workers.rows[0].state == hosting.Ready then {
+      var boot = workers.rows[0].boot
+      boot[0] = boot[0] ^ 1
+      workers.stop workers.rows[0].id boot
+      stale = true
+    }
+    std.time.sleep 20ms
+  }
+  assert stale && workers.jobs.len == 0 && workers.current () < 0
+  for i in 0..2 { assert workers.rows[i].reason == hosting.Released && workers.rows[i].cpums > 0 }
+  print "hosted_service: a second Home saw both and changed neither\n"
+  print "hosted_service: ok\n"
 }
 
 fn sign generation u64 = {
@@ -112,6 +141,7 @@ fn hear ear Ear = {
 fn take head str, body str = {
   let kind = load u32 head 0
   if kind == PROGRAM then sys.home.workers.supply body
+  if kind == WATCH then second = true
   if load u32 head 4 != line then return
   if kind == CLOSE then mouth.to = None
   if kind == DATA then {

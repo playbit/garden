@@ -90,7 +90,7 @@ fn job j ref workers.Job = {
   let over = workers.finished j
   ui.box { w = ui.FILL, pad = 8, gap = 8 } {
     ui.title (headline j) look.colors.text
-    if !over && !workers.connected then ui.para "Home looks again when it is connected. The worker goes on without it." look.colors.quiet
+    if !over && workers.away then ui.para "Home looks again when it is connected. The worker goes on without it." look.colors.quiet
     let more = explained j
     if more.len > 0 then ui.para more look.colors.quiet
     if j.ran == workers.Finished then {
@@ -207,7 +207,7 @@ fn worker i int = {
       ui.label (if workers.find w.request >= 0 then "Started here" else "Started by another Garden") look.colors.quiet 11 false
     }
     ui.label (state w) look.colors.quiet 11 false
-    if workers.live w && workers.connected && files.button 1 "Stop" ui.icons.Cross false then workers.stop id boot
+    if workers.live w && !workers.away && files.button 1 "Stop" ui.icons.Cross false then workers.stop id boot
   }
 }
 

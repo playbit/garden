@@ -4,7 +4,8 @@
 tests/firecracker/service.py serves playbit.host/1 with local VMs. This file
 stands where the access point stands: it names the account and carries the
 bytes between the service's socket and the port of a guest that runs
-src/tests/hosted_service.g. It drops one line right after a launch."""
+src/tests/hosted_service.g. It drops one line right after a launch. A second
+guest is the same person's other Home, and only looks."""
 import argparse
 import os
 from pathlib import Path
@@ -19,8 +20,8 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
-OPEN, DATA, CLOSE, PROGRAM, CUT = range(5)
-LAUNCH = 5
+OPEN, DATA, CLOSE, PROGRAM, CUT, WATCH = range(6)
+ACQUIRE, LIST, INSPECT, RELEASE, LAUNCH, OUTCOME, CONNECT = range(1, 8)
 ACCOUNTS = {1: bytes(range(0x10, 0x20)), 2: bytes(range(0x20, 0x30))}
 
 
@@ -42,14 +43,38 @@ def read(sock, n):
     return data
 
 
-class Bridge:
-    def __init__(self, guest, service):
-        self.guest, self.service, self.lock = guest, service, threading.Lock()
-        self.lines, self.cut, self.launches, self.cuts = {}, False, 0, 0
+class Guest:
+    """One Garden and what it asks the service for."""
+
+    def __init__(self, service, kept):
+        self.service, self.kept, self.lock = service, kept, threading.Lock()
+        self.name = "k" + uuid.uuid4().hex[:4]
+        self.lines, self.pushing, self.cut, self.asked = {}, set(), False, []
+
+    def garden(self, verb, *args, check=True):
+        subprocess.run([BUILD / "garden", verb, "-n", self.name, *args], cwd=ROOT, check=check, capture_output=True, timeout=120)
+
+    def boot(self):
+        self.garden("boot", "offscreen=1", "incognito=1", "network=0", "service=0", "peer=0", "gateway=1",
+                    (self.kept / "keeper.bin").relative_to(ROOT), "_build/apps/gateway.g.bin")
+        self.port = socket.socket(socket.AF_UNIX)
+        self.port.connect(str(BUILD / (self.name + ".peer.sock")))
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def log(self):
+        return (BUILD / (self.name + ".console")).read_text(errors="replace").replace("\r", "")
+
+    def ended(self):
+        try:
+            wait("", 60, lambda: re.search(r"hosted_service: ok|: fault:|bedrock: halt", self.log()))
+        except AssertionError:
+            raise AssertionError("no end:\n" + self.log()[-2500:]) from None
+        assert "hosted_service: ok" in self.log(), self.log()[-2500:]
+        print("\n".join(line for line in self.log().splitlines() if line.startswith("hosted_service:")), flush=True)
 
     def say(self, kind, line, data=b""):
         with self.lock:
-            self.guest.sendall(struct.pack("<III", kind, line, len(data)) + data)
+            self.port.sendall(struct.pack("<III", kind, line, len(data)) + data)
 
     def back(self, line, sock):
         try:
@@ -59,16 +84,13 @@ class Bridge:
         except OSError:
             pass  # The line was cut here, or the guest is done.
 
-    def next(self):
-        try:
-            return struct.unpack("<III", read(self.guest, 12))
-        except EOFError:
-            return None
-
     def run(self):
-        while head := self.next():
-            kind, line, size = head
-            data = read(self.guest, size)
+        while True:
+            try:
+                kind, line, size = struct.unpack("<III", read(self.port, 12))
+                data = read(self.port, size)
+            except EOFError:
+                return
             if kind == OPEN:
                 sock = socket.socket(socket.AF_UNIX)
                 sock.connect(self.service)
@@ -82,11 +104,15 @@ class Bridge:
                 if kind == CLOSE:
                     self.lines.pop(line).close()
                     continue
-                launch = len(data) == 328 and struct.unpack_from("<II", data) == (LAUNCH, 320)
-                self.launches += launch
+                ask = 0
+                if line not in self.pushing:  # Home sends each request whole.
+                    ask, = struct.unpack_from("<I", data)
+                    self.asked.append(ask)
+                if ask == CONNECT:
+                    self.pushing.add(line)
                 sock.sendall(data)
-                if launch and self.cut:
-                    self.cut, self.cuts = False, self.cuts + 1
+                if ask == LAUNCH and self.cut:
+                    self.cut = False
                     time.sleep(.05)
                     self.lines.pop(line).shutdown(socket.SHUT_RDWR)
 
@@ -99,31 +125,25 @@ def main():
     kept.mkdir(exist_ok=True)
     subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", kept, "--inputs", BUILD / "native", "--tree", "src",
                     "tests.hosted_service.main=keeper.bin", "tests.hello.main=hello.bin"], cwd=ROOT, check=True)
-    name = "k" + uuid.uuid4().hex[:4]
-    console = BUILD / (name + ".console")
     host = subprocess.Popen([sys.executable, "-B", args.service, "--serve"], stdout=subprocess.PIPE, text=True)
+    guests = []
     try:
         path = next(m[1] for line in host.stdout if (m := re.search(r"socket is (\S+)", line)))
-        garden = lambda *a: subprocess.run([BUILD / "garden", *a[:1], "-n", name, *a[1:]], cwd=ROOT, check=True,
-                                           capture_output=True, text=True, timeout=120)
-        garden("boot", "offscreen=1", "incognito=1", "network=0", "service=0", "peer=0", "gateway=1",
-               (kept / "keeper.bin").relative_to(ROOT), "_build/apps/gateway.g.bin")
-        guest = socket.socket(socket.AF_UNIX)
-        guest.connect(str(BUILD / (name + ".peer.sock")))
-        bridge = Bridge(guest, path)
-        threading.Thread(target=bridge.run, daemon=True).start()
-        bridge.say(PROGRAM, 0, (kept / "hello.bin").read_bytes())
-        log = lambda: console.read_text(errors="replace")
-        try:
-            wait("the keeper's end", 60, lambda: re.search(r"hosted_service: ok|: fault:|bedrock: halt", log()))
-        except AssertionError:
-            raise AssertionError("the keeper did not end:\n" + log()[-2500:]) from None
-        print("\n".join(l for l in log().splitlines() if "hosted_service:" in l or "hello" in l and "bin" not in l))
-        assert ": fault:" not in log(), log()[-3000:]
-        assert (bridge.launches, bridge.cuts) == (2, 1), "each run is launched once"
+        guests = first, second = Guest(path, kept), Guest(path, kept)
+        for guest in guests:
+            guest.boot()
+        second.say(WATCH, 0)
+        wait("the second Home looks", 20, lambda: LIST in second.asked)
+        first.say(PROGRAM, 0, (kept / "hello.bin").read_bytes())
+        for guest in guests:
+            guest.ended()
+        counts = [[guest.asked.count(kind) for kind in (ACQUIRE, CONNECT, LAUNCH, RELEASE)] for guest in guests]
+        assert counts[0][:3] == [2, 2, 2] and not first.cut, counts
+        assert counts[1] == [0, 0, 0, 0], counts
         print("hosted-service: ok")
     finally:
-        subprocess.run([BUILD / "garden", "halt", "-n", name], cwd=ROOT, capture_output=True)
+        for guest in guests:
+            guest.garden("halt", check=False)
         host.terminate()
         host.wait(60)
 
