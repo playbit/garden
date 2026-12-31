@@ -33,7 +33,7 @@ fn offer pane ref files.Browser = {
     ui.para "One test runs on a worker of its own, and then the worker is released. Playbit records what it used." look.colors.quiet
     ui.box { w = ui.FILL } {
       files.property "Account" sign_in.name
-      files.property "Worker" "Small, 1 CPU and 512 MB"
+      files.property "Worker" "Small, 1 CPU and 256 MB"
       files.property "At most" "10 minutes"
       files.property "Test" workers.TEST
       let p = target ()
@@ -323,7 +323,7 @@ fn report j ref workers.Job -> buffer 3072 byte = {
   item (ref out) "Result" (headline j)
   let more = explained j
   if more.len > 0 then item (ref out) "" more
-  item (ref out) "Ran on" "Playbit, small worker, 1 CPU and 512 MB"
+  item (ref out) "Ran on" "Playbit, small worker, 1 CPU and 256 MB"
   item (ref out) "Worker" (std.base58.encode j.worker.id)
   item (ref out) "Boot" (std.base58.encode j.worker.boot)
   item (ref out) "Used" (usage (ref j.worker))

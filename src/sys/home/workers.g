@@ -8,7 +8,7 @@
 
 const SIZE str = "small"
 const CPUS int = 1
-const MEMORY int = 512
+const MEMORY int = 256
 const MINUTES int = 10
 
 -- The worker's Garden, which holds the test by its full name.
@@ -346,6 +346,7 @@ fn act step Step -> bool = {
 -- Commit before the request goes out. After a lost answer the inventory
 -- was read first, so what is asked for again here is not there. The same
 -- request never gets a second worker.
+-- The person agreed to the size on the page and to no more.
 fn acquire i int -> bool = {
   use std.compute
   let j = ref jobs[i]
@@ -359,6 +360,7 @@ fn acquire i int -> bool = {
   let last = reply.rows.len - 1
   if last >= 0 && same reply.rows[last].request request then {
     learn (ref reply.rows[last])
+    if int reply.rows[last].cpus > CPUS || reply.rows[last].memory > MEMORY * 1048576 then unfit i
     return true
   }
   refused i (if reply.result == hosting.E_LIMIT then compute.Quota else if reply.result == hosting.E_BUSY then compute.Capacity else if reply.result == hosting.E_REFUSED then compute.Denied else compute.Failed)

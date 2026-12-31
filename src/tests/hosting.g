@@ -20,6 +20,9 @@ global fault Fault
 -- The account that is signed in, as the access point would say it.
 global account sys.hosting.Id
 
+-- Whether a worker is larger than what was asked for.
+global large bool
+
 -- Whether a worker gets ready and a program ends by itself.
 global boots bool = true
 
@@ -38,6 +41,7 @@ fn reset = {
   trim workers
   fault = Fault { }
   boots = true
+  large = false
   ends = true
   fate = sys.hosting.Completed
   code = 0
@@ -265,7 +269,7 @@ fn log text str -> buffer 288 byte = {
 
 fn add mine sys.hosting.Id, request sys.hosting.Id, seconds int = {
   let begun = wall ()
-  var row = sys.hosting.Allocation { id = stamp workers.len, request = request, state = sys.hosting.Booting, cpus = 1, memory = 536870912 }
+  var row = sys.hosting.Allocation { id = stamp workers.len, request = request, state = sys.hosting.Booting, cpus = 1, memory = (if large then 536870912 else 268435456) }
   row.size = sys.hosting.text "small"
   row.system = sys.hosting.text "tests"
   row.created = begun

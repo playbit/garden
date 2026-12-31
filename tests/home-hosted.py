@@ -69,7 +69,7 @@ def scenario(shot):
     shot("instances")
     page()
     # What one press agrees to, and the worker of another Garden.
-    shows("anna@example.com", "Small, 1 CPU and 512 MB", "10 minutes", "Cove", "Started by another Garden")
+    shows("anna@example.com", "Small, 1 CPU and 256 MB", "10 minutes", "Cove", "Started by another Garden")
     at = place("Run Test")
     garden("input", f"move {at[0]} {at[1]}", "down left", "up left")
     home.wait_console(IGNORED)

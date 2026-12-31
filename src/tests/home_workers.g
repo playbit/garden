@@ -121,6 +121,7 @@ fn main = {
   crowd ()
   acquired ()
   leaves ()
+  larger ()
   pushed ()
   launched ()
   watching ()
@@ -201,6 +202,15 @@ fn leaves = {
   while workers.wish.waits { time.sleep 5ms }
   assert workers.failed && workers.jobs.len == 0 && asked sys.hosting.ACQUIRE == 0
   workers.supply "a program again"
+}
+
+fn larger = {
+  use sys.home.workers
+  begin "a worker larger than the page said"
+  hosting.large = true
+  workers.start number (arr 16 byte)
+  settle Over
+  assert workers.jobs[0].ran == workers.Never && hosting.workers[0].released && asked sys.hosting.LAUNCH == 0
 }
 
 fn pushed = {
