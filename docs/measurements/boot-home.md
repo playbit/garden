@@ -1,4 +1,4 @@
-# Boot a G root containing Home by hash, 2026-12-12
+# 2026-12-12, boot a G root containing Home by hash
 
 Apple M5 Max (Mac17,7), macOS 27.2, 16 KiB host pages. Garden Linux
 7.3.3 ran in Virtualization.framework with 2 GiB of RAM, 4 KiB pages,
