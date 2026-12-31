@@ -228,6 +228,14 @@ class Batch:
                 peer.connect(str(args.connect))
                 self.greet(peer)
                 self.exchange(peer)
+                # The VM ends now. A service in between takes a client that
+                # hung up for one that is gone, and drops its last byte.
+                try:
+                    peer.settimeout(60)
+                    while peer.recv(1):
+                        pass
+                except ConnectionResetError:
+                    pass
             return
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="gbuild-") as tmp, tempfile.TemporaryFile() as log:
             disk = Path(tmp) / "store"

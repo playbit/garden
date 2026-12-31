@@ -11,9 +11,11 @@ with --vmm firecracker, and --kvm where there is no Nitro: systemd is the
 real one then.
 """
 import argparse
+import asyncio
 import contextlib
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 
 from test import ROOT, build_standin, check
 
@@ -583,7 +586,7 @@ def late(bench):
     if sys.platform != "darwin":
         print("     skipped: systemd is the real one")
         return
-    (bench.home.parent / "units/slow").touch()
+    (bench.home.parent / "units/slow").write_text("2")
     c = Client(bench)
     c.send(ACQUIRE, one := request(), b"small", b"worker", 60, 0)
     a = Allocation(c.read()[1])
@@ -593,6 +596,27 @@ def late(bench):
     until("a worker nobody saw start is given up", lambda: Client(bench).inspect(a).state == ENDED)
     time.sleep(3)
     check("and cannot start late", not bench.alive(a) and Client(bench).inspect(a).reason == FAILED, "")
+    # Nor does a late start move the deadline when no service comes back.
+    (bench.home.parent / "units/slow").write_text("4")
+    c = Client(bench)
+    for seconds in (3, 8):
+        c.send(ACQUIRE, request(), b"small", b"worker", seconds, 0)
+        a = Allocation(c.read()[1])
+        c = Client(bench)
+    began = time.time()
+    time.sleep(.5)
+    bench.kill()
+    first = [b for b in bench.home.iterdir() if b.is_dir() and b.name != a.id.hex() and not (b / "r").exists()]
+    check("two starts are under way", len(first) == 1, first)
+    until("the one with time left starts", lambda: bench.alive(a))
+    until("and ends", lambda: not bench.alive(a))
+    check("at its deadline", time.time() - began < 9.5, time.time() - began)
+    check("the other never starts", not (first[0] / "r").exists(), "")
+    (bench.home.parent / "units/slow").unlink()
+    bench.start()
+    until("the service finds that out", lambda: Client(bench).inspect(a).state == ENDED)
+    check("and why", Client(bench).inspect(a).reason in (FAILED, EXPIRED), Client(bench).inspect(a))
+    idle(bench)
 
 
 def finish(agent):
@@ -676,6 +700,26 @@ def replies(bench):
         check(f"flag {flags} is not the client's to set", c.launch(a, request(), start(b"x", flags=flags)) == E_REFUSED, "")
 
 
+async def revoked(bundle):
+    """What reaches a guest of bytes that came together with the end of their stream."""
+    spec = importlib.util.spec_from_file_location("provider", bundle / "service.py")
+    provider = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(provider)
+    ours, theirs = socket.socketpair()
+    got = []
+
+    async def drain():
+        pass
+    guest = types.SimpleNamespace(writer=types.SimpleNamespace(write=got.append, drain=drain))
+    up = asyncio.ensure_future(provider.Service.bytes_up(None, provider.Incoming(
+        *await asyncio.open_connection(sock=theirs)), guest))
+    await asyncio.sleep(.05)
+    ours.sendall(b"more")
+    ours.close()
+    await asyncio.wait([up], timeout=5)
+    return got
+
+
 def hangup(bench):
     """The AP closes a stream. What it had carried must not have an effect."""
     c = Client(bench)
@@ -686,6 +730,7 @@ def hangup(bench):
         late.close()
         os.kill(bench.service.pid, signal.SIGCONT)
         check(f"{sent} of a client that is gone makes no worker", c.ask(LIST) == (OK, []), "")
+    check("nor do bytes for a peer port", asyncio.run(revoked(bench.args.bundle)) == [], "")
     c, a = bench.worker()
     agent = bench.give(a, "cell_stop.main")
     guest = bench.agent(a)

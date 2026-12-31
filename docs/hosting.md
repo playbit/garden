@@ -225,10 +225,12 @@ program with more to say hands it over on a stream of its own.
 | The runner | Systemd kills what is left of the unit. The allocation is lost and its capacity comes back. |
 | Runner and service | The same, when a service is back. |
 | The parent | Its workers are lost. A new service counts their use up to when the last one saw them, at most 10 seconds before the end if it was running. |
-| Nothing, at the deadline | Systemd stops the unit: the guest halts, and what is left after 15 seconds is killed. |
+| Nothing, at the deadline | The runner halts the guest. If it does not, systemd stops the unit, and what is left after 15 seconds is killed. |
 
-The deadline is the unit's `RuntimeMaxSec`, so it needs neither the service nor
-the runner. A service that comes back to a record without a unit gives that
+The deadline needs neither the service nor the runner. The runner has it as a
+time of day and starts nothing after it. The unit's `RuntimeMaxSec` is for a
+runner that hangs. It counts from when systemd started the unit, so only a start
+that was late and then hangs lasts longer, by as much as it was late. A service that comes back to a record without a unit gives that
 allocation up as failed, and the client asks for another under a new ID. A unit
 that starts late cannot win: the service took the boot's directory, which run.py
 must make itself.

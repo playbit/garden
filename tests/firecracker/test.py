@@ -8,6 +8,7 @@ guest's vsock ports and the store, not Firecracker. On a Linux parent pass
 --vmm firecracker, and --kvm where there is no Nitro.
 """
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -196,6 +197,15 @@ def outcomes(bench):
     boot.read_line(b"bedrock: all cells exited")
     check("a guest that names cells forever fills no memory and does not complete",
           len(boot.state["cells"]) == CELLS_MAX + 1 and boot.judge(0) == ("a cell failed", 1), len(boot.state["cells"]))
+
+    async def lives():
+        for _ in range(40):
+            boot.opened("agent", boot)
+            await asyncio.sleep(.01)
+        return len(os.listdir("/dev/fd"))
+    boot.guest, before = None, len(os.listdir("/dev/fd"))
+    check("a guest that starts itself again and again uses up no sockets", asyncio.run(lives()) < before + 10
+          and len(list(boot.run.glob("*.sock"))) == 1, "")
 
     # More than a socket holds and less than the runner does, so that the VM is
     # gone while its last bytes are still in the runner.

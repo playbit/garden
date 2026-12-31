@@ -70,7 +70,7 @@ def run(words):
     if path.exists():
         sys.exit(f"Unit {name} was already loaded.")
     if (UNITS / "slow").exists():
-        time.sleep(2)  # its caller can be gone by now
+        time.sleep(float((UNITS / "slow").read_text()))  # its caller can be gone by now
     write(path, pid=0, state="activating", at=0)
     if os.fork() == 0:
         os.setsid()
