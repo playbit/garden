@@ -57,13 +57,14 @@ refused start or missing output makes the batch incomplete even if another
 test failed. An inspector's bounded log can truncate. Never infer success
 from VM shutdown or automatically repeat an uncertain start.
 
-Compare a warm test Garden, keeping the compiler VM across batches,
-combined execution and retaining the prepared directory for the same
-immutable revision. [The batch reader](../tools/compiler/batch.g) already
-shares one read within a batch, then ends. Across revisions, unchanged
-text can resolve differently after a namespace edit. Require agreement
-with cold preparation before reusing bindings. Leave a second incremental
-graph, host daemon and new cache out of the first implementation.
+Compare a warm test Garden, keeping the compiler VM across batches
+and combined execution. [The batch reader](../tools/compiler/batch.g)
+already shares one read within a batch, then ends. Move
+[namespace loading](source-build.md#load-namespaces-on-demand) into
+that shared preparation step. Try retaining consulted files for the same
+immutable revision. Start new lookups when the revision changes.
+Keep a fresh compiler cell per job and compare single roots and whole
+batches against [today's costs](measurements/current/source-preparation.md).
 
 Measure cold, unchanged, one edit and branch switch with one and several
 clients. Include waiting, idle memory, total CPU and edit to result.
