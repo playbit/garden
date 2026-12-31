@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from desktop.recovery import wait  # noqa: E402
 
 HASH = r"[a-f0-9]{64}"
+CACHE_MAX = 1 << 30  # INIT_CACHE_MAX
 LABEL = "album.main@trip"
 OPTIONS = ("offscreen=1", "service=0", "network=0")
 # The first start only saves. The buffer makes the two compilers' encoders
@@ -162,16 +163,27 @@ class Garden:
     def export(self, name, where="main"):
         return Path(self.garden("src", "build", name, where).splitlines()[-1]).read_bytes()
 
-    def damage(self, wanted, others=()):
-        """Flip a byte of every copy on disk of a page only wanted has. The Garden is halted."""
+    def fill(self, size):
+        """Push garbage until the cache holds size bytes."""
+        junk = self.profile / "junk.bin"
+        while (left := size - sum(map(int, self.listing()[0].values()))) > 0:
+            n = min(left, 64 << 20)
+            junk.write_bytes((uuid.uuid4().bytes * (n // 16 + 1))[:n])
+            assert "stored" in self.garden("push", junk)
+
+    def damage(self, wanted, others=(), copy=None):
+        """Flip a byte of a page only wanted has, in every copy on disk or in one. The Garden is halted."""
         pages = [wanted[i:i + 4096].ljust(4096, b"\0") for i in range(0, len(wanted), 4096)]
         page = next(p for p in pages if any(p) and not any(p in o for o in others))
-        count = at = 0
+        found, at = [], 0
         with self.disk.open("r+b") as f, mmap.mmap(f.fileno(), 0) as m:
             while (at := m.find(page, at)) >= 0:
+                found.append(at)
+                at += 4096
+            for at in found if copy is None else [found[copy]]:
                 m[at + 8] ^= 1
-                count, at = count + 1, at + 4096
-        assert count, "the page is not on the disk"
+        assert found, "the page is not on the disk"
+        return len(found)
 
 
 @contextmanager
@@ -405,11 +417,14 @@ def rollback(build):
         new = g.listing()[1]["app/album.main@main"]
         g.garden("src", "abort", "trip")
         g.garden("collect")
+        g.garden("pin", "late", new)  # Only the saved copy is left, so the pin makes one.
+        g.garden("collect")
         g.halt()
         for _ in range(2):  # Back, forward and back again.
             g.use(older)
             g.boot()
             assert "deleted" in g.garden("collect")
+            assert new in g.listing()[0], "the older Garden lacks what a late pin names"
             jobs = g.console.read_bytes().count(b"native: build ")
             assert g.start(code, "bycode") == "60"  # As before the update.
             assert g.console.read_bytes().count(b"native: build ") == jobs, "the old pin's program was built again"
@@ -419,6 +434,111 @@ def rollback(build):
             said = g.start(new, "album.main@main")
             assert (said if said != "saved" else g.start(new, "album.main@main")) == "40", said
             g.halt()
+
+
+def crowded(build):
+    """A save that has to collect for room leaves an older Garden all that its pin names."""
+    source.image(build, MAC, "frozen")
+    with other("GARDEN_OLDER") as older, fresh(build) as g:
+        if not older:
+            return
+        os.truncate(g.disk, 4 << 30)
+        g.use(older)
+        g.boot()
+        seed(g)
+        legacy = g.save("trip")
+        code = re.findall(HASH, g.garden("src", "hash", "trip", "album.main"))[1]
+        room = CACHE_MAX - len(g.export("album.main", "trip")) - len(g.export("encoder.main", "trip")) // 2
+        g.halt()
+        g.use(build)
+        g.boot()
+        g.fill(room)
+        assert g.start(code, "shared") == "saved"
+        assert sum(map(int, g.listing()[0].values())) < 64 << 20, "the save did not collect"
+        g.halt()
+        g.use(older)
+        g.boot()  # Offline it finds no child, saved programs or not.
+        assert legacy in g.listing()[0], "the older Garden lost what its pin names"
+        assert g.start(legacy) == "60"
+
+
+def staged(build):
+    """A stage that has to collect for room leaves an older Garden every binary of the slot."""
+    source.image(build, MAC, "frozen")
+    with other("GARDEN_OLDER") as older, fresh(build) as g:
+        if not older:
+            return
+        os.truncate(g.disk, 4 << 30)
+        g.boot()
+        seed(g)
+        g.save("main")
+        g.garden("collect")  # Only the saved copies are left.
+        parts = {"gateway": g.export("album.main"), "source": g.export("encoder.main")}
+        line = [f"bedrock={BUILD / 'bedrock'}", f"init={BUILD / 'apps/init.bin'}"]
+        for role, binary in parts.items():
+            (g.profile / role).write_bytes(binary)
+            line.append(f"{role}={g.profile / role}")
+        for part in line[:2]:
+            g.garden("push", part.partition("=")[2])
+        gateway, encoded = map(len, parts.values())
+        g.fill(CACHE_MAX - gateway - encoded // 2)  # Room for one of the two.
+        assert "trial" in g.garden("stage", *line)
+        assert sum(map(int, g.listing()[0].values())) < 64 << 20, "the stage did not collect"
+        g.halt()
+        g.use(older)
+        g.boot()
+        kept = g.listing()[0]
+        assert all(source.digest(p).hex() in kept for p in parts.values()), "the older Garden lost a part of the slot"
+
+
+def spare(build):
+    """A binary that a pin by hash and a saved program both keep is on disk twice. Either copy mends the other."""
+    source.image(build, MAC, "frozen")
+    with other("GARDEN_OLDER") as older, fresh(build) as g:
+        g.boot()
+        seed(g)
+        encoded = g.export("encoder.main", "trip")
+        keep = source.digest(encoded).hex()
+        cache = g.spaces().most_common(1)[0][0]
+        saved = g.save("trip")
+        g.garden("pin", "keep", keep)
+        g.garden("src", "abort", "trip")
+        g.garden("collect")
+        spaces = g.spaces()[cache]
+        push = g.profile / "encoder.bin"
+        push.write_bytes(encoded)
+        for mend in ("start", "push"):
+            for copy in (0, 1):
+                g.halt()
+                assert g.damage(encoded, copy=copy) == 2, "not on disk twice"
+                g.boot()
+                if mend == "push":
+                    assert "stored" in g.garden("push", push), copy
+                assert g.start(saved) == "60", (mend, copy)
+                if mend == "push":
+                    g.garden("collect")
+                    assert g.spaces()[cache] == spaces, "a Space without an entry"
+                else:
+                    g.garden("push", push)  # The copy that no start reads.
+                    g.garden("collect")
+        if older:
+            g.halt()
+            g.use(older)
+            g.boot()
+            assert keep in g.listing()[0]
+            g.garden("unpin", "keep")
+            g.garden("collect")
+            g.halt()
+            g.use(build)
+            g.offline()
+            assert g.start(saved) == "60"
+            g.halt()
+            g.boot()
+        else:
+            g.garden("unpin", "keep")
+        g.garden("unpin", "app/" + LABEL)
+        g.garden("collect")
+        assert g.listing() == ({}, {}) and not g.spaces()[cache], (g.listing(), g.garden("spaces"))
 
 
 def slots(build):
@@ -465,7 +585,14 @@ def runtime(build):
         g.halt()
         g.use(later)
         g.boot()
+        g.garden("collect")  # The rows of the first Garden's compiler go.
+        cache, before = g.spaces().most_common(1)[0]
+        g.garden("pin", "late", saved)
         g.garden("collect")
+        assert g.spaces()[cache] == before + 2, "the pin has no binary and runtime that an older Garden finds"
+        g.garden("unpin", "late")
+        g.garden("collect")
+        assert g.spaces()[cache] == before
         g.halt()
         g.offline()
         assert g.start(saved) == "60"
@@ -500,7 +627,7 @@ def runtime(build):
             g.halt()
 
 
-CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, slots, runtime)}
+CASES = {f.__name__: f for f in (album, twins, interrupted, full, rollback, crowded, staged, spare, slots, runtime)}
 
 
 def main():
