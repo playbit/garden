@@ -285,7 +285,7 @@ The CLI captures ordinary files under DIR twice, refusing links, hidden
 components, duplicate paths or changes. The revision digest covers the
 selected relative paths and exact bytes including bindings, in bytewise
 path order. Hash the concatenated [source_file](../cell/source.h) records
-with SHA-256, including zero padding to eight bytes. The 16 MiB limit
+with SHA-256, including zero padding to eight bytes. The 20 MiB limit
 includes framing. Source verifies the digest before interpreting the
 records. A caller can require a known digest with `--revision`. The
 two reads can detect races but cannot make a live filesystem snapshot.
@@ -735,8 +735,8 @@ store from boot to boot and the same tree in every Garden.
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
   | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 9 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 9 MiB |
-  | a tree's tokens | 2,359,296 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
+  | a tree's text, as full forms | 12 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 12 MiB |
+  | a tree's tokens | 3,145,728 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -965,7 +965,7 @@ SHA-256 of the complete stream. Source holds one partial transfer in
 private Memory. Each nonfinal piece returns `SOURCE_CONTINUE` and leaves
 the graph untouched. Verify the final digest before import.
 A new transfer can replace an abandoned one. A writer whose offset or
-digest no longer matches must restart its transfer. The 16 MiB framed limit
+digest no longer matches must restart its transfer. The 20 MiB framed limit
 covers the canonical tree, namespace paths, binary digests and framing.
 For bound definitions the compiler budgets two extra bytes per token.
 That covers backticks on an identifier or a space after `--` in an old
@@ -1163,8 +1163,8 @@ root cannot increase its grants.
 | Boot | First cell | What chooses the programs |
 |---|---|---|
 | Packaged (v2) | [C init](../apps/init.c) | The role line. Home owns the display unless an explicit compositor does. |
-| Source (v4, previously v3), `wchan int` | C init | Each service receives its own [reachable selection](system.md#booting-a-staged-system-offline). The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
-| Source (v4, previously v3), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the retained selection. No agent service. |
+| Source (v5, previously v3 and v4), `wchan int` | C init | Each service receives its own [reachable selection](system.md#booting-a-staged-system-offline). The G root may request desktop services once before sending `1` for readiness. Without services init answers PING and HALT. |
+| Source (v5, previously v3 and v4), [startup record](system.md#two-handoffs-and-one-confirmation) | [G bootstrap](../src/sys/bootstrap.g) | The [offline root](system.md#booting-a-staged-system-offline) starts children from the retained selection. No agent service. |
 
 ### Initial grants and tests
 
@@ -1240,8 +1240,9 @@ Init delivers restricted grants directly to the recipient.
   for Home. Init names that gateway to Home while withholding a management
   identity from Home on the other end.
 - On the source desktop, application management requires the
-  [verified installation](source-build.md#verified-installations)
-  and an authenticated build of the image's gateway. Otherwise HALT is
+  [verified installation](source-build.md#verified-installations),
+  the owner's [approval of the running selection](system.md#approving-a-system-on-one-instance)
+  and the image's own gateway in it. Otherwise HALT is
   the only init request over the agent port. On confirmed current the
   verified operator can inspect slots, [stage a Source root and choose
   a prepared build](#staging-and-boot). Home can suggest a commit for
@@ -1417,7 +1418,7 @@ the running Bedrock.
    Init rehashes the bytes already in the cache on a live source boot.
    A management boot can install them from its supplied image.
    Init copies the completed choices to the slot in discovery order.
-   Version 4 retains the direct indexes in the approved header.
+   Version 5 retains the direct indexes and init's approval in the header.
    Commit trial only with durable dependencies.
    On a [running verified desktop](running.md#boot-a-local-g-system),
    bind approval to the store identity, reviewed source hash and observed
@@ -1426,7 +1427,9 @@ the running Bedrock.
    Builds and Source pins may remain in their respective stores.
    [Slot limits and build identity](store.md#the-boot-space)
 2. **Select.** `system=HASH` runs a staged slot without counting an
-   attempt or promoting it. A miss refuses. On a stopped instance
+   attempt or promoting it. HASH is a source hash or, when slots hold two
+   builds of one source, the exact build's. A miss or an ambiguous source
+   hash refuses, also at activation. On a stopped instance
    `garden boot HASH` can recover that miss by staging on the same disk
    in a trusted management boot. Only missing source triggers Add over
    a configured direct link or AP. Halt management before retrying the

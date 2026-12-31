@@ -749,7 +749,7 @@ fn bodies original slice int, templates view Usage, calls slice ssa.source.Edge,
 -- Every outlined callee depends only on earlier entries in the
 -- original postorder. Insert it immediately before its caller.
 fn entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, tree ref types.Source, nodes_data ref buffer parse.Node, tokens_data ref buffer lex.Token, root int, q ref instance.Queue, programs slice hash.Identity, sites slice instance.Call, postorder slice u16, targets view u32, inferred view u32, identity str, fields slice u32, assets slice arr 32 byte -> str = {
-  if t.parents.len != 0 then routes.finish t tree fields
+  if t.parents.len != 0 then routes.finish t tree
   for index in 0..q.functions.len {
     let item = q.functions[index]
     if !item.live || item.blocks[0] == 0 then continue
@@ -1309,6 +1309,7 @@ fn select_symbols obj ref arm64.object.File, builtin view int = {
   builtin[input.SELECT_ARRAY] = object.symbol obj "app_select_array"
   builtin[input.SELECT_RECORD] = object.symbol obj "app_select_record"
   builtin[input.SELECT_TYPED] = object.symbol obj "app_select_typed"
+  builtin[input.SELECT_EXPECT] = object.symbol obj "app_select_expect"
   builtin[input.SELECT_RECV] = object.symbol obj "app_select_recv"
   builtin[input.SELECT_SEND] = object.symbol obj "app_select_send"
   builtin[input.SELECT_UNTIL] = object.symbol obj "app_select_until"

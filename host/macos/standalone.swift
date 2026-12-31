@@ -48,12 +48,13 @@ let standaloneLine = "console=hvc0 driver_async_probe=virtio-pci"
 // another thread, the bridge's or a port's, waits for it there.
 func standaloneAlert(_ title: String, _ message: String) {
     let show = {
+        // Before NSAlert, which would make a plain NSApplication (replaceDisk).
+        Application.shared.setActivationPolicy(.regular)
         let alert = NSAlert()
         alert.alertStyle = .critical
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: "Quit")
-        Application.shared.setActivationPolicy(.regular)
         Application.shared.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -278,6 +279,11 @@ func replaceDisk(home: String, have: String?, want: String) {
     FileHandle.standardError.write(
         "vzrun: \(home)/disk.img is of version \(have ?? "unknown") and this Garden runs \(want): waiting for the person's word at a dialog\n"
             .data(using: .utf8)!)
+    // The first call of shared makes the process's one application, of the
+    // class it is called on. NSAlert() calls NSApplication's when there is
+    // none, and the run that follows a replaced disk needs Application's
+    // sendEvent (main.swift).
+    Application.shared.setActivationPolicy(.regular)
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = "This disk is from another version of Garden"
@@ -286,7 +292,6 @@ func replaceDisk(home: String, have: String?, want: String) {
         + "Quit to leave it as it is, or back it up under another name beside it and start with a new disk."
     alert.addButton(withTitle: "Quit")
     alert.addButton(withTitle: "Backup & Replace")
-    Application.shared.setActivationPolicy(.regular)
     Application.shared.activate(ignoringOtherApps: true)
     if alert.runModal() != .alertSecondButtonReturn { standaloneExit(0) }
     let stamp = DateFormatter()

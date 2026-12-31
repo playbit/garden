@@ -161,23 +161,26 @@ _Static_assert(
 
 /* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
 #define INIT_E_INCOMPLETE (-45) /* a saved program lacks a part, or its record is damaged */
-#define INIT_E_CHANGED    (-42) /* selection or slots changed since review */
-#define INIT_E_NOGBOOT    (-41) /* STAGE_SOURCE: supply the pinned G first cell */
-#define INIT_E_SOURCEPIN  (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
-#define INIT_E_NOSOURCE   (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
-#define INIT_E_RETIRING   (-38) /* retirement recorded; this label waits for completion */
-#define INIT_E_COMPILER   (-36) /* no kept build, and none can be made on this boot */
-#define INIT_E_BUILD      (-37) /* the checked build failed; diagnostic in the console */
-#define INIT_E_ASSETS     (-35) /* START: required executable resources could not be verified */
-#define INIT_E_NOBINARY   (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
-                                /* pin; ACTIVATE: no slot holds the root */
-#define INIT_E_TOOBIG (-33)     /* PUSH: a total of more than INIT_BINARY_MAX bytes; STAGE: a */
-                                /* binary larger than its region of the slot; START: a built */
-                                /* binary of more than BUILD_BINARY_MAX bytes (cell/build.h) */
-#define INIT_E_ROLE (-34)       /* STOP, PAUSE, RESUME: the cell is a role of the root, the */
-                                /* compositor, the gateway, the replicator, the GPU's cell, the */
-                                /* source cell or the home, or for a pause init itself: what */
-                                /* runs the system is neither stopped nor paused through it */
+#define INIT_E_BUILDS     (-44) /* ACTIVATE: slots hold two builds of this source. Name one */
+#define INIT_E_UNTAGGED \
+    (-43) /* CHOOSE, ACTIVATE: not prepared under this key, and good is approved */
+#define INIT_E_CHANGED   (-42) /* selection or slots changed since review */
+#define INIT_E_NOGBOOT   (-41) /* STAGE_SOURCE: supply the pinned G first cell */
+#define INIT_E_SOURCEPIN (-40) /* STAGE_SOURCE: could not retain a pending verified closure */
+#define INIT_E_NOSOURCE  (-39) /* STAGE_SOURCE: a source closure object or receipt is missing */
+#define INIT_E_RETIRING  (-38) /* retirement recorded; this label waits for completion */
+#define INIT_E_COMPILER  (-36) /* no kept build, and none can be made on this boot */
+#define INIT_E_BUILD     (-37) /* the checked build failed; diagnostic in the console */
+#define INIT_E_ASSETS    (-35) /* START: required executable resources could not be verified */
+#define INIT_E_NOBINARY  (-32) /* START, STAGE: the cache holds no such hash; UNPIN: no such */
+                               /* pin; ACTIVATE: no slot holds the root */
+#define INIT_E_TOOBIG (-33)    /* PUSH: a total of more than INIT_BINARY_MAX bytes; STAGE: a */
+                               /* binary larger than its region of the slot; START: a built */
+                               /* binary of more than BUILD_BINARY_MAX bytes (cell/build.h) */
+#define INIT_E_ROLE (-34)      /* STOP, PAUSE, RESUME: the cell is a role of the root, the */
+                               /* compositor, the gateway, the replicator, the GPU's cell, the */
+                               /* source cell or the home, or for a pause init itself: what */
+                               /* runs the system is neither stopped nor paused through it */
 
 /* Bedrock's binary_blocks requires the initial RAM to hold the image
  * and at least SYS_POOL_MIN beyond it. The declared RAM, actual Memory

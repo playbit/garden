@@ -62,8 +62,8 @@ static inline int64_t boot_retain(struct sys_boot_slot* h, const struct prepared
 }
 
 static inline int64_t boot_selection(const struct sys_boot_slot* h, struct prepared_selection* s) {
-    if (h->magic != SYS_BOOT_SLOT_MAGIC || h->state != SYS_BOOT_SLOT_ROOT
-        || h->version != SYS_BOOT_SLOT_SELECTION || !boot_bound(h))
+    if (h->magic != SYS_BOOT_SLOT_MAGIC || h->state != SYS_BOOT_SLOT_ROOT || !boot_edges(h)
+        || !boot_bound(h))
         return INIT_E_BUILD;
     s->count = s->bound = h->program_count - h->has_catalog;
     for (uint32_t i = 0; i < s->count; i++) {
