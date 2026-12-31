@@ -3140,8 +3140,8 @@ settled by keeping one version or by a save in the text editor. A third
 version arrives after the person chose, and that older choice must not
 replace it. **Run** must stop at such a file while a constant names it, and
 not at one that no program needs. With all of them settled the branch must
-run and be reviewed. After a restart the late saves must still be reported,
-and no more once a branch has them.
+be read for a run and reviewed. After a restart the late saves must still be
+reported, and no more once a branch has them.
 
 ### A project on an installed Garden
 

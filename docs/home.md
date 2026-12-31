@@ -2217,10 +2217,11 @@ Home knows what it started until it starts again.
 Ann and Ben change `notes.txt` on one branch while they cannot reach each
 other. Once they meet again the project has both saves and the file has no
 text of its own. The branch's page lists every such file, also one in a
-folder, and **Run** and a review stop at it. The file's page shows each
-version with its time and size, in the same room and with the same buttons.
-Home does not say which is newer or better. Their order comes from their
-bytes, so it is the same for everybody.
+folder. A review stops at any of them, and **Run** at one that is G source or
+that a constant names by its path. The file's page shows each version with
+its time and size, in the same room and with the same buttons. Home does not
+say which is newer or better. Their order comes from their bytes, so it is
+the same for everybody.
 
 ```mermaid
 sequenceDiagram
@@ -2251,14 +2252,11 @@ hash. People who saved the same bytes made one version. Home shows up to
 four versions. Of a file with more it shows four of them in no set order,
 and it settles none.
 
-Until somebody settles them no review takes the branch. **Run** stops only at
-one that the build needs, and names it.
-
-A branch can also be apart when nobody changed the same file. Then the
-next save in any of its files joins what was saved apart. Until then it
-cannot run. When more than three were made apart, it cannot be reviewed
-either, and in Main no branch can. The page then says which branch needs
-that save.
+What was saved apart on a branch has no one revision, also when nobody
+changed the same file. The next save in any of its files joins it. Until
+then the branch cannot run. When more than three were made apart, it cannot
+be reviewed either, and in Main no branch can. The page then says which
+branch needs that save.
 
 A laptop that was offline can bring saves for a branch that was closed
 meanwhile. No branch has them, so the project's page says so and File

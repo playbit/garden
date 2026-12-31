@@ -357,7 +357,9 @@ fn standing pane ref files.Browser, v int = {
       if review.line (1 + i) ui.icons.File path "" true then show pane v row.file path
     }
     if p.more > 0 then ui.para (look.num2 p.more " more are not shown here.") look.colors.quiet
-    if !views.exact v then ui.para "Someone has to settle them before this branch can be reviewed. Until then it runs only if its programs need none of them." look.colors.quiet
+    if views.exact v then return
+    ui.para (if views.all[v].apart then "The next save here, in any file, joins what was saved apart. This branch cannot run before that." else "Run stops only at G source and at a file that a constant names.") look.colors.quiet
+    ui.para "Someone has to settle these files before a review can use this branch." look.colors.quiet
   }
 }
 
