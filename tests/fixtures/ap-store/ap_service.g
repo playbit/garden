@@ -13,8 +13,10 @@ fn main input rchan sys.ap.Boot = {
   let profiles, records = channel arr byte
   let steps, commands = channel byte 8
   let _ = spawn coro split (try incoming) profiles steps
-  let _ = spawn coro follow keeper commands
   boot.profile = Some records
+  let door, requests = channel std.service.Open 1
+  compartment.hosting = Some requests
+  let _ = spawn coro follow keeper commands door
   sys.ap.run boot compartment input
 }
 
@@ -24,7 +26,7 @@ fn split input rchan arr byte, profiles wchan arr byte, steps wchan byte = {
   }
 }
 
-type Held = rec talk opt sys.ap.service.Talk
+type Held = rec talk opt sys.ap.service.Talk, unread opt Ends
 
 fn word answer std.service.Door -> str = match answer {
   std.service.Offline => "offline"
@@ -147,53 +149,90 @@ fn full = {
   print "AP service full at " count " and open again\n"
 }
 
--- A program's end, through the Channel it would be granted. A request for
--- an earlier account opens nothing. Dropping tx ends the conversation, and
--- the next one follows.
-fn granted = {
-  use std.service
-  let door, requests = channel service.Open 1
-  let worker = spawn coro sys.ap.service.serve "fixture.echo/1" requests
-  let reply, answers = channel service.Conversation 1
-  assert send door service.Open { generation = sys.ap.active.generation - 1, reply = clone reply }
-  let stale = try recv answers
-  assert stale.door == service.Changed
-  for _ in 0..3 {
-    assert send door service.Open { generation = sys.ap.active.generation, reply = clone reply }
-    var c = try recv answers
-    assert c.door == service.Opened && std.ap.equal c.account sys.ap.active.account
-    let out = c.tx
-    let inbox = c.rx
-    let tx = try out
-    let rx = try inbox
-    var sent = 0
-    var got = 0
-    let total = 200000
-    while got < total {
-      var block = arr 2048 byte
-      let n = if total - sent < 2048 then total - sent else 2048
-      for i in 0..n { block[i] = byte ((sent + i) % 251) }
-      if n > 0 && sent - got < 16384 then {
-        assert send tx (copy block[0..n])
-        sent = sent + n
-        continue
-      }
-      let bytes = try recv rx
+-- A program's end, through the Channel that init would grant for
+-- playbit.host/1. The harness's provider echoes after "e" and floods after
+-- "f".
+type Door = rec requests wchan std.service.Open
+
+fn ask d ref Door, generation u64 -> opt std.service.Conversation = {
+  let reply, answers = channel std.service.Conversation 1
+  assert send d.requests std.service.Open { generation = generation, reply = reply }
+  select {
+    recv answers answer => return answer
+    until (monotime () + 15sec) => print "AP service Open not answered\n"
+  }
+  None
+}
+
+type Ends = rec tx wchan arr byte, rx rchan arr byte
+
+fn converse d ref Door, mode str -> Ends = {
+  let answer = ask d sys.ap.active.generation
+  var c = try answer
+  assert c.door == std.service.Opened && std.ap.equal c.account sys.ap.active.account
+  let out = c.tx
+  let inbox = c.rx
+  let tx = try out
+  let rx = try inbox
+  assert send tx (copy mode)
+  Ends { tx = tx, rx = rx }
+}
+
+fn pour tx wchan arr byte, size int, total int -> int = {
+  var sent = 0
+  while sent < total {
+    var block = arr 3840 byte
+    let n = if total - sent < size then total - sent else size
+    for i in 0..n { block[i] = byte ((sent + i) % 251) }
+    assert send tx (copy block[0..n])
+    sent = sent + n
+  }
+  sent
+}
+
+fn collect c ref Ends, total int = {
+  var got = 0
+  while got < total {
+    if let bytes = recv c.rx then {
       for i in 0..bytes.len { assert bytes[i] == byte ((got + i) % 251) }
       got = got + bytes.len
+    } else {
+      print "AP service lost the reply after " got " of " total " bytes\n"
+      assert false
     }
-    drop tx
-    for _ in rx { panic "bytes after the echo" }
   }
-  drop door
-  let _ = await worker
+}
+
+-- A request for an earlier account opens nothing. Dropping tx ends the
+-- conversation, and the next one follows. A message can take two writes, so
+-- a whole reply has to be read beside the request it answers.
+fn granted d ref Door = {
+  let stale = ask d (sys.ap.active.generation - 1)
+  assert (try stale).door == std.service.Changed
+  for i in 0..3 {
+    let size = if i == 0 then 100 else if i == 1 then 2048 else 3840
+    var c = converse d "e"
+    let total = size * 800
+    let writer = spawn coro pour (clone c.tx) size total
+    collect c total
+    let _ = await writer
+    -- A message interrupts the wait of up to 200 ms for the service.
+    let start = monotime ()
+    for _ in 0..50 {
+      assert send c.tx (copy "\0")
+      collect c 1
+    }
+    assert monotime () - start < 5sec
+    drop c
+  }
   print "AP service granted\n"
 }
 
-fn follow keeper std.vault.Link, commands rchan byte -> int = {
+fn follow keeper std.vault.Link, commands rchan byte, door wchan std.service.Open -> int = {
   use std.service
   var v = keeper
   var held = Held { }
+  var d = Door { requests = door }
   for command in commands {
     if command == 1 then answers ()
     if command == 2 then together ()
@@ -222,7 +261,23 @@ fn follow keeper std.vault.Link, commands rchan byte -> int = {
       refused "fixture.echo/1" service.Unsupported
       print "AP service unsupported\n"
     }
-    if command == 9 then granted ()
+    if command == 9 then granted d
+    if command == 10 then {
+      -- Let the reply back up behind a program that does not read.
+      held.unread = Some (converse d "f")
+      std.time.sleep 1sec
+      print "AP service reply unread\n"
+    }
+    if command == 11 then {
+      -- The unread conversation is still ours, and has ended all the same.
+      let next = converse d "e"
+      drop next
+      let old = held.unread
+      held.unread = None
+      var c = try old
+      for _ in c.rx { }
+      print "AP service unread conversation ended\n"
+    }
     if command == 8 then {
       refused "fixture.echo/1" service.Offline
       print "AP service refused\n"

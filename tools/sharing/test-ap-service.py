@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 spec = importlib.util.spec_from_file_location("adapter", Path(__file__).with_name("test-ap.py"))
@@ -15,9 +17,33 @@ ap = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ap)
 
 
+def provide(path):
+    """playbit.host/1: echo after "e", flood after "f"."""
+    listener = socket.create_server(str(path), family=socket.AF_UNIX)
+
+    def serve(peer):
+        with peer:
+            try:
+                assert len(peer.recv(17, socket.MSG_WAITALL)) == 17
+                peer.sendall(b"\x41")
+                flood = peer.recv(1) == b"f"
+                while data := bytes(16384) if flood else peer.recv(16384):
+                    peer.sendall(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def accept():
+        while True:
+            threading.Thread(target=serve, args=(listener.accept()[0],), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+
+
 def exercise(host, private, name):
     live = []
-    os.environ["GARDEN_TEST_SERVICES"] = "1"
+    provider = private / "host"
+    provide(provider)
+    os.environ["GARDEN_TEST_SERVICES"] = str(provider)
     relay, port = ap.start_relay(private, host, "0", blob_dir=private / "objects")
 
     def restart(services):
@@ -56,7 +82,7 @@ def exercise(host, private, name):
         """The AP connections that an admitted Join has used."""
         return {row.split()[2] for row in (private / "routes").read_text().splitlines()}
 
-    ANSWERS, TOGETHER, FULL, HOLD, LOST, SIGNOUT, UNSUPPORTED, REFUSED, GRANTED = range(1, 10)
+    ANSWERS, TOGETHER, FULL, HOLD, LOST, SIGNOUT, UNSUPPORTED, REFUSED, GRANTED, UNREAD, ENDED = range(1, 12)
     try:
         ap.boot_guest(live, name, "offscreen=1", "service=0", "gateway=0", "source=1", "quic=2",
                       "gardenap=3", "apsetup=1", "vault=4", "mac=" + ap.guest_mac("author"),
@@ -78,8 +104,10 @@ def exercise(host, private, name):
         # Resume offers the feature again.
         step(HOLD, b"AP service held at")
         online = ap.count_log(name, b"Garden instances online=1")
+        step(UNREAD, b"AP service reply unread")
         disconnect()
         step(LOST, b"AP service held conversation lost")
+        step(ENDED, b"AP service unread conversation ended")
         step(ANSWERS, b"AP service answers")
         ap.wait_log(name, b"Garden instances online=1", seconds=60, count=online + 1)
         assert connections() > first
@@ -91,7 +119,7 @@ def exercise(host, private, name):
         step(LOST, b"AP service held conversation lost")
         step(UNSUPPORTED, b"AP service unsupported")
         online = ap.count_log(name, b"Garden instances online=1")
-        restart("1")
+        restart(str(provider))
         ap.wait_log(name, b"Garden instances online=1", seconds=90, count=online + 1)
         step(ANSWERS, b"AP service answers")
         print("Unsupported by an older AP, and back", flush=True)
@@ -107,9 +135,11 @@ def exercise(host, private, name):
 
         # Another account takes over. Nothing of the first one's survives it.
         step(HOLD, b"AP service held at")
+        step(UNREAD, b"AP service reply unread")
         profile("bob")
         ap.wait_log(name, b"Garden AP enrolled", count=2)
         step(LOST, b"AP service held conversation lost")
+        step(ENDED, b"AP service unread conversation ended")
         step(ANSWERS, b"AP service answers")
         step(HOLD, b"AP service held at")
         step(SIGNOUT, b"AP service signed out")

@@ -442,14 +442,15 @@ Channel has picked the service. The `hosting` slot of the AP cell's boot
 grants is for `playbit.host/1`.
 
 - **One at a time.** A second Open on a Channel waits for the first
-  conversation to end. A stalled reader holds back only its own conversation.
+  conversation to end. A stalled reader holds back only its own conversation,
+  and loses what it has not read when the connection ends.
 - **The account.** An Open names the account generation it is meant for. The
   answer is Changed when another account is current. A conversation ends with
   its admission: on sign-out, account change, revocation or loss.
 - **Retries.** The AP cell repeats no conversation. Offline, or a closed `rx`,
   says nothing about what the provider has accepted. Ask it before starting
   something again.
-- **Older AP.** Unsupported means that the AP does not know the feature.
+- **Unsupported.** The AP does not know the feature or has no services.
 
 The [hosting client](../docs/machines_plan.md#26-playbits-cloud) carries
 all initial service traffic here. HTTP/3 reads from `blob.garden` remain
