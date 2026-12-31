@@ -1832,6 +1832,20 @@ meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once.
 
+**Hosted instances (design).** In Garden, choose **Run tests → Playbit**.
+Show the acting account, resources and hard time limit before requesting
+a worker. Show its boot state, elapsed usage and Release in Instances.
+A second authorized Home can inspect the same allocation without
+signing the worker into a personal Space. Keep test results after release.
+Show recorded usage without taking payment.
+
+A named machine can [stop when empty](machines_plan.md#stopping-an-empty-instance).
+Show it as stopped in the provider inventory with zero compute usage.
+Another authorized start can wake it. Browsing its record cannot.
+Keep retained storage visible separately. Refresh by allocation and
+boot identity on reconnect. Never merge rows on a display name or
+send an old action to a new machine.
+
 **Instances → This instance → Running Cells** lists the local cells.
 Select one to inspect it in the right pane, or open Running Cells in
 another browser to compare two runs. Each inspector keeps its own log
