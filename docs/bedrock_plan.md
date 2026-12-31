@@ -21,8 +21,9 @@ The starter already chooses a root's data.
 [bounded mailbox unbinding](#bounded-mailbox-unbinding),
 [final endpoint pair teardown](#final-endpoint-pair-teardown),
 [all three discard passes](#discard-unbinding-and-pair-teardown-together),
-[reachability through pair teardown](#reachability-through-pair-teardown) and
-[capability drop through pair teardown](#capability-drop-through-pair-teardown).
+[reachability through pair teardown](#reachability-through-pair-teardown),
+[capability drop through pair teardown](#capability-drop-through-pair-teardown) and
+[clone through pair teardown](#clone-through-pair-teardown).
 
 ## Track A. The core under test
 
@@ -774,6 +775,47 @@ live synchronization and the live C path are outside this comparison.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
 [Timings and stack bounds](measurements/bedrock-close.md)
+
+### Clone through pair teardown
+
+The [discard trial](../bedrock/test/discard.c) runs one `CAP_CLONE`
+and two `CAP_DROP` requests on the same table. It shares the
+[clone callers](../bedrock/test/install.h) with the reservation trial.
+The C reference calls production `op_cap_clone`. The other caller
+uses the native G lookup, rights, reservation, admission and installation
+decisions. Each path drops the source and then its own returned handle.
+The [drop path](#capability-drop-through-pair-teardown) runs all three
+passes on each successful drop, including when the worklists are empty.
+
+```mermaid
+flowchart LR
+  A["Slot 1 holds SEND, RECV and DUPLICATE"] -->|"Clone RECV"| B["Slot 2 shares the receiver on 2"]
+  B -->|"Drop slot 1"| C["Offer peer 3 and keep queue 2"]
+  C -->|"Drop the returned handle"| D["Close and drain 2, then 4"]
+  D --> E["Unbind both tables"]
+  E --> F["Free both pairs and notify the store"]
+```
+
+In this two-queue example both slots share a receiver record. The first
+drop ends SEND but leaves the FIFO in place. The second ends RECV.
+Draining queue 2 releases RECV on 4. The two tables hold SEND on the
+peers until unbinding. With a SEND-only clone the first drop drains the
+queues and the second can free the first pair.
+
+The harness checks the handle, receiver record, charges, ordered requests
+and remaining state after each operation. It repeats the entire stream
+under the timer. The SEND case crosses generation wrap. A Space case
+drops a new snapshot before its source and checks both refunds alongside
+earlier discard work. A stale source, denied rights or a full ancestor
+stops at clone without consuming a slot or running a pass.
+
+One table step suffices. The [reservation trial](#reserving-one-clone-slot)
+checks growth separately. No new G calling convention or runtime support
+is needed. The shell still owns the request stream, tables, queue storage
+and callback requests. Live Bedrock stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-clone-discard.md)
 
 ### C1. Lean from G
 

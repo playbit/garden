@@ -5,6 +5,12 @@ worker, see [Dec 28, replacing the compiler](../compiler-replacement.md).
 
 ## Kept builds on Raspberry Pi 5
 
+After three saved restarts per build, the edited Tide Clock reopened
+with zero jobs. Median launch bounds moved from 175–223 ms to
+202–252 ms with run checks. The overlap leaves the cost of deferring
+program validation uncertain.
+[Dec 29, saved Source runs](../pi5-saved-source.md)
+
 Across three rounds on 8d9f9a8c2, the median launch bounds for an
 edited Tide Clock were 1028–1076 ms for the first build and 202–254 ms
 after reboot. The service control's bounds were 1014–1081 ms and

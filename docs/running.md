@@ -3527,11 +3527,16 @@ second keeps each pair through an outside SEND. `sweep` and
 `mixed` start with reachability and check the candidates after all
 three passes. The first frees a 120-queue cycle. The second keeps
 60 reachable queues and one discarded pair with an outside sender.
-Finally `drop_chain` drops the last RECV and drains all 120 queues.
+`drop_chain` drops the last RECV and drains all 120 queues.
 `drop_mixed` drops both directions, drains 60 queues and keeps the
 rest through a dormant receiver. Both start with a handle and end
 after pair teardown. The trial also checks refusals with earlier work
 pending, a charged Space drop and a table drop with no queue to drain.
+[The last two cases](bedrock_plan.md#clone-through-pair-teardown) clone
+a duplex endpoint, drop the source and then drop the returned handle.
+In `clone_chain`, the RECV clone keeps all queues until the second drop.
+In `clone_mixed`, the SEND clone keeps the first pair while the first
+drop drains 60 queues. The second drop releases that pair.
 Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates

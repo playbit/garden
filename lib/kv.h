@@ -87,6 +87,7 @@ struct kv_stat {
     uint32_t frontier;    /* the committed one */
     uint32_t roots;       /* entries in use */
     uint64_t txn;
+    uint64_t last_write; /* newest live root transaction, unchanged by compaction */
 };
 
 /* The allocator's state: the next page, the free bitmap, one bit per

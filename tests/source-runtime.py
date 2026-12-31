@@ -5,12 +5,12 @@ from contextlib import contextmanager
 from pathlib import Path
 import os
 import re
+import select
 import shutil
 import socket
 import struct
 import subprocess
 import tempfile
-import time
 import uuid
 
 from desktop.recovery import cell_records, wait
@@ -112,25 +112,34 @@ def exercise(profile, build=BUILD, *, checked=False):
         assert re.fullmatch(HASH, changed) and original != changed, changed
         assert re.findall(HASH, garden("src", "hash", "trial", app))[1] == code
         selected = "runtime=" + changed
-        # Queue a collection from another client while the cold link runs.
-        # It must see the new label pin, even if the CLI has yet to read it.
+        # A start holds the agent port from the link to the new label pin.
+        # Keep another client's collection waiting for it, so that one runs as
+        # soon as the port is free, even if the CLI has yet to read the reply.
+        # Those before the start would delete the runtime, so pin it.
+        garden("pin", "runtime", changed)
         with socket.socket(socket.AF_UNIX) as sock, ThreadPoolExecutor(1) as pool:
             sock.settimeout(150)
             sock.connect(str(build / (name + ".sock")))
-            before_link = jobs()
+            before_link, waited = jobs(), False
             start = pool.submit(garden, "start", app, "edit", selected, "at=trial")
             while jobs() == before_link and not start.done():
-                time.sleep(.0005)
-            if start.done():
-                raise AssertionError(("missed the cold link", start.result()))
-            send(sock, 15)  # AGENT_COLLECT
-            kind, reply = record(sock)
-            assert kind == DONE and struct.unpack_from("<II", reply) == (15, 0), (kind, reply)
-            assert struct.unpack_from("<q", reply, 8)[0] >= 0, reply
+                send(sock, 15)  # AGENT_COLLECT
+                # A collection takes a few milliseconds, the link over a second.
+                waited |= not select.select([sock], [], [], .1)[0]
+                kind, reply = record(sock)
+                assert kind == DONE and struct.unpack_from("<II", reply) == (15, 0), (kind, reply)
+                assert struct.unpack_from("<q", reply, 8)[0] >= 0, reply
             out = start.result()
-            assert jobs() == before_link + 1
+            wait(lambda: jobs() == before_link + 1, "the cold link's job on the console")
+            assert waited, "missed the cold link"
         binary = re.search("linked (" + HASH + ")", out)[1]
         assert binary != rollback
+        # From here the app alone keeps its runtime.
+        garden("unpin", "runtime")
+        garden("collect")
+        listing = garden("binaries")
+        for kept in binary, changed:
+            assert f"binary {kept}: " in listing, listing
         after = observe(2, 71)
         assert before["edit"] != after["edit"]
         for label in before.keys() - {"edit"}:
