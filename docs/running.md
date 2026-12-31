@@ -3706,7 +3706,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)
