@@ -1408,9 +1408,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
       parse.decimal out (int t.actual)
     } else if t.actual == 0 then parse.put out "a reference into it held elsewhere" else parse.put out (instance.local_name tree t.actual)
     if t.expected != 0 then {
-      let callee = s.definitions[int t.expected - 1]
+      let callee = tree.nodes[int tree.definitions[int t.expected - 1].node].token
       parse.put out ", by "
-      parse.put out tree.input.source[callee.name..callee.end]
+      parse.put out (parse.spelling tree.input (int callee))
     }
   } else if lex.same message "invalid bedrock digest" then parse.put out "bedrock needs a nonzero constant SHA-256 in lowercase hex" else if lex.same message "unknown capability kind" then parse.put out "cap takes a capability kind, prog T or prog0" else if lex.same message "return from outside a block" then parse.put out "not inside a block" else parse.put out message
 }

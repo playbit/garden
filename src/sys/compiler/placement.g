@@ -854,17 +854,36 @@ fn global_bit t ref types.Table, definition u32 -> u64 = {
   if bit == 0 then 0 else u64 1 << u64 (bit - 1)
 }
 
+-- The first root a callee shrinks, which a message about the call names.
+fn first_shrunk t ref types.Table, tree ref types.Source, mask u64 -> u32 = {
+  var first = u32 0
+  for i in 0..tree.definitions.len {
+    let kind = tree.nodes[int tree.definitions[i].node].kind
+    if (kind == parse.Global || kind == parse.Persist) && mask & global_bit t (u32 i + 1) != 0 then {
+      if first == 0 || t.values[i].mark < t.values[int first - 1].mark then first = u32 i + 1
+    }
+  }
+  first
+}
+
+-- The oldest reference into a root that shrinks, of the first such root.
 fn global_overlap t ref types.Table, mask u64, definition u32, head u32, own u32, receiver u16 -> u32 = {
   var id = head
+  var found = u32 0
+  var first = byte 0
   while id != 0 {
     let item = t.loans[int id - 1]
-    if !item.conflict && id != own && (receiver == 0 || receiver != item.receiver) then {
-      if definition != 0 && item.definition == definition then return id
-      if item.shrinking && mask & global_bit t item.definition != 0 then return id
+    let same = definition != 0 && item.definition == definition || item.shrinking && mask & global_bit t item.definition != 0
+    if same && !item.conflict && id != own && (receiver == 0 || receiver != item.receiver) then {
+      let mark = t.values[int item.definition - 1].mark
+      if found == 0 || mark <= first then {
+        found = id
+        first = mark
+      }
     }
     id = item.live
   }
-  0
+  found
 }
 
 fn overlaps t ref types.Table, check instance.Loan, head u32, whole bool -> u32 = {
@@ -1026,6 +1045,7 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
           if loan.shrinking then types.detail t 21 (if loan.joining && types.recovering t then "stored call result" else "stored borrow of a shrinkable global") loan.definition loan.token loan.caller_name
         } else if loan.shrink != 0 then {
           let shared = loan.shrink == instance.STATIC
+          let in_block = shared && loan.callback && global_bit t loan.definition != 0
           let place = if named tree site.ordinal then site.ordinal else 0
           if !shared && loan.invalidated then types.detail t 22 "shrink read out" site.token 0 0
           var live = if shared then loan.live else overlaps t loan loan.live false
@@ -1038,10 +1058,10 @@ fn uses t ref types.Table, tree ref types.Source, fields ref buffer u32, values 
             var token = if site.token == 0 then loan.root_name else site.token
             if shared then {
               let conflict = if live != 0 then live else held_id
-              let def = if conflict == 0 then loan.definition else t.loans[int conflict - 1].definition
-              if def != 0 && (site.token == 0 || loan.callback && conflict == 0) then token = tree.nodes[int tree.definitions[int def - 1].node].token
+              let def = if conflict == 0 || in_block then loan.definition else t.loans[int conflict - 1].definition
+              if def != 0 && (site.token == 0 || in_block) then token = tree.nodes[int tree.definitions[int def - 1].node].token
             }
-            if live == 0 && held_id != 0 && t.loans[int held_id - 1].by_address && (t.loans[int held_id - 1].wide || t.loans[int held_id - 1].far) && !(t.loans[int held_id - 1].first_closed == 0 && t.loans[int held_id - 1].local == loan.shrink) then types.detail t 22 "shrink ambiguous hold" token 0 0 else if shared && loan.callback && live == 0 && held_id == 0 then types.detail t 22 "shrink in block" token 0 0 else if live == 0 && place != 0 then types.detail t 22 "shrink under held place" place 0 0 else if shared && loan.callback then types.detail t 22 "shrink in block" token 0 0 else if live != 0 && place != 0 then types.detail t 22 "shrink through place" place 0 t.loans[int live - 1].token else if live == 0 then {
+            if live == 0 && held_id != 0 && t.loans[int held_id - 1].by_address && (t.loans[int held_id - 1].wide || t.loans[int held_id - 1].far) && !(t.loans[int held_id - 1].first_closed == 0 && t.loans[int held_id - 1].local == loan.shrink) then types.detail t 22 "shrink ambiguous hold" token 0 0 else if in_block && live == 0 && held_id == 0 then types.detail t 22 "shrink in block" token 0 0 else if live == 0 && place != 0 then types.detail t 22 "shrink under held place" place 0 0 else if in_block then types.detail t 22 "shrink in block" token 0 0 else if live != 0 && place != 0 then types.detail t 22 "shrink through place" place 0 t.loans[int live - 1].token else if live == 0 then {
               if held_id != 0 && loan.operation != 0 && t.loans[int held_id - 1].token == loan.operation then types.detail t 22 "shrink under argument" token loan.caller_name (u32 t.loans[int held_id - 1].argument + 1) else types.detail t 22 "shrink under held reference" token 0 0
             } else types.detail t 22 "shrink under live reference" token loan.caller_name t.loans[int live - 1].token
           }
@@ -1263,7 +1283,7 @@ fn results q ref instance.Queue, t ref types.Table, tree ref types.Source, f ins
         t.loans[i].invalidated = t.loans[i].invalidated || item.callback && mask != 0 || live != 0 || held != 0
         t.loans[i].live = live
         t.loans[i].held = held
-        t.loans[i].definition = definition
+        t.loans[i].definition = if item.callback && item.shrink_root == 0 then first_shrunk t tree mask else definition
         if item.when_called != 0 && item.shrink_root == 0 then t.loans[i].caller_name = q.functions[int item.when_called - 1].member + 1
       }
       continue
