@@ -6,8 +6,8 @@ block descriptors and 128 KiB from the store. Each window is 32 bytes and a
 pin reserves 12,488 bytes. A resident node adds 24 bytes to 20 KiB. A pending
 edit costs 200 bytes plus shared path state. 204 KiB backed at 1,026 edits.
 
-With the pool full, 0 of 8 → 8 of 8 boots of `tests/poolroom` had room for
-their pins and edits.
+With the pool full, 0 of 6 → 16 of 16 boots of `tests/poolroom` had room for
+block 0, their pins and their edits.
 
 - [Dec 31, store records](../store-record-reclaim.md)
 - [Dec 16, upper walks](../upper-walk.md)

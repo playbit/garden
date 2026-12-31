@@ -461,7 +461,8 @@ static uint64_t room_check(uint64_t least, uint64_t bytes, enum room_use use, ui
     bedrock_unmap_now();
     uint64_t owe = owed_recount();
     have = available();
-    /* The pool evicts for its own units (bedrock/space.c, unit_take).
+    /* The pool first evicts units of the kind it needs (bedrock/space.c,
+     * unit_take) and asks as ROOM_SMALL when that was not enough.
      * Only an operation that can start over may release the lock. */
     if (!holds(have, owe, least) && use != ROOM_UNIT) {
         if (retry && !*retry) {
@@ -512,6 +513,7 @@ void room_report(void) {
         [ROOM_CELL] = "a cell's start",
         [ROOM_MEMORY] = "a Memory object",
         [ROOM_UNIT] = "a unit of the block pool",
+        [ROOM_SMALL] = "a small unit of the block pool",
         [ROOM_RAM] = "a unit of a cell's RAM",
         [ROOM_STACK] = "a data stack's mapping",
         [ROOM_TABLE] = "a step of a capability table",
