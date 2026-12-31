@@ -11,9 +11,8 @@
  *                                    report and the suspension report on
  *                                    stdout when clean (lang.md 5)
  *   lang check src tests.hello.main f  every check of build's, and what the
- *                                    program requires into the file f, as
- *                                    build writes it: its identity and the
- *                                    programs it names
+ *                                    program requires into the file f: its
+ *                                    identity and the programs it names
  *   lang check src out/ name...      that of each program named, from one
  *                                    reading of the tree: into out/name.deps
  *                                    what it requires, into out/name.err its

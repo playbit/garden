@@ -136,19 +136,8 @@ preparation. The executable and its trailer stay unchanged.
 
 Every G program is compiled by the [G compiler](../src/sys/compiler/guest.g)
 in a Garden VM, for the image and for one app. C, Clang and LLD are used only
-for C cells, the cell runtime and the seed of the compiler.
-
-```mermaid
-flowchart LR
-    T["Source tree"] -->|each root| L["lang: program, boot type, requirements, store right"]
-    L -->|key with the compiler and target inputs| K{"Binary there already?"}
-    K -->|yes| Keep["Leave its bytes and time"]
-    K -->|no| V["native-build.py: one VM for all of them"]
-    V -->|binary| A{"Same program as lang said?"}
-    A -->|yes| P["Publish .g.deps, then .g.bin"]
-    A -->|no| F["Fail, naming the root"]
-    V -->|diagnostic| F
-```
+for C cells, the cell runtime and the seed of the compiler. A diagram shows
+[how a program is checked, built and shared](source-build.md#programs-shared-between-worktrees).
 
 [tools/programs.py](../tools/programs.py) takes a tree and `ROOT=PATH` pairs.
 The Makefile runs it once per tree: `src/`, the QUIC vectors, the store
@@ -2650,13 +2639,13 @@ disposable store after the exercise.
 
 #### Compiler preparation and bootstrap
 
-After `gmake full`, run `python3 -Bu tests/compiler/preparation.py` to exercise
-all four C and source-compiled [typed starts](../tests/start/typed.g)
-and [explicit preparation](system.md#preparing-and-starting-software) by
-C, checked-stream and frozen-source launchers of editors from the
-checked-stream and frozen-source compilers. Source builds each editor
-and its worker together. Each pairing gets a fresh store and checks cold builds,
-warm reuse, collection and a change of profile key.
+After `gmake full`, run `python3 -Bu tests/compiler/preparation.py`. The
+checked-stream and frozen-source compilers have to build the bytes that make
+did for the [typed starts](../tests/start/typed.g) and the launcher of
+[explicit preparation](system.md#preparing-and-starting-software). The typed
+starts run, and the launcher prepares editors from each compiler. Source
+builds each editor and its worker together. Each compiler gets a fresh store
+and checks cold builds, warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake full` for N8.0.
 The host checks the standalone compiler and workloads once. Each boot
@@ -2919,10 +2908,8 @@ compare the installed G compiler with Clang, which the image carried
 until then.
 
 After the program suite, `python3 -Bu tests/compiler/execution.py`
-compares Hello, Home startup and opening Sketch. After the source
-corpus, use `python3 -Bu tests/compiler/execution.py --source` to
-compare its prebuilt images with the ones from `gmake`. The execution
-test alternates the order and prints ten pairs after warm-up. Use
+compares Hello, Home startup and opening Sketch with their C controls. It
+alternates the order and prints ten pairs after warm-up. Use
 `python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
 It reports the change in median cycles per byte from the C control to
 pass 4 for each operation and size, and lists any cases above the

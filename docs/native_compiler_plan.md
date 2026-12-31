@@ -709,9 +709,10 @@ They cover no argument, byte arrays, Channels, names, storage bindings,
 refusal cleanup and two [OpenFile](../src/tests/compiler/open_file.g)
 launches with separate grants. Sketch rejects the stale file revision
 and accepts the current one. The [typed starts](../tests/compiler/linker.py)
-repeat all four pairings with borrowed Programs, including a parameterless
-worker, a Channel received after suspension and two OpenFile launches.
-They also check refusal, target reuse, cancellation and dropping the
+use native callers and workers with borrowed Programs, including a
+parameterless worker, a Channel received after suspension and two OpenFile
+launches.
+They check refusal, target reuse, cancellation and dropping the
 last opener while a child runs.
 
 ### N7. Link flat binaries and qualify a guest build
@@ -996,10 +997,9 @@ test before extending the path to applications.
 
 **Pass when** both checkers agree on refusals, diagnostic sites,
 stack limits and suspension points. Compare observable transfers,
-cleanup, persistence and restart behavior against N6. Run all four
-C/native pairings for [typed starts](../tests/start/typed.g), and
-[explicit preparation](../tests/compiler/preparation.py) by C and
-native launchers. Cover a suspended argument,
+cleanup, persistence and restart behavior against N6. Run the
+[typed starts](../tests/start/typed.g) and
+[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
 refusal, cancellation, an abandoned reply and a delayed worker start
 after collection. The target stays borrowed and each argument moves once.
 

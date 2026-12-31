@@ -352,8 +352,9 @@ flowchart TD
   [checks and publishes](#compiling-without-a-linux-service) by itself.
 
 Set `GARDEN_PROGRAM_CACHE` to a directory to use that one, or to nothing for a
-build from this tree alone. Programs that came from the cache are then built
-again. CI does this. [Measurements](measurements/program-cache.md)
+build from this tree alone. CI does this. `tools/programs.py` then builds the
+programs that came from the cache again. Make asks it only after a change, so
+remove `_build/*.programs` first in a tree that is built already. [Measurements](measurements/program-cache.md)
 
 ### The retained seed
 

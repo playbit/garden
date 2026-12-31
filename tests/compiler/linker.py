@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 import struct
 import sys
-from itertools import product
 import subprocess
 import tempfile
 
@@ -344,7 +343,6 @@ def prepared(peer, target, files, page, web, web_files, web_page):
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         tree = programs.prepare(directory)
-        images = {}
         for name in ("typed", "editor", "quiet", "data", "model"):
             path = directory / (name + ".in")
             entry = name + ".main"
@@ -366,15 +364,9 @@ def prepared(peer, target, files, page, web, web_files, web_page):
                 test.request(peer, target, bad, mode=9, error="bad checked operation")
             native, _ = compare(peer, target, path, files, page)
             browser, _ = compare(peer, web, path, web_files, web_page, web=True)
-            control = (directory / (name + ".bin")).read_bytes()
-            assert control[-140:] == native[-140:] == browser[-140:], name
-            images[name] = {"C": control, "native": native}
-
-        for caller, workers in product(("C", "native"), repeat=2):
-            print("typed starts", caller, "to", workers, flush=True)
-            for name, versions in images.items():
-                (directory / (name + ".bin")).write_bytes(versions[caller if name == "typed" else workers])
-            programs.run(directory, directory / f"{caller}-{workers}.img")
+            assert native == (directory / (name + ".bin")).read_bytes(), name
+            assert native[-140:] == browser[-140:], name
+        programs.run(directory, directory / "typed.img")
 
 
 def check(peer):

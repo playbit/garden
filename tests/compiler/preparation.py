@@ -1,4 +1,4 @@
-"""Cross the C, checked-stream and source-built launchers with both Source compilers on fresh stores."""
+"""Run typed starts and explicit preparation on programs that both of Source's compilers built."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -15,6 +15,7 @@ import prepare
 
 
 def launcher(runtime, build, toolchain):
+    """Garden's compiler makes the launcher that make did."""
     # Build once before importing any of the unfamiliar editors.
     with tempfile.TemporaryDirectory(dir=source.BUILD) as name:
         profile = Path(name)
@@ -26,14 +27,9 @@ def launcher(runtime, build, toolchain):
             garden("src", "import", tree)
             result = garden("src", "build", "tests.prepare.main")
             image = Path(result.splitlines()[-1]).read_bytes()
-            control = prepare.LAUNCHER.read_bytes()
-            assert image != control and image[-140:-132] == b"GRNPRG4\0"
-            assert image[-140:] == control[-140:]
+            assert image == prepare.LAUNCHER.read_bytes()
             job = f"native: build {image[-132:-100].hex()} {toolchain.hex()}"
             runtime["wait"](lambda: job.encode() in console.read_bytes(), "the launcher's job on the console")
-            path = build / "launcher.bin"
-            path.write_bytes(image)
-            return path.relative_to(source.ROOT)
 
 
 def typed():
@@ -46,22 +42,15 @@ def typed():
         directory = Path(scratch)
         tree = programs.prepare(directory)
         profile = entry.inputs(test.BUILD)
-        images = {}
 
         def compile_all(peer):
             for name in ("typed", "editor", "quiet", "data", "model"):
                 request = entry.application(tree, name + ".main", profile)
                 image = test.exchange(peer, request, linker.PROGRAM_MAX)
-                control = (directory / (name + ".bin")).read_bytes()
-                assert image[-140:] == control[-140:], name
-                images[name] = {"C": control, "source": image}
+                assert image == (directory / (name + ".bin")).read_bytes(), name
 
         test.session(compile_all, parent="_build/tests/compiler/scan.g.bin", batch=True)
-        for caller, workers in (("C", "C"), ("C", "source"), ("source", "C"), ("source", "source")):
-            print("typed starts", caller, "to", workers, flush=True)
-            for name, versions in images.items():
-                (directory / (name + ".bin")).write_bytes(versions[caller if name == "typed" else workers])
-            programs.run(directory, directory / f"{caller}-{workers}.img")
+        programs.run(directory, directory / "typed.img")
 
 
 def main():
@@ -69,17 +58,16 @@ def main():
     with source.fixture(target="guest-frozen") as (runtime, build):
         typed()
         toolchain = source.image(build, source.MAC, "normal")
-        native = launcher(runtime, build, toolchain)
-        direct = (build / "direct.bin").relative_to(source.ROOT)
+        launcher(runtime, build, toolchain)
         request = entry.application(Path("src"), "tests.prepare.main", entry.inputs(test.BUILD))
-        test.session(lambda peer: direct.write_bytes(test.exchange(peer, request, linker.PROGRAM_MAX)),
+        frozen = []
+        test.session(lambda peer: frozen.append(test.exchange(peer, request, linker.PROGRAM_MAX)),
                      parent="_build/tests/compiler/scan.g.bin")
-        assert direct.read_bytes()[-140:] == native.read_bytes()[-140:]
+        assert frozen == [prepare.LAUNCHER.read_bytes()]
         for editor in ("native", "source"):
             guest = source.BUILD if editor == "source" else build
-            for caller, path in (("C", prepare.LAUNCHER), ("native", native), ("source", direct)):
-                print("prepare launcher", caller, "editor and worker", editor, flush=True)
-                prepare.exercise(path, source_build=guest)
+            print("editor and worker by the", editor, "compiler", flush=True)
+            prepare.exercise(prepare.LAUNCHER, source_build=guest)
 
 
 if __name__ == "__main__":
