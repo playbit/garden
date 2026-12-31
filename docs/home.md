@@ -2320,25 +2320,108 @@ that is not G, since nobody could take the file away again. It arrives
 in pieces, is held in memory and replaces the file at once after the
 last piece, so one that is cut off changes nothing. A file is at most
 256 KiB. An agent cannot read a file with several versions until a person
-settles it on its page. An agent cannot build or run these files, delete
-one, or make, close or review a branch. The person presses **Run** and
-**Review...** for that.
+settles it on its page. An agent that may edit cannot run anything. It
+cannot delete a file, or make, close, review or merge a branch.
 
-An agent that the service starts for such a conversation has these three
-tools, the conversation's own and `garden_src`, which only reads
+**Let Agents Run Tests** is a permission of its own. The page offers it once
+agents may edit the branch, and takes it only from a person. It lets an
+agent build the branch and run one program from it, 20 times in all. The
+page shows how many are left, and a person can allow 20 more when none are.
+A run gets one minute, 256 MiB of memory and storage that is thrown away.
+It gets no window, file, network or account, so it works offline. Home runs
+one at a time, for all projects together. **Debt:** nothing limits its share
+of the processors in that minute.
+
+```mermaid
+sequenceDiagram
+  participant A as agent, on the Mac
+  participant H as Home
+  participant W as the run's cell
+  participant G as gateway
+  participant T as tests.greeting.main
+  A->>H: tests of thread 2
+  H-->>A: Evening is at A3, 20 runs left
+  A->>H: run tests.greeting.main at A3
+  Note over H: both permissions, still A3, a run left?<br/>19 are left now, and run 1 is kept
+  H-->>A: run 1
+  H->>W: the program and A3
+  W->>H: exactly A3's files, for Source
+  Note over H: both permissions again
+  H->>G: start it without a window
+  G->>T: one minute, 256 MiB
+  Note over A,H: somebody saves A4. Run 1 stays with A3
+  T-->>H: its log and its exit code, from Bedrock
+  A->>H: run 1?
+  H-->>A: passed, at A3
+  A->>H: ask for a review of A3
+```
+
+An agent names its conversation, a program and the revision that the branch
+is at. Home finds the branch from the conversation. It looks once more, so
+that a save from a moment ago counts, and refuses a revision that the
+branch has left. Both permissions are checked when the request comes, when
+the branch has been looked at and before the program starts. A program and
+its assets come from that one revision. The result names the revision, the
+SHA-256 of the files that were built, and the revision that the branch
+shares with Main.
+
+| How it ended | What Home says |
+|---|---|
+| Exit code 0, and it printed what the `-- run:` lines in its source say | Passed |
+| Exit code 0, and its source has no such lines | Ended with code 0 |
+| Exit code 0 and other text, another code, or a crash | That, with what it printed |
+| It did not build | Did not build, with what the compiler said, also when the compiler itself failed |
+| It was stopped, by the agent, a person or the clock | Stopped, and after one minute if that was why |
+| Home ended first, or another cell took its place in Bedrock's log | Result lost. That is no failure, and Home does not run it again |
+| It was built and not started | Not started, and why |
+
+What a program printed is in Bedrock's log of that cell, with how it ended.
+Home reads both at once, and only for the cell it started. The log has the
+last 32 pieces of what was printed, each at most 256 bytes, and Home compares
+all of them. A program that prints more never passes. A result has the last
+2 KiB of it. Home keeps 16 results, for all projects together. A
+later save changes none of them, and the page says **an earlier save**. It
+shows the newest four until **Show All Tests**. **Its Files** opens the
+revision that was run.
+
+**Stop Tests** takes the permission back and stops a running program. So do
+**Stop Agents** and closing the branch. A permission that was taken back
+does not come back with the other one. **Stop This Test** ends only the
+program. The gateway holds the program to its minute even if Home does
+not, and stops it when Home ends. Bedrock stops every cell that the program
+started in the same step as the program's own first cell. A program that
+passed can have had such a cell crash without saying so, since the result is
+of its first cell.
+
+The permission is looked at when the agent asks, when the files are read and
+when Home sends them to be built and started. Taken back later than that, a
+program that was already being built starts and is stopped at once. While
+Source builds something else a stop waits for it, at the most until the
+program's minute is over. While init itself waits for a build that somebody
+asked for on the agent port, the minute waits too.
+
+An agent can ask for a review of a revision that was tested on the branch.
+The request has that revision, the one it shares with Main, the run and a
+message, and never changes. A later request for the branch replaces it.
+The page shows the message with the result, and says when there are newer
+saves. **Review This...** opens a [review](#several-versions-of-one-project)
+of exactly that revision, whose page shows the results at it. When Main has
+other changes, what the review puts together is not what was tested, and the
+page says so. The request is over once that review is finished or finds
+nothing to review, Main has everything from the branch, or the branch is
+closed. Only a person opens, finishes or merges a review. The tools give the
+request and the results only while both permissions last, so read them before
+**Stop Agents**.
+
+An agent that the service starts for such a conversation has these tools,
+the conversation's own and `garden_src`, which only reads
 Garden's own source there (`garden mcp project`). It cannot press
-buttons or start programs. Without the grant the agent port says only
-that such a conversation exists and how many messages it has.
-
-**Planned for [D0](system.md#d0-one-change-through-garden-alone).**
-Keep **Let Agents Edit** as it is. Separately let the owner grant
-[bounded runs](m6.md#developing-through-garden) on this branch. Show the
-tested revision beside the review. If a newer edit arrives, keep the
-old result with the old revision. A local run must work offline.
+buttons or start other programs. Without the first permission the agent port
+says only that such a conversation exists and how many messages it has.
 
 In a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, except **Let
-Agents Edit**. Home ignores a click there if an agent, or another program
+Agents Edit**, **Let Agents Run Tests** and **Allow 20 More**. Home ignores a click there if an agent, or another program
 that uses the agent port, pressed or let go any mouse button since all
 of them were up, and says so on its console. A click from the Mac's
 window, a mouse or a touch screen counts, and so does one in an
@@ -2348,7 +2431,7 @@ takes any click.
 The **Share** that answers **Share...** is guarded in the same way. **Open
 Here** takes any click, since nothing that was in this Garden before leaves it.
 
-**Debt:** this guards two buttons. Such an agent can still change what is
+**Debt:** this guards four buttons. Such an agent can still change what is
 on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot

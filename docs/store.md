@@ -709,11 +709,11 @@ space ID and a signed little-endian 64-bit length. All other KV keys remain
 available to the owner. The length selects the local placement.
 
 The KV writes changed pages at its frontier, so the pages that one lookup
-visits end up in several 2 MiB blocks. A mounted archive is looked up through
-the mapping its writer keeps, whose blocks stay resident until Bedrock
-evicts them. A program on its default store takes a snapshot of each block
-for each lookup, since opening the store would format an empty one.
-[What each costs](measurements/record-lookup.md)
+visits end up in several 2 MiB blocks. A lookup reads the mapping that the
+archive's one writer keeps, whose blocks stay resident until Bedrock evicts
+them. Opening a default store would format an empty one, so a program on its
+default store looks in a snapshot until it finds or saves its first record.
+[What a lookup costs](measurements/default-store-lookup.md)
 
 | Length | Child |
 | --- | --- |

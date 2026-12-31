@@ -1,5 +1,6 @@
 -- What one recordread costs as an archive's index grows. The program owns
--- its archive as sys.fs does and has nothing else mapped.
+-- its archive as sys.fs does and has nothing else mapped. With last File ID
+-- 101 it keeps its records in its default store, as a project in Home does.
 --   python3 -B tests/record-lookup.py
 const SAMPLES int = 64
 const RECORDS int = 1024
@@ -30,8 +31,10 @@ fn lookups kind int, count int -> int = {
 fn main boot rchan sys.fs.Mount = {
   var m = try recv boot
   assert m.error == 0
-  let storage = m.archive
-  assert recordmount (try storage) == 0
+  if m.last != 101 then {
+    let storage = m.archive
+    assert recordmount (try storage) == 0
+  }
   var body = arr 300 byte
   var count = 0
   var probe = arr 8 byte

@@ -96,7 +96,7 @@ fn trial g ref std.gateway.Gateway, text str = {
   let begin = monotime ()
   var sent = 0
   loop {
-    assert std.gateway.forward g (std.gateway.preview "reader.main" set digest sent)
+    assert std.gateway.forward g (std.gateway.preview "reader.main" set digest sent false)
     let r = answer g
     sent = std.gateway.next sent set.len
     if r.status < 0 || sent == set.len && r.incarnation == 0 then {

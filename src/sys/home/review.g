@@ -9,6 +9,7 @@
 type Job = rec
   view int,
   source int,
+  revision arr 32 byte,
   window int,
   child opt cell,
   orders opt wchan worker.Order,
@@ -86,12 +87,14 @@ fn target v int -> int = {
 -- ---- The cell ----
 
 -- What a page asked for while it was drawn: the result of a known review,
--- or 0 to review what source has now, counting a save just made there.
+-- or 0 to review source: at revision, or if that is zero what it has now,
+-- counting a save just made there.
 type Wanted = rec
   view int,
   source int,
   window int,
-  look int
+  look int,
+  revision std.fs.Digest
 
 global asked opt Wanted
 
@@ -101,24 +104,35 @@ fn advance = {
   if !projects.seen (projects.find (views.filesystem next.source)) next.look then return
   asked = None
   std.ui.again ()
-  let done = begin next.view next.source next.window
+  let latest = std.ap.equal next.revision (arr 32 byte)
+  let done = begin next.view next.source next.window (if latest then views.all[next.source].revision else next.revision)
   if done != std.fs.Ok then job = Job { view = next.view, source = next.source, window = next.window, report = worker.Report { status = done }, picked = -1 }
 }
+
+-- Whether the review that a person began last found that Main has this
+-- revision, or nothing else to review in it.
+fn empty source int, revision std.fs.Digest -> bool = job.view == 0 && job.source == source && !job.working && job.report.status == std.fs.End && std.ap.equal job.revision revision
 
 -- Whether a branch's page waits for its review to begin.
 fn waits v int -> bool = if let w = asked then w.view == 0 && w.source == v else false
 
 fn want v int, source int, window int = {
-  asked = Some Wanted { v, source, window, (if v > 0 then 0 else projects.next (projects.find (views.filesystem source))) }
+  asked = Some Wanted { v, source, window, (if v > 0 then 0 else projects.next (projects.find (views.filesystem source))), arr 32 byte }
   std.ui.again ()
 }
 
-fn begin v int, source int, window int -> std.fs.Status = {
+-- Review what a branch had at one revision, whatever it has now.
+fn wantat source int, window int, revision std.fs.Digest = {
+  asked = Some Wanted { 0, source, window, 0, revision }
+  std.ui.again ()
+}
+
+fn begin v int, source int, window int, revision std.fs.Digest -> std.fs.Status = {
   use std.fs
   let i = projects.find (views.filesystem source)
   if i < 0 then return fs.Unavailable
   if v == 0 then {
-    let id = name views.all[source].selector.branch views.all[source].revision
+    let id = name views.all[source].selector.branch revision
     for r in views.PERSONAL + 1..views.all.len {
       if views.all[r].source != source || !data.same views.all[r].review id then continue
       files.reveal (files.bywindow window) (views.top r)
@@ -131,15 +145,15 @@ fn begin v int, source int, window int -> std.fs.Status = {
   let ask, orders = channel worker.Order 1
   var start = worker.Start { root = root, line = line, orders = orders, reports = tx }
   if v > 0 then start.id = views.all[v].review else {
-    start.id = name views.all[source].selector.branch views.all[source].revision
-    start.source = views.all[source].revision
+    start.id = name views.all[source].selector.branch revision
+    start.source = revision
     start.branch = views.all[source].selector.branch
     start.target = fs.FileRef { views.filesystem source, fs.MAIN }
   }
   reports = Some rx
   trim rows
   let child = spawn prog worker.main start
-  job = Job { view = v, source = source, window = window, child = child, orders = Some ask, picked = -1 }
+  job = Job { view = v, source = source, revision = revision, window = window, child = child, orders = Some ask, picked = -1 }
   if tell { } then fs.Ok else fs.Unavailable
 }
 

@@ -1514,6 +1514,8 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 `gmake firecracker` builds the media for a Linux arm64 host and
 `python3 tests/firecracker/test.py` checks the runner on the Mac.
 See [Garden on Firecracker](firecracker.md).
+`python3 tests/firecracker/service.py` checks the
+[service that hands out workers](hosting.md#run-it).
 
 ### Boot an arm64 virt disk
 
@@ -3234,6 +3236,16 @@ with the branch.
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
 
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
@@ -4208,9 +4220,11 @@ python3 -B tests/record-lookup.py
 ```
 
 A small program owns an archive as the filesystem does and
-[times lookups](measurements/record-lookup.md) as its index grows. After a
-cold start the test counts the blocks Bedrock loaded. It fails if a lookup
-loads the index again. A second disk times opening a project with 500 saves.
+[times lookups](measurements/record-lookup.md) as its index grows. The same
+program does it with [its default store](measurements/default-store-lookup.md),
+where a project in Home keeps its records. After a cold start the test counts
+the blocks Bedrock loaded. It fails if a lookup loads the index again. A third
+disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 
