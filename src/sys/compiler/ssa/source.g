@@ -5641,6 +5641,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- The step of a ref parts its place from the operands that wait, or
 -- inline_result would copy the place and lose what is written to it.
 -- An array is not copied, and its reader has to see who uses it.
+-- A borrowed option is read where it lies, so a handle that is taken out
+-- leaves the option itself.
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, writes slice u32 -> str = {
   let flags = writes[int step.node]
   let token = tree.input.tokens[int n.token]
@@ -5714,7 +5716,6 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       return ""
     }
     let taken = takes_result tree t inferred step.node
-    -- A handle that is taken out of a borrowed option leaves the option itself.
     let base, length = if taken then take_present f s else test_value f s imports t item (flags != BORROW_HANDLE)
     if base < 0 then return "unsupported option"
     let call = tree.nodes[int n.a]

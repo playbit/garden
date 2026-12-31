@@ -45,9 +45,11 @@ RELEASES = set("""
 """.split())
 # Assigning a whole record with slices appends to its stack. The checked
 # stream still starts that stack over. It also clears a nested record that
-# is given every field. So these differ from their control.
+# is given every field. And it copies an optional channel that try only
+# lends to a send or a receive. So these differ from their control.
 DIFFERENT = {"held_copy", "set_copy", "set_literal", "set_record",
-             "nested_order", "nested_replace", "nested_slices"}
+             "nested_order", "nested_replace", "nested_slices",
+             "port_store", "try_channel", "try_port"}
 
 
 def inputs(directory):
