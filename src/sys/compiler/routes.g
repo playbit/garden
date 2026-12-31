@@ -159,6 +159,7 @@ fn trace g ref types.Table, tree ref types.Source, stack slice instance.Frame, l
     } else {
       let _ = join g id frame.node
     }
+    parse.Select => if id == tree.nodes[int frame.arg].c then { let _ = join g id frame.node }
     parse.Multi | parse.Index | parse.If | parse.Await => { let _ = join g id frame.node }
     _ => { }
   }
