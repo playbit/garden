@@ -8,7 +8,7 @@ type Row = rec
   offset int,
   fresh bool
 
-global rows buffer tree.FILES Row
+global rows buffer Row
 
 type Reservation = rec request std.fs.RequestId, mode int, occupied int
 
@@ -24,7 +24,7 @@ fn gather scope int, node int, generation int, mode int -> std.fs.Status = {
   if allowed != fs.Ok then return allowed
   push rows Row { parent = -1, info = tree.infoat node generation }
   if u64 mode & u64 fs.COPY_SHALLOW != 0 then return fs.Ok
-  var slots = buffer tree.FILES int
+  var slots = buffer int
   push slots node
   var index = 0
   while index < slots.len {
