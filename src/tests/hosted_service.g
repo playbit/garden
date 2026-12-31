@@ -96,7 +96,7 @@ fn run name str = {
   let j = ref workers.jobs[k]
   print "hosted_service: " name ": ran " (u32 j.ran) " code " j.result.code " used " j.worker.cpums " CPU-ms in " ((monotime () - begun) / 1ms) " ms\n"
   print "hosted_service: it said " j.result.output.len " bytes: " j.result.output[0..15] "\n"
-  assert j.ran == workers.Finished && std.compute.passed (ref j.result) && std.ap.equal j.result.output[0..15] "hello from cell"
+  assert j.ran == workers.Finished && std.compute.passed (ref j.result) && std.ap.equal j.result.output[0..15] "hello from cell" && !j.result.cut && !j.result.lost
   assert j.worker.state == sys.hosting.Ended && j.worker.reason == sys.hosting.Released && j.worker.cpums > 0
 }
 
