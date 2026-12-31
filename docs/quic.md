@@ -290,6 +290,8 @@ frame as the prefix. Join and PUT open their own streams after admission.
 On a cold connection or declined early data the provider sends the prefix in 1-RTT.
 TLS HelloRetryRequest remains unsupported. [QUIC and TLS](https://www.rfc-editor.org/rfc/rfc9001.html#section-4.6)
 
+### Stream capacity
+
 The native provider holds four connection slots, [five locally initiated](../ap/protocol.md#ap-session-garden-ap3) and
 four peer-initiated stream slots per connection, and twelve
 simultaneously issued stream endpoints across its dispatcher. The stream
@@ -306,6 +308,28 @@ their bitmaps reserve 10.125 MiB outside the transport state. Only bytes
 marked in the current bitmap are readable when a slot is reused. The
 twelve issued endpoints reserve another 3 MiB to preserve unread data
 after a disconnect.
+
+**Target.** Open as many streams as the provider's available memory
+and peer credit permit. Remove the fixed local five and the separate
+dispatcher ceiling together. Raising [LOCAL](../src/std/quic/streams.g)
+alone multiplies full receive rings even on idle connections. Measure
+descriptors, Channel ends, reorder storage, pending writes and
+[unread data after disconnect](../src/sys/quic.g). Share a bounded
+memory budget across active streams. Allocate payload storage as data
+arrives, accounting for credit already promised. Preserve room for
+control and forward progress under pressure.
+
+Keep concurrent stream credit separate from byte flow control.
+Respect the peer's advertised limits even when memory is plentiful.
+On exhaustion apply backpressure or report AGAIN before taking on
+work that cannot be served. Reclaim memory on close, reset and final
+reader release. Compare idle memory and throughput at 1, 5, 12 and
+128 streams where supported, including many quiet streams and a
+stalled reader alongside an active upload. Prove reuse after pressure
+and continued admission renewal. [AP workload](../ap/guest.md#opening-a-provider-service)
+
+### Packet recovery
+
 RFC 9002 recovery tracks at most 128 in-flight packets per
 connection across three packet number spaces. The dispatcher sends at most
 ten packets per connection before scheduling its next wake.
