@@ -37,7 +37,8 @@ fn ask p ref Port, message str -> int = {
 }
 
 -- Have Source compare the sets in sys.review. False when the answer never
--- came, and otherwise its outcome says what came of it.
+-- came, and otherwise its outcome says what came of it. A side without G is
+-- compared by file, whatever Source said.
 fn compare p ref Port, picks sys.review.Picks -> bool = {
   use sys.review
   let text = review.request picks
@@ -48,7 +49,7 @@ fn compare p ref Port, picks sys.review.Picks -> bool = {
     sent = std.gateway.next sent text.len
     if sent == text.len then {
       review.compared digest status
-      return status >= 0 && review.outcome != review.Unavailable && review.outcome != review.Failed
+      return review.outcome != review.Unavailable && review.outcome != review.Failed
     }
     if status != std.gateway.SOURCE_CONTINUE then return false
   }

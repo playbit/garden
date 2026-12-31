@@ -2398,7 +2398,8 @@ Three limits show at that size. **Run** without a program's name checks every
 program, and Garden's first one needs the [generated](source.md#c-content-leaves)
 `sys.platform`, which is no tracked file. **Review...** reads the whole project
 and stops at 1,085 files. It compares by definition only a project with its
-`bindings` at the top, and any other file by file. The Text Editor holds
+`bindings` at the top, and any other file by file, so a project of notes
+alone can be reviewed too. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
 
 **New Project...** on File Systems' page takes a name and opens the

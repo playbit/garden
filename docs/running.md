@@ -3249,8 +3249,9 @@ The test prints [how long each step took](measurements/project-import.md).
 
 Two small projects are then built. One has the shape of Garden's tree
 ([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
-beside its program. At the end two imports into one project start together,
-and Main must show the files of one of them alone.
+beside its program. A project of notes alone goes through a review. At the end
+two imports into one project start together, and Main must show the files of
+one of them alone.
 
 ### Editing a supplied text file
 

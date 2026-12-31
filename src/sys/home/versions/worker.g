@@ -86,6 +86,11 @@ fn first names str -> int = {
 -- A version against itself has no questions, and Source names its programs.
 fn programs port ref relay.Port, files str -> Report = {
   use sys.review
+  if files.len == 0 then {
+    var none = Report { }
+    note (ref none) "This version has no G files."
+    return none
+  }
   review.reset ()
   for side in 0..4 { review.give side files }
   if !relay.compare port { } then return Report { status = std.fs.Unavailable }

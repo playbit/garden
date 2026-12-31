@@ -406,7 +406,8 @@ fn notes state ref sys.gateway.State = {
     }
     let _ = ask state (none ())
     assert review.outcome == review.Files && !review.ready ()
-    let _ = item review.Whole "note.txt"
+    review.decide (item review.Whole "note.txt") review.Source
+    assert review.ready () == (bare == 4)
     if bare == 3 then { let _ = item review.FromSource "app.g" }
   }
   trim review.decisions

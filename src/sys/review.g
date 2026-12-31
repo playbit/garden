@@ -454,6 +454,13 @@ fn bare -> bool = {
   false
 }
 
+-- Whether any side has a file that Source reads. Without one there is
+-- nothing that it could have checked.
+fn coded -> bool = {
+  for s in sets { if s.present && read revisions[s.start..s.end] then return true }
+  false
+}
+
 fn read set str -> bool = {
   var pos = 0
   while pos < set.len {
@@ -488,7 +495,7 @@ fn compared digest Hash, status int = {
   }
   let files = items.len
   others (outcome == Files) planning
-  if outcome != Compared then unread planning
+  if outcome != Compared && coded () then unread planning
   if !planning then narrow files
   if planning then {
     drop CANDIDATE

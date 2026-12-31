@@ -96,6 +96,35 @@ def small(d, scratch):
     print("Files that no program names did not stop a build", flush=True)
 
 
+def notes(d, scratch):
+    """A project needs no G. A review compares its files one by one."""
+    source = scratch / "notes"
+    source.mkdir()
+    (source / "list.txt").write_text("milk\n")
+    d("project", "import", "Notes", source)
+    d.outline("File Systems", "Notes")
+    d.click("Main")
+    d.see('"Notes   /   Main"[\\s\\S]*"list.txt"')
+    d.click("Run")
+    d.see('"This version has no G files."')
+    d.click("New Branch...")
+    d.see('"New branch from what is saved here"')
+    d.keys("Draft\n")
+    d.see('"Notes   /   Draft"[\\s\\S]*"list.txt"')
+    d.click("list.txt")
+    d.click("Open")
+    d.click("milk")
+    d.keys("oat")
+    d.save()
+    d.outline("Draft")
+    d.click("Review...")
+    d.see('"Notes   /   Review of Draft"[\\s\\S]*"Changed in Draft"', 60)
+    d.shot("notes")
+    d.click("Finish Review")
+    d.see('"Main has this result[^"]*"', 60)
+    print("A project of notes alone was reviewed", flush=True)
+
+
 def together(d, scratch):
     """Two imports into one project never mix, whichever of them is shown."""
     sides = []
@@ -224,6 +253,7 @@ def main():
             base = first(d, source, t)
             apart(d, source, t, base)
             small(d, t)
+            notes(d, t)
             together(d, t)
         finally:
             d("halt", ok=False)
