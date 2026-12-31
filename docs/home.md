@@ -2218,10 +2218,10 @@ Ann and Ben change `notes.txt` on one branch while they cannot reach each
 other. Once they meet again the project has both saves and the file has no
 text of its own. The branch's page lists every such file, also one in a
 folder. A review stops at any of them, and **Run** at one that is G source or
-that a constant names by its path. The file's page shows each version with
-its time and size, in the same room and with the same buttons. Home does not
-say which is newer or better. Their order comes from their bytes, so it is
-the same for everybody.
+that a constant names. The file's page shows each version with its time and
+size, in the same room and with the same buttons. Home does not say which is
+newer or better. Their order comes from their bytes, so it is the same for
+everybody.
 
 ```mermaid
 sequenceDiagram
