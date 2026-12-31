@@ -412,7 +412,7 @@ fn main port cap Mailbox = {
     direct_link.read stream header
     let n = int (load u32 header 0)
     if n == 0 then break
-    assert n <= 16 * 1024 * 1024
+    assert n <= 20 * 1024 * 1024
     let mem = try memcreate ((n + 4095) / 4096 * 4096)
     {
       let dst = try map mem

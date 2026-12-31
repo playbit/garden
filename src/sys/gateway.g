@@ -174,6 +174,7 @@ type State = rec
 
 fn closehome state ref State, port ref Output = {
   home.close port
+  service.bounded.expire ()
   state.homeTx = None
   state.inputs.home = None
   state.written = None
@@ -231,6 +232,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
   state.inputs.agent = reader
   loop {
     if state.service.notified then service.drain state port
+    if service.bounded.due () then service.bounded.stop state port
     let left = if have >= 8 then 8 + int (load u32 packet 4) - have else skip
     if left >= 8000 then if let rx = state.inputs.agent then {
       var stream = rx
@@ -272,6 +274,7 @@ fn run state ref State, port ref Output, reader opt rchan arr byte = {
         if let bytes = msg then servehome state port bytes else closehome state port
       }
       recv state.inputs.agent bytes => if let data = bytes then feed state port data else return
+      until (service.bounded.deadline ()) => { }
     }
   }
 }

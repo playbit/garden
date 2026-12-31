@@ -384,6 +384,32 @@ fn permissions = {
   assert home.allowed start (gateway.payload (try recv g.inbox))
   assert !home.allowed (u32 gateway.MsgStop) "" && !home.allowed (u32 gateway.MsgPause) ""
   assert !home.allowed (u32 gateway.MsgResume) "" && !home.allowed (u32 gateway.MsgBinaries) ""
+  stops (ref g)
+}
+
+-- It can stop the test that it started, and no other cell, incarnation or
+-- earlier test.
+fn stops g ref std.gateway.Gateway = {
+  use sys.gateway.service.bounded sys.gateway.home std.gateway
+  let stop = u32 gateway.MsgStop
+  assert gateway.stop g 7 11
+  let asked = try recv g.inbox
+  let test = gateway.payload asked
+  assert !home.allowed stop test
+  bounded.began { cell = 7, incarnation = 11 } true
+  assert home.allowed stop test && !home.allowed (u32 gateway.MsgPause) test && !home.allowed stop ""
+  let ends = try bounded.deadline ()
+  assert !bounded.due () && ends > monotime () && ends <= monotime () + 60sec
+  for i in 0..2 {
+    assert if i == 0 then gateway.stop g 7 12 else gateway.stop g 8 11
+    assert !home.allowed stop (gateway.payload (try recv g.inbox))
+  }
+  bounded.began { cell = 8, incarnation = 12 } true
+  assert !home.allowed stop test
+  bounded.expire ()
+  assert bounded.due ()
+  bounded.began { cell = 9, incarnation = 13 } false
+  assert bounded.due ()
 }
 
 -- A thread query arrives after the first fragment of a namespace
