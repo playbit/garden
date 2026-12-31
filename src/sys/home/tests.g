@@ -272,6 +272,8 @@ global awake bool
 
 -- Take one run off the grant and keep the result's place before anything
 -- starts, so that a Home that ends meanwhile knows of the run.
+-- The relay still has the last test's cell. It goes first, so that a run
+-- which cannot start does not take that cell's log for its result.
 fn begin t int, name str, revision std.fs.Digest -> int = {
   let filesystem = data.threads[t].filesystem
   let branch = data.threads[t].branch
@@ -288,6 +290,7 @@ fn begin t int, name str, revision std.fs.Digest -> int = {
   commit granted
   keep r
   job = Job { number = r.number, filesystem = r.filesystem, branch = r.branch, cell = -1 }
+  relay.slots[relay.TEST].cell = -1
   std.ui.again ()
   if !start (ref r) then {
     job.report.status = std.fs.Full
