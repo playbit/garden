@@ -1131,6 +1131,10 @@ def qualify(model_dir, scanners):
                           'fn main = { let s = Sheet { "h", Table { Row { "123", 1 }, "a" }, '
                           'Table { Row { "456", 2 }, "b" }, 7 }; assert s.x.row.n == 1 && s.y.extra[0] == 98 '
                           '&& s.y.row.bytes[0] == 52 && s.tail == 7 }'),
+        ("nested_replace", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
+                           "type Top = rec t Table, c str\n"
+                           'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
+                           'assert x.t.row.n == 8 }'),
         ("nested_order", "type Row = rec bytes str, n int\ntype T = rec a Row, b int\n"
                          "global counter int\nfn inc -> int = { counter = counter + 1; counter }\n"
                          'fn main = { let s = T { Row { "123", inc () }, inc () }; '
@@ -2509,8 +2513,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # exporter ends an unnamed value with its statement, not its arm,
     # copies a record that a block ends in before one of its fields is read,
     # and empties a record before it reads the field that replaces the old
-    # one's. It assigns a record with a nested one in place, without a
-    # temporary.
+    # one's.
     for name, text in [
         ("grow_arm", "fn main = if true then let _ = buffer int else let _ = buffer int"),
         ("match_cell", 'fn child tx wchan int = { try send tx 42 }\n'
@@ -2526,10 +2529,6 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'fn main = { let tx, rx = channel Reply 1; let out, input = channel int 1; '
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
-        ("nested_replace", "type Row = rec bytes str, n int\ntype Table = rec row Row, extra str\n"
-                           "type Top = rec t Table, c str\n"
-                           'fn main = { var x = Top { }; x.t = Table { Row { "abc", 8 }, "hi" }; '
-                           'assert x.t.row.n == 8 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
