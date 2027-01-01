@@ -99,8 +99,8 @@ enum source_ap_op {
  * line each. They are G files whose bytes are not what `lang fmt` writes.
  * With BINARY it says the same, and then the program's bytes in place of the
  * hash, as BUILD without LINK does. Nothing is installed, and nothing starts.
- * A program with artwork or with other programs of its own is refused, since
- * its bytes alone do not run. */
+ * A program with artwork, with other programs of its own or for one Bedrock is
+ * refused, since its bytes alone do not run or do not say what they need. */
 struct source_unformatted {
     uint32_t count; /* every such file, also those that size has no room for */
     uint32_t size;
