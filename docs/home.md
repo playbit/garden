@@ -461,6 +461,115 @@ six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
 
+### Daily work in a project
+
+**Design for M14, D0.** I open Garden in the morning. Yesterday's project
+opens where I left it. Two changes are in progress. One needs my answer.
+I can read the question, see the proposed change and try it in a window
+before I decide. I can also open a file and edit it myself.
+
+Start with the project window. Keep **New conversation**, recent work,
+files and changes together. Give the work itself most of the window.
+Show a short title, what changed and the next decision, with questions
+and reviews first. A person can open the whole exchange, activity,
+test output or history when needed. Keep Source, running Cells and
+worker management out of the ordinary path. Reuse Home's existing views
+and browser navigation. Try this with a person before splitting Home into
+more programs or adding another dashboard.
+
+Suppose I point at a wrapped line and ask “Why does this word move down
+when I add a space?” We can discuss it without starting a build. When I
+ask for a fix, Home offers to work on a branch of the project I have open.
+
+```mermaid
+flowchart LR
+    Q["Conversation and selected detail"] -->|start a change| B["Working branch"]
+    B -->|save| R["Revision with the wrapping fix"]
+    R -->|run| T["Test result for this revision"]
+    R -->|try| W["Separate preview window"]
+    R -->|compare with Main| V["Review in Garden"]
+    T --> V
+    V -->|person accepts the reviewed result| M["Project Main"]
+```
+
+- **New conversation** can create and name the branch for me. Let me
+  choose an existing branch or work without an agent. Resume by stable
+  project, branch and conversation identities across rename and restart.
+  A new title or a reused branch name grants nothing.
+- **Work on this** shows who will receive what, the branch and the
+  [edit and test permissions](#agents-in-a-projects-branch). Keep them
+  distinct and revocable. A message alone grants neither permission.
+  Use the current Claude Code path first. Let me stop work or answer a
+  question without losing my draft or another agent's progress.
+- **Try it** runs the named revision in a disposable preview. Start with
+  a window program, then extend [Home in a window](#trying-home-in-a-window)
+  to a changed project revision. Today's inner desktop uses sample windows.
+  A failed preview leaves the working desktop, personal data and boot
+  choice alone.
+- **Review changes** opens the [project review](source_plan.md#develop-garden-as-a-project)
+  with the exact tested revision, changes and results. Show newer saves
+  and any untested merge result. **Apply changes** finishes that review
+  into Main. Updating a running program or choosing a system for an
+  instance takes a separate action. Closing a conversation keeps the work.
+  Offer to discard a branch separately, showing what would be lost.
+
+**First use.** In a [personal installation](source_plan.md#the-installed-development-garden),
+start a real change without opening a terminal or another chat app.
+Interrupt it, reopen the project, try it, review it and finish or decline.
+Record each place the person gets lost, waits without feedback, or has
+to leave Garden. Fix those first. Repeat with two independent changes
+and a question waiting in one. The first change must work locally before
+hosted compute, a second agent provider or delegation is available.
+
+### People and agents
+
+**Design.** Use three roles in a conversation. A role describes what the
+person expects. Only explicit grants let an agent read, edit, run or share.
+
+| Role | What the person sees |
+| --- | --- |
+| Collaborator | A long-lived named assistant I can return to across projects. Start with one in my Garden. Keep the identity and conversations when the process stops or I change providers. |
+| Coordinator | Leads a piece of work, divides it, reconciles results and brings back decisions, blockers and a summary with links. |
+| Builder | Works on a bounded change, reports what it tried and returns the revision and evidence for review. |
+
+One person and one Builder can work directly. Add a Coordinator when
+several changes need coordination. Show one summary in the parent
+conversation and let me open any child. Keep the original author and
+links to evidence. A stopped or missing child stays visible. Delegation
+can narrow a grant, never enlarge it. Stopping a grant stops new work
+under it. Preserve completed saves and report any uncertain outcome.
+
+Use a shared **label** to give a group a message board. For example, the
+Builders working on text layout can post a reproduction and a test result
+to the same board while their Coordinator reports one decision to me.
+Use an ordinary shared conversation with explicit membership. The label
+names that group within its scope. Typing the same text elsewhere cannot
+join it. Members can post and read there without seeing each other's
+private threads. A link to a file, screen or result still requires access.
+Recheck membership on read and send. Keep board chatter out of my inbox.
+Build this first for two Builders that actually need a handoff.
+
+### Pointing together
+
+**Design.** Point to a word, draw a rectangle, or choose a window. Show me
+the exact image and mark that will accompany my message, with the recipient,
+before sending it. Start with a single still. An agent can point back on
+the same image. Keep the point or region relative to the captured pixels
+and bind it to that capture. After a scroll, resize or restart show the
+original with its mark. Never guess where to click on a changed display.
+
+Use the existing capture and conversation paths. Share only the approved
+pixels, excluding other windows and hidden content. When that cannot be
+guaranteed, decline the capture. Keep the image within its conversation's
+audience and retention rules. Show a clear limitation for a text-only
+provider. A point conveys intent and confers no input authority.
+Keep [project agents](m6.md#developing-through-garden) away from general
+screen capture and input. Consider live viewing only after testing the
+still, with a visible scope, preview of what the agent sees and **Stop**
+always available to the person.
+
+### Working on branches
+
 **Target for [versioned projects](source_plan.md#branches-and-checkpoints).**
 Anna can open Main, her forecast and Ben's sensor fix in separate windows,
 compare and run each without switching the others. **Follow branch**
@@ -2535,10 +2644,15 @@ program's minute is over. While init itself waits for a build that somebody
 asked for on the agent port, the minute waits too.
 
 An agent can ask for a review of a revision that was tested on the branch.
-The request has that revision, the one it shares with Main, the run and a
-message, and never changes. A later request for the branch replaces it.
-The page shows the message with the result, and says when there are newer
-saves. **Review This...** opens a [review](#several-versions-of-one-project)
+The request has that revision, the one it shares with Main, one run and a
+message, and never changes. A later request for the branch replaces it. The
+run is the last at that revision unless the agent names another. The page shows
+the message with the run's result, and says when there are newer saves. It also
+says how many other runs at that revision did not pass and names the last of
+them, among the results that Home still has. Say `tests.edit.main` passed as
+run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
+page shows that one and **Another run at that version did not pass:
+tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds
@@ -2585,7 +2699,7 @@ and otherwise the whole project. **Run** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
-1,025 G files, 60 such other files and 20 MiB in one build. A review gives
+2,047 G files, 60 such other files and 40 MiB in one build. A review gives
 Source the same choice of files, and compares the others itself, by their
 hashes. It reads a G file that several versions share once.
 
@@ -2625,7 +2739,9 @@ folders, which is four of this tree today and three once it has more than
 4,095. A review needs two of them. When other windows leave too little, the
 review says that there is no room, and goes on with **Try Again** once one is
 closed.
-[How long a review takes](measurements/project-review-tree.md).
+[How long a review takes](measurements/project-review-tree.md). In a Garden with
+2 GiB, memory usually ends a review before the limits of Source do. This tree fits, and one with
+30 % more G would not, by [estimate](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree).
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and

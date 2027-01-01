@@ -136,7 +136,7 @@ static uint32_t long_name(struct emitter* em, uint32_t tok) {
     }
     /* Bound: the set never fills (LONG_NAMES_SLOTS), so a turn finds the name or an empty slot. */
     for (uint32_t i = 0; i < LONG_NAMES_SLOTS; i++) {
-        uint32_t  k = (h + i) & (LONG_NAMES_SLOTS - 1);
+        uint32_t  k = (h % LONG_NAMES_SLOTS + i) % LONG_NAMES_SLOTS;
         uint32_t* slot = &em->long_names[k];
         if (*slot == 0) {
             *slot = tok;

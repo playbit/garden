@@ -171,8 +171,13 @@ bytes with the runner's words and terminating NUL. Hosts send one
 a colon and the exact SHA-256 of its binary. A child appends a colon and
 its guest path. Roots use the binary already named at position N.
 For selections without an edge back to their root, row zero supplies a
-scope only. Init can bind that root’s blobs as usual. A callable worker
-with blobs still needs managed preparation.
+scope only. Init can bind that root’s blobs as usual. Bedrock refuses a
+selection with a callable worker that has blobs. For such a root the
+launcher prints a note, leaves its selection out and has init start it.
+The root then finds only the programs that `prog0=`, `prog1=` and so on
+name, each with its `/garden/` path, as on a line with roles.
+`tests.home_source` starts this way, because Home's code can start the
+text editor.
 Legacy init lines can use `progN=/garden/PATH` for their resource and
 service fixtures. Installed boots reject both forms of test input.
 
@@ -208,7 +213,8 @@ The starter tests below also hold back the reader for 32 completions.
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the installation's key or compiler, in both a checkout and an
-installed Garden.
+installed Garden. Garden.app by itself still boots no
+[packaged root](system.md#approving-a-system-on-one-instance) but its own.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,
@@ -1251,17 +1257,9 @@ For Home, use its [sample and live runs](home.md#8-trying-it) and the
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
 
-To check Home’s Show Source action with an older source graph, load the
-test into an instance with a gateway and Source, since its program has both
-children and assets:
-
-```sh
-_build/garden boot -n home offscreen=1 incognito=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
-_build/garden load -n home _build/tests/home_source.g.bin
-_build/garden halt -n home
-```
-
-The console names each part it passed and `exit 0`. The test exercises a
+To check Home’s Show Source action with an older source graph, run
+`./run.sh incognito=1 _build/tests/home_source.g.bin`. The console names
+each part it passed and `exit 0`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
@@ -2492,7 +2490,9 @@ python3 -Bu tests/source-runtime.py
    compiler, under another key, under a damaged one and on an image that
    the runner did not approve. A binary pushed from another machine does
    not count as a build. Bedrock and the runner refuse an altered
-   manifest and a typed `cachekey=`.
+   manifest and a typed `cachekey=` or `packaged=`. Its case `packaged`
+   puts other packaged roots on the disk and boots only the one the
+   bundle names.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
@@ -3498,10 +3498,10 @@ git show fix
 git push origin fix
 ```
 
-`message.txt` has the request's message. Home [cannot finish a
-review](home.md#agents-in-a-projects-branch) of a project as large as Garden
-yet. Until it can, a person reviews `fix` before the push. The tool has these
-rules:
+`message.txt` has the request's message. Home can now [finish review of
+Garden's tree](measurements/project-review-tree.md). These commands export
+the proposed branch. If review produces different bytes, check and test
+the actual candidate before publishing. Inspect `fix` before pushing.
 
 - A directory holds each path's exact Git bytes as an ordinary file, and a
   symlink as a file with its target. No filter converts them. The tool

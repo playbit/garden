@@ -332,6 +332,7 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 
 static const char slot_empty[] = "empty";
 static const char slot_incompatible[] = "its Bedrock cannot open this store format";
+static const char slot_foreign[] = "it is not the packaged root that this Garden.app ships";
 
 _Static_assert(
     SYS_BOOT_SLOT_VERSION == 2 && SYS_BOOT_LINE_MAX == 1024,
@@ -389,6 +390,18 @@ static const char* slot_check(void) {
     return NULL;
 }
 
+/* packaged=, the hash of the one packaged root the Mac's runner ships, or
+ * none. The runner adds it when the boot gets a lasting installation key or
+ * the device secret. Such a root carries no approval, and its own line says
+ * which binaries become the gateway and the vault, so no other may run
+ * (docs/system.md, "Approving a system on one instance"). */
+static bool foreign(const struct sys_boot_slot* s) {
+    const char* shipped = word("packaged=");
+    char        root[2 * SHA256_SIZE + 1];
+    hex(s->root, root);
+    return shipped && !boot_source(s) && !(has_key(shipped, root) && !shipped[2 * SHA256_SIZE]);
+}
+
 static uint32_t slot_block(uint32_t k) {
     return desktop_flags == SYS_BOOT_WORDS_BANK_B ? SYS_BOOT_SLOTS + k : k;
 }
@@ -413,6 +426,8 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         && (!boot_source(slot) || memcmp(slot->bedrock_hash, boot_manifest.bedrock, 32)
             || memcmp(slot->init_hash, boot_manifest.init, 32)))
         why = "wrong shared desktop owner";
+    if (!why && foreign(slot))
+        why = slot_foreign;
     if (why != NULL && why != slot_empty) {
         print_str(BEDROCK_STDERR, "bedrock: boot: slot ");
         print_str(BEDROCK_STDERR, slot_names[k]);
@@ -557,9 +572,12 @@ static uint32_t choose_system(uint32_t space, const char* w) {
     }
     parse_hash(w, want);
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
-        if (slot_load(space, k) != NULL)
-            continue;
+        const char*                 why = slot_load(space, k);
         const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+        if (why == slot_foreign && !memcmp(s->root, want, sizeof want))
+            power_off("system=: names a packaged root that is refused"); /* present, so no miss */
+        if (why)
+            continue;
         bool named = boot_source(s) && !memcmp(s->binding, want, sizeof want);
         if (!named && memcmp(s->root, want, sizeof want))
             continue;
@@ -955,8 +973,10 @@ static uint32_t choose_current(uint32_t space) {
         if (previous)
             return choose_system(space, "previous");
     }
-    if (why == slot_incompatible && have_good && !slot_load(space, SYS_BOOT_SLOT_GOOD)) {
-        print_str(BEDROCK_STDERR, "bedrock: boot: booting the compatible root in good\n");
+    if ((why == slot_incompatible || why == slot_foreign) && have_good
+        && !slot_load(space, SYS_BOOT_SLOT_GOOD))
+    {
+        print_str(BEDROCK_STDERR, "bedrock: boot: booting the root in good\n");
         return SYS_BOOT_SLOT_GOOD;
     }
     if (why)
