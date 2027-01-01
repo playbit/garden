@@ -116,6 +116,7 @@ fn listed = {
     let r = ref running[i]
     let c = data.cellindex r.cell
     r.missed = if c >= 0 && data.cells[c].incarnation == r.incarnation then 0 else r.missed + 1
+    if r.missed == 0 then r.past = false
     if r.missed == 1 && r.code == 0 then {
       gone = true
       let _ = real.queuecell real.AskLog r.cell r.incarnation
