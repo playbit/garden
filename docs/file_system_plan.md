@@ -107,6 +107,11 @@ test lookup of a child, absence of a child and reading a file against
 the same retained view while another writer saves. A reader with a
 subtree grant should need neither a full export nor access to its
 parent. G name resolution belongs to the caller.
+[A fixture](source-build.md#reading-a-pinned-folder) prepares programs
+this way from projects of up to 15,494 files
+([measurements](measurements/pinned-namespace-reads.md)). Two gaps remain:
+a lookup does not say that branches contest a name, and all open views
+share one table of 16,384 entries.
 
 | Operation | Result |
 |---|---|

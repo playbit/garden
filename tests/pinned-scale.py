@@ -194,10 +194,15 @@ def chain(files, source, wants):
 
 
 def frames(files, source):
-    """The G files as sys.review.project writes them."""
+    """The G files and what their constants name, as sys.review.project writes them."""
+    named = set()
+    for path, body in files.items():
+        if path.startswith(source + "/") and path.endswith(".g"):
+            named.update(re.findall(rb'blob[ \t-\r]*"([^"\n]*)"', body))
     out = bytearray()
     for path in sorted(p[len(source) + 1:] for p in files if p.startswith(source + "/")):
-        if path.endswith(".g") or path == "bindings":
+        own = files[f"{source}/{path}"]
+        if path.endswith(".g") or path == "bindings" or b"./" + path.encode() in named or base58(blob_id(own)).encode() in named:
             name, body = path.encode(), files[f"{source}/{path}"]
             out += struct.pack("<II", len(name), len(body)) + name + body
             out += bytes(-len(out) % 8)
@@ -346,7 +351,7 @@ def run(args):
         disk = Path(temp) / "disk"
         with disk.open("wb") as f:
             f.truncate(1 << 40)
-        whole = hashlib.sha256(frames(files, source)).hexdigest()
+        whole = frames(files, source)
         for boot in range(args.boots + 1):
             guest = Guest(temp, disk, boot, args.memory)
             try:
@@ -385,7 +390,10 @@ def run(args):
                         assert guest.ask("One", source, reads)["chain"] == chain(files, source, reads), "the bytes differ from the host's"
                 for _ in range(2):
                     captured = note(boot, "capture warm", guest(CAPTURE, b"One"))
-                result["same_capture"] = captured["status"] == 0 and captured["id"] == whole
+                if len(whole) <= 20 << 20:
+                    assert captured["id"] == hashlib.sha256(whole).hexdigest(), captured
+                else:
+                    assert STATUS[captured["status"]] == "Full", captured
                 # An ID that a constant gives, looked for among all the files.
                 asset = next(p for p in files if p.startswith(source + "/") and not p.endswith((".g", "bindings")))
                 for _ in range(2):
