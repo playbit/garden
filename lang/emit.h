@@ -45,8 +45,8 @@
  * "_" and the name's first 24 bytes, is at most CWORD_MAX bytes. */
 #define LONG_NAMES_SLOTS 1000000u
 _Static_assert(
-    LONG_NAMES_SLOTS > SRC_MAX / (CWORD_MAX + 2) + 1
-        && LONG_NAMES_SLOTS <= 1000000u && 1 + 6 + 1 + 24 <= CWORD_MAX,
+    LONG_NAMES_SLOTS > SRC_MAX / (CWORD_MAX + 2) + 1 && LONG_NAMES_SLOTS <= 1000000u
+        && 1 + 6 + 1 + 24 <= CWORD_MAX,
     "the set of long names never fills, and a short form fits CWORD_MAX");
 
 /* The set of a frame's field names (cvar): more slots than the frame's
