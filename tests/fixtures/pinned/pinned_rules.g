@@ -1,0 +1,372 @@
+-- What one pinned revision answers, over two cold starts of one disk.
+--   python3 -B tests/pinned-reads.py
+-- The first boot writes a small project and asks the same fixed questions of
+-- several revisions, while other saves land. The second boot asks again.
+-- The questions stand in for a G resolver: some are for names that are not
+-- there, in the order in which an outward search would ask.
+global root std.fs.Root
+
+type Case = rec want pinned_reads.Want, path str, status std.fs.Status, file bool
+
+-- What the source folder holds in the first revision. games/pong has no file
+-- of its own, so games is only a folder.
+const SHADE str = "@fragment fn main() {}"
+const SHADE2 str = "@fragment fn main() { discard; }"
+const MAIN_G str = "use games.pong\n\nconst SHADE str = blob \"./art/shade.wgsl\"\n\nfn main = { print (speed ()) }\n"
+
+fn files s ref std.fs.Session = {
+  use std.fs
+  fs_client.save s "docs/plan.md" "private plan" 10
+  fs_client.save s "src/bindings" "G1\n" 11
+  fs_client.save s "src/app.g" MAIN_G 12
+  fs_client.save s "src/physics.g" "fn speed -> int = 1\n" 13
+  fs_client.save s "src/art/shade.wgsl" SHADE 14
+  fs_client.save s "src/games/pong/ball.g" "fn size -> int = 2\n" 15
+  var p = std.fs.pack.Pack { }
+  fs.pack.begin (ref p)
+  let _ = fs.pack.folder (ref p) (-1) ""
+  let top = fs.lookup s 1
+  assert (fs.pack.send s (ref p) top "src/empty" (fs_client.id 16)).status == fs.Ok
+  assert (fs.close s top.file 0 { }).status == fs.Ok
+}
+
+-- The channels of one preparation. The reader runs in a cell of its own and
+-- holds the session. The asker has nothing else.
+type Link = rec ask opt wchan pinned_reads.Ask, answers opt rchan pinned_reads.Answer, done rchan pinned_reads.Counts, worker cell
+
+fn link s std.fs.Session -> Link = {
+  let ask, asks = channel pinned_reads.Ask 1
+  let answer, answers = channel pinned_reads.Answer 1
+  let report, done = channel pinned_reads.Counts 1
+  let worker = try spawn cell pinned_reads.serve s asks answer report
+  Link { Some ask, Some answers, done, worker }
+}
+
+fn granted revision std.fs.Digest, folder str -> std.fs.Session = {
+  let status, s = pinned_reads.grant (ref root) revision folder
+  assert status == std.fs.Ok
+  try s
+}
+
+fn ask l ref Link, want pinned_reads.Want, path str, offset int -> pinned_reads.Answer = {
+  if let tx = l.ask then if let rx = l.answers then {
+    if send tx pinned_reads.Ask { want, offset, path } then if let a = recv rx then {
+      l.ask = Some tx
+      l.answers = Some rx
+      return a
+    }
+  }
+  pinned_reads.Answer { status = std.fs.Offline }
+}
+
+-- One number for everything that was answered, bytes included.
+type Seen = rec chain std.fs.Digest, count int
+
+fn note seen ref Seen, a ref pinned_reads.Answer = {
+  var row = arr 104 byte
+  store row 0 seen.chain
+  store row 32 (u32 a.status)
+  store row 36 (if a.file then u32 1 else u32 0)
+  store row 40 a.size
+  store row 48 a.digest
+  store row 80 a.count
+  seen.chain = sha256 row
+  if let m = a.memory then if let bytes = map m then {
+    assert std.ap.equal (sha256 bytes[0..a.count]) a.digest || a.count != a.size
+  }
+  seen.count = seen.count + 1
+}
+
+fn expect l ref Link, seen ref Seen, want pinned_reads.Want, path str, status std.fs.Status, file bool = {
+  var a = ask l want path 0
+  if a.status != status || status == std.fs.Ok && want != pinned_reads.List && a.file != file then {
+    print "pinned: " path " gave " (int (u32 a.status)) "\n"
+    panic "pinned: another answer"
+  }
+  note seen (ref a)
+}
+
+fn digested l ref Link, path str, text str = {
+  let a = ask l pinned_reads.Look path 0
+  assert a.status == std.fs.Ok && a.file && a.size == text.len && std.ap.equal a.digest (sha256 text)
+}
+
+-- The fixed questions, as an outward search from app.g and from
+-- games/pong/ball.g would put them, then the assets.
+fn questions l ref Link -> std.fs.Digest = {
+  use std.fs pinned_reads
+  var seen = Seen { }
+  expect l (ref seen) pinned_reads.Look "bindings" fs.Ok true
+  expect l (ref seen) pinned_reads.Look "prelude.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Read "app.g" fs.Ok true
+  expect l (ref seen) pinned_reads.Look "app/games.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Look "app/games" fs.Missing false
+  expect l (ref seen) pinned_reads.Look "games.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Look "games" fs.Ok false
+  expect l (ref seen) pinned_reads.Look "games/pong.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Look "games/pong" fs.Ok false
+  expect l (ref seen) pinned_reads.Read "games/pong/ball.g" fs.Ok true
+  expect l (ref seen) pinned_reads.Look "games/pong/ball/physics.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Look "games/pong/physics.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Look "games/physics.g" fs.Missing false
+  expect l (ref seen) pinned_reads.Read "physics.g" fs.Ok true
+  expect l (ref seen) pinned_reads.Look "empty" fs.Ok false
+  expect l (ref seen) pinned_reads.Look "art/shade.wgsl" fs.Ok true
+  expect l (ref seen) pinned_reads.Look "art/none.wgsl" fs.Missing false
+  expect l (ref seen) pinned_reads.Read "games" fs.Missing false
+  seen.chain
+}
+
+fn ended s ref std.fs.Session, rows std.fs.Token -> bool = {
+  let row = std.fs.next s rows
+  row.status == std.fs.End
+}
+
+fn held s opt std.fs.Session -> bool = if let _ = s then true else false
+
+fn same a std.fs.Digest, b std.fs.Digest -> bool = std.ap.equal a b
+
+fn hex d std.fs.Digest -> buffer 16 byte = {
+  var out = buffer 16 byte
+  for i in 0..8 {
+    push out "0123456789abcdef"[int d[i] / 16]
+    push out "0123456789abcdef"[int d[i] % 16]
+  }
+  out
+}
+
+fn finish l Link -> pinned_reads.Counts = {
+  var gone = l
+  gone.ask = None
+  try recv gone.done
+}
+
+fn told what str, revision std.fs.Digest, chain std.fs.Digest = { print "pinned: " what " " (hex revision) " answered " (hex chain) "\n" }
+
+fn digest info ref std.fs.FileInfo -> std.fs.Digest = try decode std.fs.Digest info.descriptor[32..64]
+
+-- The revision that a branch shows, kept by an entry of its own.
+fn keep s ref std.fs.Session, name str, view ref std.fs.Session, n u64 -> std.fs.Digest = {
+  let bytes = fs_project_branches.selected view
+  var info = fs_project_branches.fork s name bytes n
+  digest info
+}
+
+fn kept s ref std.fs.Session, name str -> std.fs.Digest = {
+  var info = fs_project_branches.entry s name
+  digest info
+}
+
+fn asked what str, revision std.fs.Digest -> std.fs.Digest = {
+  var l = link (granted revision "src")
+  let chain = questions (ref l)
+  let c = finish l
+  told what revision chain
+  print "pinned: " c.looks " looks, " c.absent " absent, " c.reads " reads, " c.bytes " bytes, " c.trips " trips\n"
+  chain
+}
+
+-- A nearer physics and another shader are saved while a preparation has asked
+-- only some of its questions.
+fn during s ref std.fs.Session, trunk ref std.fs.Session -> std.fs.Digest = {
+  use std.fs pinned_reads
+  let one = keep s "One" trunk 40
+  let before = asked "first" one
+  var l = link (granted one "src")
+  var seen = Seen { }
+  expect (ref l) (ref seen) pinned_reads.Read "games/pong/ball.g" fs.Ok true
+  expect (ref l) (ref seen) pinned_reads.Look "games/pong/physics.g" fs.Missing false
+  fs_client.save trunk "src/games/pong/physics.g" "fn speed -> int = 9\n" 41
+  fs_client.save trunk "src/games/physics.g" "fn speed -> int = 8\n" 42
+  fs_client.save trunk "src/art/shade.wgsl" SHADE2 43
+  expect (ref l) (ref seen) pinned_reads.Look "games/pong/physics.g" fs.Missing false
+  expect (ref l) (ref seen) pinned_reads.Look "games/physics.g" fs.Missing false
+  digested (ref l) "art/shade.wgsl" SHADE
+  assert same (questions (ref l)) before
+  let _ = finish l
+  let two = keep s "Two" trunk 44
+  assert same (asked "again" one) before
+  var next = link (granted two "src")
+  expect (ref next) (ref seen) pinned_reads.Look "games/pong/physics.g" fs.Ok true
+  digested (ref next) "art/shade.wgsl" SHADE2
+  digested (ref next) "physics.g" "fn speed -> int = 1\n"
+  let _ = finish next
+  print "pinned: a shadow and a shader saved during a run show in the next one only\n"
+  before
+}
+
+-- Two branches, each at its own revision, asked in turn.
+fn together s ref std.fs.Session, trunk ref std.fs.Session = {
+  use std.fs
+  let start = fs_project_branches.selected trunk
+  let anna = fs_project_branches.fork s "Anna" start 50
+  let ben = fs_project_branches.fork s "Ben" start 51
+  var hers = fs_project_branches.view anna.file
+  var his = fs_project_branches.view ben.file
+  fs_client.save hers "src/physics.g" "fn speed -> int = 3\n" 52
+  fs_client.save his "src/physics.g" "fn speed -> int = 4\n" 53
+  fs_client.save hers "src/both.g" "fn a = { }\n" 54
+  fs_client.save his "src/both.g" "fn b = { }\n" 55
+  fs_client.save hers "src/alike.g" "fn c = { }\n" 56
+  fs_client.save his "src/games/pong/ball.g" "fn size -> int = 2\n\n" 57
+  fs_client.save hers "src/games/pong/ball.g" "fn size -> int = 2\n\n" 58
+  let a = keep s "Anna kept" hers 59
+  let b = keep s "Ben kept" his 60
+  var left = link (granted a "src")
+  var right = link (granted b "src")
+  for _ in 0..8 {
+    digested (ref left) "physics.g" "fn speed -> int = 3\n"
+    digested (ref right) "physics.g" "fn speed -> int = 4\n"
+    digested (ref left) "both.g" "fn a = { }\n"
+    digested (ref right) "both.g" "fn b = { }\n"
+  }
+  let _ = finish left
+  let _ = finish right
+  let joined = fs_branch_merge.joined (fs_project_branches.selected hers) (fs_project_branches.selected his)
+  fs_branch_merge.fork2 s "Joined" joined 61
+  print "pinned: two branches answered in turn, each from its own revision\n"
+}
+
+-- Nobody merged the two. An edit that both made alike is no conflict.
+fn conflicts s ref std.fs.Session = {
+  use std.fs pinned_reads
+  var l = link (granted (kept s "Joined") "src")
+  var seen = Seen { }
+  expect (ref l) (ref seen) pinned_reads.Look "physics.g" fs.Conflict true
+  expect (ref l) (ref seen) pinned_reads.Read "physics.g" fs.Conflict true
+  digested (ref l) "games/pong/ball.g" "fn size -> int = 2\n\n"
+  digested (ref l) "alike.g" "fn c = { }\n"
+  -- Each made a file of this name. The one that keeps the name is found
+  -- here without a word about the other. See names.
+  let won = ask (ref l) pinned_reads.Look "both.g" 0
+  let all = ask (ref l) pinned_reads.List "" 0
+  var rivals = 0
+  var pos = 0
+  while pos < all.names.len {
+    let n = int all.names[pos + 1]
+    let name = all.names[pos + 2..pos + 2 + n]
+    if n > 6 && std.ap.equal name[0..6] "both [" then rivals = rivals + 1
+    pos = pos + 2 + n
+  }
+  print "pinned: a contested name gave " (int (u32 won.status)) " to a look, and its folder lists " rivals " rival\n"
+  assert won.status == fs.Ok && rivals == 1
+  let _ = finish l
+  print "pinned: a competing body is a conflict, and two equal ones are not\n"
+}
+
+-- The asker holds a channel. The reader holds the source folder of one
+-- revision, and nothing leads from there to what is beside it.
+fn narrow s ref std.fs.Session, trunk ref std.fs.Session = {
+  use std.fs pinned_reads
+  let plan = fs.open trunk "docs/plan.md" fs.READ (fs.any ())
+  let top = fs.lookup trunk 1
+  assert plan.status == fs.Ok && top.status == fs.Ok
+  fs_aliases.metadata trunk "src/leak" (fs.WRITE + fs.EXCLUSIVE) (fs_aliases.target plan.info) 70
+  let docs = fs.open trunk "docs" fs.READ (fs.any ())
+  fs_aliases.metadata trunk "src/papers" (fs.WRITE + fs.EXCLUSIVE) (fs_aliases.target docs.info) 71
+  let inner = fs.open trunk "src/games" fs.READ (fs.any ())
+  fs_aliases.metadata trunk "src/played" (fs.WRITE + fs.EXCLUSIVE) (fs_aliases.target inner.info) 72
+  let revision = keep s "Linked" trunk 73
+  var g = granted revision "src"
+  assert (fs.lookup (ref g) plan.info.file).status == fs.Missing
+  assert (fs.lookup (ref g) docs.info.file).status == fs.Missing
+  assert (fs.lookup (ref g) 1).status == fs.Missing
+  assert (fs.open (ref g) "../docs/plan.md" fs.READ (fs.any ())).status == fs.Invalid
+  assert (fs.open (ref g) "docs/plan.md" fs.READ (fs.any ())).status == fs.Missing
+  assert (fs.open (ref g) "leak" fs.READ (fs.any ())).status == fs.Denied
+  assert (fs.open (ref g) "papers/plan.md" fs.READ (fs.any ())).status == fs.Denied
+  assert (fs.open (ref g) "app.g" fs.WRITE (fs.any ())).status == fs.Denied
+  let found = fs.refs (ref g) plan.info.blob
+  assert found.status == fs.Ok && ended (ref g) found.file
+  var l = link g
+  var seen = Seen { }
+  expect (ref l) (ref seen) pinned_reads.Look "leak" fs.Denied false
+  expect (ref l) (ref seen) pinned_reads.Look "papers/plan.md" fs.Denied false
+  -- A folder under another name would give its files a second namespace.
+  expect (ref l) (ref seen) pinned_reads.Look "played/pong/ball.g" fs.Invalid false
+  expect (ref l) (ref seen) pinned_reads.Look "../docs/plan.md" fs.Invalid false
+  expect (ref l) (ref seen) pinned_reads.Look "docs/plan.md" fs.Missing false
+  let _ = finish l
+  let none, nothing = pinned_reads.grant (ref root) (sha256 "no revision") "src"
+  assert none == fs.Missing && !held nothing
+  let nowhere, neither = pinned_reads.grant (ref root) revision "lib"
+  assert nowhere == fs.Missing && !held neither
+  assert (fs.close trunk plan.file 0 (fs_client.noid ())).status == fs.Ok
+  assert (fs.close trunk top.file 0 (fs_client.noid ())).status == fs.Ok
+  assert (fs.close trunk docs.file 0 (fs_client.noid ())).status == fs.Ok
+  assert (fs.close trunk inner.file 0 (fs_client.noid ())).status == fs.Ok
+  print "pinned: the source folder's grant reached nothing beside it\n"
+}
+
+-- More preparations than the filesystem has sessions or handles, each left
+-- in the middle of an answer, then one that is not.
+fn canceled s ref std.fs.Session = {
+  use std.fs pinned_reads
+  let one = kept s "One"
+  for i in 0..40 {
+    var l = link (granted one "src")
+    if let tx = l.ask then assert send tx pinned_reads.Ask { (if i % 2 == 0 then pinned_reads.Read else pinned_reads.List), 0, (if i % 2 == 0 then "app.g" else "") }
+    l.answers = None
+    drop l
+  }
+  var left = 0
+  loop {
+    let status, g = pinned_reads.grant (ref root) one "src"
+    if held g then break
+    assert status == fs.Full
+    left = left + 1
+    std.time.sleep 1ms
+  }
+  print "pinned: 40 canceled preparations gave their sessions back\n"
+}
+
+-- The literal ID of the first shader, as a constant in G writes it.
+fn identity text str -> std.fs.Digest = sha256 (std.fs.blobinfo text.len 0 0 (sha256 text))
+
+-- A Blob ID names bytes. No path can stand for one, and the filesystem's own
+-- reverse lookup goes by descriptors with times, so it finds nothing.
+fn literal s ref std.fs.Session = {
+  use std.fs pinned_reads
+  let id = identity SHADE
+  let name = std.base58.encode id
+  var g = granted (kept s "One") "src"
+  let found = fs.refs (ref g) id
+  assert found.status == fs.Ok && ended (ref g) found.file
+  var l = link g
+  let a = ask (ref l) pinned_reads.Look name 0
+  assert a.status == fs.Missing
+  -- What a Look gave is enough to make the ID of a file that a path names.
+  let shade = ask (ref l) pinned_reads.Look "art/shade.wgsl" 0
+  assert same (sha256 (fs.blobinfo shade.size 0 0 shade.digest)) id
+  let _ = finish l
+  print "pinned: a literal Blob ID is no path, and a path gives its ID without the bytes\n"
+}
+
+fn first s ref std.fs.Session = {
+  let main = fs_project_branches.entry s "Main"
+  var trunk = fs_project_branches.view main.file
+  files (ref trunk)
+  let _ = during s (ref trunk)
+  together s (ref trunk)
+  conflicts s
+  narrow s (ref trunk)
+  canceled s
+  literal s
+  fs_client.save s "done" "" 99
+}
+
+fn main port wchan std.fs.Attach = {
+  use std.fs
+  root = fs.Root { clone port }
+  fs_project_branches.root = fs.Root { port }
+  var s = fs_client.connected (ref root)
+  if (fs.open (ref s) "One" fs.READ (fs.any ())).status == fs.Missing then {
+    first (ref s)
+    print "pinned: first boot done\n"
+    return
+  }
+  let _ = asked "restarted" (kept (ref s) "One")
+  conflicts (ref s)
+  literal (ref s)
+  print "pinned: second boot done\n"
+}

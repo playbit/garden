@@ -1,0 +1,225 @@
+-- Answers about one retained revision of a project's source folder, a path at
+-- a time. It knows files, folders, absence, conflicts and refusals. What a
+-- path means to G, and where else to look when one is absent, is the asker's.
+--
+-- Only Missing says that a path is absent. Every other status but Ok stops a
+-- preparation: a name that is there and cannot be read is not free for an
+-- outer one to take.
+type Want = enum#u32 Look#0 | Read#1 | List#2
+
+-- A path is relative to the granted folder, with slashes, and empty for the
+-- folder itself. Offset is a byte of a Read and an entry of a List.
+type Ask = rec want Want, offset int, path str
+
+-- Look gives file, size and digest, the SHA-256 of the bytes. Read adds count
+-- bytes in memory. List puts a page of entries in names: a byte that is 1 for
+-- a file, the length of the name and the name. Count is how many there are in
+-- it, and zero after the last.
+type Answer = rec
+  status std.fs.Status,
+  file bool,
+  size int,
+  digest std.fs.Digest,
+  count int,
+  memory opt cap Memory,
+  names str
+
+-- What the asker cost. Trips are requests to the filesystem.
+type Counts = rec
+  looks int,
+  absent int,
+  reads int,
+  bytes int,
+  lists int,
+  entries int,
+  trips int
+
+-- The bytes of one answer. A message holds 4,000.
+const PAGE int = 3000
+
+-- One Read answers with at most this, and a filesystem window is as long.
+const WINDOW int = std.fs.WINDOW
+
+-- A folder that was met on the way to a path, by its place in names. A
+-- revision does not change, so what was learned about one stays true.
+type Folder = rec start int, end int, status std.fs.Status
+
+-- One reader has one revision, and a cell one reader.
+type Reader = rec
+  s std.fs.Session,
+  counts Counts,
+  listed buffer 1024 byte,
+  list std.fs.Token,
+  at_ int
+
+global folders buffer Folder
+
+global names buffer byte
+
+-- A session on one folder of one revision. It takes the project's root, so
+-- only who may choose a revision can call it. What it returns reaches neither
+-- another revision nor anything beside the folder.
+fn grant root ref std.fs.Root, revision std.fs.Digest, folder str -> std.fs.Status, opt std.fs.Session = {
+  use std.fs
+  let status, all = fs.exact root revision
+  if status != fs.Ok then return status, None
+  var whole = try all
+  let top = if folder.len == 0 then fs.lookup (ref whole) 1 else fs.open (ref whole) folder fs.READ (fs.any ())
+  if top.status != fs.Ok then return top.status, None
+  if let _ = top.info.alias then return fs.Invalid, None
+  let narrowed, s = fs.connect root fs.ReadOnly revision top.info.file
+  return narrowed, s
+}
+
+fn reader s std.fs.Session -> Reader = {
+  trim folders
+  trim names
+  Reader { s = s }
+}
+
+fn call r ref Reader, q std.fs.Request -> std.fs.Reply = {
+  r.counts.trips = r.counts.trips + 1
+  std.fs.call (ref r.s) q
+}
+
+fn release r ref Reader, file std.fs.Token = { let _ = call r { op = std.fs.CLOSE, file = file } }
+
+-- Each folder on the way is an ordinary one. Opening a path would follow an
+-- alias in the middle of it without a word.
+fn way r ref Reader, path str -> std.fs.Status = {
+  use std.fs
+  for i in 0..path.len {
+    if path[i] != 47 then continue
+    var known = -1
+    for k in 0..folders.len {
+      let f = folders[k]
+      if std.ap.equal names[f.start..f.end] path[0..i] then known = k
+    }
+    if known < 0 then {
+      let held = call r { op = fs.OPEN, mode = fs.READ, path = path[0..i] }
+      var status = held.status
+      if status == fs.Ok then {
+        if let _ = held.info.alias then status = fs.Invalid
+        release r held.file
+      }
+      let start = names.len
+      for b in path[0..i] { push names b }
+      known = folders.len
+      push folders Folder { start, names.len, status }
+    }
+    if folders[known].status != fs.Ok then return folders[known].status
+  }
+  fs.Ok
+}
+
+-- Saves that nobody merged leave a file several bodies. An ordinary read shows
+-- the last one. Equal bytes are no conflict.
+fn settled r ref Reader, file std.fs.Token, digest std.fs.Digest -> std.fs.Status = {
+  use std.fs
+  var other = 1
+  loop {
+    let h = call r { op = fs.HEAD, file = file, offset = other }
+    if h.status == fs.End then return fs.Ok
+    if h.status != fs.Ok then return h.status
+    -- The first one is only asked for when there is a second.
+    if other == 1 then {
+      let first = call r { op = fs.HEAD, file = file }
+      if first.status != fs.Ok then return first.status
+      if !std.ap.equal first.info.descriptor[32..64] digest then return fs.Conflict
+    }
+    if !std.ap.equal h.info.descriptor[32..64] digest then return fs.Conflict
+    other = other + 1
+  }
+  fs.Damaged
+}
+
+fn answer r ref Reader, q ref Ask -> Answer = {
+  use std.fs
+  if q.want == List then return list r q
+  let along = way r q.path
+  if q.want == Look then r.counts.looks = r.counts.looks + 1 else r.counts.reads = r.counts.reads + 1
+  if along != fs.Ok then {
+    if along == fs.Missing then r.counts.absent = r.counts.absent + 1
+    return Answer { status = along }
+  }
+  let held = call r { op = fs.OPEN, mode = fs.READ, path = q.path }
+  if held.status != fs.Ok then {
+    if held.status == fs.Missing then r.counts.absent = r.counts.absent + 1
+    return Answer { status = held.status }
+  }
+  var a = Answer { file = fs.hasblob held.info }
+  if let _ = held.info.alias then a.status = fs.Invalid else if a.file then {
+    a.size = load int held.info.descriptor 8
+    std.blit a.digest held.info.descriptor[32..64]
+    a.status = settled r held.file a.digest
+    if a.status == fs.Ok && q.want == Read && q.offset < a.size then {
+      let count = if a.size - q.offset < WINDOW then a.size - q.offset else WINDOW
+      var window = call r { op = fs.MAP, file = held.file, offset = q.offset, count = count }
+      a.status = if window.status == fs.Ok && window.count != count then fs.Damaged else window.status
+      if a.status == fs.Ok then {
+        a.count = count
+        a.memory = window.memory
+        r.counts.bytes = r.counts.bytes + count
+      }
+    }
+  } else if q.want == Read then a.status = fs.Missing
+  release r held.file
+  a
+}
+
+-- A page of a folder. The next page goes on where this one ended.
+fn list r ref Reader, q ref Ask -> Answer = {
+  use std.fs
+  var page = buffer PAGE byte
+  if q.offset == 0 then {
+    if !fs.same r.list (fs.any ()) then release r r.list
+    r.list = fs.any ()
+    r.at_ = 0
+    trim r.listed
+    if q.path.len > 1024 then return Answer { status = fs.Invalid }
+    for b in q.path { push r.listed b }
+    let along = way r q.path
+    if along != fs.Ok then return Answer { status = along }
+    var parent = fs.any ()
+    if q.path.len > 0 then {
+      let held = call r { op = fs.OPEN, mode = fs.READ, path = q.path }
+      if held.status != fs.Ok then return Answer { status = held.status }
+      parent = held.file
+      if let _ = held.info.alias then {
+        release r parent
+        return Answer { status = fs.Invalid }
+      }
+    }
+    let opened = call r { op = fs.LIST, file = parent }
+    if !fs.same parent (fs.any ()) then release r parent
+    if opened.status != fs.Ok then return Answer { status = opened.status }
+    r.list = opened.file
+    r.counts.lists = r.counts.lists + 1
+  } else if q.offset != r.at_ || fs.same r.list (fs.any ()) || !std.ap.equal r.listed q.path then return Answer { status = fs.Stale }
+  var n = 0
+  while page.len + 257 <= PAGE {
+    let row = call r { op = fs.NEXT, file = r.list }
+    if row.status == fs.End then break
+    if row.status != fs.Ok then return Answer { status = row.status }
+    push page (if fs.hasblob row.info then 1 else 0)
+    push page (byte row.count)
+    for b in row.data[0..row.count] { push page b }
+    release r row.file
+    n = n + 1
+  }
+  r.at_ = r.at_ + n
+  r.counts.entries = r.counts.entries + n
+  if n == 0 then {
+    release r r.list
+    r.list = fs.any ()
+  }
+  Answer { count = n, names = page }
+}
+
+-- Answer until the asker goes. Its session ends with this, and with it what
+-- keeps the revision here.
+fn serve s std.fs.Session, asks rchan Ask, answers wchan Answer, done wchan Counts = {
+  var r = reader s
+  for var q in asks { if !send answers (answer (ref r) (ref q)) then break }
+  let _ = send done r.counts
+}
