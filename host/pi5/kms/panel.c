@@ -240,6 +240,13 @@ int main(void) {
         if (n != 1 || index != (frames & 1))
             fail("panel: unexpected buffer");
         if (!frames) {
+            /* Close the logo gesture before exposing Home. The later
+             * page flip remains the selector's only confirmation. */
+            if (review >= 0) {
+                int started = open("/review/started", O_WRONLY | O_CREAT | O_EXCL, 0600);
+                if (started < 0 || close(started))
+                    fail("panel: signal first modeset");
+            }
             if (drmModeSetCrtc(CARD, crtc, fb[0], 0, 0, &connector, 1, &mode))
                 fail("panel: set CRTC");
         } else if (!shown) {
