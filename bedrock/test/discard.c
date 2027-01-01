@@ -17,6 +17,7 @@ int room_has(uint64_t bytes, enum room_use use) {
 }
 
 enum {
+    STREAM_LIMIT = 64,
     ENDPOINTS = 512,
     ROWS = 2 + 2 * ENDPOINTS,
     RECORDS = ENDPOINTS * SYS_CHANNEL_DEPTH,
@@ -69,6 +70,11 @@ extern void     g_mailbox_discard(struct discard*, uint32_t, uint32_t, uint32_t,
 typedef int64_t attempt(void);
 extern int64_t  probe_abi(void*, void*, void*, attempt*);
 
+struct operation {
+    struct sys_slot slot;
+    uint32_t        source;
+};
+
 struct effect {
     uint64_t a, b;
     uint32_t kind, index;
@@ -80,6 +86,9 @@ static struct fixture {
     struct bedrock_slot slot;
     struct cap          slots[CAP_STEP];
     struct receiver     receivers[CAP_STEP - 1];
+    struct operation    ops[STREAM_LIMIT];
+    int64_t             results[STREAM_LIMIT];
+    uint32_t            count, completed;
     struct sys_slot     request;
     int64_t             result, cloned;
     uint32_t            closed;
@@ -102,10 +111,11 @@ static struct fixture {
      * request and loan return per attachment, three closes and a completion
      * per endpoint.
      * Also one listing per row, a free, detach and refund per table,
-     * a release and possible peer offer per binding, up to two slot drops
+     * a release and possible peer offer per binding, up to STREAM_LIMIT drops
      * with one offer or Space request and one final notify each. */
     struct effect effects
-        [RECORDS * (2 + 3 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS) + 4];
+        [RECORDS * (2 + 3 * SYS_MSG_CAPS) + 4 * ENDPOINTS + ROWS + TABLES * (3 + 2 * OBJECTS)
+         + 2 * STREAM_LIMIT];
     uint32_t neffects;
 } state, expected, initial;
 
@@ -1288,26 +1298,102 @@ static void request_drop(uint64_t handle) {
     state.request = (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = handle };
 }
 
-/* Keep direct call sites in each timed path for the stack check. */
-static inline __attribute__((always_inline)) int64_t sequence(attempt* clone, attempt* drop) {
-    uint64_t source = state.request.a;
-    if (clone() != 1)
+/* One-based source positions name earlier results. Zero uses the
+ * literal handle. A refusal consumes one position and no capability. */
+struct stream_step {
+    uint64_t handle, action;
+    uint32_t count, next, op, source;
+};
+enum { STREAM_DONE = 1, FETCH, INVALID, RUN_CLONE, RUN_DROP };
+_Static_assert(
+    sizeof(struct stream_step) == 32 && STREAM_LIMIT == 64 && SYS_OP_CAP_CLONE == 26
+        && SYS_OP_CAP_DROP == 10 && STREAM_LIMIT + 1 < CAP_STEP,
+    "cap_stream.g");
+extern void g_cap_stream(struct stream_step*, uint32_t loaded);
+
+static int64_t c_stream(void) {
+    if (state.count > STREAM_LIMIT)
         return -1;
-    if (state.cloned < 0)
-        return 1;
-    request_drop(source);
-    if (drop() != 1 || state.result)
-        return -1;
-    request_drop((uint64_t)state.cloned);
-    return drop();
+    for (uint32_t i = 0; i < state.count; i++) {
+        state.request = state.ops[i].slot;
+        uint32_t source = state.ops[i].source;
+        int64_t  result = SYS_E_INVALID;
+        if (state.request.op != SYS_OP_CAP_CLONE && state.request.op != SYS_OP_CAP_DROP)
+            goto complete;
+        if (source) {
+            if (source > i || state.request.a || state.results[source - 1] <= 0)
+                goto complete;
+            state.request.a = (uint64_t)state.results[source - 1];
+        }
+        if (state.request.op == SYS_OP_CAP_CLONE) {
+            c_clone();
+            result = state.cloned;
+        } else {
+            if (c_close() != 1)
+                return -1;
+            result = state.result;
+        }
+    complete:
+        state.results[i] = result;
+        state.completed = i + 1;
+    }
+    return 1;
 }
 
-static int64_t c_sequence(void) {
-    return sequence(c_clone, c_close);
+/* G owns the cursor. One fetch at most per operation. Check the
+ * cursor and every index again before using them in the shell. */
+static int64_t shell_stream(void) {
+    struct stream_step x = { .count = state.count };
+    for (uint32_t turn = 0; turn <= STREAM_LIMIT; turn++) {
+        uint32_t i = x.next;
+        if (i < state.count && state.count <= STREAM_LIMIT) {
+            state.request = state.ops[i].slot;
+            x.op = state.request.op;
+            x.source = state.ops[i].source;
+            x.handle = state.request.a;
+        }
+        x.action = 0;
+        g_cap_stream(&x, 0);
+        if (x.action == STREAM_DONE)
+            return i == state.count && x.next == i ? 1 : -1;
+        if (i >= state.count || state.count > STREAM_LIMIT)
+            return -1;
+        if (x.action == FETCH) {
+            if (x.next != i || !x.source || x.source > i || state.request.a)
+                return -1;
+            x.handle = (uint64_t)state.results[x.source - 1];
+            x.action = 0;
+            g_cap_stream(&x, x.source);
+        }
+        if (x.next != i + 1)
+            return -1;
+        int64_t result;
+        if (x.action == INVALID) {
+            result = SYS_E_INVALID;
+        } else if (x.action == RUN_CLONE && state.request.op == SYS_OP_CAP_CLONE) {
+            state.request.a = x.handle;
+            shell_clone();
+            result = state.cloned;
+        } else if (x.action == RUN_DROP && state.request.op == SYS_OP_CAP_DROP) {
+            state.request.a = x.handle;
+            if (shell_close() != 1)
+                return -1;
+            result = state.result;
+        } else {
+            return -1;
+        }
+        state.results[i] = result;
+        state.completed = x.next;
+    }
+    return -1;
 }
 
-static int64_t shell_sequence(void) {
-    return sequence(shell_clone, shell_close);
+static void append(uint32_t op, uint32_t source, uint64_t handle, uint64_t rights) {
+    if (state.count >= STREAM_LIMIT)
+        finish("overlong fixture\n");
+    struct operation* entry = &state.ops[state.count++];
+    entry->slot = (struct sys_slot){ .op = op, .a = handle, .b = rights };
+    entry->source = source;
 }
 
 static void clone_source(uint32_t object, uint32_t held, uint32_t wanted) {
@@ -1319,7 +1405,7 @@ static void clone_source(uint32_t object, uint32_t held, uint32_t wanted) {
 /* An invalid clone must not consume a slot or start earlier work. */
 static void refused_clone(int64_t error) {
     state.cloned = 0;
-    compare(c_sequence, shell_sequence);
+    compare(c_clone, shell_clone);
     initial.cloned = error;
     if (memcmp(&initial, &state, sizeof state))
         finish("refused clone had effects\n");
@@ -1370,6 +1456,9 @@ static void cloning(bool mixed) {
     clone_source(2, SYS_RIGHT_RECV | SYS_RIGHT_SEND, mixed ? SYS_RIGHT_SEND : SYS_RIGHT_RECV);
     if (mixed)
         caller->caps.next_generation = SYS_HANDLE_GENERATION_MAX;
+    append(SYS_OP_CAP_CLONE, 0, state.request.a, state.request.b);
+    append(SYS_OP_CAP_DROP, 0, state.request.a, 0);
+    append(SYS_OP_CAP_DROP, 1, 0, 0);
 }
 
 /* Compare after each operation. Then time one call over all three
@@ -1421,9 +1510,147 @@ static void clone_samples(void) {
             || state.unheld || pool_taken[0])
             finish("wrong clone teardown\n");
         print_str(BEDROCK_STDERR, mixed ? "clone_mixed " : "clone_chain ");
-        pairs(c_sequence, shell_sequence, cloning, mixed, 1);
+        /* The two checked drops returned zero. Compare the stream
+         * against the three separately checked operations above. */
+        expected.results[0] = state.cloned;
+        expected.completed = 3;
+        pairs(c_stream, shell_stream, cloning, mixed, 1);
         refused_drop();
     }
+}
+
+/* Reuse slot 2 twenty-nine times before a clone of a clone. A
+ * reference to the first occupant cannot drop the current one. */
+static void stream_input(bool space) {
+    if (space) {
+        chain(2, false, false);
+        clone_source(SPACE, SYS_RIGHT_READ, SYS_RIGHT_SNAPSHOT);
+        caller->share.limit = 8;
+        state.parent.limit = 16;
+    } else {
+        drop_queues(false);
+        clone_source(2, SYS_RIGHT_SEND | SYS_RIGHT_RECV, SYS_RIGHT_RECV);
+    }
+    uint64_t h = state.request.a;
+    if (space) {
+        for (uint32_t i = 0; i < STREAM_LIMIT; i += 8) {
+            append(SYS_OP_CAP_CLONE, 0, h, SYS_RIGHT_SNAPSHOT | SYS_RIGHT_DUPLICATE);
+            append(SYS_OP_CAP_CLONE, i + 1, 0, SYS_RIGHT_SNAPSHOT);
+            append(SYS_OP_CAP_CLONE, i + 2, 0, SYS_RIGHT_READ);
+            append(SYS_OP_CAP_DROP, i + 1, 0, 0);
+            append(SYS_OP_CAP_DROP, i + 1, 0, 0);
+            append(SYS_OP_CAP_DROP, i + 3, 0, 0);
+            append(SYS_OP_CAP_DROP, i + 2, 0, 0);
+            append(SYS_OP_CAP_DROP, i + 7, 0, 0);
+        }
+    } else {
+        for (uint32_t i = 0; i < STREAM_LIMIT - 6; i += 2) {
+            append(SYS_OP_CAP_CLONE, 0, h, SYS_RIGHT_RECV);
+            append(SYS_OP_CAP_DROP, i + 1, 0, 0);
+        }
+        append(SYS_OP_CAP_CLONE, 0, h, SYS_RIGHT_RECV | SYS_RIGHT_DUPLICATE);
+        append(SYS_OP_CAP_CLONE, 59, 0, SYS_RIGHT_RECV);
+        append(SYS_OP_CAP_DROP, 1, 0, 0);
+        append(SYS_OP_CAP_DROP, 0, h, 0);
+        append(SYS_OP_CAP_DROP, 59, 0, 0);
+        append(SYS_OP_CAP_DROP, 60, 0, 0);
+    }
+}
+
+static void stream_samples(void) {
+    for (uint32_t space = 0; space <= 1; space++) {
+        /* Compare all intermediate states outside the timer. */
+        for (uint32_t n = 1; n <= STREAM_LIMIT; n++) {
+            stream_input(space);
+            state.count = n;
+            compare(c_stream, shell_stream);
+            if (state.completed != n)
+                finish("short stream\n");
+        }
+        const int64_t* r = state.results;
+        if (space) {
+            for (uint32_t i = 0; i < STREAM_LIMIT; i += 8)
+                if (r[i] <= 0 || r[i + 1] <= 0 || r[i + 2] != SYS_E_RIGHTS || r[i + 3]
+                    || r[i + 4] != SYS_E_INVALID || r[i + 5] != SYS_E_INVALID || r[i + 6]
+                    || r[i + 7] != SYS_E_INVALID)
+                    finish("wrong Space stream result\n");
+            if (!state.slots[1].charged || caller->share.objects != 1
+                || state.parent.below != objects_charge(1) || objects[SPACE].snapshot_holds
+                || object_live != 2 || caller->caps.free != CAP_STEP - 2)
+                finish("wrong stream charge\n");
+        } else {
+            for (uint32_t i = 0; i < 58; i += 2)
+                if (r[i] != (int64_t)SYS_HANDLE(2ULL + i / 2, 2) || r[i + 1])
+                    finish("wrong reused slot\n");
+            if (r[58] != (int64_t)SYS_HANDLE(31ULL, 2) || r[59] != (int64_t)SYS_HANDLE(32ULL, 3)
+                || r[60] != SYS_E_INVALID || r[61] || r[62] || r[63] || object_live != 2
+                || state.parent.below || caller->caps.free != CAP_STEP - 1 || pool_taken[0]
+                || io_reserved || state.work || state.unbound || state.unheld)
+                finish("wrong stream teardown\n");
+        }
+        print_str(BEDROCK_STDERR, space ? "stream_space " : "stream_channel ");
+        pairs(c_stream, shell_stream, stream_input, space, STREAM_LIMIT);
+    }
+}
+
+/* A broken private binding is fatal, unlike a refused submission.
+ * Keep the first two results and do not touch the fourth operation. */
+static void broken_stream(void) {
+    cloning(false);
+    append(SYS_OP_CAP_DROP, 1, 0, 0);
+    bound_lists[1].count = 0;
+    if (shell_stream() != -1 || state.completed != 2
+        || state.results[0] != (int64_t)SYS_HANDLE(2ULL, 2) || state.results[1]
+        || state.slots[2].generation || state.unbound != 2 || list.turns[0].action
+        || !state.neffects || state.effects[state.neffects - 1].kind == STORE_NOTIFY)
+        finish("continued stream after bad binding\n");
+}
+
+static void stream_edges(void) {
+    stream_input(false);
+    state.count = 0;
+    compare(c_stream, shell_stream);
+    if (memcmp(&initial, &state, sizeof state))
+        finish("empty stream changed state\n");
+    state.count = STREAM_LIMIT + 1;
+    initial.count = state.count;
+    if (c_stream() != -1 || shell_stream() != -1)
+        finish("accepted overlong stream\n");
+    snapshot();
+    if (memcmp(&initial, &state, sizeof state))
+        finish("overlong stream changed state\n");
+
+    state.count = 0;
+    uint64_t h = state.request.a;
+    append(SYS_OP_CAP_DROP, 1, 0, 0);
+    append(SYS_OP_CAP_CLONE, UINT32_MAX, 0, SYS_RIGHT_RECV);
+    append(SYS_OP_CAP_CLONE, 0, h, SYS_RIGHT_RECV);
+    append(SYS_OP_CAP_DROP, 3, h, 0);
+    append(UINT32_MAX, 3, 0, 0);
+    append(SYS_OP_CAP_DROP, 3, 0, 1);
+    append(SYS_OP_CAP_CLONE, 0, h, 1ULL << 63);
+    append(SYS_OP_CAP_DROP, 3, 0, 0);
+    state.ops[7].slot.flags = 1;
+    append(SYS_OP_CAP_DROP, 3, 0, 0);
+    compare(c_stream, shell_stream);
+    const int64_t want[] = {
+        SYS_E_INVALID, SYS_E_INVALID, SYS_HANDLE(2ULL, 2),
+        SYS_E_INVALID, SYS_E_INVALID, SYS_E_INVALID,
+        SYS_E_RIGHTS,  SYS_E_INVALID, 0
+    };
+    if (state.completed != 9 || memcmp(state.results, want, sizeof want) || state.neffects != 1
+        || state.effects[0].kind != STORE_NOTIFY || objects[2].receivers != 1
+        || objects[2].discarded)
+        finish("bad stream refusal\n");
+
+    stream_input(false);
+    state.count = 0;
+    for (uint32_t i = 0; i < STREAM_LIMIT; i++)
+        append(SYS_OP_CAP_CLONE, 0, h, SYS_RIGHT_RECV);
+    compare(c_stream, shell_stream);
+    if (state.completed != STREAM_LIMIT || objects[2].receivers != STREAM_LIMIT + 1
+        || state.receivers[0].recv_held != STREAM_LIMIT + 1 || state.neffects)
+        finish("wrong full clone stream\n");
 }
 
 _Noreturn void bedrock_main(uint64_t* sp) {
@@ -1475,5 +1702,8 @@ _Noreturn void bedrock_main(uint64_t* sp) {
     drop_samples();
     clone_cases();
     clone_samples();
+    stream_edges();
+    broken_stream();
+    stream_samples();
     finish("discard comparison passed\n");
 }

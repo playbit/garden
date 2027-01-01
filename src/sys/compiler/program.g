@@ -830,7 +830,7 @@ fn child_layout obj ref arm64.object.File, pool ref ssa.Pool, imports ref ssa.so
     if owned then {
       var slots = arr input.MESSAGE_FIELDS int
       var checked = false
-      if ssa.source.attachments imports tree t plan.payloads[i] slots false checked == 0 then return "unsupported child attachments"
+      if instance.contains t tree plan.payloads[i] instance.Tasks || ssa.source.attachments imports tree t plan.payloads[i] slots false checked == 0 then return "unsupported child attachments"
       for slot in slots {
         if slot == 0 then break
         if slot % 4 == 3 && slot < 4096 then return "unsupported child handle"

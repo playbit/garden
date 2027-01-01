@@ -140,7 +140,7 @@ fn explained j ref workers.Job -> buffer 128 byte = {
   var text = buffer 128 byte
   if !workers.finished j then return text
   data.add128 (ref text) (if j.have == workers.Refused then match j.why {
-    compute.Quota => "This account already has as many workers as it may. Nothing was started."
+    compute.Quota => "This account has all the workers it may have at once or in a day. Nothing was started."
     compute.Capacity => "Every machine is in use. Nothing was started."
     compute.Denied => "Playbit does not offer this account such a worker. Nothing was started."
     compute.Expired => "Nobody answered in time. Nothing was started."

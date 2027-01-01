@@ -58,9 +58,18 @@ def exercise(profile):
     disk = profile / "disk.img"
     with disk.open("r+b") as f:
         saved = f.read(136)
-        f.seek(8)
+        f.seek(104)
         f.write(bytes(32))
     refused(profile, a, "incompatible shared desktop header")
+    # Both identities and the checksum are valid, but this header belongs
+    # to a compiler-free installation with the same compiler digest.
+    grants = (upgrade.build / "build-grants").read_bytes()
+    assert grants[-4:] == (1).to_bytes(4, "little")
+    assert saved == shared.header(grants, [a, b])[:136]
+    with disk.open("r+b") as f:
+        f.write(shared.header(grants[:-4] + bytes(4), [a, b])[:136])
+    for image in (a, b):
+        refused(profile, image, "incompatible shared desktop header")
     with disk.open("r+b") as f:
         f.write(saved)
 
@@ -83,6 +92,14 @@ def exercise(profile):
     with upgrade.machine(profile, installed=True, desktop=b) as (garden, _):
         assert "trial: root " + edited in garden("roots")
     second = shared.confirm(profile, b, edited)
+    # Only B's slots name its edited Home and the frame that Home starts.
+    # Save that frame from A, release it and collect. B's own entry must
+    # survive, as the boots of B below show.
+    with upgrade.machine(profile, installed=True, desktop=a) as (garden, _):
+        garden("start", garden("src", "hash", "main", "sys.home.frame.main").split()[1], "mine", "client")
+        assert "pin app/mine: " in garden("binaries")
+        garden("unpin", "app/mine")
+        garden("collect")
     for image, expected in ((a, initial), (b, second), (a, initial)):
         with upgrade.machine(profile, installed=True, desktop=image) as (garden, _):
             assert upgrade.selection(garden("roots"), expected["root"], True) == expected
