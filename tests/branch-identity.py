@@ -18,7 +18,7 @@ def run(out, variant):
     line = f"console=hvc0 driver_async_probe=virtio-pci share=garden cellshare=1 -- /garden/{binary}"
     for stage in range(4):
         vm = subprocess.run([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                             line, "4096", "4", f"share={ROOT}", f"disk={disk}"],
+                             line, "2048", "4", f"share={ROOT}", f"disk={disk}"],
                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, timeout=120)
         log = vm.stdout

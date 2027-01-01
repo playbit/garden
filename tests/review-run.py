@@ -29,7 +29,7 @@ def exercise(tmp):
             "first=6 -- /garden/_build/apps/compositor.g.bin /garden/_build/apps/gateway.g.bin /garden/_build/apps/source.bin "
             "/garden/_build/tests/review_run.g.bin /garden/_build/apps/gpu.g.bin /garden/_build/apps/fs.g.bin /garden/_build/apps/init.bin")
     with log.open("wb") as out:
-        vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line, "4096", "4",
+        vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line, "2048", "4",
                                f"share={ROOT}", f"disk={disk}", f"agent={socket}", "gpu=1"],
                               cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
     try:
