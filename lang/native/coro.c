@@ -1773,7 +1773,8 @@ static void operation_over(struct task* me) {
     me->count = 0;
 }
 
-static bool park(int64_t h, enum state state, uint64_t word) {
+/* Out of line, so that an operation which need not wait makes no room. */
+__attribute__((noinline)) static bool park(int64_t h, enum state state, uint64_t word) {
     struct task* me = &tasks[current];
     struct offer only = { .h = h, .word = word };
     if (me->canceled && state != SELECT)

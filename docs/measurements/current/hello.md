@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Jan 1, room for a select's cases in its own frame](../select-storage.md#time).
+Sixteen alternating pairs on a busy Mac measured 1,603 → 1,601 ns synchronous
+and 8.5 → 9 ns batched, medians.
+
 M5 Max, [Dec 31, the output of a program whose slot was reused](../kept-logs.md#testshello).
 Twelve alternating pairs on a busy Mac measured 1,215 → 1,210.5 ns
 synchronous and 6 → 6 ns batched, medians.
