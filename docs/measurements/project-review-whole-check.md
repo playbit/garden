@@ -34,7 +34,7 @@ what refers to what came later. It takes about 1.5 MB more with this tree.
 Before is main at `bdcf5c91d`, and at `2f19bb114` for the third pair, which
 ran the change in its final form. The
 [M5 Max host](README.md#november-2026-mac-setups) ran Garden VMs with EL0
-cells, macOS 27.3.1, 2,048 MiB and Home's default window size, offscreen. Other sessions were
-at work, with a one-minute load of 83 to 174 on 18 cores. The
+cells, macOS 27.3.1, 2,048 MiB and Home's default window size, offscreen. Other
+sessions were at work, with a one-minute load of 83 to 174 on 18 cores. The
 [earlier runs](project-review-tree.md) were under a load of 15 to 60, where the
 first review took 10–18 s before this change.
