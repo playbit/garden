@@ -15,6 +15,11 @@ Hello reached 887 tokens and Home's session reached 797,487 of
 and 838,081 tokens respectively, before any additional scope lookups.
 [Dec 31, stored source by program](../namespace-inputs.md)
 
+With only the other files' declarations, each of the 718 files of `src/` reads
+the same. Declarations are 301,326 of 2,452,458 tokens as full forms, and the
+largest file is 156,514.
+[Dec 31, what a file needs from the others](../source-declarations.md)
+
 ## M5 Max, a loaded Mac
 
 Preparing source in G, a batch of one built Hello in 0.72 s and Home in 3.56 s

@@ -1,0 +1,11 @@
+# Without branches. A copy would replace a file at d. Meanwhile somebody saved a
+# file in it. No file is copied over itself either.
+plain
+0 save Main d 2
+1 sync 0 0
+0 hold s0 Main
+0 await s0 d
+1 save Main d/a 4
+0 sync 1 0
+0 arrive s0 7
+0 copy Main d/a d/a

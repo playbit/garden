@@ -71,15 +71,14 @@ type Start = rec
   events wchan Event
 
 -- A root holds sixteen programs (docs/store.md) and has no room for one more,
--- so the cell that links Gardens (sys.home.link) runs this one too. Only one
--- of the two ever gets a message, and it is there before the cell starts.
-type Job = rec project rchan Start, link rchan link.Start
+-- so the cell that links Gardens (sys.home.link) runs this one too. Each gives
+-- it the one channel, with a message that is there before the cell starts.
+type Job = rec project opt rchan Start, link opt rchan link.Start
 
-fn main job Job = {
-  select {
-    recv job.link message => if let start = message then link.run start
-    recv job.project message => if let start = message then work start
-  }
+fn main given Job = {
+  var job = given
+  if let start = job.link then { if let first = recv start then link.run first }
+  if let start = job.project then { if let first = recv start then work first }
 }
 
 fn work start Start = {
@@ -373,12 +372,17 @@ fn start i int = {
 -- keeps this task, as dropping it ends the cell.
 fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int = {
   let fresh = all[i].mine > 0 && !kept[all[i].mine - 1].begun
-  let tell, project = channel Start 1
-  let _, none = channel link.Start 1
-  let _ = send tell Start { i, fresh, root, orders, clone events }
-  let child = spawn prog main Job { project, none }
+  let child = spawn prog main Job { project = Some (told Start { i, fresh, root, orders, clone events }) }
   if let running = child then { let _ = await running }
   if send events Event { project = i, kind = Ended } then 1 else 0
+}
+
+-- The sender ends here. Home would otherwise hold a channel record for it as
+-- long as the project's cell runs, of CO_CHANNELS_MAX (lang/co.h).
+fn told start Start -> rchan Start = {
+  let tell, project = channel Start 1
+  let _ = send tell start
+  project
 }
 
 -- The cell ended. What it was asked may have been done or not.

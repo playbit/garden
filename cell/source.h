@@ -96,7 +96,11 @@ enum source_ap_op {
  * linked binary's hash, as BUILD with LINK returns, which the START of the
  * same gateway turn runs. Once the files are checked, a PART of its own has an
  * OUT before that: a struct source_unformatted, then size bytes of paths, a
- * line each. They are G files whose bytes are not what `lang fmt` writes. */
+ * line each. They are G files whose bytes are not what `lang fmt` writes.
+ *
+ * DERIVE with FORMAT builds and installs nothing either. Its name is the path of
+ * one of the G files, and OUT has what `lang fmt` writes for it. As there, all
+ * of them have to parse, and a name of nothing stays as it is written. */
 struct source_unformatted {
     uint32_t count; /* every such file, also those that size has no room for */
     uint32_t size;
@@ -133,10 +137,11 @@ struct source_unformatted {
 /* ON_DEMAND: first forget the versions of the same full name that are kept only
  * to run on demand. For a program of which Home uses just the last. */
 #define SOURCE_ONE_VERSION 0x20000
-#define SOURCE_TREE        0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
-#define SOURCE_HEAD        0x8000 /* LOG: only the first commit hash, empty if none */
-#define SOURCE_REFS        0x2000 /* FIND: include places that refer to each match */
-#define SOURCE_RESUME      0x1000 /* OPEN: resume a draft, following its ref only if clean */
+#define SOURCE_FORMAT      0x40000 /* DERIVE: one file in the standard layout */
+#define SOURCE_TREE        0x4000  /* SHOW with NAMESPACE: read the exact tree in base */
+#define SOURCE_HEAD        0x8000  /* LOG: only the first commit hash, empty if none */
+#define SOURCE_REFS        0x2000  /* FIND: include places that refer to each match */
+#define SOURCE_RESUME      0x1000  /* OPEN: resume a draft, following its ref only if clean */
 /* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, HASH, DIFF, COMMIT, ABORT, BUILD with LINK: require
  * an ordinary draft on ref where with base = SHA-256(base commit || working tree), each 32 bytes,
  * zero for an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */

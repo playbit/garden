@@ -3,9 +3,15 @@
 It answers for quota, ownership, status and usage, and it is what a service
 that starts again goes by. Every decision that a crash or a second request
 could split is one transaction here. Nothing here looks at a VM.
+
+python3 ledger.py HOME prints every allocation, a line of JSON each, for whoever
+runs the parent. The service may be running.
 """
+import contextlib
+import json
 import os
 import sqlite3
+import sys
 import time
 
 from hosting import (
@@ -262,3 +268,19 @@ def usage(row):
     end = row["ended"] if row["ended"] is not None else min(now(), row["deadline"])
     span = max(0, end - row["ready"])
     return row["vcpus"] * span, row["memory"] * span // 1000
+
+
+def report(home):
+    with contextlib.closing(sqlite3.connect(f"file:{home}/ledger?mode=ro", uri=True, timeout=10)) as db:
+        db.row_factory = sqlite3.Row
+        for row in db.execute("SELECT *, (SELECT count(*) FROM launches WHERE allocation = id) AS launches"
+                              " FROM allocations ORDER BY created"):
+            told = {name: row[name] for name in ("size", "system", "seconds", "created", "deadline", "state", "reason",
+                                                 "ready", "ended", "freed", "launches")}
+            vcpu_ms, byte_s = usage(row)
+            print(json.dumps({"allocation": row["id"].hex(), "account": row["account"].hex(), **told,
+                              "vcpu_ms": vcpu_ms, "byte_s": byte_s}))
+
+
+if __name__ == "__main__":
+    report(sys.argv[1])
