@@ -125,8 +125,8 @@ fn sound q std.gateway.ThreadTests, text str -> bool = {
   let named = !std.ap.equal q.revision (arr 32 byte)
   if q.op == u32 gateway.TestsResults then return text.len == 0 && !named
   if q.op == u32 gateway.TestsStop then return q.run != 0 && text.len == 0 && !named
-  if q.run != 0 || !named then return false
-  if q.op == u32 gateway.TestsRun then return message.len == 0 && program text
+  if !named then return false
+  if q.op == u32 gateway.TestsRun then return q.run == 0 && message.len == 0 && program text
   q.op == u32 gateway.TestsReview && q.name == 0 && message.len > 0 && message.len <= gateway.TEST_MESSAGE_MAX && readable message
 }
 
@@ -179,7 +179,7 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadTests, text str = {
     cancel ()
     return done g 0
   }
-  if q.op == u32 gateway.TestsReview then return done g (request t q.revision text)
+  if q.op == u32 gateway.TestsReview then return done g (request t (int q.run) q.revision text)
   let r = numbered (int q.run)
   if r < 0 || !here results[r].filesystem results[r].branch t then return done g gateway.FILES_MISSING
   done g (tell g t r)
@@ -298,7 +298,7 @@ fn begin t int, name str, revision std.fs.Digest -> int = {
   if views.all[v].apart then return std.gateway.FILES_APART
   if !std.ap.equal views.all[v].revision revision then return std.gateway.TESTS_STALE
   if granted[i].left <= 0 then return std.gateway.TESTS_SPENT
-  if job.number != 0 || relay.slots[relay.TEST].busy then return std.gateway.TESTS_BUSY
+  if taken () then return std.gateway.TESTS_BUSY
   var r = Result { number = 1, filesystem = filesystem, branch = branch, revision = revision, state = Building }
   for other in results { if other.number >= r.number then r.number = other.number + 1 }
   data.add128 (ref r.program) name
@@ -308,22 +308,26 @@ fn begin t int, name str, revision std.fs.Digest -> int = {
   job = Job { number = r.number, filesystem = r.filesystem, branch = r.branch, cell = -1 }
   relay.slots[relay.TEST].cell = -1
   std.ui.again ()
-  if !start (ref r) then {
+  form = Form { }
+  if !start filesystem revision r.program form.path then {
     job.report.status = std.fs.Full
     job.returned = true
   }
   r.number
 }
 
-fn start r ref Result -> bool = {
+-- One cell at a time reads a revision for an agent.
+fn taken -> bool = job.number != 0 || form.working || relay.slots[relay.TEST].busy
+
+fn start filesystem arr 16 byte, revision std.fs.Digest, program buffer std.gateway.TEST_NAME_MAX byte, file buffer std.gateway.THREAD_PATH_MAX byte -> bool = {
   use versions.worker
-  let root = try projects.lend (projects.find r.filesystem)
+  let root = try projects.lend (projects.find filesystem)
   let line = try relay.connect relay.TEST
   let tx, rx = channel worker.Report 1
   reports = Some rx
-  let lines = try memcreate versions.lines.MAX
+  let lines = try memcreate (if file.len > 0 then relay.ANSWERED else versions.lines.MAX)
   said.memory = Some (clone lines)
-  let made = spawn prog worker.main worker.Start { root, r.revision, r.program, true, Some lines, line, tx }
+  let made = spawn prog worker.main worker.Start { root, revision, program, file, true, Some lines, line, tx }
   if let running = made then {
     child = Some running
     return true
@@ -361,6 +365,11 @@ fn cancel = {
 fn take event opt versions.worker.Report = {
   reports = None
   child = None
+  if form.working then {
+    form.working = false
+    if let r = event then form.report = r else form.report.status = std.fs.Unavailable
+    return
+  }
   job.returned = true
   if let r = event then job.report = r else job.report.status = std.fs.Unavailable
   job.known = job.report.ran && !job.report.more && expect job.report.size
@@ -371,7 +380,7 @@ fn take event opt versions.worker.Report = {
 -- this is all of it.
 global want buffer versions.lines.MAX byte
 
--- The run's cell writes it here.
+-- The run's cell writes it here, or a file in the standard layout.
 type Lines = rec memory opt cap Memory
 
 global said Lines
@@ -453,7 +462,6 @@ fn tail r ref Result, text str = {
 
 -- The cell that built it is done. If the program started, watch it.
 fn built = {
-  use std.fs
   let r = ref results[numbered job.number]
   let s = ref relay.slots[relay.TEST]
   let made = ref job.report
@@ -474,19 +482,24 @@ fn built = {
   }
   if made.rejected then return conclude Rejected made.said
   if job.stopping then return conclude Refused "It was stopped before it started."
-  if made.status == fs.Ok then return conclude Refused made.said
+  if made.status == std.fs.Ok then return conclude Refused made.said
+  conclude Refused (unread made)
+}
+
+-- Why the files could not be read.
+fn unread made ref versions.worker.Report -> buffer 512 byte = {
   var text = buffer 512 byte
   if made.stopped.len > 0 then {
     data.addtext (ref text) made.stopped
     data.addtext (ref text) ": "
   }
   data.addtext (ref text) (match made.status {
-    fs.Conflict => "This file has more than one version."
-    fs.Missing => "Some of these files are not on this computer yet."
-    fs.Full => "There is no room to build this now."
-    _ => "This could not be built now."
+    std.fs.Conflict => "This file has more than one version."
+    std.fs.Missing => "Some of these files are not on this computer yet."
+    std.fs.Full => "There is no room to do this now."
+    _ => "This could not be done now."
   })
-  conclude Refused text
+  text
 }
 
 fn conclude state State, text str = {
@@ -538,6 +551,76 @@ fn logged id int, incarnation u64, result int, s str = {
   finish ()
 }
 
+-- ---- A file in the standard layout ----
+
+-- The last one an agent asked for, whose bytes are in said. An agent asks
+-- again until it is there, since Source answers nothing to Home while Home
+-- owes an answer. Nothing is saved, and no run is used.
+type Form = rec
+  filesystem arr 16 byte,
+  branch int,
+  revision std.fs.Digest,
+  path buffer std.gateway.THREAD_PATH_MAX byte,
+  working bool,
+  report versions.worker.Report
+
+global form Form
+
+fn standard g ref std.gateway.Gateway, t int, revision std.fs.Digest, path str -> int = {
+  use std.gateway std.ap
+  let why = gate t
+  if why != 0 then return why
+  let filesystem = data.threads[t].filesystem
+  let branch = data.threads[t].branch
+  if path.len > 0 && here form.filesystem form.branch t && ap.equal form.revision revision && data.same form.path path then return if form.working then gateway.FILES_WORKING else give g
+  if path.len == 0 then return gateway.FILES_INVALID
+  let v = views.find { filesystem = filesystem, branch = branch }
+  if views.all[v].apart then return gateway.FILES_APART
+  if !ap.equal views.all[v].revision revision then return gateway.TESTS_STALE
+  if taken () then return gateway.TESTS_BUSY
+  form = Form { filesystem = filesystem, branch = branch, revision = revision, working = true }
+  for c in path { push form.path c }
+  if start filesystem revision (buffer gateway.TEST_NAME_MAX byte) form.path then return gateway.FILES_WORKING
+  form = Form { }
+  gateway.FILES_BUSY
+}
+
+-- The bytes, or what is wrong. Another request begins anew.
+fn give g ref std.gateway.Gateway -> int = {
+  let size = hand g
+  said.memory = None
+  form = Form { }
+  size
+}
+
+fn hand g ref std.gateway.Gateway -> int = {
+  use std.gateway std.fs
+  let made = ref form.report
+  if !made.ran then {
+    let why = unread made
+    let text = if made.status == fs.Ok then made.said[0..made.said.len] else why[0..why.len]
+    return if gateway.threadfile g (fs.any ()) text.len 0 text && (!made.cut || gateway.threadfile g (fs.any ()) text.len 0 "\nThere is more than is shown.\n") then gateway.FILES_UNREADABLE else gateway.FILES_BUSY
+  }
+  var part = arr gateway.THREAD_PIECE_MAX byte
+  var pos = 0
+  while pos < made.size {
+    let n = look.min (made.size - pos) part.len
+    if !piece pos (ref part) n || !gateway.threadfile g (fs.any ()) made.size 0 part[0..n] then return gateway.FILES_BUSY
+    pos = pos + n
+  }
+  made.size
+}
+
+-- The memory stays for the next piece.
+fn piece pos int, part ref arr std.gateway.THREAD_PIECE_MAX byte, n int -> bool = {
+  let slot = ref said
+  let held = slot.memory
+  let memory = if let m = held then m else return false
+  let read = memread memory pos part[0..n]
+  slot.memory = Some memory
+  read
+}
+
 -- ---- Asking for a review ----
 
 fn ended r ref Result -> bool = r.state == Exited || r.state == Faulted || r.state == Stopped
@@ -584,18 +667,19 @@ fn settle = {
   std.ui.again ()
 }
 
--- The revision's last run on this branch goes with it.
-fn request t int, revision std.fs.Digest, message str -> int = {
-  var newest = -1
+-- One run of that revision on this branch goes with it, the last if run is 0.
+fn request t int, run int, revision std.fs.Digest, message str -> int = {
+  var chosen = -1
   for i in 0..results.len {
     let r = ref results[i]
-    if ended r && here r.filesystem r.branch t && std.ap.equal r.revision revision && (newest < 0 || r.number > results[newest].number) then newest = i
+    if !ended r || !here r.filesystem r.branch t || !std.ap.equal r.revision revision || run != 0 && r.number != run then continue
+    if chosen < 0 || r.number > results[chosen].number then chosen = i
   }
-  if newest < 0 then return std.gateway.TESTS_UNTESTED
+  if chosen < 0 then return std.gateway.TESTS_UNTESTED
   settle ()
   let v = views.find { filesystem = data.threads[t].filesystem, branch = data.threads[t].branch }
   if over v revision then return std.gateway.TESTS_MERGED
-  let r = ref results[newest]
+  let r = ref results[chosen]
   var w = Review { filesystem = r.filesystem, branch = r.branch, base = r.base, revision = revision, run = r.number }
   for b in message { push w.message b }
   var place = -1
@@ -737,11 +821,34 @@ fn asking pane ref files.Browser, v int, w ref Review = {
       data.addtext (ref text) (verdict (ref results[i]))
       ui.para text look.colors.quiet
     }
+    failures w
     ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
       ui.para w.message look.colors.text
     }
     if review.wanted v && files.button 1 "Review This..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
   }
+}
+
+-- The agent chose the run that the request shows, so Home says what else
+-- was run at that version on this branch and did not pass.
+fn failures w ref Review = {
+  var count = 0
+  var last = -1
+  for i in 0..results.len {
+    let r = ref results[i]
+    if r.number == w.run || r.passed || r.state == Building || r.state == Running || r.branch != w.branch then continue
+    if !std.ap.equal r.filesystem w.filesystem || !std.ap.equal r.revision w.revision then continue
+    count = count + 1
+    if last < 0 || r.number > results[last].number then last = i
+  }
+  if last < 0 then return
+  var said = buffer 512 byte
+  if count == 1 then data.addtext (ref said) "Another run" else data.addtext (ref said) (look.num "" count)
+  data.addtext (ref said) (if count == 1 then " at that version did not pass: " else " other runs at that version did not pass. The last was ")
+  data.addtext (ref said) results[last].program
+  data.addtext (ref said) ", "
+  data.addtext (ref said) (verdict (ref results[last]))
+  std.ui.para said look.colors.text
 }
 
 fn verdict r ref Result -> buffer 64 byte = {

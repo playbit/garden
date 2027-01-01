@@ -5,7 +5,7 @@
 -- either ends the service. The sessions, the calls, web_read and the transfer
 -- worker take data stacks for the values they hold, of 64. tests/fs-wait.py
 -- fills the sessions with 16 of those out of reach. Channel records are the
--- nearer bound, of 96. Each session also holds three: its pair and one
+-- other bound, of 152. Each session also holds three: its pair and one
 -- question to the custodian or the worker. The rest is at most 48, since a
 -- message's handles take records when it arrives, and one turn can bring
 -- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an

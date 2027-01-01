@@ -9,6 +9,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -72,6 +73,12 @@ MANY = "fn main = {\n" + "".join(f"  missing{i} ()\n" for i in range(150)) + "}\
 
 # More files than a result has room to name, and what `lang fmt` makes of each.
 CROWD = [f"tests/crowd/written_without_the_formatter_{i}.g" for i in range(20)]
+# A long file with the same odd lines in several places.
+ROWS = "".join(f"-- Row {i} of a table that nobody reads, with a comment long enough to keep.\nfn row{i} a int -> int = {{\n{'' if i % 7 else chr(10)}  let b = a + 1\n  b * 2\n}}\n\n" for i in range(40)) + QUIET
+# As many odd lines as good ones, which would take more edits than it is worth.
+DENSE = "fn main = {\n" + "".join(f'  print "{i}\\n"{" " * (i % 2)}\n' for i in range(40)) + "}\n"
+NOWHERE = "fn main = {\n" + "".join(f"  use std.nowhere{i}\n" for i in range(150)) + "}\n"
+UNKNOWN = 'fn hello -> str = missing\n'
 ODD, STANDARD = 'fn main = {   print "odd\\n" }\n\n', 'fn main = { print "odd\\n" }\n'
 
 
@@ -139,6 +146,37 @@ def test(agent, thread, program, revision=None):
                  revision=revision or agent("thread_tests", thread=thread)["revision"])
 
 
+def copied(agent, thread, out, folder=""):
+    """The branch's files on the Mac."""
+    for f in agent("thread_files", thread=thread, path=folder)["files"]:
+        path = f"{folder}/{f['name']}".lstrip("/")
+        if f["folder"]:
+            copied(agent, thread, out, path)
+        else:
+            (out / path).parent.mkdir(parents=True, exist_ok=True)
+            (out / path).write_text(agent("thread_file", thread=thread, path=path)["text"])
+
+
+def formatted(root, path):
+    """What `lang fmt` writes for one of the files."""
+    return subprocess.check_output([BUILD / "lang", "fmt", root, root / path], text=True)
+
+
+def standard(agent, thread, path, want):
+    """Put a file in the standard layout with the agent's tools alone."""
+    said = agent("thread_layout", thread=thread, path=path, revision=agent("thread_tests", thread=thread)["revision"])
+    assert not ("edits" in said and "text" in said), said
+    last = None
+    for e in said.get("edits", []):
+        last = agent("thread_edit", thread=thread, path=path, **e)
+    if "text" in said:
+        last = agent("thread_save", thread=thread, path=path, text=said["text"], revision=said["revision"])
+    got = agent("thread_file", thread=thread, path=path)
+    assert got["text"] == want and got["blob"] == said["blob"], (got, said)
+    assert last is None or last["blob"] == said["blob"], (last, said)
+    return said
+
+
 def files(agent, thread):
     for path, text in (("tests/quiet.g", QUIET), ("tests/slow.g", SLOW), ("tests/endless.g", ENDLESS)):
         save(agent, thread, path, text)
@@ -148,6 +186,7 @@ def nothing(agent, why, thread, revision="1" * 31 + "2"):
     agent.refused(why, "thread_tests", thread=thread)
     agent.refused(why, "thread_test", thread=thread, program="tests.greeting.main", revision=revision)
     agent.refused(why, "thread_test_stop", thread=thread, run=1)
+    agent.refused(why, "thread_layout", thread=thread, path="app.g", revision=revision)
     agent.refused(why, "thread_review", thread=thread, revision=revision, message="please")
 
 
@@ -231,6 +270,8 @@ def results(d, agent, thread):
     assert fault["state"] != "refused" and not fault["passed"] and fault["text"], fault
     cut = test(agent, thread, "tests.wordy.main")
     assert cut["cut"] and not cut["passed"] and not cut["checked"] and "line 99" in cut["text"], cut
+    # The reason is in the data too, which is all that some agents see.
+    assert "not a pass, what it printed could not be checked" in cut["verdict"] and "passed" in good["verdict"], (cut, good)
     long = test(agent, thread, "tests.long.main")
     assert long["passed"] and long["checked"] and long["cut"] and long["text"].startswith("line ") and long["text"].endswith("line 19" + "." * 150 + "\n"), long
     longer = test(agent, thread, "tests.longer.main")
@@ -299,6 +340,47 @@ def layout(d, agent, thread, long):
     print("Files in another layout were named and counted, changed no result, and were not named once saved in the standard one", flush=True)
 
 
+def laid(d, agent, thread):
+    """An agent asks for the standard layout and saves it itself. It is what
+    `lang fmt` writes for the same files, and takes no run."""
+    for path, text in (("tests/rows.g", ROWS), ("tests/odd.g", ODD), ("tests/dense.g", DENSE), ("tests/quiet.g", QUIET), ("std/greeting.g", UNKNOWN)):
+        save(agent, thread, path, text)
+    with tempfile.TemporaryDirectory(prefix="garden-laid-") as t:
+        src = Path(t) / "src"
+        shutil.copytree(ROOT / "src", src)
+        copied(agent, thread, src)
+        want = {path: formatted(src, path) for path in ("tests/rows.g", "tests/odd.g", "tests/dense.g", "std/greeting.g")}
+    assert want["tests/odd.g"] == STANDARD and want["tests/rows.g"] != ROWS and want["std/greeting.g"] == UNKNOWN, want
+    before = test(agent, thread, "tests.quiet.main")
+    assert before["unformatted"]["paths"] == ["tests/dense.g", "tests/odd.g", "tests/rows.g"], before
+    left = agent("thread_tests", thread=thread)
+    asked = agent("thread_layout", thread=thread, path="tests/odd.g", revision=before["revision"])
+    assert asked["text"] == STANDARD and agent("thread_tests", thread=thread) == left, asked
+    for path in want:
+        said = standard(agent, thread, path, want[path])
+        # The name that greeting.g calls is nowhere. That is for a build to say.
+        kind = {"tests/rows.g": "edits", "tests/odd.g": "text", "tests/dense.g": "text"}.get(path)
+        assert kind in said if kind else set(said) == {"path", "blob"}, said
+        assert set(standard(agent, thread, path, want[path])) == {"path", "blob"}
+    agent.refused("not at that revision", "thread_layout", thread=thread, path="tests/odd.g", revision=before["revision"])
+    save(agent, thread, "notes.txt", "fn   main = { }\n")
+    at = agent("thread_tests", thread=thread)["revision"]
+    for path in "notes.txt", "tests/none.g", "tests", "../app.g", "/app.g":
+        agent.refused("no G file", "thread_layout", thread=thread, path=path, revision=at)
+    agent.refused("not a path", "thread_layout", thread=thread, path="", revision=at)
+    agent.refused("not a revision", "thread_layout", thread=thread, path="tests/odd.g", revision="0")
+    for text, why in ("fn main = {\n", "tests.torn"), (QUIET.replace("{", "{ use std.nowhere\n "), "std.nowhere"), (NOWHERE, "There is more than is shown"):
+        save(agent, thread, "tests/torn.g", text)
+        at = agent("thread_tests", thread=thread)["revision"]
+        for path in "tests/torn.g", "tests/odd.g":
+            agent.refused(why, "thread_layout", thread=thread, path=path, revision=at)
+    save(agent, thread, "tests/torn.g", QUIET)
+    assert agent("thread_tests", thread=thread)["runs_left"] == left["runs_left"]
+    after = test(agent, thread, "tests.quiet.main")
+    assert after["passed"] and "unformatted" not in after, after
+    print("An agent got the standard layout of a file, saved it with its own tools, and the bytes were those of lang fmt", flush=True)
+
+
 def moves(d, agent, thread):
     """A save during a run changes neither the run nor its result."""
     files(agent, thread)
@@ -306,6 +388,7 @@ def moves(d, agent, thread):
     end = background(d, lambda a: test(a, thread, "tests.slow.main", at))
     number = running(agent, thread)
     agent.refused("another test is running", "thread_test", thread=thread, program="tests.quiet.main", revision=at)
+    agent.refused("another test is running", "thread_layout", thread=thread, path="tests/quiet.g", revision=at)
     save(agent, thread, "tests/slow.g", SLOW.replace("old", "new"))
     agent.refused("not at that revision", "thread_test", thread=thread, program="tests.quiet.main", revision=at)
     page(d, "Evening")
@@ -376,6 +459,36 @@ def review(d):
     print("The person opened the review of the tested revision, with its result beside it", flush=True)
 
 
+def chosen(d, agent, thread):
+    """A request has the last run at its revision or the one that the agent
+    names, and the person sees what else did not pass there."""
+    earlier = agent("thread_tests", thread=thread)["runs"][-1]
+    save(agent, thread, "tests/wrong.g", WRONG)
+    save(agent, thread, "tests/faulty.g", FAULT)
+    one = test(agent, thread, "other.main")
+    asked = agent("thread_review", thread=thread, revision=one["revision"], message="The change.")
+    assert asked["run"] == one["run"], asked
+    page(d, "Morning")
+    d.see('"An agent asks you to review this version[\\s\\S]*other.main at that version: ')
+    assert "did not pass" not in d("tree")
+    test(agent, thread, "tests.wrong.main")
+    # It shows also when it ran after the request.
+    d.see('"Another run at that version did not pass: tests.wrong.main, Printed"[^"]*"something else"')
+    last = test(agent, thread, "tests.faulty.main")
+    asked = agent("thread_review", thread=thread, revision=one["revision"], message="The change.")
+    assert asked["run"] == last["run"], asked
+    d.see('"tests.faulty.main at that version: [^"]*"[^"]*"Another run at that version did not pass: tests.wrong.main, Printed"')
+    d.shot("last")
+    asked = agent("thread_review", thread=thread, revision=one["revision"], run=one["run"], message="The change.")
+    assert asked["run"] == one["run"] == agent("thread_tests", thread=thread)["review"]["run"], asked
+    d.see('"other.main at that version: [^"]*"[^"]*"2 other runs at that version did not pass. The last was"[^"]*"tests.faulty.main, Crashed"')
+    d.shot("chosen")
+    for run in earlier["run"], 1, last["run"] + 1:
+        agent.refused("not the run you named", "thread_review", thread=thread, revision=one["revision"], run=run, message="no")
+    assert agent("thread_tests", thread=thread)["review"]["run"] == one["run"]
+    print("An agent chose the run for its request, and the page named the others that did not pass", flush=True)
+
+
 def moved(d, agent, thread):
     """Main takes one branch, so the review of another has a result that nobody tested."""
     d.click("Finish Review")
@@ -396,6 +509,7 @@ def moved(d, agent, thread):
     r = test(agent, thread, "other.main")
     assert r["passed"], r
     agent("thread_review", thread=thread, revision=r["revision"], message="Another one.")
+    chosen(d, agent, thread)
     agent.end()
     page(d, "Morning")
     d.click("Review This...")
@@ -529,7 +643,7 @@ def one(part, profile, shots, thread):
         d.link.unlink(missing_ok=True)
 
 
-PARTS = (results, tested, stops, ends)
+PARTS = (results, laid, tested, stops, ends)
 
 
 def exercise(tmp, shots, parts):
