@@ -275,6 +275,7 @@ func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], r
 // until it has ended.
 let TESTS_RESULTS: UInt32 = 1, TESTS_RUN: UInt32 = 2, TESTS_STOP: UInt32 = 3, TESTS_REVIEW: UInt32 = 4
 let TEST_NAME_MAX = 128, TEST_MESSAGE_MAX = 1024, TEST_MESSAGE_LINES = 12, TEST_SECONDS = 60, TEST_MIB = 256
+let TEST_PIECES = 32, TEST_PIECE = 256 // what Bedrock's log keeps of a cell: SYS_LOG_CHUNKS and sys_log_chunk
 let testStates = ["?", "building", "running", "exited", "faulted", "stopped", "rejected", "unknown", "refused", "review"] // AGENT_TEST_*
 
 // AGENT_TESTS_*, and what an AGENT_FILES_* means here.
@@ -287,7 +288,7 @@ let testsRefusals: [Int64: String] = [
     -322: "the branch is not at that revision any more, and nothing was run. garden_thread_tests says what it is at now",
     -323: "no runs are left. The person can allow more on the branch's page. Say so in the conversation and stop",
     -324: "another test is running, of this branch or of another. Try again when it has ended",
-    -325: "no test of that revision ended on this branch, so there is nothing to review. Test it first",
+    -325: "no test of that revision ended on this branch, or not the run you named, so nobody was asked. garden_thread_tests has the runs. Test the revision first if it has none",
     -326: "Main has that revision already, so there is nothing to review and nobody was asked",
 ]
 
@@ -322,7 +323,7 @@ struct TestRecord { // struct agent_thread_test and its texts
     var passed: Bool { flags & 1 != 0 }
     var verdict: String {
         switch state {
-        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 8 != 0 ? "failed, its source says that it prints something else" : "not a pass, it printed too much to check")
+        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 8 != 0 ? "failed, its source says that it prints something else" : "not a pass, it printed too much to check: Home has only the last \(TEST_PIECES) pieces of at most \(TEST_PIECE) bytes")
         case "faulted": return "crashed"
         case "stopped": return flags & 4 != 0 ? "stopped after \(TEST_SECONDS) seconds" : "stopped before it ended"
         case "rejected": return "did not build"
@@ -338,7 +339,7 @@ struct TestRecord { // struct agent_thread_test and its texts
                 + (paths.map(oneLine) + (unformatted > paths.count ? ["\(unformatted - paths.count) more"] : [])).joined(separator: ", ")] : [])
     }
     var json: [String: Any] {
-        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0,
+        ["run": run, "program": program, "state": state, "verdict": verdict, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0,
          "revision": revision, "input": input, "base": base, "text": text]
             .merging(state == "exited" ? ["code": Int(code)] : [:]) { a, _ in a }
             .merging(unformatted > 0 ? ["unformatted": ["count": unformatted, "paths": paths] as [String: Any]] : [:]) { a, _ in a }
