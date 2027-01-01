@@ -109,7 +109,8 @@ explicit build and in CI.
    of the code, and [`GARDEN_KEEP_COMPILER`](source-build.md#keeping-the-vm-between-builds)
    keeps one. It [saves about a quarter of a second](measurements/kept-compiler-vm.md)
    on a Mac that is not overloaded. Half a second of each such build is the VM
-   reading the whole source tree, so look there next.
+   reading the whole source tree, which
+   [loading namespaces on demand](source-build.md#load-namespaces-on-demand) would cut.
    The entry lists the 48 tests that qualify and what an ordinary
    supervisor still lacks: a program from new bytes, a budget and fresh
    data for each test, and its output.
