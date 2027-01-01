@@ -40,7 +40,8 @@ within five seconds:
 `42` is the AP's own, for a service that is not there. After `41` both
 directions are the client's bytes. No record below names an account, so a client
 cannot choose who pays. Whoever can connect to the socket can name any
-account. Its mode is 0600, and nothing but the AP may run as its owner.
+account. Its mode is 0600, and nothing but the AP, or [what carries the AP's
+connections here](#reaching-it-from-an-access-point), may run as its owner.
 
 An open connection is the account's admission. The AP closes it when the
 account signs out or is revoked, and the service looks for that right before
@@ -291,6 +292,7 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 
 | Key | |
 |---|---|
+| `ap` | the user that owns the socket, when that is not the service's own |
 | `vcpus`, `memory` | what all workers together may hold, in vCPUs and bytes |
 | `sizes` | name: `vcpus` and `memory` |
 | `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer`. A named instance also has `instance`. |
@@ -298,3 +300,51 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 | `accounts` | account in hex: `workers` at once, `daily` in any 24 hours and `seconds` at most. Without one of them the service does not start. |
 | `retain` | seconds to keep outputs, and the last 64 KiB of a console. With `daily` it sets [how much disk](#an-allocation) to have. |
 | `run` | more words for run.py |
+
+`python3 ledger.py HOME` prints every allocation with its account, times,
+launches and use, a line of JSON each.
+
+## Reaching it from an access point
+
+The AP connects to a Unix socket on its own machine. For a parent elsewhere, OpenSSH
+carries that socket, and neither end's program knows. The AP's machine connects
+out, so nothing new reaches it.
+
+```mermaid
+flowchart LR
+    subgraph X["The AP's machine"]
+        A["garden-ap"] <-->|"its group's socket"| L["garden-ap-link@host: ssh -L"]
+    end
+    subgraph P["Parent"]
+        D["sshd on TCP 443, for the AP's address and key"] <-->|"as garden-ap"| S["service.py"]
+    end
+    L <-->|"one SSH connection, the parent's host key pinned"| D
+```
+
+1. On the AP's machine make a key for this link. It stays there.
+2. Copy the [bundle](firecracker.md#build-and-test) to the parent, and the key's public half. CONFIG
+   has `"ap": "garden-ap"` and the accounts that may use it. As root,
+   `provider.sh CONFIG KEY.pub ADDRESS`, with the address the parent sees the AP
+   come from. It starts the service and the sshd, and prints the parent's host key.
+3. On the AP's machine install [the link](https://github.com/playbit/garden-ap/blob/main/deploy/README.md#a-service-on-another-machine)
+   with that host key, and name the service's socket to the AP.
+
+**Whoever has the AP's key can name any account** of those in CONFIG, as the AP
+itself can. That is all the key is good for. [provider.sh](../host/firecracker/provider.sh) gives
+it an sshd of its own that takes this key from one address and opens the service's
+socket and nothing else: no program, file, port or other socket.
+
+**A link that is cut** ends its streams on both sides within 20 seconds, with
+three unanswered questions. Until then the parent cannot hear that an account
+signed out, and a request that it already has may go on. While there is no link the
+AP answers `42`. A stream that ended is [a client that left](#when-something-dies):
+its worker and launch go on, and the same IDs find them when the link is back.
+
+```sh
+# Linux with systemd, sshd, KVM or Nitro, to throw away. AP is a garden-ap checkout.
+sudo python3 tests/firecracker/link.py --kvm --ap AP
+```
+
+It installs both ends on one machine and checks what the key cannot open, that
+another account finds nothing, a cut link, a lost answer to a launch, and each
+part starting again under a worker.

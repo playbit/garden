@@ -18,6 +18,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import pwd
 import select
 import shutil
 import socket
@@ -795,8 +796,10 @@ async def main(home, config, path):
     Path(path).unlink(missing_ok=True)
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(path)
-    # connect() needs write permission on the socket: ours alone.
+    # connect() needs write permission on the socket: one user's alone.
     os.chmod(path, 0o600)
+    if "ap" in config:
+        os.chown(path, pwd.getpwnam(config["ap"]).pw_uid, -1)
     server = await asyncio.start_unix_server(service.client, sock=listener)
     service.recover()
     say(f"listens, {len(service.tasks) - 1} to look after")
