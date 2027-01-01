@@ -2548,13 +2548,17 @@ that anybody has. File modes and the commit are not kept. Whoever made the
 directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
-Two limits show at that size. Garden's source names the
+Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
 file. **Run** without a program's name checks every program, and the first one
 needs it. Each review of this tree says so too, and the person keeps the
 result with that error. Until Source can check the rest of such a tree, an
 error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
+The filesystem shows four versions of such a tree at once, and a review needs
+two. When other windows show more than two others, the review says that there
+is no room, and goes on with **Try Again** once one is closed.
+[How long a review takes](measurements/project-review-tree.md).
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
