@@ -9,8 +9,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from blobid import base58, blob_id
 from desktop.recovery import wait, window_menu
 
 project = import_module("home-project")
@@ -198,7 +201,7 @@ def first(d):
     assert agent("thread_files", thread=thread, path="notes")["files"][0]["name"] == "long.txt"
     parts(agent, thread, long)
     assert agent("thread_save", thread=thread, path="empty.txt", text="") and agent("thread_file", thread=thread, path="empty.txt")["text"] == ""
-    largest = "x" * 0x40000
+    largest = "x" * 0x400000
     agent("thread_save", thread=thread, path="largest.txt", text=largest)
     assert agent("thread_file", thread=thread, path="largest.txt")["text"] == largest
     agent.refused("at most", "thread_save", thread=thread, path="larger.txt", text=largest + "x")
@@ -211,19 +214,19 @@ def first(d):
         agent.refused("", "thread_file", thread=thread, path=path)
         agent.refused("", "thread_save", thread=thread, path=path, text="out")
     agent.refused("folder", "thread_save", thread=thread, path="app.g/more.g", text="fn more -> int = 1\n")
-    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", "notes/.g", ".hidden", "notes/.hidden", "prelude/x.g", "prelude.g", "a" * 65 + ".g", "a/b/c/d/e/f/g/h/i.g":
+    for path in "bad-name.g", "Bad.g", "9.g", "notes-2/more.g", "x.binary.g", ".g", "notes/.g", "prelude/x.g", "prelude.g", "a" * 65 + ".g", "a/b/c/d/e/f/g/h/i.g":
         agent.refused("Garden cannot build", "thread_save", thread=thread, path=path, text="fn more -> int = 1\n")
     agent.refused("not served here", "src", operation="open", args=["main", "mine"])
     agent("src", operation="list", args=["main", "std.session"])
-    # The longest names that Source takes, and as many other files.
+    # The longest names that Source takes.
     agent("thread_save", thread=thread, path="a/b/c/d/e/f/g/" + "h" * 64 + ".g", text="fn more -> int = 1\n")
-    for n in range(56):
+    # A name that only Source would refuse is no matter for another file.
+    agent("thread_save", thread=thread, path=".hidden", text="kept")
+    for n in range(61):
         agent("thread_save", thread=thread, path=f"notes/{n}.txt", text=str(n))
-    agent.refused("no room", "thread_save", thread=thread, path="notes/57.txt", text="one too many")
-    agent.refused("name exists", "thread_save", thread=thread, path="notes/1.txt", text="again")
     agent("thread_save", thread=thread, path="notes/more.g", text="fn more -> int = 1\n")
     names = {f["name"] for f in agent("thread_files", thread=thread)["files"]}
-    assert names == {"a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
+    assert names == {".hidden", "a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
     assert agent("thread_file", thread=thread, path="app.g")["revision"] == saved["revision"]
     for other in 0, 1, 60:
         agent.refused("not a project's conversation", "thread_files", thread=other)
@@ -241,6 +244,11 @@ def first(d):
     d.click("Conversation")
     d.see('"It says Good night now.')
     d.shot("answered")
+    # A review reads the G by definition, whatever else the branch keeps.
+    page(d, "Evening")
+    d.click("Review...")
+    d.see('"Weather   /   Review of Evening"[\\s\\S]*"app.greeting"', 60)
+    d.shot("review")
     page(d, "Main")
     d.click("app.g")
     d.click("Open")
@@ -269,7 +277,8 @@ def parts(agent, thread, long):
     for line in 0, 1501:
         agent.refused("the file has 1500 lines", "thread_file", line=line, **at)
     agent.refused("at least one line", "thread_file", line=1, count=0, **at)
-    before = agent("thread_file", **at)["revision"]
+    first = agent("thread_file", **at)
+    before = first["revision"]
     agent.refused("not in the file", "thread_edit", old="1500 grüße", new="x", **at)
     agent.refused("more than once", "thread_edit", old="99 grüße\n", new="x", **at)
     agent.refused("old is empty", "thread_edit", old="", new="x", **at)
@@ -277,12 +286,14 @@ def parts(agent, thread, long):
     agent.refused("no such file", "thread_edit", thread=thread, path="none.txt", old="a", new="b")
     assert agent("thread_file", **at)["revision"] == before, "a refused edit saved"
     # Three x are two places for xx.
-    agent("thread_save", thread=thread, path="notes/x.txt", text="xxx")
+    assert agent("thread_save", thread=thread, path="notes/x.txt", text="xxx")["blob"] == base58(blob_id(b"xxx"))
     agent.refused("more than once", "thread_edit", thread=thread, path="notes/x.txt", old="xx", new="y")
     agent("thread_edit", thread=thread, path="notes/x.txt", old="xxx", new="")
     assert agent("thread_file", thread=thread, path="notes/x.txt")["text"] == ""
     made = agent("thread_edit", old="\n99 grüße\n", new="\nneun\nund\n", **at)
     assert "revision" not in made, "with it a part could be saved over the whole file"
+    ids = {name: base58(blob_id(text.encode())) for name, text in (("old", long), ("new", long.replace("\n99 grüße\n", "\nneun\nund\n")))}
+    assert first["blob"] == part["blob"] == ids["old"] != ids["new"] == made["blob"], (first["blob"], part, made, ids)
     want = long.replace("\n99 grüße\n", "\nneun\nund\n")
     got = agent("thread_file", **at)
     assert got["text"] == want and got["lines"] == 1501 and got["revision"] != before

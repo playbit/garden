@@ -19,6 +19,28 @@ const SEND byte = 32
 const MESSAGE byte = 33
 const ACCEPTED byte = 34
 const UNAVAILABLE byte = 35
+const OPEN_SERVICE byte = 64
+const SERVICE_OPENED byte = 65
+const SERVICE_UNAVAILABLE byte = 66
+const SERVICE_DENIED byte = 67
+const SERVICE_BUSY byte = 68
+
+-- Every feature this client can use, offered in SignIn and in Resume. The
+-- relay answers with those it enables. Feature 1 is named services.
+const FEATURES u32 = 1
+
+fn offered -> arr 4 byte = {
+  var bytes = arr 4 byte
+  bytes[3] = byte FEATURES
+  bytes
+}
+
+-- The answer may enable only what was offered.
+fn enabled answer str, services ref bool -> bool = {
+  assert answer.len == 4
+  services = answer[3] == byte FEATURES
+  answer[0] | answer[1] | answer[2] == 0 && answer[3] <= byte FEATURES
+}
 
 type Reader = rec
   pending arr 2048 byte,
@@ -162,6 +184,7 @@ type Session = rec
   account arr 16 byte,
   token arr 32 byte,
   display buffer 254 byte,
+  services bool,
   root arr 32 byte,
   envelope Envelope,
   room arr 32 byte,
@@ -169,7 +192,6 @@ type Session = rec
   ack u64,
   peers arr 31 Member
 
--- The baseline client offers zero optional features.
 type Admission = enum#u32 Unreachable#0 | Refused#1 | Admitted#2 | Incompatible#3
 
 -- What an account proves it owns its key by signing. The vault signs it
@@ -233,7 +255,7 @@ fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
   }
   let f = control r s n op
   if f.len == 0 then return Unreachable
-  if !equal f[1..5] (arr 4 byte) then {
+  if !enabled f[1..5] state.services then {
     r.malformed = true
     return Unreachable
   }
@@ -254,7 +276,7 @@ fn signedin r ref Reader, s ref quic.Stream, state ref Session -> Admission = {
 
 fn emailchallenge r ref Reader, s ref quic.Stream, email str -> Admission, arr byte = {
   var body = buffer 258 byte
-  for b in arr 4 byte { push body b }
+  for b in offered () { push body b }
   for b in email { push body b }
   if !writeframe s SIGNIN body then return Unreachable, copy ""
   let n, op = prefix r s

@@ -1,5 +1,20 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+Two protected warm restarts with the recovery gesture reached the first
+frame in 10.564–10.631 s and responded to Alt-Space in 11.050–11.080 s.
+Both rearmed B. [Dec 30, recovery during startup](../pi5-gesture.md)
+
+One earlier protected cold start reached Home at 10.604 s and responded to
+Alt-Space at 10.771 s on the firmware clock. Firmware handed off at
+6.293 s and Garden Linux started at 7.611 s. The selector confirmed B.
+[Dec 30, physical cold start](../pi5-protected-home.md#physical-cold-start)
+
+Two protected warm restarts reached the first flip in 10.670–10.691 s
+and responded to Alt-Space in 10.886–10.890 s from the Pi OS restart
+line. Deferring kernel page initialization gave 10.836–10.954 s to
+response. Both builds kept automatic rollback and the same Home binding.
+[Dec 30, protected restarts](../pi5-protected-home.md#protected-restarts)
+
 On a saved Tide Clock profile, checking the run transaction moved the
 median first Home flip from 2.678 s to 2.324 s from Linux startup.
 The Pi read 30.7 MiB less before the first GPU request and 0.7 MiB less

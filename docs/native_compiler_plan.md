@@ -57,13 +57,14 @@ refused start or missing output makes the batch incomplete even if another
 test failed. An inspector's bounded log can truncate. Never infer success
 from VM shutdown or automatically repeat an uncertain start.
 
-Compare a warm test Garden, keeping the compiler VM across batches,
-combined execution and retaining the prepared directory for the same
-immutable revision. [The batch reader](../tools/compiler/batch.g) already
-shares one read within a batch, then ends. Across revisions, unchanged
-text can resolve differently after a namespace edit. Require agreement
-with cold preparation before reusing bindings. Leave a second incremental
-graph, host daemon and new cache out of the first implementation.
+Compare a warm test Garden, keeping the compiler VM across batches
+and combined execution. [The batch reader](../tools/compiler/batch.g)
+already shares one read within a batch, then ends. Move
+[namespace loading](source-build.md#load-namespaces-on-demand) into
+that shared preparation step. Try retaining consulted files for the same
+immutable revision. Start new lookups when the revision changes.
+Keep a fresh compiler cell per job and compare single roots and whole
+batches against [today's costs](measurements/current/source-preparation.md).
 
 Measure cold, unchanged, one edit and branch switch with one and several
 clients. Include waiting, idle memory, total CPU and edit to result.
@@ -253,8 +254,8 @@ See the [peak memory measurements](measurements/native-corpus.md) and
 These suites still import the graph on the host. The [batch
 build](source-build.md#preparing-source-in-g) reads the files in G. The [raw frontend
 test](../tests/compiler/frontend.py) checks whole files, named roots and
-directory trees in a G cell. The pinned fixtures match 248 check reports,
-154 accepted build inputs and 336 rejections, including diagnostic
+directory trees in a G cell. The pinned fixtures match 252 check reports,
+156 accepted build inputs and 340 rejections, including diagnostic
 order and source locations. G makes its own [last
 checks](../src/sys/compiler/late.g) of a program, as C does in
 [`program.c`](../lang/program.c). C alone still checks the layouts of

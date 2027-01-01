@@ -8,6 +8,10 @@
 -- expect: E021 resliced:1 RootEscapes a temporary -> the branch's value
 -- expect: E021 callpart:1 RootEscapes a temporary -> the result
 -- expect: E021 callpartlet:1 RootEscapes a temporary -> v
+-- expect: E021 somepart:2 RootEscapes a temporary -> v
+-- expect: E021 somerest:2 RootEscapes a temporary -> v
+-- expect: E021 somechoice:2 RootEscapes a temporary -> v
+-- expect: E021 nonechoice:2 RootEscapes a temporary -> v
 -- expect: E021 readout:1 RootEscapes hb -> the block's value
 -- expect: E021 deeper:1 RootEscapes a -> the block's value
 -- expect: E021 selcopy:1 RootEscapes a temporary -> the result
@@ -23,7 +27,13 @@
 -- local, and refused (either), and so is one a join with a deeper
 -- temporary dropped (deeper). A reference read out of a value bound in
 -- the scope points where its references do, which is not known
--- (readout). A choice of fixed-size values is a copy in a temporary, so
+-- (readout). What Some wraps is a copy, so a slice out of it is the
+-- temporary's (somepart, somerest, somechoice, nonechoice), and a number or a view
+-- that it holds is not (somecount, someview), nor what lies behind a
+-- reference in it (somefar, pickfar), and an option of a fixed array is
+-- the array itself (somefixed). A slice out of a call's result or out of a
+-- construction lies in a data stack, so it leaves a branch and is read in
+-- the statement (armslice). A choice of fixed-size values is a copy in a temporary, so
 -- a slice of it is the temporary's and not its first branch's (ifcopy,
 -- armcopy, blockcopy, selcopy); a slice of a match or a select of
 -- references is rooted in every branch's root (views, selviews); and a
@@ -62,6 +72,21 @@ fn elsecopy c bool -> int = usev (if c then gfb[0..1] else { var a = arr 4 Item;
 fn resliced c bool -> int = usev (if c then Hold { v = (mkarr ())[0..1], b = mkbuf 1 }.v[0..1] else gfb[0..1])
 fn callpart -> view Item = (mkh gfa[0..1] 7).xs[0..2]
 fn callpartlet -> int = { let v = (mkhb gfa[0..1] 7).b[0..1]; usev v; }
+type HS = rec n int, s str
+fn somepart -> int = { let x = HS { 1, "abc" }; let v = { (try (Some x)).s; }; v.len; }
+fn somerest -> int = { let x = HS { 1, "abc" }; let v = (try (Some x)).s[0..1]; v.len; }
+fn somecount -> int = { let x = HS { 1, "abc" }; let n = (try (Some x)).n; n + (try (Some x)).s.len; }
+fn somechoice c bool -> int = { let x = HS { 1, "abc" }; let v = (try (if c then Some x else None)).s; v.len; }
+fn nonechoice c bool -> int = { let o = Some (HS { 1, "abc" }); let v = (try (if c then o else None)).s; v.len; }
+type FA = rec a arr 4 byte, n int
+fn somefixed -> int = { var x = FA { arr 4 byte, 1 }; x.a[0] = 1; let v = (try (Some x)).a[0..2]; v.len; }
+type FS = rec r ref HS, s str
+fn somefar -> int = { var x = HS { 1, "abc" }; let v = (try (Some (FS { ref x, "b" }))).r.s; v.len; }
+fn pickfar c bool -> int = { var x = HS { 1, "abc" }; let v = (try (if c then Some (FS { ref x, "b" }) else None)).r.s; v.len; }
+fn mkhs n int -> HS = HS { n, "abc" }
+fn lens s str -> int = s.len
+fn armslice c bool -> int = lens (if c then (mkhs 1).s else HS { 2, "ab" }.s)
+fn someview a view Item -> int = { let h = HV { a, 1 }; let w = (try (Some h)).r; usev w; }
 fn readout c bool -> int = usev (if c then {
   var t = mkbuf 5
   var hb = HB { t[0..1], mkbuf 1 }

@@ -72,7 +72,7 @@
 import Foundation
 import CryptoKit
 
-let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|choose|activate|good|src|blob|thread|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent|host [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
+let usage = "usage: garden boot|ping|input|load|push|start|binaries|pin|unpin|collect|retire|stop|pause|resume|build|run|stage|roots|try|choose|activate|good|src|blob|thread|project|cells|caps|spaces|tree|shot|pixels|instances|halt|console|test|link|mcp|agent|host [-n <name>] [-c <count>] [-l <lines>] [-f <file>] [-w <seconds>] [-a <author>] [args...]"
 
 // A direct boot can report that it never handed the instance to macOS.
 // Once open is running, the VM can outlive both open and this command.
@@ -655,6 +655,7 @@ do {
             try withConnection(instance) { c in try blobRead(c, rest[1]) { FileHandle.standardOutput.write(Data($0)) } }
         }
     case "thread": try threadCommand(instance, author: author)
+    case "project": try projectCommand(instance)
     case "roots":
         guard rest.count <= 1 else { throw Failure("garden roots [home|<source-hash>]") }
         try withConnection(instance) { c in

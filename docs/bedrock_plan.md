@@ -22,8 +22,9 @@ The starter already chooses a root's data.
 [final endpoint pair teardown](#final-endpoint-pair-teardown),
 [all three discard passes](#discard-unbinding-and-pair-teardown-together),
 [reachability through pair teardown](#reachability-through-pair-teardown),
-[capability drop through pair teardown](#capability-drop-through-pair-teardown) and
-[clone through pair teardown](#clone-through-pair-teardown).
+[capability drop through pair teardown](#capability-drop-through-pair-teardown),
+[clone through pair teardown](#clone-through-pair-teardown) and
+[bounded clone and drop streams](#bounded-clone-and-drop-streams).
 
 ## Track A. The core under test
 
@@ -811,11 +812,62 @@ stops at clone without consuming a slot or running a pass.
 
 One table step suffices. The [reservation trial](#reserving-one-clone-slot)
 checks growth separately. No new G calling convention or runtime support
-is needed. The shell still owns the request stream, tables, queue storage
-and callback requests. Live Bedrock stays in C.
+is needed. The shell owns table and queue storage and records callback
+requests. The stream driver below sequences the timed calls. Live
+Bedrock stays in C.
 
 [Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
-[Timings and stack bounds](measurements/bedrock-clone-discard.md)
+[Original timings](measurements/bedrock-clone-discard.md) ·
+[Current timings and stack bounds](measurements/bedrock-cap-stream.md)
+
+### Bounded clone and drop streams
+
+The [discard trial](../bedrock/test/discard.c) accepts up to 64 private
+requests on one table. Each holds a `sys_slot` and a source position.
+Zero uses the literal handle in `a`. A positive position names an
+earlier result, counting from one, and requires a zero `a`. This is
+a replay format local to the test. No ring layout changes.
+
+```mermaid
+flowchart LR
+  A["1 · Clone RECV"] -->|"Handle H"| B["2 · Drop H"]
+  B --> C["3 · Clone into the freed slot"]
+  C --> D["4 · Retry H"]
+  A -. "Result 1" .-> D
+  D -->|"Stale handle refused"| E["5 · Drop J"]
+  C -. "Result 3 is J" .-> E
+```
+
+In this example the original slot stays live. Operations 2 and 4
+both name result 1. Operation 3 reuses the free slot with a new
+generation, so the second use of H returns `SYS_E_INVALID` and
+leaves J intact. Operation 5 can still use result 3.
+
+[G](../bedrock/test/cap_stream.g) advances a cursor and selects
+clone, drop, refusal or completion. To resolve a reference it first
+requests the earlier result without advancing. The shell checks the
+index and supplies the full 64-bit value. Only a positive result
+can stand for a handle. The usual lookup still checks the generation.
+Both decisions use the same 32-byte record. The shell owns the
+requests, results and tables. Each successful drop runs all three
+[mailbox passes](#capability-drop-through-pair-teardown).
+
+An overlong stream fails before dispatch. A refused request consumes
+one position and records its error. An invariant failure in a pass
+stops the trial with earlier effects intact. One table step can hold
+the initial slot and 64 more. At most two stream calls per request
+and one completion call give a bound of 129. No stream call stays on
+the stack during a clone or drop.
+
+The C reference walks the requests directly. Each prefix of two full
+streams is replayed from identical initial state, comparing results,
+slots, receivers, charges, queues, pool bytes and ordered requests.
+The timers cover uninterrupted runs. The [test compiler](../src/tests/compiler.g)
+checks the new record layout. No new runtime service is needed and
+live Bedrock stays in C.
+
+[Run the comparisons](running.md#bedrock-conformance-and-proofs) ·
+[Timings and stack bounds](measurements/bedrock-cap-stream.md)
 
 ### C1. Lean from G
 

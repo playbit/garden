@@ -49,21 +49,34 @@ jobs:
               "$RUNNER_TEMP/runners.json" > /dev/null
           }
           runner=playbit-mac
+          refused=
           case "$POOL" in
             primary) ;;
             secondary) runner=playbit-mac-secondary ;;
             hosted) runner=macos-latest ;;
             automatic)
               if [[ -z "$GH_TOKEN" ]]; then
-                echo "::warning::CI_RUNNERS_TOKEN is not set. Using $runner without knowing whether it is online."
-              elif ! gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" > "$RUNNER_TEMP/runners.json"; then
-                echo "::warning::Cannot list the runners. Using $runner without knowing whether it is online."
+                refused="CI_RUNNERS_TOKEN is not set."
+              elif ! gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+                  > "$RUNNER_TEMP/runners.json" 2> "$RUNNER_TEMP/error"; then
+                cat "$RUNNER_TEMP/error"
+                # A used-up rate limit is also HTTP 403, and a new token does not help there.
+                if grep -qE 'HTTP 40[134]' "$RUNNER_TEMP/error" && ! grep -qi 'rate limit' "$RUNNER_TEMP/error"; then
+                  refused="GitHub refuses CI_RUNNERS_TOKEN. It may have expired."
+                else
+                  echo "::warning::Cannot list the runners. Using $runner without knowing whether it is online."
+                fi
               elif ! online playbit-mac; then
                 if online playbit-mac-secondary; then runner=playbit-mac-secondary; else runner=macos-latest; fi
                 echo "::warning::No playbit-mac runner is online. Using $runner."
               fi ;;
           esac
           echo "runner=$runner" | tee -a "$GITHUB_OUTPUT"
+          # The tests run all the same, and the run fails until someone renews the token.
+          if [[ -n "$refused" ]]; then
+            echo "::error::$refused Using $runner without knowing whether it is online. See docs/running.md, \"Build and boot\"."
+            exit 1
+          fi
   tests:
     needs: plan
     # Also when the plan failed or was skipped, as it is for a fork.

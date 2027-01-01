@@ -154,6 +154,7 @@ fn drawings pane ref files.Browser = {
 fn instances pane ref files.Browser = {
   use std.ui
   files.link pane files.LOCAL "This computer" "Running"
+  pair.view pane
   files.rule ()
   ui.box { w = ui.FILL, pad = 8, gap = 8 } {
     ui.title "Other instances" look.colors.text
@@ -170,4 +171,6 @@ fn instances pane ref files.Browser = {
       }
     }
   }
+  files.rule ()
+  if workers.offered then files.link pane files.HOSTED "Run tests on Playbit" (hosted.summary ())
 }

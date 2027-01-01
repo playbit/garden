@@ -6,10 +6,8 @@ type Boot = rec port opt cap Mailbox, owner opt cap Mailbox
 
 type Link = rec tx wchan arr byte, rx rchan arr byte
 
--- mark goes in front of every message, on a port that several links share.
 type Port = rec
   link Link,
-  mark buffer MARK byte,
   window int,
   pos int,
   pending arr byte
@@ -61,12 +59,9 @@ fn local owner ref Link, q peer.Frame -> peer.Frame = {
 }
 
 -- Control bytes cannot occur in escaped data or in a nibble of an ID. A
--- reboot can truncate either an escape or a control message. LANE and the
--- nibbles of a filesystem ID say whose link the bytes after them are, up to
--- the next LANE. Whoever holds such a port takes them out (sys.home.link).
-const LANE byte = 252
-
+-- reboot can truncate either an escape or a control message.
 const RESTART byte = 253
+
 const READY byte = 254
 const ESC byte = 255
 
@@ -74,32 +69,13 @@ const ESC byte = 255
 -- broken frame and a lost peer all end here. Nothing expires on an idle link.
 const PATIENCE Duration = 5sec
 
-const MARK int = 33
-
--- What a message has room for behind a mark.
-const ROOM int = 4000 - MARK
-
-fn mark id arr 16 byte -> buffer MARK byte = {
-  var out = buffer MARK byte
-  push out LANE
-  for b in id {
-    push out (b >> 4)
-    push out (b & 15)
-  }
-  out
-}
+-- The most bytes in one message.
+const ROOM int = 4000
 
 global epochid arr 32 byte
 global ids arr 64 byte
 
--- One message is written to the port whole, so its mark stays with it.
-fn emit p ref Port, data str = {
-  var packet = arr 4000 byte
-  let n = p.mark.len
-  std.blit packet[0..n] p.mark
-  std.blit packet[n..n + data.len] data
-  if std.mailbox.submit p.link.tx packet[0..n + data.len] < 0 then refuse ()
-}
+fn emit p ref Port, data str = { if std.mailbox.submit p.link.tx data < 0 then refuse () }
 
 -- The connection request answered last.
 global answered arr 32 byte
@@ -126,10 +102,10 @@ fn put p ref Port, data str = {
       emit p packet[0..n]
       n = 0
     }
-    if c >= LANE then {
+    if c >= RESTART then {
       packet[n] = ESC
       n = n + 1
-      packet[n] = c - LANE
+      packet[n] = c - RESTART
     } else packet[n] = c
     n = n + 1
   }
@@ -233,8 +209,8 @@ fn read p ref Port, dst view byte -> End = {
       return Again
     }
     if escaped then {
-      if c > ESC - LANE then return Lost
-      dst[n] = c + LANE
+      if c > ESC - RESTART then return Lost
+      dst[n] = c + RESTART
       escaped = false
     } else if c == ESC then {
       escaped = true
@@ -756,14 +732,14 @@ fn main boots rchan Boot = {
   var b = try recv boots
   let device = b.port
   let service = b.owner
-  run (open (try device)) (open (try service)) (buffer MARK byte)
+  run (open (try device)) (open (try service)) WINDOW
 }
 
--- Whoever mounts a project itself has the two channels already, and gives a
--- mark if others share the port.
+-- Whoever mounts a project itself has the two channels already, and gives the
+-- window SHARED if other projects use the same port.
 -- Connections that keep failing are tried less often.
-fn run device Link, service Link, mark buffer MARK byte = {
-  var p = Port { link = device, mark = mark, window = (if mark.len == 0 then WINDOW else SHARED) }
+fn run device Link, service Link, window int = {
+  var p = Port { link = device, window = window }
   var owner = service
   let root = local owner { }
   connect p root.data[0..16]

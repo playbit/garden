@@ -1,0 +1,14 @@
+# Device 1 saves on Anna after device 0 closed it and gave back a file that this
+# save follows. The late save of device 2 doesn't follow the file, so device 0
+# can go on from that one, and offers it first.
+0 look Main r0
+0 fork Anna r0
+2 sync 0 0
+0 save Anna a 1
+1 sync 0 0
+0 close Anna
+0 collect
+1 save Anna b 2
+2 save Anna c 4
+0 sync 1 0
+0 sync 2 0

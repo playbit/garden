@@ -1,10 +1,9 @@
 # Pairing two Gardens
 
-Plan for [milestone 13](project.md#6-milestones-after-m0). Only [step 2](#steps)
-is in Garden, and nothing uses it yet. Home can already [share a project](home.md) with the Garden at the
-other end of [one link](kvts.md#projects-on-one-port). That link is a
-developer's command, and neither end can tell who the other is.
-This plan replaces it with something two people can do on two Macs.
+Plan for [milestone 13](project.md#6-milestones-after-m0). Steps 1 to 3 are done: two
+people can [pair in Home](home.md) and share a project with each other. Their Gardens
+still have to be [joined](kvts.md#projects-on-one-port) by a developer's command. The
+rest of this plan replaces that with something two people can do on two Macs.
 
 ## What a person does
 
@@ -64,8 +63,8 @@ the pair secret instead.
   other end does, and could hang up and try again until they fit. So only a person's
   press makes a first call.
   Each page closes after three attempts, and one runs at a time. If both choose each
-  other at once, the made-up name that sorts first is the one called. These and more are
-  [rules for step 3](pairing.md#what-the-carrier-must-do).
+  other at once, the call with the lower number goes on. These and more are
+  [rules for the carrier](pairing.md#what-the-carrier-must-do).
 - **Eight proofs.** The caller doesn't know which candidate is Ben, so it sends a
   proof for each pairing and hides how many are real. Somebody who passes Anna's call
   on to other Gardens can still see which one answers.
@@ -196,18 +195,13 @@ Each is a change of its own with its own review.
    pulled cable. **Not tested:** a cable pulled by hand, which also ends the TCP
    connection and can take the Mac's address away. A small edit is on the other screen after
    [about 110 ms](measurements/home-two-macs.md).
-2. **The handshake. Built**, and nothing uses it yet. [`std.pair`](pairing.md) matches
+2. **The handshake. Done.** [`std.pair`](pairing.md) matches
    an independent Go program byte for byte, and two cells
    [pair and find each other again](running.md#the-pairing-handshake). Somebody in the
    middle wins as often as chance says. **Not done:** a review by a human cryptographer.
-3. **Pair in Home.** The Pair page, vault items, sealed records on the port and
-   **Share with Ben...**, still between two Gardens on one Mac with
-   `garden link`. The test Gardens need a vault that opens. **Accept** the story of
-   `tests/home-link.py` with pairing in front. Link Carol instead of Ben: she gets
-   no project, name or old byte. Decline on either side, and neither vault keeps
-   anything. Test the [carrier's rules](pairing.md#what-the-carrier-must-do): several calls to
-   meet held open at once, and an APPROVE lost while pairing again.
-   This deletes the raw link in Home and its rules for left-over bytes.
+3. **Pair in Home. Done**, between two Gardens on one Mac with `garden link`.
+   [`tests/home-link.py`](running.md#projects-shared-between-two-gardens) has the story,
+   with Carol linked instead of Ben, a **They Don't** and a lost disk.
 4. **Nearby.** Bonjour and TCP in Garden.app. **Accept** the opening story with two
    signed apps, no accounts and no internet. Repeat with the permission refused,
    after sleep, and on another network. The
@@ -233,9 +227,8 @@ flowchart LR
   C --> M["Introduce a device<br/>to a Space"]
 ```
 
-**For human review:** steps 3 and 4 widen authority. Today Home can hand an account key
-to the vault but [keeps nothing there](vault.md#who-holds-what). In step 3 it needs a
-compartment for pair secrets, and the peer port's bytes change. In step 4 the packaged
+**For human review:** step 4 widens authority, as step 3 did with the
+[compartment for pair secrets](vault.md#secrets-shared-with-other-gardens). The packaged
 Garden listens on a network for the first time, gets the peer port, two `Info.plist`
 keys and its first permission request.
 
