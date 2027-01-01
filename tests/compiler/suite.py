@@ -473,6 +473,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
+        "peer closed true": (6,),
         "begun": (9 if control else 12,),
         "kept: true true 42": (2 if control else 11,),
         "typed_memory: ok": (2,),
