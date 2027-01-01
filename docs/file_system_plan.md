@@ -70,6 +70,10 @@ globals, so the service holds a stack for each from the start. Keep rows,
 facts and edits borrowed in the resolver, which also saves copies. One Blob
 stream needs its requests in order anyway.
 
+Use the linked ten-session run to check [native record growth](cells_plan.md#capacity-inside-one-cell).
+Count live Channels, machine stack bytes and owned data stacks separately.
+Keep the session count fixed for that comparison.
+
 **Workloads.** Each boots from a fresh disk and ends by itself.
 Run them unchanged before and after each change.
 
