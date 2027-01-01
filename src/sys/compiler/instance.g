@@ -2659,7 +2659,9 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
     types.Task => return part == Handles || part == Reached || part == Tasks
-    types.Send | types.Receive => { if part != Tasks then return part == Handles || part == Reached }
+    types.Send | types.Receive => {
+      if part != Tasks then return part == Handles || part == Reached
+    }
     types.Cap | types.Program | types.Opened | types.Cell => {
       if part != Mapping then return part == Handles || part == Reached || part == Grants && grant (outer t root).kind
     }
