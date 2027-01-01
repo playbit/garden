@@ -65,8 +65,12 @@ static void record_image(
         .size = (uint32_t)p->size,
         .blocks = p->blocks,
         .assets = p->assets,
+        .runtime = p->runtime,
+        .runtime_size = p->runtime_size,
         .chain = *bucket
     };
+    if (p->runtime)
+        object_hold(p->runtime - 1, SYS_RIGHT_READ);
     *bucket = n + 1;
 }
 
@@ -76,7 +80,7 @@ uint32_t program_boot_image(
     uint32_t memory, uint64_t size, const uint8_t digest[32], bool content) {
     struct program_binary p = { .object = memory, .size = size };
     if (!size || size > SYS_PROGRAM_SIZE_MAX
-        || (!content && (!cell_program_read(&p) || p.asset_table)))
+        || (!content && (!cell_program_read(&p, NULL) || p.asset_table)))
         bedrock_die("select: invalid program interface or unbound resources");
     if (!program_verify(&p, digest))
         bedrock_die("select: binary digest mismatch");
@@ -94,6 +98,25 @@ uint32_t program_boot_image(
     return ref;
 }
 
+/* The runtime artifact an Image is linked against, when that is not
+ * Bedrock's own. cell_program_read matches its digest to the binary's. */
+static int64_t image_runtime(
+    struct cell*           c,
+    uint64_t               handle,
+    uint64_t               size,
+    struct program_binary* p,
+    struct vm_runtime*     v) {
+    int64_t r = cell_runtime_read(c, handle, size, v);
+    if (r < 0)
+        return r;
+    uint32_t object = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY)->object;
+    if (object_at(object)->owner != c->charged || object_at(object)->bound)
+        return SYS_E_RIGHTS;
+    p->runtime = object + 1;
+    p->runtime_size = (uint32_t)size;
+    return 0;
+}
+
 /* One frozen image per B and kind, with its checked bindings. Only
  * init can request reuse, after authorizing the exact build result. */
 static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
@@ -101,29 +124,40 @@ static int64_t prepare_image(struct cell* c, const struct sys_slot* s) {
     if (!cell_in_ram(c, s->b, sizeof id))
         return SYS_E_BOUNDS;
     memcpy(&id, cell_ram_at(c, s->b), sizeof id);
-    if (s->f > 1 || (s->f && (s->e || memcmp(id.code, id.binary, 32))))
+    bool     content = s->f == SYS_IMAGE_CONTENT;
+    uint64_t runtime = content ? 0 : s->f, runtime_size = s->d >> SYS_IMAGE_RUNTIME_SHIFT;
+    if (!runtime != !runtime_size || (content && (s->e || memcmp(id.code, id.binary, 32))))
         return SYS_E_INVALID;
-    uint32_t live = find_image(&id, s->f);
+    uint32_t live = find_image(&id, content);
     if (live) {
-        if (s->c || s->d || s->e)
+        if (s->c || s->d || s->e || runtime)
             return SYS_E_INVALID; /* never ignore a supplied image or asset grant */
         return cell_cap_give(c, live - 1, SYS_RIGHT_READ);
     }
     if (!s->c)
-        return s->d || s->e ? SYS_E_INVALID : 0;
+        return s->d || s->e || runtime ? SYS_E_INVALID : 0;
     struct cap* k = cap_lookup(&c->caps, s->c, SYS_OBJ_MEMORY);
     if (!k || !(k->rights & SYS_RIGHT_READ))
         return SYS_E_RIGHTS;
     const struct object* mem = object_at(k->object);
     if (mem->owner != c->charged || mem->writers || mem->bound)
         return SYS_E_RIGHTS;
-    struct program_binary p = { .object = k->object, .size = s->d };
+    struct program_binary p = { .object = k->object, .size = (uint32_t)s->d };
     if (!p.size || p.size > SYS_PROGRAM_SIZE_MAX || p.size > mem->size)
         return SYS_E_INVALID;
-    if (!s->f && (!cell_program_read(&p) || memcmp(p.interface.key.code, id.code, 32)))
+    struct vm_runtime version = { 0 };
+    if (runtime) {
+        int64_t r = image_runtime(c, runtime, runtime_size, &p, &version);
+        if (r < 0)
+            return r;
+    }
+    if (!content
+        && (!cell_program_read(&p, runtime ? &version : NULL)
+            || memcmp(p.interface.key.code, id.code, 32)))
         return SYS_E_INVALID;
     if (!!p.asset_table != !!s->e || s->e == s->c || !program_verify(&p, id.binary)
-        || object_at(p.object)->owner != c->charged)
+        || object_at(p.object)->owner != c->charged
+        || (runtime && object_at(p.runtime - 1)->owner != c->charged))
         return SYS_E_INVALID;
     /* A message may have taken the last slot while the lock was out. */
     if (cell_cap_reserve(c, 1) < 0 || !objects_room(cell_share(c), 1))
@@ -313,6 +347,8 @@ static void release_image(uint32_t ref) {
     mailbox_release_memory(p->memory);
     if (p->assets)
         mailbox_release_memory(p->assets - 1);
+    if (p->runtime)
+        mailbox_release_memory(p->runtime - 1);
     object_free(ref - 1, share_of(object_at(ref - 1)->owner));
 }
 
@@ -358,7 +394,12 @@ static int64_t program_read(uint32_t object, struct program_binary* out) {
         return SYS_E_INVALID;
     const struct program_image* p = image(r->image);
     *out = (struct program_binary){
-        .object = p->memory, .size = p->size, .blocks = p->blocks, .assets = p->assets
+        .object = p->memory,
+        .size = p->size,
+        .blocks = p->blocks,
+        .assets = p->assets,
+        .runtime = p->runtime,
+        .runtime_size = p->runtime_size
     };
     trailer(p, &out->interface);
     return object;
