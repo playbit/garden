@@ -400,7 +400,8 @@ def exercise(profile, shots):
     try:
         d.install(None)
         thread = first(d)
-        assert ": fault" not in d.log(), d.log()[-3000:]
+        # The one that was made to crash, which wrote this just before.
+        assert d.log().count(": fault") == 1 == d.log().count("index out of bounds"), d.log()[-3000:]
         d.halt()
         second(d, thread)
         assert ": fault" not in d.log(), d.log()[-3000:]
