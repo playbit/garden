@@ -8,6 +8,7 @@
 //   thread 3        the conversation
 //   messages 5      what it had when the turn began: those after are the turn's
 //   author Claude   who the turn speaks as
+//   provider 0      AGENT_PROVIDER_*: who the person had chosen
 //   acted           a tool that changes something was begun
 //   read 7          the agent read the conversation up to that message
 //   ended 0         the harness ended, with this status
@@ -32,11 +33,11 @@ final class Turn {
 
     deinit { close(fd) }
 
-    static func make(_ path: String, thread: UInt32, messages: UInt32, author: String) throws -> Turn {
+    static func make(_ path: String, thread: UInt32, messages: UInt32, author: String, provider: UInt32) throws -> Turn {
         let fd = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Failure("cannot make \(path): \(String(cString: strerror(errno)))") }
         let t = Turn(path: path, fd: fd)
-        try t.add("thread \(thread)\nmessages \(messages)\nauthor \(author)")
+        try t.add("thread \(thread)\nmessages \(messages)\nauthor \(author)\nprovider \(provider)")
         return t
     }
 

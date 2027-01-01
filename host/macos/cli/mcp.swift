@@ -1574,6 +1574,12 @@ func callTool(_ params: [String: Any]) throws -> [String: Any] {
         let reads = tools.contains { $0.name == name && $0.readOnly } || projectOnly && name == "garden_src"
         try servedTurn?.enter(changes: !reads)
         defer { servedTurn?.leave() }
+        // What the person allows is for the provider that they chose. Another's
+        // turn may still run for a moment after they chose anew.
+        if projectOnly, let mine = servedTurn?.field("provider").flatMap({ UInt32($0) }),
+           let now = try threads(try connection(try arguments.instance)).first(where: { Int($0.number) == servedThread })?.provider, now != mine {
+            throw Failure("the person asked another agent to answer here. Nothing was done. Stop here and say nothing more")
+        }
         let r = try runTool(name, arguments)
         var content: [[String: Any]] = [["type": "text", "text": r.lines.joined(separator: "\n")]]
         if let p = r.png { content.append(["type": "image", "data": Data(p).base64EncodedString(), "mimeType": "image/png"]) }

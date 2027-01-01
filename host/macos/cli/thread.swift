@@ -13,12 +13,14 @@ let AGENT_THREAD: UInt32 = 119, AGENT_THREAD_MESSAGE: UInt32 = 120, AGENT_THREAD
 let AGENT_E_NOHOME: UInt32 = 4
 let THREAD_TEXT_MAX = 3944 // AGENT_THREAD_TEXT_MAX: what one message of the home's Channel holds beside a THREAD_MESSAGE's fields
 let THREAD_AUTHOR_MAX = 31 // the author's field of 32 bytes, NUL-terminated
-let THREAD_NAME: UInt32 = 1, THREAD_SUMMARY: UInt32 = 2, THREAD_AGENT: UInt32 = 3, THREAD_ACTIVITY: UInt32 = 4
+let THREAD_NAME: UInt32 = 1, THREAD_SUMMARY: UInt32 = 2, THREAD_AGENT: UInt32 = 3, THREAD_ACTIVITY: UInt32 = 4, THREAD_PROVIDER: UInt32 = 5
 let THREAD_AGENT_MAX = 31 // the agent's name, as Home holds it
 let THREAD_ACTIVITY_MAX = 127 // a thread's activity, a line, as Home holds it
 let WHO_PERSON: UInt32 = 1, WHO_AGENT: UInt32 = 2, WHO_NOTE: UInt32 = 3, WHO_STOP: UInt32 = 5
 let threadStates = ["?", "branch", "open", "landed", "discarded"] // AGENT_THREAD_*
 let threadAuthors = ["?", "person", "agent", "note", "card", "stop"] // AGENT_WHO_*
+
+let PROVIDER_CLAUDE: UInt32 = 0, PROVIDER_CODEX: UInt32 = 1
 
 struct ThreadInfo { // struct agent_thread
     let number: UInt32
@@ -30,6 +32,7 @@ struct ThreadInfo { // struct agent_thread
     let ref: String
     let session: String // where its work goes before a commit; empty for main and stable
     let origin: String // the ref it was started from, its ref's base; empty for main and stable
+    let provider: UInt32 // AGENT_PROVIDER_*: who the person chose to answer
     var stateName: String { Int(state) < threadStates.count ? threadStates[Int(state)] : "state \(state)" }
     var line: String {
         "thread \(number): \(stateName), \(messages) messages, \(waiting) waiting, ref \(oneLine(ref))"
@@ -39,7 +42,7 @@ struct ThreadInfo { // struct agent_thread
     }
     var json: [String: Any] {
         ["number": Int(number), "state": stateName, "messages": Int(messages), "waiting": Int(waiting), "name": name,
-         "summary": summary, "ref": ref, "session": session, "origin": origin]
+         "summary": summary, "ref": ref, "session": session, "origin": origin, "provider": provider == PROVIDER_CODEX ? "Codex" : "Claude"]
     }
 }
 
@@ -93,11 +96,11 @@ func threadText(_ text: String, what: String = "the text", max: Int = THREAD_TEX
 
 func threads(_ c: Connection) throws -> [ThreadInfo] {
     let (records, _) = try threadRequest(c, AGENT_THREADS, [], thread: nil)
-    return records.filter { $0.type == AGENT_THREAD && $0.payload.count == 528 }.map { r in
+    return records.filter { $0.type == AGENT_THREAD && $0.payload.count == 532 }.map { r in
         let p = r.payload
         return ThreadInfo(number: u32(p[0..<4]), state: u32(p[4..<8]), messages: u32(p[8..<12]), waiting: u32(p[12..<16]),
                           name: cstring(p[16..<80]), summary: cstring(p[80..<336]), ref: cstring(p[336..<400]),
-                          session: cstring(p[400..<464]), origin: cstring(p[464..<528]))
+                          session: cstring(p[400..<464]), origin: cstring(p[464..<528]), provider: u32(p[528..<532]))
     }
 }
 
@@ -135,6 +138,11 @@ func threadSet(_ c: Connection, thread: UInt32, which: UInt32, text: String) thr
 // each: a control character in it is refused.
 func threadAgent(_ c: Connection, name: String?) throws {
     try threadTell(c, which: THREAD_AGENT, thread: 0, text: name ?? "", what: "the agent's name", max: THREAD_AGENT_MAX)
+}
+
+// Why a provider cannot answer, or nil when it can.
+func threadProvider(_ c: Connection, _ provider: UInt32, why: String?) throws {
+    try threadTell(c, which: THREAD_PROVIDER, thread: provider, text: why ?? "", what: "why it cannot answer", max: THREAD_ACTIVITY_MAX)
 }
 
 func threadActivity(_ c: Connection, thread: UInt32, text: String?) throws {

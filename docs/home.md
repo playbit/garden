@@ -2450,6 +2450,7 @@ requests and the reviews that it keeps anyway, so a restart changes nothing.
 | Your message waits. Agents cannot open this branch | Nobody let agents edit it |
 | What the agent does now | Agents may edit it and one says what it does |
 | Waiting for an agent | Agents may edit it and a message has no answer |
+| Its agent cannot answer | The same, and [the one chosen](m6.md#who-answers-a-conversation) cannot |
 | The last message, or "No messages yet" | Otherwise |
 
 They stand in this order, and within one line the branch that was written in
@@ -2480,9 +2481,11 @@ flowchart LR
 **Let Agents Edit** lets agents list, read and save the files of one branch.
 It is on the branch's page and beside the message box of its conversation.
 Main and an exact revision do not offer it. Both places say what follows
-from it. Garden's agent service runs Claude Code
-on this Mac, which sends what it reads to Anthropic, as another agent
-sends it to its own maker. Before the grant no file of a project leaves
+from it, and name who would answer and who would receive what it reads:
+Claude Code and Anthropic, or Codex and OpenAI, as the person
+[chose](m6.md#who-answers-a-conversation). Garden's agent service runs that
+one on this Mac. Another agent that the person connects sends what it reads
+to its own maker. Before the grant no file of a project leaves
 Garden this way, and neither do the name and the messages of its
 conversation.
 

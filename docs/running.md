@@ -3433,9 +3433,10 @@ permission.
 
 `python3 tests/home-pair.py --out /tmp/pair` runs the
 [agent service](m6.md#concurrent-project-conversations) with two turns at once,
-with a stand-in for Claude Code that the test tells what to do. No model runs.
+with stand-ins for Claude Code and Codex that the test tells what to do. No
+model runs.
 It installs Garden and gives the permissions for three branches, and then runs
-three parts side by side, each on its own copy of that disk, in about four
+four parts side by side, each on its own copy of that disk, in about four
 minutes:
 
 - `pair`: each agent must be refused at every tool with the other's
@@ -3449,6 +3450,11 @@ minutes:
   next turn back.
 - `ends`: the service is killed, the stand-in crashes and Garden halts in the
   middle of a turn. Only a turn that had changed nothing may run again.
+- `mixed`: one branch is given to Codex while Claude Code works in it. That
+  must end the turn and both permissions. Then the two work at once, each
+  refused at the other's conversation. Codex that is signed out, that has a tool
+  Garden does not know or that runs a command must be said in the conversation,
+  and nobody may answer in its place.
 
 `--granted <dir>`, outside the repository, keeps the disk with the permissions
 for the next run. `--part` runs one part.

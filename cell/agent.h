@@ -330,14 +330,17 @@ struct agent_thread {
                        /* person's Stop: no agent has answered them yet */
     char name[64];
     char summary[256];
-    char ref[64];     /* the source graph's ref it names (docs/source.md); empty for the */
-                      /* conversation of a project's branch, which is in no source graph */
-    char session[64]; /* the session its work goes into before a commit, which Home reads */
-                      /* while it is open: "thread-<n>-work"; empty for main and stable */
-    char origin[64];  /* the ref it was started from, which its ref is branched from: */
-                      /* "main" or "stable"; empty for main and stable themselves; for a */
-                      /* project's branch the first 63 bytes of its name */
+    char ref[64];      /* the source graph's ref it names (docs/source.md); empty for the */
+                       /* conversation of a project's branch, which is in no source graph */
+    char session[64];  /* the session its work goes into before a commit, which Home reads */
+                       /* while it is open: "thread-<n>-work"; empty for main and stable */
+    char origin[64];   /* the ref it was started from, which its ref is branched from: */
+                       /* "main" or "stable"; empty for main and stable themselves; for a */
+                       /* project's branch the first 63 bytes of its name */
+    uint32_t provider; /* AGENT_PROVIDER_*: who the person chose to answer here */
 };
+#define AGENT_PROVIDER_CLAUDE  0
+#define AGENT_PROVIDER_CODEX   1
 #define AGENT_THREAD_BRANCH    1 /* main or stable */
 #define AGENT_THREAD_OPEN      2
 #define AGENT_THREAD_LANDED    3 /* merged into main */
@@ -378,15 +381,17 @@ struct agent_thread_say {
  * the agents' state, which Home shows and does not keep (docs/home.md 3):
  * the agent that answers the instance's threads, 1 to 31 bytes, its
  * thread 0, or what the agent is doing in a thread now, 1 to 127 bytes,
- * and either empty for none: no agent answers, or it stopped. */
+ * and either empty for none: no agent answers, or it stopped; or why a
+ * provider cannot answer, 1 to 127 bytes, empty when it can. */
 struct agent_thread_set {
-    uint32_t thread;
-    uint32_t which; /* AGENT_THREAD_NAME, _SUMMARY, _AGENT or _ACTIVITY */
+    uint32_t thread; /* for _PROVIDER an AGENT_PROVIDER_* */
+    uint32_t which;  /* AGENT_THREAD_NAME, _SUMMARY, _AGENT, _ACTIVITY or _PROVIDER */
 };
 #define AGENT_THREAD_NAME     1
 #define AGENT_THREAD_SUMMARY  2
 #define AGENT_THREAD_AGENT    3
 #define AGENT_THREAD_ACTIVITY 4
+#define AGENT_THREAD_PROVIDER 5
 
 /* Files of a project's branch, for an agent that answers its conversation
  * (docs/home.md, "Several versions of one project"). The request names the
@@ -546,7 +551,7 @@ _Static_assert(sizeof(struct agent_binary) == 48, "a BINARY is 48 bytes");
 _Static_assert(sizeof(struct agent_stage) == 1088, "a STAGE is 1,088 bytes");
 _Static_assert(sizeof(struct agent_root) == 1288, "a ROOT is 1,288 bytes");
 _Static_assert(sizeof(struct agent_shot) == 56, "a SHOT_TAKEN is 56 bytes");
-_Static_assert(sizeof(struct agent_thread) == 528, "a THREAD is 528 bytes");
+_Static_assert(sizeof(struct agent_thread) == 532, "a THREAD is 532 bytes");
 _Static_assert(sizeof(struct agent_thread_read) == 16, "a THREAD_READ is 16 bytes");
 _Static_assert(
     sizeof(struct agent_thread_message) == 48, "a THREAD_MESSAGE is 48 bytes and its text");

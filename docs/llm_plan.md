@@ -336,9 +336,9 @@ flowchart LR
 
 The editor can ask a model to rewrite a selection through `std.llm`.
 A [project conversation](home.md#people-and-agents) can also use a coding
-agent that runs its own turn loop and calls the granted tools. Today's
-Claude Code service and the [proposed Codex adapter](m6.md#concurrent-project-conversations)
-can operate while steps 19–22 remain open. Keep project history, role,
+agent that runs its own turn loop and calls the granted tools. The Mac's
+[Claude Code and Codex](m6.md#who-answers-a-conversation) operate while
+steps 19–22 remain open. Keep project history, role,
 access, review and test policy outside the model protocol. A future G
 agent can use a model Channel and the same project operations. Its
 concurrency need not match the queue of any one inference engine.

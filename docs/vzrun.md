@@ -775,8 +775,8 @@ none, whatever the Finder shows for it.
   `garden boot` (docs/m6.md 7, `garden agent`): `service=1` has `vzrun`
   start the `garden` beside it in the bundle, `garden agent`, with its
   lines in `<profile>/garden.agent.log`, and end it at its exit. It
-  answers Garden Home's threads with Claude Code, found by the person's
-  login shell's PATH. With no Claude Code, Home says that no agent is connected,
+  answers Garden Home's threads with Claude Code, or a project's with Codex
+  when the person chose it, found by the person's login shell's PATH. With no Claude Code, Home says that no agent is connected,
   and a thread that waits gets a note that says why. Nothing is set up
   by the person.
 - **A skill for agents outside**: the bundle holds one, a directory of

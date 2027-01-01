@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Agents work on two branches of a project at once, and one that is slow,
 refused, stopped, interrupted or late leaves the other alone. Garden's own
-agent service runs, with a stand-in for Claude Code that does what this test
-tells it, through the tools that the service gave it. No model runs and
+agent service runs, with a stand-in for Claude Code and one for Codex that do
+what this test tells them, through the tools that the service gave them. No model runs and
 nothing leaves the Mac. Garden is installed and the grants given once. The
 parts then run side by side, each on its own copy of that disk."""
 from importlib import import_module
@@ -42,8 +42,12 @@ def stand_in(where, argv):
     how to end."""
     def value(flag):
         return argv[argv.index(flag) + 1]
-    thread = int(re.search(r"thread (\d+)", value("-p"))[1])
-    server = json.loads(Path(value("--mcp-config")).read_text())["mcpServers"]["garden"]
+    if argv[0] == "exec":
+        prompt, server = argv[-1], codex_server(argv)
+        print(json.dumps({"type": "thread.started", "thread_id": "01a2-of-codex"}), flush=True)
+    else:
+        prompt, server = value("-p"), json.loads(Path(value("--mcp-config")).read_text())["mcpServers"]["garden"]
+    thread = int(re.search(r"thread (\d+)", prompt)[1])
     garden = subprocess.Popen([server["command"], *server["args"]], env=dict(os.environ, **server.get("env", {})),
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     n = len(list(where.glob(f"{thread}-*.json")))
@@ -76,6 +80,34 @@ def stand_in(where, argv):
     time.sleep(600)
 
 
+def codex_server(argv):
+    """The one server in codex exec's settings. Its strings and lists are JSON's too."""
+    table = next(a for a in argv if a.startswith("mcp_servers."))
+    assert table.startswith("mcp_servers.garden={") and "required=true" in table
+    command, args, env, tools = re.fullmatch(r'mcp_servers\.garden=\{command=(".*?"),args=(\[.*?\]),env=\{(.*?)\},enabled_tools=(\[.*?\]),.*\}', table).groups()
+    return {"command": json.loads(command), "args": json.loads(args), "tools": json.loads(tools),
+            "env": {k: json.loads(v) for k, v in re.findall(r'(\w+)=(".*?")', env)}}
+
+
+def codex(where, argv):
+    """Codex's commands that the service asks before a turn. The files beside
+    the stand-in say what is wrong with it."""
+    if argv[:2] == ["login", "status"]:
+        sys.exit((where / "signed-out").exists())
+    if argv[:2] == ["debug", "models"]:
+        print(json.dumps({"models": [{"slug": "old", "visibility": "list", "priority": 2}, {"slug": "best", "visibility": "list", "priority": 1,
+                                      "apply_patch_tool_type": "freeform", "experimental_supported_tools": ["clock"]}]}))
+    elif argv[:2] == ["debug", "prompt-input"]:
+        catalog = json.loads(next(a for a in argv if a.startswith("model_catalog_json=")).partition("=")[2])
+        model, = json.loads(Path(catalog).read_text())["models"]
+        assert model["slug"] == "best" and not model["apply_patch_tool_type"] and not model["experimental_supported_tools"], model
+        tools = ["read_mcp_resource"] + ["exec_command"] * (where / "updated").exists()
+        print(json.dumps([{"type": "additional_tools", "tools": [{"type": "namespace", "name": "functions", "tools": [
+            {"type": "custom", "name": "exec", "description": "Runs.\n" + "".join(f"\n### `{t}`\nIt does.\n" for t in tools)}]}]}]))
+    else:
+        stand_in(where, argv)
+
+
 class Turn:
     """One run of the stand-in, as this test drives it."""
 
@@ -95,7 +127,10 @@ class Turn:
         return json.loads(self.lines.readline())
 
     def call(self, tool, **args):
-        self.event(type="assistant", message={"content": [{"type": "tool_use", "name": "mcp__garden__garden_" + tool, "input": args}]})
+        if self.argv[0] == "exec":
+            self.event(type="item.started", item={"type": "mcp_tool_call", "server": "garden", "tool": "garden_" + tool, "arguments": args})
+        else:
+            self.event(type="assistant", message={"content": [{"type": "tool_use", "name": "mcp__garden__garden_" + tool, "input": args}]})
         return self.ask(method="tools/call", params={"name": "garden_" + tool, "arguments": args})["result"]
 
     def __call__(self, tool, **args):
@@ -111,7 +146,7 @@ class Turn:
         self.ask(event=event)
 
     def say(self, text):
-        self("thread_say", author="Claude", text=text)
+        self("thread_say", text=text)
 
     def test(self, program="tests.word.main"):
         return self("thread_test", program=program, revision=self("thread_tests")["revision"])
@@ -145,42 +180,48 @@ def desktop(profile, shots, where=None):
     d.where = where
     if where:
         where.mkdir()
-        harness = where / "claude"
-        harness.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{Path(__file__).resolve()}' --stand-in '{where}' \"$@\"\n")
-        harness.chmod(0o755)
+        for name, kind in ("claude", "--stand-in"), ("codex", "--codex"):
+            harness = where / name
+            harness.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{Path(__file__).resolve()}' {kind} '{where}' \"$@\"\n")
+            harness.chmod(0o755)
     return d
 
 
 def boot(d, *extra):
     """Garden with its agent service and the stand-in, or without either."""
-    env = dict(GARDEN_AGENT_HARNESS=str(d.where / "claude")) if d.where else {}
-    options = [o for o in project.OPTIONS if not (d.where and o == "service=0")]
-    os.environ.update(env)  # every part's service finds its own before the next boots
-    d("boot", *options, project.MEMORY, *extra)
-    d.see('"Your first drawing"', 60)
+    if d.where:  # every part's service finds its own before the next boots
+        os.environ.update(GARDEN_AGENT_HARNESS=str(d.where / "claude"), GARDEN_AGENT_CODEX=str(d.where / "codex"))
+    d("boot", *[o for o in project.OPTIONS if not (d.where and o == "service=0")], project.MEMORY, *extra)
+    d.see('"New Drawing[.]{3}"', 60)
     d.outline("File Systems", "Weather")
 
 
-def allow(d, label, names):
-    """Press label on each branch's page as a person, all in one start: a
-    script that Bedrock replays from its start is a person's."""
+def allow(d, label, names, then=lambda: None, tab=None):
+    """Press label on each branch's page, or on a tab of it, as a person, all in
+    one start: a script that Bedrock replays from its start is a person's."""
     places = []
     for name in names:
         tests.page(d, name)
-        places += [d.place(d("tree"), name, True), d.place(d("tree"), label)]
+        places.append(d.place(d("tree"), name, True))
+        if tab:
+            places.append(d.place(d("tree"), tab))
+            d.click(tab)
+            d.see(f'"{label}"')
+        places.append(d.place(d("tree"), label))
     d.halt()
     script = BUILD / (d.name + ".input")
     script.write_text("".join(f"{tests.PRESS + 2000 * i + 100 * j} {e}\n" for i, (x, y) in enumerate(places)
                               for j, e in enumerate([f"move {round(x)} {round(y)}", "down left", "up left"])))
     try:
         began = time.monotonic()
-        d("boot", *project.OPTIONS, project.MEMORY, f"input={script.relative_to(tests.ROOT)}")
-        d.see('"Your first drawing"', 60)
-        d.outline("File Systems", "Weather")
+        boot(d, f"input={script.relative_to(tests.ROOT)}")
         tests.page(d, names[-1])  # which shows the branches on the left
         at = d.place(d("tree"), names[0], True)
         assert at == places[0], f"the branch is at {at} and not where the person will press, {places}"
         assert time.monotonic() - began < tests.PRESS / 1000, f"Home took {time.monotonic() - began:.0f} s to be ready for the person"
+        if tab:
+            d.click(tab)
+            d.see(f'"{label}"')
         at = d.place(d("tree"), label)
         assert at == places[-1], f"{label} is at {at} and not where the person will press, {places}"
         for name in names:
@@ -188,6 +229,7 @@ def allow(d, label, names):
             wait(lambda: f'"Weather   /   {name}"' in d("tree") and f'"{label}"' not in d("tree"), "the person's press on " + name,
                  tests.PRESS / 1000 + 20)
         time.sleep(1)
+        then()
         d.halt()
     finally:
         script.unlink()
@@ -493,7 +535,8 @@ def ends(d, t):
     os.kill(service(d), signal.SIGKILL)
     log = (BUILD / f"{d.name}.agent.log").open("a")
     second = subprocess.Popen([BUILD / "garden", "agent", "-n", d.name], stdout=log, stderr=log,
-                              env=dict(os.environ, GARDEN_PROFILE=str(d.profile), GARDEN_AGENT_HARNESS=str(d.where / "claude")))
+                              env=dict(os.environ, GARDEN_PROFILE=str(d.profile), GARDEN_AGENT_HARNESS=str(d.where / "claude"),
+                                       GARDEN_AGENT_CODEX=str(d.where / "codex")))
     note = t.noted("Evening", "The agent was interrupted before it was done.")
     for turn in evening, morning:
         turn.refused("this turn is over", "thread_say", text="late")
@@ -548,7 +591,109 @@ def ends(d, t):
     print("A turn that Garden's end cut off was reported after the next start, and its saves were kept", flush=True)
 
 
-PARTS = (pair, stops, ends)
+def mixed(d, t):
+    """Claude Code and Codex at once, each where the person chose it."""
+    use = '"Codex can open and save the files of Morning'
+    t.write("Morning", "say good morning")
+    morning = t.next("Morning")
+    assert morning.argv[0] == "-p"
+    morning("thread_file", path="app.g")
+    d.see('"Claude Code can open and save the files of Morning[\\s\\S]*"Use Codex"')
+    d.shot("claude")
+    d.halt()
+    boot(d)  # so that what is open on the left is as after the next start
+
+    # The turn had changed nothing, so each start gives it again.
+    t.next("Morning")
+    def chosen():
+        again = t.next("Morning")
+        again.gone()
+        d.see('"No agent has answered this. Codex cannot open this branch[\\s\\S]*OpenAI[.]"[\\s\\S]*"Let Agents Edit"[\\s\\S]*"Use Claude Code"')
+        d.shot("chosen")
+        t.none("Morning")
+    allow(d, "Use Codex", ["Morning"], chosen, tab="Conversation")
+    print("A new provider ended the turn and both permissions of the one before", flush=True)
+
+    boot(d)
+    t.none("Morning")
+    allow(d, EDIT, ["Morning"], lambda: t.next("Morning"))
+    boot(d)
+    morning = t.next("Morning")
+    argv = morning.argv
+    assert argv[:1] == ["exec"] and "--ignore-user-config" in argv and "--strict-config" in argv and argv[argv.index("-m") + 1] == "best", argv
+    for setting in 'approval_policy="never"', 'sandbox_mode="read-only"', 'web_search="disabled"':
+        assert setting in argv, argv
+    assert {a for b, a in zip(argv, argv[1:]) if b == "--disable"} >= {"shell_tool", "unified_exec", "apps", "plugins", "multi_agent", "computer_use"}
+    assert {x.removeprefix("garden_") for x in morning.server["tools"]} == TOOLS == {
+        x["name"].removeprefix("garden_") for x in morning.ask(method="tools/list")["result"]["tools"]}
+    t.write("Evening", "say good night")
+    evening = t.next("Evening")
+    assert evening.argv[0] == "-p" and evening.alive() and morning.alive()
+    for turn, other in (evening, morning), (morning, evening):
+        for tool, args in ("thread_read", {}), ("thread_file", {"path": "app.g"}), ("thread_say", {"text": "no"}):
+            turn.refused("is another conversation", tool, **{**args, "thread": other.thread})
+    morning("thread_edit", path="app.g", old='"Hello"', new='"Good morning"')
+    evening("thread_edit", path="app.g", old='"Hello"', new='"Good night"')
+    tests.page(d, "Morning")
+    d.click("Conversation")
+    d.see(use)
+    d.see('"editing app.g"')
+    d.shot("codex")
+    morning.say("It says good morning.")
+    morning.end()
+    assert re.search(r"agent Codex: It says good morning", t.read("Morning")), t.read("Morning")
+    print("Claude Code and Codex worked at once, each on its own branch and with the same tools", flush=True)
+
+    # A provider that cannot answer says so, and nobody else is asked.
+    for trouble, why in ("signed-out", "it is not signed in on this Mac"), ("updated", "this version has tools that Garden does not know"):
+        (d.where / trouble).touch()
+        t.write("Morning", "say it louder")
+        t.noted("Morning", f"Codex cannot answer: {why}. Nothing was sent to it, and no other agent was asked.")
+        # Home draws the note and the line at the foot, whose first lines can be the same.
+        said = lambda count: wait(lambda: d("tree").count(f'"Codex cannot answer: {why}.') == count, f"{count} lines about Codex")
+        said(2)
+        d.shot(trouble)
+        t.none("Morning")
+        (d.where / trouble).unlink()
+    assert evening.alive()
+    evening.say("Done.")
+    evening.end()
+    assert "agent Claude: Done" in t.read("Evening"), t.read("Evening")
+    print("Codex that was signed out, or had a tool that Garden does not know, was not used, and nobody stepped in", flush=True)
+
+    t.write("Morning", "now then")
+    morning = t.next("Morning")
+    assert morning.argv[:2] == ["exec", "resume"] and morning.argv[-2] == "01a2-of-codex", morning.argv
+    said(1)
+    morning.event(type="item.started", item={"type": "command_execution", "command": "ls"})
+    morning.gone()
+    t.noted("Morning", "Codex used something that no conversation about a project has: command_execution")
+    t.write("Morning", "again")
+    morning = t.next("Morning")
+    morning.event(type="turn.failed", error={"message": "You have reached your usage limit."})
+    morning.end(1)
+    fresh = t.next("Morning")  # the session may be one that cannot be resumed
+    assert fresh.argv[1] != "resume", fresh.argv
+    fresh.event(type="turn.failed", error={"message": "You have reached your usage limit."})
+    fresh.end(1)
+    t.noted("Morning", "It said: You have reached your usage limit.")
+    t.none("Morning")
+    print("Codex that ran a command was ended, and its own words say why it failed", flush=True)
+
+    # What the person allows is for the provider that they chose.
+    path = d.where / "turn"
+    for provider, served in (0, False), (1, True):
+        path.write_text(f"thread {morning.thread}\nmessages 1\nauthor X\nprovider {provider}\n")
+        agent = agents.Agent(d, morning.thread, {"args": ["mcp", "project", f"thread={morning.thread}", f"turn={path}", "-n", d.name]})
+        if served:
+            agent("thread_file", thread=morning.thread, path="app.g")
+        else:
+            agent.refused("the person asked another agent to answer here", "thread_file", thread=morning.thread, path="app.g")
+        agent.end()
+    print("A tool of the provider that the person left is refused, also once the branch is open again", flush=True)
+
+
+PARTS = (pair, stops, ends, mixed)
 
 
 def one(part, profile, shots, where):
@@ -587,8 +732,8 @@ def exercise(tmp, shots, parts, keep):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--stand-in"]:
-        stand_in(Path(sys.argv[2]), sys.argv[3:])
+    if sys.argv[1:2] in (["--stand-in"], ["--codex"]):
+        (stand_in if sys.argv[1] == "--stand-in" else codex)(Path(sys.argv[2]), sys.argv[3:])
         sys.exit()
     tools()
     parser = argparse.ArgumentParser(description=__doc__)

@@ -24,6 +24,12 @@
 // turns resume. In a project's conversation the service checks the tools
 // that the harness says it gave the agent, and ends one that has more.
 //
+// A project's conversation is answered by Codex where the person chose it
+// (codex.swift). The service then tells Home whether each of the two can
+// answer, and never gives one's conversation to the other. Each has its own
+// session in a conversation. A turn whose conversation was given to the other
+// is stopped.
+//
 // It reads the harness's events as they come (--output-format stream-json
 // --verbose): each tool the agent uses becomes the thread's activity, in a
 // few plain words (activityWords), and the activity is cleared when the
@@ -54,11 +60,12 @@
 // For tests, GARDEN_AGENT_HARNESS names a program run in place of claude,
 // with claude's arguments: a stand-in that prints a stream's events and
 // says its answer with garden thread say; one that does not exist is no
-// harness found; GARDEN_AGENT_LIMITS sets a run's limits shorter.
-// garden boot passes both on to vzrun, and vzrun to the service.
+// harness found; GARDEN_AGENT_CODEX does the same for codex, and with only
+// the first there is no Codex; GARDEN_AGENT_LIMITS sets a run's limits
+// shorter. garden boot passes all on to vzrun, and vzrun to the service.
 import Foundation
 
-let agentName = "Claude"
+let agentName = "Claude", codexName = "Codex"
 let getClaude = "https://claude.com/claude-code"
 
 // The model and reasoning effort the harness is asked for, Opus at high
@@ -99,21 +106,22 @@ struct Harness {
     let why: String // when there is none
 }
 
-func findHarness(_ shellPath: String?) -> Harness {
-    if let named = ProcessInfo.processInfo.environment[harnessVariable] {
+func findHarness(_ shellPath: String?, _ program: String = "claude", _ variable: String = harnessVariable) -> Harness {
+    if let named = ProcessInfo.processInfo.environment[variable] {
         if FileManager.default.isExecutableFile(atPath: named) { return Harness(path: named, why: "") }
-        return Harness(path: nil, why: "\(harnessVariable) names \(named), which is no program")
+        return Harness(path: nil, why: "\(variable) names \(named), which is no program")
     }
+    if ProcessInfo.processInfo.environment[harnessVariable] != nil { return Harness(path: nil, why: "\(variable) names none") }
     for dir in (shellPath ?? "").split(separator: ":") {
-        let p = String(dir) + "/claude"
+        let p = String(dir) + "/" + program
         if FileManager.default.isExecutableFile(atPath: p) { return Harness(path: p, why: "") }
     }
     let home = NSHomeDirectory()
-    for p in [home + "/.local/bin/claude", home + "/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+    for p in [home + "/.local/bin/", home + "/.claude/local/", "/opt/homebrew/bin/", "/usr/local/bin/"].map({ $0 + program })
     where FileManager.default.isExecutableFile(atPath: p) {
         return Harness(path: p, why: "")
     }
-    return Harness(path: nil, why: "no claude on the login shell's PATH nor where its installers put it")
+    return Harness(path: nil, why: "no \(program) on the login shell's PATH nor where its installers put it")
 }
 
 // The person's login shell's PATH, as a terminal has it: the shell from the
@@ -247,11 +255,11 @@ func activityLine(_ s: String) -> String {
 // The prompt the harness is given for thread n, whose ref is branched from
 // base (AgentService.prepare).
 func agentPrompt(_ t: ThreadInfo, base: String) -> String {
-    let n = t.number
+    let n = t.number, name = agentName
     return """
         A person is writing to you in Garden Home, in thread \(n) (\(t.name)). The person watches Home while you work.
 
-        Read the thread with garden_thread_read (thread \(n)). Its last messages from the person are waiting for you: do what they ask, with the garden tools, and answer in the thread with garden_thread_say (thread \(n), author "\(agentName)"). Your answer on the output is not shown to the person; only what you say in the thread is.
+        Read the thread with garden_thread_read (thread \(n)). Its last messages from the person are waiting for you: do what they ask, with the garden tools, and answer in the thread with garden_thread_say (thread \(n), author "\(name)"). Your answer on the output is not shown to the person; only what you say in the thread is.
 
         - Home shows the person what you are doing as you go, from the tools you use: you need not say it. Keep what you say in the thread short and plain: a few sentences. Name the definitions and cells you touched.
         - A change to source is made in this thread's session, "\(t.session)", on its ref, "\(t.ref)", never on main. The thread was started from \(base): the ref was branched from \(base) and the session opened on it before you started (garden_src sessions lists it). Should the session be gone, open it again (open \(t.ref) \(t.session)), but only on a ref that exists: an open on a ref that does not exist gives an empty tree, so branch the ref from \(base) first (merge \(t.ref) \(base)). Home shows the session as it is written, so the person sees the work grow: put one definition at a time, or a few that belong together, in the order that reads well, a type before what uses it, each next to what it works with, and check the session as you go (check \(t.session)). Commit to the ref when the work stands (commit \(t.session) <message>); the session stays open. The person merges the thread when they like it.
@@ -265,12 +273,12 @@ func agentPrompt(_ t: ThreadInfo, base: String) -> String {
 
 // The prompt for thread n when it is the conversation of a project's
 // branch, whose files are in no source graph.
-func projectPrompt(_ t: ThreadInfo) -> String {
+func projectPrompt(_ t: ThreadInfo, name: String) -> String {
     let n = t.number
     return """
         A person is writing to you in Garden Home, in the conversation of a branch of their project, thread \(n) (\(t.name)). The person watches Home while you work.
 
-        Read the thread with garden_thread_read (thread \(n)). Its last messages from the person are waiting for you: do what they ask, and answer in the thread with garden_thread_say (thread \(n), author "\(agentName)"). Your answer on the output is not shown to the person; only what you say in the thread is.
+        Read the thread with garden_thread_read (thread \(n)). Its last messages from the person are waiting for you: do what they ask, and answer in the thread with garden_thread_say (thread \(n), author "\(name)"). Your answer on the output is not shown to the person; only what you say in the thread is.
 
         - The branch is a version of the project's files with saves of its own. The person lets agents edit this one branch and can stop that at any time. Four tools reach its files, all with thread \(n): garden_thread_files lists a folder, garden_thread_file reads a file and its revision, or some lines of a long one, garden_thread_edit replaces one piece of a file, garden_thread_save saves a whole file with the revision you read, or a new one without. Change a file with garden_thread_edit where you can: it leaves the rest as it is. Nothing else reaches them. garden_src is another tree, Garden's own source.
         - A constant such as const NAME str = blob "<id>" names an asset by its bytes. Before you change an asset, note the blob that a read of it gives, and afterwards replace it in each constant that has it by the blob that the save or edit gave you. Otherwise the program keeps the old bytes. A constant that names a path, as blob "./x.wgsl", needs no change.
@@ -295,18 +303,23 @@ final class Run {
     let turn: Turn
     let process: Process
     let events: FileHandle // non-blocking
+    let provider: UInt32
+    var name: String { provider == PROVIDER_CODEX ? codexName : agentName }
     var eventsOpen = true // the harness has not closed its output
     var pending: [UInt8] = []
     var result = "" // the stream's result event's text: the agent's output
     var activity = ""
-    let newId: String? // the session id given, kept once the run ended well
+    var newId: String? // a new session's id, kept once the run ended well: Claude Code is given it, Codex says it
+    let resumed: Bool
     var seen: UInt32 // the thread's messages that were looked at for the person's Stop
     let started: UInt64
     var lastEvent: UInt64 // the last bytes of the harness's output, or its start
     var stopped: String? = nil // why the service ended it
     var stoppedAt: UInt64 = 0
     var killAt: UInt64? = nil // once it was asked to end: when it is killed if it has not
-    init(thread: UInt32, project: Bool, turn: Turn, process: Process, events: FileHandle, newId: String?, seen: UInt32) {
+    init(thread: UInt32, project: Bool, turn: Turn, process: Process, events: FileHandle, provider: UInt32, newId: String?, resumed: Bool, seen: UInt32) {
+        self.provider = provider
+        self.resumed = resumed
         self.thread = thread
         self.project = project
         self.turn = turn
@@ -354,6 +367,9 @@ final class AgentService {
     let state: String // <home>/<name>.agent, or .agent.<pid> for a store the run throws away
     var c: Connection
     let harness: Harness
+    let codex: Codex? // none for no codex on this Mac
+    var codexWhy: String // why it cannot answer, empty when it can
+    var question: Codex.Question? = nil // whether it can, asked for a turn of its
     let shellPath: String?
     var runs: [UInt32: Run] = [:] // by thread, so a conversation has one turn at a time
     var firstSeen: [UInt32: UInt64] = [:] // when a thread was first seen waiting, for oldest first
@@ -362,7 +378,9 @@ final class AgentService {
     var activityRefusedSaid = false // the same for a thread's activity
     var unsaid: [UInt32: UInt32] = [:] // a thread's messages when the home took nothing said for a run: not given again while so
 
-    init(instance: Instance, connection: Connection, harness: Harness, shellPath: String?, state: String) {
+    init(instance: Instance, connection: Connection, harness: Harness, codex: Codex?, codexWhy: String, shellPath: String?, state: String) {
+        self.codex = codex
+        self.codexWhy = codexWhy
         self.instance = instance
         self.c = connection
         self.harness = harness
@@ -393,6 +411,9 @@ final class AgentService {
         _ = file(n)
         return files[n] != nil
     }
+
+    // Each provider has a session of its own in a conversation.
+    func sessionFile(_ n: UInt32, _ provider: UInt32) -> String { file(n) + (provider == PROVIDER_CODEX ? ".codex" : ".session") }
 
     func tried(_ n: UInt32) -> UInt32? {
         (try? String(contentsOfFile: file(n) + ".tried", encoding: .utf8)).flatMap { UInt32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -425,6 +446,10 @@ final class AgentService {
                 if !nameRefusedSaid { agentSay("the home shows no agent's name: \(e.message)") }
                 nameRefusedSaid = true
             }
+            do {
+                try threadProvider(c, PROVIDER_CLAUDE, why: harness.path != nil ? nil : "Claude Code is not installed on this Mac")
+                try threadProvider(c, PROVIDER_CODEX, why: codexWhy.isEmpty ? nil : codexWhy)
+            } catch let e as Failure where !e.lost { } // a home that shows no choice
             try stops(list)
             try leftovers(list)
             let now = DispatchTime.now().uptimeNanoseconds
@@ -436,7 +461,27 @@ final class AgentService {
             }
             for k in firstSeen.keys where !waiting.contains(where: { $0.number == k }) { firstSeen[k] = nil }
             waiting.sort { (firstSeen[$0.number]!, $0.number) < (firstSeen[$1.number]!, $1.number) }
+            // An answer is for a turn that starts now. Codex can be updated before a later one.
+            if runs.count == turnsMax || !waiting.contains(where: { $0.provider == PROVIDER_CODEX }) { question = nil }
             for t in waiting {
+                if t.provider == PROVIDER_CODEX {
+                    if runs.count == turnsMax { break }
+                    // Asked anew for every turn: the person may have signed in, or Codex was updated.
+                    if question == nil, let codex { question = Codex.Question(codex) }
+                    guard let now = codex == nil ? (model: nil, why: codexWhy) : question!.answer else { continue } // at a later pass
+                    question = nil
+                    if now.why != codexWhy { try? threadProvider(c, PROVIDER_CODEX, why: now.why.isEmpty ? nil : now.why) }
+                    codexWhy = now.why
+                    guard let model = now.model else {
+                        _ = try threadSay(c, thread: t.number, text: "Codex cannot answer: \(now.why). Nothing was sent to it, and no other agent was asked. "
+                            + "Write here again once it can, or press Use Claude Code.", author: "Garden", note: true)
+                        setTried(t.number, t.messages + 1)
+                        agentSay("thread \(t.number): a message waits for Codex, which cannot answer: \(now.why)")
+                        continue
+                    }
+                    try start(t, model)
+                    continue
+                }
                 if harness.path == nil {
                     _ = try threadSay(c, thread: t.number, text: "No agent answers here: Claude Code is not installed on this Mac (\(harness.why)). "
                         + "Install it from \(getClaude), then quit Garden and open it again.", author: "Garden", note: true)
@@ -462,7 +507,9 @@ final class AgentService {
     func stops(_ list: [ThreadInfo]) throws {
         for r in runs.values where r.stopped == nil {
             guard let t = list.first(where: { $0.number == r.thread }) else { continue }
-            if r.project && t.origin.isEmpty {
+            if r.project && t.provider != r.provider {
+                stop(r, "the person asked another agent to answer here")
+            } else if r.project && t.origin.isEmpty {
                 let why = try threadFilesResult(c, t.number, FILES_LIST, path: "").result
                 if why == -301 { stop(r, "the person stopped agents on this branch") }
                 if why == -302 { stop(r, "the branch was closed") }
@@ -548,31 +595,29 @@ final class AgentService {
         return base
     }
 
-    func start(_ t: ThreadInfo) throws {
+    // model is Codex's, for a turn of its.
+    func start(_ t: ThreadInfo, _ model: String? = nil) throws {
         let n = t.number
         let base = try prepare(t)
-        var sessionFlag: [String]
-        var newId: String? = nil
-        if let id = try? String(contentsOfFile: file(n) + ".session", encoding: .utf8) {
-            sessionFlag = ["--resume", id.trimmingCharacters(in: .whitespacesAndNewlines)]
-        } else {
-            newId = UUID().uuidString.lowercased()
-            sessionFlag = ["--session-id", newId!]
-        }
+        let provider = model == nil ? PROVIDER_CLAUDE : PROVIDER_CODEX
+        let held = (try? String(contentsOfFile: sessionFile(n, provider), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newId = held == nil && model == nil ? UUID().uuidString.lowercased() : nil
         let project = t.ref.isEmpty
-        let turn = try Turn.make(file(n) + ".turn", thread: n, messages: t.messages, author: agentName)
+        let turn = try Turn.make(file(n) + ".turn", thread: n, messages: t.messages, author: model == nil ? agentName : codexName, provider: provider)
         var server: [String: Any] = ["command": bundle + "/Contents/MacOS/garden",
                                      "args": ["mcp"] + (project ? ["project", "thread=\(n)"] : ["graph"]) + ["turn=" + turn.path, "-n", instance.name]]
         if let p = profile { server["env"] = ["GARDEN_PROFILE": p] }
         try JSONSerialization.data(withJSONObject: ["mcpServers": ["garden": server]], options: [.withoutEscapingSlashes, .sortedKeys])
             .write(to: URL(fileURLWithPath: file(n) + ".mcp.json"))
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: harness.path!)
-        p.arguments = ["-p", project ? projectPrompt(t) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
+        let program = model == nil ? harness.path! : codex!.path
+        p.executableURL = URL(fileURLWithPath: program)
+        p.arguments = model.map { codex!.arguments(model: $0, server: server, resume: held, prompt: projectPrompt(t, name: codexName)) }
+            ?? ["-p", project ? projectPrompt(t, name: agentName) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
                        "--mcp-config", file(n) + ".mcp.json", "--strict-mcp-config",
                        "--tools", "", "--allowedTools", (project ? projectTools : allowedTools).map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--disallowedTools", refusedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
-                       "--output-format", "stream-json", "--verbose"] + sessionFlag
+                       "--output-format", "stream-json", "--verbose"] + (held.map { ["--resume", $0] } ?? ["--session-id", newId!])
         p.currentDirectoryURL = URL(fileURLWithPath: state)
         let pipe = Pipe()
         p.standardInput = FileHandle.nullDevice
@@ -581,15 +626,15 @@ final class AgentService {
         p.standardError = FileHandle(forWritingAtPath: file(n) + ".err")
         FileManager.default.createFile(atPath: file(n) + ".out", contents: nil)
         do { try p.run() } catch {
-            agentSay("thread \(n): cannot run \(harness.path!): \(error)")
+            agentSay("thread \(n): cannot run \(program): \(error)")
             setTried(n, t.messages)
             turn.settle()
             return
         }
-        agentSay("thread \(n) (\(t.name)): a message waits; \(harness.path!) runs as pid \(p.processIdentifier)")
+        agentSay("thread \(n) (\(t.name)): a message waits; \(program) runs as pid \(p.processIdentifier)")
         let fd = pipe.fileHandleForReading.fileDescriptor
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) // read after its end, as much as is there
-        let r = Run(thread: n, project: project, turn: turn, process: p, events: pipe.fileHandleForReading, newId: newId, seen: t.messages)
+        let r = Run(thread: n, project: project, turn: turn, process: p, events: pipe.fileHandleForReading, provider: provider, newId: newId, resumed: held != nil, seen: t.messages)
         runs[n] = r
         try setActivity(r, "reading the thread")
     }
@@ -623,7 +668,31 @@ final class AgentService {
         }
     }
 
+    // One of codex exec --json. Its exec calls garden's tools, which are items
+    // of their own.
+    func codexEvent(_ r: Run, _ e: [String: Any]) throws {
+        switch e["type"] as? String {
+        case "thread.started": if !r.resumed { r.newId = e["thread_id"] as? String }
+        case "turn.failed", "error":
+            r.result = (e["error"] as? [String: Any])?["message"] as? String ?? e["message"] as? String ?? r.result
+        case "item.started", "item.completed":
+            let item = e["item"] as? [String: Any] ?? [:]
+            let kind = item["type"] as? String ?? "?", tool = item["tool"] as? String ?? ""
+            let known = codexItems.contains(kind) && (kind != "mcp_tool_call" || item["server"] as? String == "garden" || codexTools.contains(tool))
+                && (kind != "tool_call" || codexTools.contains(tool))
+            if !known && r.stopped == nil { stop(r, "Codex used something that no conversation about a project has: \(kind) \(tool)") }
+            if kind == "agent_message", let text = item["text"] as? String { r.result = text }
+            if kind == "mcp_tool_call" && e["type"] as? String == "item.started" {
+                let words = activityWords(tool.hasPrefix("garden_") ? String(tool.dropFirst(7)) : tool, item["arguments"] as? [String: Any] ?? [:])
+                agentSay("thread \(r.thread): \(words)")
+                if r.stopped == nil { try setActivity(r, words) }
+            }
+        default: break
+        }
+    }
+
     func event(_ r: Run, _ e: [String: Any]) throws {
+        if r.provider == PROVIDER_CODEX { return try codexEvent(r, e) }
         switch e["type"] as? String {
         case "system" where r.project && e["subtype"] as? String == "init":
             // What the harness says it gives the agent. A harness that took a
@@ -697,7 +766,7 @@ final class AgentService {
         runs[r.thread] = nil
         firstSeen[r.thread] = nil
         try r.turn.add("ended \(status)")
-        if status == 0, let id = r.newId { try? id.write(toFile: file(r.thread) + ".session", atomically: true, encoding: .utf8) }
+        if status == 0, let id = r.newId { try? id.write(toFile: sessionFile(r.thread, r.provider), atomically: true, encoding: .utf8) }
         if status != 0 { agentSay("thread \(r.thread): the harness ended with status \(status) (\(file(r.thread)).err)") }
         _ = try settle(r.turn, r)
     }
@@ -754,12 +823,12 @@ final class AgentService {
         } else if r == nil {
             again = true
             agentSay("thread \(n): an interrupted turn had changed nothing: the thread is given again if it waits")
-        } else if r!.newId == nil && status != "0" {
+        } else if r!.resumed && status != "0" {
             // The session may be one the harness can no longer resume.
             again = true
-            try? FileManager.default.removeItem(atPath: file(n) + ".session")
+            try? FileManager.default.removeItem(atPath: sessionFile(n, r!.provider))
             agentSay("thread \(n): the run that resumed its session failed and had changed nothing: a new session is given the thread")
-        } else if try status == "0" && !text.isEmpty && say(utf8Prefix(text, THREAD_TEXT_MAX), author: agentName, note: false) {
+        } else if try status == "0" && !text.isEmpty && say(utf8Prefix(text, THREAD_TEXT_MAX), author: r!.name, note: false) {
             agentSay("thread \(n): done; the agent had said nothing in the thread, so the harness's result was said for it")
         } else {
             note = "The agent could not answer" + (text.isEmpty ? " (status \(status ?? "?"))." : ". It said: " + utf8Prefix(text, 400))
@@ -845,6 +914,10 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     if let p = path { setenv("PATH", p, 1) }
     let harness = findHarness(path)
     agentSay(harness.path.map { "the harness is \($0)" } ?? "no harness: \(harness.why)")
+    let found = findHarness(path, "codex", codexVariable)
+    let codex = found.path.map { Codex(path: $0, state: state) }
+    let codexWhy = codex.map { $0.signedIn ? "" : Codex.signedOut } ?? "Codex is not installed on this Mac"
+    agentSay(codex.map { "Codex is \($0.path)" + (codexWhy.isEmpty ? "" : ": \(codexWhy)") } ?? "no Codex: \(found.why)")
     // A harness that outlived an earlier service does nothing more from here on.
     for name in (try? FileManager.default.contentsOfDirectory(atPath: state)) ?? [] where name.hasSuffix(".turn") {
         Turn.open(state + "/" + name)?.end()
@@ -857,7 +930,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     }
     var c = first
     agentSay("serving \(instance.name)")
-    let service = AgentService(instance: instance, connection: c, harness: harness, shellPath: path, state: state)
+    let service = AgentService(instance: instance, connection: c, harness: harness, codex: codex, codexWhy: codexWhy, shellPath: path, state: state)
     var lastPass: UInt64 = 0
     while agentEnding == 0 { // Bound: the instance's life
         do {

@@ -279,7 +279,7 @@ fn conversation pane ref files.Browser, w int, t int = {
             tests.leave t
             ui.again ()
           }
-        } else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+        } else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then if agents.missing (views.node pane.place.id).view then "Saved here. Its agent cannot answer." else "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
       }
       if bound then {
         ui.key 5000

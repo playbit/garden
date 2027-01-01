@@ -9,6 +9,55 @@ const LIMIT int = 64
 
 persist granted buffer LIMIT Grant
 
+-- Who answers a branch's conversation. One that is not here has Claude Code.
+type Choice = rec filesystem arr 16 byte, branch int, provider std.gateway.Provider
+
+persist chosen buffer LIMIT Choice
+
+const PROVIDERS int = 2
+
+-- What the agent service said of each provider since Home started, and why
+-- one cannot answer.
+type Ready = rec told bool, why buffer 128 byte
+
+global ready arr PROVIDERS Ready
+
+fn chosenby filesystem arr 16 byte, branch int -> std.gateway.Provider = {
+  for c in chosen {
+    if c.branch == branch && std.ap.equal c.filesystem filesystem then return c.provider
+  }
+  std.gateway.Claude
+}
+
+fn provider v int -> std.gateway.Provider = chosenby views.all[v].selector.filesystem views.all[v].selector.branch
+
+fn called p std.gateway.Provider -> str = match p {
+  std.gateway.Claude => "Claude Code"
+  std.gateway.Codex => "Codex"
+}
+
+fn maker p std.gateway.Provider -> str = match p {
+  std.gateway.Claude => "Anthropic"
+  std.gateway.Codex => "OpenAI"
+}
+
+-- What the person allowed was for the other provider, so both permissions
+-- end. They allow this one anew, with its name in the question.
+fn choose v int, p std.gateway.Provider = {
+  let s = views.all[v].selector
+  var left = buffer LIMIT Choice
+  for c in chosen {
+    if !(c.branch == s.branch && std.ap.equal c.filesystem s.filesystem) then push left c
+  }
+  if p != std.gateway.Claude then {
+    if left.len == LIMIT then return
+    push left Choice { s.filesystem, s.branch, p }
+  }
+  chosen = left
+  commit chosen
+  stop v
+}
+
 fn find filesystem arr 16 byte, branch int -> int = {
   for i in 0..granted.len {
     if granted[i].branch == branch && std.ap.equal granted[i].filesystem filesystem then return i
@@ -37,6 +86,7 @@ fn stop v int = {
 -- Take out one branch, or with closed every branch of its project that Home
 -- no longer finds there. A closed branch never opens again.
 fn keep out Grant, closed bool = {
+  if closed then forget out.filesystem
   var left = buffer LIMIT Grant
   for g in granted {
     let v = views.find { filesystem = g.filesystem, branch = g.branch }
@@ -47,6 +97,17 @@ fn keep out Grant, closed bool = {
   granted = left
   commit granted
   tests.prune ()
+}
+
+fn forget filesystem arr 16 byte = {
+  var left = buffer LIMIT Choice
+  for c in chosen {
+    let v = views.find { filesystem = c.filesystem, branch = c.branch }
+    if !(std.ap.equal c.filesystem filesystem && (v < 0 || views.all[v].closed)) then push left c
+  }
+  if left.len == chosen.len then return
+  chosen = left
+  commit chosen
 }
 
 -- Zero, or why an agent may not have the files of thread t's branch.
@@ -148,8 +209,15 @@ fn view v int = {
   use std.ui
   if !offered v then return
   let held = allowed v
+  var text = buffer 512 byte
+  if named v then {
+    data.addtext (ref text) (called (provider v))
+    data.addtext (ref text) (if held then " answers in the conversation, and can open and save this branch's files. It sends what it reads to " else " cannot open or save files here. If you let it, it answers in the conversation, gets this branch's files, and sends what it reads to ")
+    data.addtext (ref text) (maker (provider v))
+    data.addtext (ref text) "."
+  } else data.addtext (ref text) (if held then "An agent that answers in the conversation can open and save this branch's files. It sends what it reads to its maker's servers." else "Agents cannot open or save files here. If you let them, an agent that answers in the conversation gets this branch's files, and sends what it reads to its maker's servers.")
   ui.box { w = ui.FILL, padx = 20, pady = 8, gap = 8 } {
-    ui.para (if held then "An agent that answers in the conversation can open and save this branch's files. It sends what it reads to its maker's servers." else "Agents cannot open or save files here. If you let them, an agent that answers in the conversation gets this branch's files, and sends what it reads to its maker's servers.") look.colors.quiet
+    ui.para text look.colors.quiet
     if held then {
       if look.button 57 "Stop Agents" false then {
         stop v
@@ -168,30 +236,45 @@ fn offer v int = {
 }
 
 -- Over the composer of the branch's conversation: who gets what is written
--- there, what an agent may do, and the same buttons as on the branch's page.
--- The agent chose its name itself, so it has a line of its own.
+-- there, what it may do, and the same buttons as on the branch's page.
+-- An agent that connects without the service chose its name itself, so
+-- that has a line of its own.
 fn permits v int = {
   use std.ui
   if !offered v then return
   let held = allowed v
   let t = views.thread v
+  let p = provider v
+  let state = ref ready[int (u32 p)]
   var text = buffer 512 byte
   if held then {
-    data.addtext (ref text) "Agents can open and save the files of "
+    data.addtext (ref text) (if named v then called p else "Agents")
+    data.addtext (ref text) " can open and save the files of "
     data.addtext (ref text) views.all[v].name
     data.addtext (ref text) (tests.left v)
   } else {
     if t >= 0 && data.waiting t > 0 then data.addtext (ref text) "No agent has answered this. "
-    data.addtext (ref text) "Agents cannot open this branch. If you let them edit, they get this conversation and the files of "
+    data.addtext (ref text) (if named v then called p else "Agents")
+    data.addtext (ref text) (if named v then " cannot open this branch. If you let it edit, it gets this conversation and the files of " else " cannot open this branch. If you let them edit, they get this conversation and the files of ")
     data.addtext (ref text) views.all[v].name
-    data.addtext (ref text) ", and send what they read to their makers."
+    data.addtext (ref text) (if named v then ", and sends what it reads to " else ", and send what they read to ")
+    data.addtext (ref text) (if named v then maker p else "their makers")
+    data.addtext (ref text) "."
   }
   ui.para text look.colors.quiet
-  if data.agent.len > 0 && !data.same data.agent llm.AGENT then {
+  if !state.told && data.agent.len > 0 && !data.same data.agent llm.AGENT then {
     var name = buffer 64 byte
     data.add (ref name) "Connected: "
     data.add (ref name) data.agent
     ui.para name look.colors.quiet
+  }
+  if missing v then {
+    var line = buffer 512 byte
+    data.addtext (ref line) (called p)
+    data.addtext (ref line) " cannot answer: "
+    data.addtext (ref line) state.why
+    data.addtext (ref line) "."
+    ui.para line look.colors.quiet
   }
   ui.box { row = true, w = ui.FILL, gap = 8 } {
     if held then {
@@ -201,8 +284,22 @@ fn permits v int = {
       }
       tests.buttons v
     } else offer v
+    let other = if p == std.gateway.Claude then std.gateway.Codex else std.gateway.Claude
+    if state.told && tests.person 64 (if other == std.gateway.Codex then "Use Codex" else "Use Claude Code") then {
+      choose v other
+      ui.again ()
+    }
   }
 }
 
+-- Whether Home knows who would answer: the service runs, or the person chose.
+fn named v int -> bool = ready[int (u32 (provider v))].told || provider v != std.gateway.Claude
+
+-- Whether the service said that the branch's provider cannot answer.
+fn missing v int -> bool = ready[int (u32 (provider v))].why.len > 0
+
 -- Under the composer: who gets what is written there.
-fn reader v int -> str = if allowed v then "Agents can read and answer this" else "Kept on this computer"
+fn reader v int -> str = if !allowed v then "Kept on this computer" else match provider v {
+  std.gateway.Claude => if named v then "Claude Code can read and answer this" else "Agents can read and answer this"
+  std.gateway.Codex => "Codex can read and answer this"
+}
