@@ -26,8 +26,12 @@ stops the batch there.
 Exit 0 if every test passed, 1 if one failed or was refused by the compiler,
 and 2 if that is not known for all: the run could not start, or an output or
 the result did not arrive. 2 comes before 1.
+
+A test is judged by its own cell. A cell it starts can fail unseen, so a pass
+says nothing of those. The result has an estimate of how many there were.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -49,7 +53,7 @@ import traceback
 import programs
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / "_build/firecracker/bundle"
+KERNEL = ROOT / "_build/linux-firecracker/Image"
 STATE = Path("~/Library/Caches/garden-tests").expanduser()
 PLACE = "garden-tests"  # under the home directory of a host
 LINE = "gateway=0 first=1 -- /supervise /root"
@@ -65,11 +69,9 @@ STATES = {"n": "not run", "p": "passed", "f": "failed", "u": "unknown"}
 
 # What the rules of requirement() cannot tell. A new test that belongs here is
 # refused at its start or fails until somebody adds it.
-BLOBS = "it needs blobs, such as fonts, that a plain worker does not have"
 OTHERS = "cells that it starts print part of what its file says, and a test is judged by its own cell's log"
 UNDECLARED = "it prints more than its file says"
 ELSEWHERE = {f"tests.{name}.main": why for why, names in {
-    BLOBS: "blend_modes compiler.assets llm_gguf llm_tok press_clicks scene_bars scene_motion scene_states scene_surface ui_canvas ui_edit ui_fields",
     OTHERS: "home_link ping",
     UNDECLARED: "scene_late spawn_bench",
     "it takes more than ten minutes on one vCPU": "pair_middle",
@@ -189,6 +191,50 @@ def requirement(tree, root, deps):
     if sum(len(line) // 256 + 1 for line in said) > 32:
         return "it prints more than the 32 lines that a cell's log keeps"
     return None
+
+
+def blobs(tree, rows):
+    """Which of (root, deps) have blob constants. Only init and Source can give
+    a program those. lang takes 0.1 s of CPU for each, so what it said of a
+    program is kept under its code hash."""
+    path = STATE / "blobs.json"
+    try:
+        known = json.loads(path.read_text())
+    except (OSError, ValueError):
+        known = {}
+    asked = {deps.split()[0]: root for root, deps in rows if deps.split()[0] not in known}
+
+    def ask(root):
+        done = subprocess.run([programs.LANG, "assets", tree, root], capture_output=True, text=True)
+        if done.returncode:
+            raise Incomplete(f"lang does not say which blobs {root} needs: {done.stderr.strip()}")
+        return bool(done.stdout.strip())
+
+    if asked:
+        with ThreadPoolExecutor(4) as pool:
+            known |= zip(asked, pool.map(ask, asked.values()))
+        write(path, json.dumps(known).encode())
+    return {root for root, deps in rows if known[deps.split()[0]]}
+
+
+def excluded(tree, rows):
+    """Why each test that a plain worker cannot run is not for one. rows are
+    roots with what lang said of them. The worker's compiler says what is
+    wrong with one that lang refused."""
+    why = {root: said for root, deps in rows if deps and (said := requirement(tree, root, deps))}
+    needy = blobs(tree, [(root, deps) for root, deps in rows if deps and root not in why])
+    return why | {root: "it needs blobs, such as fonts, that the worker does not have" for root in needy}
+
+
+def write(path, data):
+    """Whole or not at all. Only a cache, so one that cannot be written is left."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        part = path.with_name(f"{path.name}.{os.getpid()}")
+        part.write_bytes(data)
+        part.replace(path)
+    except OSError as error:
+        print(f"test-batch: {path} is not kept: {error}", file=sys.stderr)
 
 
 def candidates(tree):
@@ -459,13 +505,7 @@ class Held:
             return None
 
     def write(self, source):
-        try:
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            part = self.path.with_name(f"{self.path.name}.{os.getpid()}")
-            part.write_bytes(source)
-            part.replace(self.path)
-        except OSError as error:
-            print(f"test-batch: cannot note what the worker holds: {error}", file=sys.stderr)
+        write(self.path, source)
 
 
 def make_job(args, chain, link, source, base, objects, tests):
@@ -551,15 +591,12 @@ def run(args, connect=Link):
             roots = candidates(tree)
         if not roots or len(set(roots)) < len(roots):
             raise Incomplete("name each test once, or give --all")
-        wanted = []
-        for root, deps in zip(roots, check(tree, Path(tmp), roots)):
-            # The worker's compiler says what is wrong with one that lang refused.
-            if deps and (why := requirement(tree, root, deps)):
-                if not args.all:
-                    raise Incomplete(f"{root} needs another environment: {why}")
-                report["excluded"][root] = why
-                continue
-            wanted.append((root, bytes.fromhex("".join(deps.split()[:2])) if deps else bytes(64)))
+        rows = list(zip(roots, check(tree, Path(tmp), roots)))
+        report["excluded"] = excluded(tree, rows)
+        for root, why in report["excluded"].items():
+            if not args.all:
+                raise Incomplete(f"{root} needs another environment: {why}")
+        wanted = [(root, bytes.fromhex("".join(deps.split()[:2])) if deps else bytes(64)) for root, deps in rows if root not in report["excluded"]]
         source = b"src/" + native.frames(tree)
     if len(wanted) > TESTS_MAX or len(source) > TREE_MAX:
         raise Incomplete(f"a batch has at most {TESTS_MAX} tests and {TREE_MAX} bytes of source, not {len(wanted)} and {len(source)}")
@@ -603,7 +640,7 @@ def show(report):
         print(f"excluded {root}: {why}")
     for test in report["tests"]:
         others = test.get("others")
-        print(f"{test['state']:8} {test['root']}" + (f", and {others} cells it started, which nobody judged" if others else ""))
+        print(f"{test['state']:8} {test['root']}" + (f", judged by its own cell alone. It started about {others} more" if others else ""))
     if report["status"] and report["said"]:
         print("\n".join("  | " + line for line in report["said"].split("batch: source ")[0].splitlines()))
     counts, link = {}, report["link"]
@@ -650,17 +687,17 @@ exec python3 garden host "$@"
 
 def up(args):
     chain = toolchain()
-    if not (BUNDLE / "SHA256SUMS").exists():
-        raise Incomplete("no boot media: run gmake firecracker")
+    if not KERNEL.exists():
+        raise Incomplete("no kernel: run gmake firecracker")
     where = home(chain)
     system = shell(args.host, "uname -s", stdout=subprocess.PIPE, text=True).stdout.strip()
     if system not in ("Darwin", "Linux"):
         raise Incomplete(f"{args.host} does not answer as a Mac or a Linux machine does")
     with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
         tmp = Path(tmp)
-        for name in ("Image", "run.py", "agentport.py", "boots.py", "garden"):
-            shutil.copy(BUNDLE / name, tmp)
-        shutil.copy(ROOT / "host/firecracker/lease.py", tmp)
+        shutil.copy(KERNEL, tmp)
+        for name in ("run.py", "agentport.py", "boots.py", "garden", "lease.py"):
+            shutil.copy(ROOT / "host/firecracker" / name, tmp)
         image(tmp / "tests.cpio", chain)
         options = args.run
         if system == "Darwin":  # Virtualization in Firecracker's place
@@ -721,7 +758,9 @@ def listed(args):
     with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
         tree = snapshot(args.tree.resolve(), Path(tmp) / "source")
         roots = candidates(tree)
-        rows = [(root, requirement(tree, root, deps) if deps else "lang refuses it") for root, deps in zip(roots, check(tree, Path(tmp), roots))]
+        rows = list(zip(roots, check(tree, Path(tmp), roots)))
+        why = excluded(tree, rows)
+    rows = [(root, why.get(root) if deps else "lang refuses it") for root, deps in rows]
     for root, why in rows:
         print(f"{root}: {why}" if why else root)
     print(f"{sum(not why for _, why in rows)} of {len(rows)} can run on a plain worker", file=sys.stderr)

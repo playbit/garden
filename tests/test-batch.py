@@ -65,7 +65,7 @@ class Workers:
 
     def __init__(self, host):
         self.host, self.chain = host, tb.toolchain()
-        tb.PLACE = "garden-tests-check-" + uuid.uuid4().hex[:8]
+        tb.PLACE = "garden-check-" + uuid.uuid4().hex[:6]
 
     def shell(self, command, ok=True):
         r = tb.shell(self.host, command, capture_output=True, text=True, timeout=120)
@@ -141,9 +141,10 @@ def failures(trial, tree):
     # What is incomplete comes before what failed.
     said = trial.batch("more output than the log holds", [loud, code], 2, ["unknown", "failed"], range(2))["said"]
     assert "loud.main unknown: its output is not all there" in said, said
-    # A test is judged by its own cell. The result counts those it does not judge.
+    # A test is judged by its own cell, so child passes though its child faults.
+    # The result has an estimate of the cells that nobody judged.
     report = trial.batch("tests that start cells", ["batch.child.main", "batch.reused.main", good], 0, ["passed"] * 3, range(3))
-    assert [t["others"] for t in report["tests"]] == [1, 2, 0], report
+    assert [t["others"] > 0 for t in report["tests"]] == [True, True, False], report
     said = trial.batch("a refused start", [good, code], 2, ["not run"] * 2, [], "--test-memory", "1")["said"]
     assert "its start was refused with -1" in said, said
     file = tree / "tests/tree.g"

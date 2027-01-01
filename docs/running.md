@@ -2355,6 +2355,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 
 | Concern | Tests and setups |
 |---|---|
+| G tests on a worker elsewhere | `python3 tools/test-batch.py run -n HOST math names tree` compiles and runs them there. `python3 tests/test-batch.py` checks the command itself on this Mac. [Set up, limits and excluded tests](test-batch.md) |
 | Native G compiler | [Run the paired program and linker suites](#native-g-compiler). [Plan](native_compiler_plan.md) · [Build and execution measurements](measurements/current/native-builds.md) |
 | ABI, scheduling, faults | `hello`, `fault`, `wait`, `memory`, `readonly`, `codewrite`. Run `./run.sh incognito=1 _build/tests/runtime.bin` to check the shared exports. Only the child that writes the RX page should fault. The parent checks the bytes again and exits 0. Run `ping` with `pong` for a shared object and round trips. [Hand-off with and without the Display](../tests/handoff.c) · [Pause](../tests/pause.c) · [A WAIT with a deadline](../tests/waituntil.c) |
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. `gmake test-host` runs this under ASan and UBSan. [Byte stream and invariants](../bedrock/test/cap_test.c) |

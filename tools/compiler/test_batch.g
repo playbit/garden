@@ -8,34 +8,42 @@
 -- source from the one held here, and the tests to run. Support that the
 -- worker holds already is left out. Each change is where to copy from in the
 -- held source, how much, how much new text follows, and that text.
-const SUPPORT int = 0 -- bytes of support objects, 0 for those held
-const PATH int = 4 -- bytes of the path before the source
-const CHANGES int = 8 -- bytes of changes
-const SIZE int = 12 -- of the path and the source they make
+-- bytes of support objects, 0 for those held
+const SUPPORT int = 0
+-- bytes of the path before the source
+const PATH int = 4
+-- bytes of changes
+const CHANGES int = 8
+-- of the path and the source they make
+const SIZE int = 12
 const TESTS int = 16
 const WORKERS int = 20
 const COMPILE_SECONDS int = 24
 const TEST_MS int = 28
 const BUDGET_MIB int = 32
-const HOLD int = 36 -- 1 when later jobs are changes to this source
-const BASE_HASH int = 40 -- of the path and source held, or zeros to use none
-const TREE_HASH int = 72 -- of those made
+-- 1 when later jobs are changes to this source
+const HOLD int = 36
+-- of the path and source held, or zeros to use none
+const BASE_HASH int = 40
+-- of those made
+const TREE_HASH int = 72
 const SUPPORT_HASH int = 104
-const NONCE int = 136 -- 16 bytes, so that no two jobs have one hash
-const TOOLCHAIN int = 152 -- 64 digits
+-- 16 bytes, so that no two jobs have one hash
+const NONCE int = 136
+-- 64 digits
+const TOOLCHAIN int = 152
 const HEADER int = 216
-
 -- A test is the code and boot hashes lang found, then its name.
 const WANT int = 64
-
 const MIB int = 1048576
 const OUTPUT_MAX int = 1000
-const LOG_MAX int = 32 * 255 -- what fold gets into a log
-const TESTS_MAX int = 96 -- as tools/test-batch.py has it. A channel holds no more names
+-- what fold gets into a log
+const LOG_MAX int = 32 * 255
+-- as tools/test-batch.py has it. A channel holds no more names
+const TESTS_MAX int = 96
 const TREE_MAX int = 16 * 1024 * 1024
 const STORE_MAX int = 48 * 1024 * 1024
 const JOB_MAX int = 48 * 1024 * 1024
-
 -- What outlives a batch, beside the source. The store has this head, an index
 -- of binaries under SHA-256 keys, then the support objects and the binaries.
 const HELD_SUPPORT int = 0
@@ -48,11 +56,9 @@ const INDEX int = 4096
 const ENTRY int = 48
 const ENTRIES_MAX int = 2048
 const DATA int = 106496
-
 -- The held source and the store pass from batch to batch. A supervisor that
 -- dies does not give them back, and the next one starts with empty ones.
 type Kept = rec tree opt cap Memory, store opt cap Memory
-
 type Job = rec
   runner wchan Ask,
   input cap Memory,
@@ -60,20 +66,32 @@ type Job = rec
   back wchan Kept,
   kept Kept,
   compiler arr 32 byte
-
 -- An unfinished test is Lost, one that never started NotRun. Either makes
 -- the batch incomplete.
 const NOT_RUN int = 0
 const PASSED int = 1
 const FAILED int = 2
 const LOST int = 3
-
 -- Only the first cell can start a program of its own. It runs a test for the
 -- supervisor and says how that exact cell ended, with its log. An index below
 -- zero refused the start.
-type Ask = rec image cap Memory, size int, place int, budget int, ms int, reply wchan Ran
-type Ran = rec index int, incarnation u64, code int, expired bool, us int, logged int, log opt cap Memory, others int -- others is how many cells the test started
-
+type Ask = rec
+  image cap Memory,
+  size int,
+  place int,
+  budget int,
+  ms int,
+  reply wchan Ran
+-- others is how many cells the test started
+type Ran = rec
+  index int,
+  incarnation u64,
+  code int,
+  expired bool,
+  us int,
+  logged int,
+  log opt cap Memory,
+  others int
 type Test = rec
   state int,
   offset int,
@@ -84,23 +102,17 @@ type Test = rec
   incarnation u64,
   us int,
   others int
-
 type Run = rec
   tests arr 96 Test,
   names arr 96 batch.Name,
   count int,
   compiled int
-
 fn equal a str, b str -> bool = {
   if a.len != b.len then return false
   for i in 0..a.len { if a[i] != b[i] then return false }
   true
 }
-
-fn say out ref buffer byte, text str = {
-  for b in text { push out b }
-}
-
+fn say out ref buffer byte, text str = { for b in text { push out b } }
 fn number out ref buffer byte, n int = {
   var digits = arr 20 byte
   var i = 20
@@ -114,16 +126,13 @@ fn number out ref buffer byte, n int = {
   if n < 0 then push out 45
   say out digits[i..20]
 }
-
 fn hex out ref buffer byte, bytes str = {
   for b in bytes {
     push out "0123456789abcdef"[int b / 16]
     push out "0123456789abcdef"[int b % 16]
   }
 }
-
 fn frame source str, pos int -> int = (8 + int (load u32 source pos) + int (load u32 source (pos + 4)) + 7) / 8 * 8
-
 -- Where the file is in the source, or -1.
 fn find source str, path str -> int = {
   var pos = 0
@@ -134,7 +143,6 @@ fn find source str, path str -> int = {
   }
   -1
 }
-
 -- What a test's file says that it prints. False when it says nothing, or more
 -- than a log keeps.
 fn expected source str, name str, out ref buffer byte -> bool = {
@@ -148,9 +156,7 @@ fn expected source str, name str, out ref buffer byte -> bool = {
   let start = place + 8 + int (load u32 source place)
   sys.home.versions.lines.said source[start..start + int (load u32 source (place + 4))] out && out.len > 0
 }
-
 fn held disk str, place int -> int = int (load u64 disk place)
-
 -- Where the binary under key is and its size, or zeros.
 fn lookup disk str, key arr 32 byte -> int, int = {
   for i in 0..held disk COUNT {
@@ -159,7 +165,6 @@ fn lookup disk str, key arr 32 byte -> int, int = {
   }
   0, 0
 }
-
 fn enter disk view byte, key arr 32 byte, offset int, size int = {
   let count = held disk COUNT
   if count == ENTRIES_MAX then return
@@ -169,7 +174,6 @@ fn enter disk view byte, key arr 32 byte, offset int, size int = {
   store disk (place + 40) (u64 size)
   store disk COUNT (u64 (count + 1))
 }
-
 -- Returns where the image is, or 0 without room.
 fn keep disk view byte, image str -> int = {
   let place = held disk USED
@@ -178,21 +182,17 @@ fn keep disk view byte, image str -> int = {
   store disk USED (u64 ((place + image.len + 15) / 16 * 16))
   place
 }
-
 fn keyed first str, second str -> arr 32 byte = {
   var both = buffer byte
   say both first
   say both second
   sha256 both[0..both.len]
 }
-
 fn asker wanted rchan batch.Name, ask wchan batch.Name = {
   for name in wanted { try send ask name }
 }
-
 -- The compiler's own trouble is no program's fault (batch.run).
 fn trouble why str -> bool = why.len >= 18 && equal why[0..18] "the compiler cell "
-
 fn report out ref buffer byte, name str, state str, why str = {
   say out "batch: "
   say out name
@@ -202,7 +202,6 @@ fn report out ref buffer byte, name str, state str, why str = {
   say out why
   if why.len == 0 || why[why.len - 1] != 10 then push out 10
 }
-
 -- A binary is run only if it is the program that lang checked here before.
 fn admit run ref Run, i int, disk str, wants str, notes ref buffer byte = {
   let test = run.tests[i]
@@ -213,7 +212,6 @@ fn admit run ref Run, i int, disk str, wants str, notes ref buffer byte = {
     run.tests[i].size = 0
   }
 }
-
 -- Keep what a compiler made, or say why there is nothing.
 fn settle run ref Run, answer batch.Answer, key arr 32 byte, disk view byte, notes ref buffer byte = {
   let i = int answer.id
@@ -237,10 +235,10 @@ fn settle run ref Run, answer batch.Answer, key arr 32 byte, disk view byte, not
     report notes name.bytes[0..name.size] "refused" bytes[0..answer.size]
   }
 }
-
 -- Compile what is not kept. One cell reads the source, and each program
 -- compiles in a cell of its own, workers at once.
 -- prefix is the digests of the support and the source.
+-- An output is a Memory of the largest program's size, so let none wait.
 fn build run ref Run, header str, source cap Memory, length int, disk view byte, prefix str, notes ref buffer byte = {
   let workers = int (load u32 header WORKERS)
   let seconds = int (load u32 header COMPILE_SECONDS)
@@ -274,11 +272,12 @@ fn build run ref Run, header str, source cap Memory, length int, disk view byte,
   let jobs, queue = channel batch.Request
   let answers, results = channel batch.Answer 96
   var running = arr 16 opt task int
-  for i in 0..workers { running[i] = Some (spawn coro batch.worker (clone queue) (clone answers) seconds) }
+  for i in 0..workers {
+    running[i] = Some (spawn coro batch.worker (clone queue) (clone answers) seconds)
+  }
   drop queue
   var keys = arr 96 arr 32 byte
   for item in prepared {
-    -- An output is a Memory of the largest program's size, so let none wait.
     loop {
       select {
         recv results message => {
@@ -305,7 +304,7 @@ fn build run ref Run, header str, source cap Memory, length int, disk view byte,
   drop jobs
   drop answers
   let _ = await asking
-  for answer in results { 
+  for answer in results {
     let id = int answer.id
     settle run answer keys[id] disk notes
   }
@@ -317,7 +316,6 @@ fn build run ref Run, header str, source cap Memory, length int, disk view byte,
     if test.size > 0 then enter disk (keyed prefix name.bytes[0..name.size]) test.offset test.size
   }
 }
-
 -- The text a cell printed is the log's, if none of its 32 chunks was lost.
 -- Bedrock's own words about the cell are kept apart from it.
 fn judge test ref Test, ran ref Ran, want str, name str, notes ref buffer byte = {
@@ -357,7 +355,6 @@ fn judge test ref Test, ran ref Ran, want str, name str, notes ref buffer byte =
   report notes name (if test.state == LOST then "unknown" else "failed") why[0..why.len]
   say notes all[(if all.len > OUTPUT_MAX then all.len - OUTPUT_MAX else 0)..all.len]
 }
-
 -- Have one test run, once.
 fn execute runner wchan Ask, test ref Test, place int, disk str, ms int, budget int, want str, name str, notes ref buffer byte = {
   let image = try memcreate (batch.pages test.size)
@@ -384,7 +381,6 @@ fn execute runner wchan Ask, test ref Test, place int, disk str, ms int, budget 
   test.others = ran.others
   judge test ran want name notes
 }
-
 -- Take the job's support and make its source in tree, which has the size the
 -- job says. Returns false if this worker does not hold what the job builds on.
 -- The client is told what is held and sends the rest. No test has started.
@@ -433,7 +429,6 @@ fn receive input str, disk view byte, held_tree view byte, tree view byte -> boo
   }
   true
 }
-
 -- The log keeps a cell's last 32 lines of up to 256 bytes. Fold the text into
 -- whole ones, with a vertical tab for each newline.
 fn fold text str = {
@@ -450,9 +445,10 @@ fn fold text str = {
   }
   if n > 0 then print line[0..n] "\n"
 }
-
 -- Details of what did not pass, cut to the room that the tests leave, then
 -- the tests. 96 of them take 20 of the 32 lines, so they are always there.
+-- Each of the two texts can leave its last line short, and a word about
+-- what was cut takes the room of a third.
 fn summary run ref Run, compiler str, header str, disk str, notes str, status int, times str = {
   var out = buffer byte
   say out "batch: source "
@@ -490,8 +486,6 @@ fn summary run ref Run, compiler str, header str, disk str, notes str, status in
   say out "batch: end "
   number out status
   push out 10
-  -- Each of the two texts can leave its last line short, and a word about
-  -- what was cut takes the room of a third.
   let room = LOG_MAX - out.len - 3 * 255
   var details = buffer byte
   if notes.len > room then {
@@ -501,7 +495,6 @@ fn summary run ref Run, compiler str, header str, disk str, notes str, status in
   fold details[0..details.len]
   fold out[0..out.len]
 }
-
 -- One batch. Exits with 0 if every test passed, 1 if one failed, and 2 if
 -- one did not run or how it ended is not known.
 fn supervise given Job = {
@@ -521,7 +514,6 @@ fn supervise given Job = {
   try send job.back Kept { Some source, Some store }
   exit status
 }
-
 -- Why nothing started, to a client that can do something about it.
 fn decline header str, disk str, why str = {
   var out = buffer byte
@@ -538,7 +530,6 @@ fn decline header str, disk str, why str = {
   push out 10
   fold out[0..out.len]
 }
-
 fn work job ref Job, input str, held_tree view byte, disk view byte, began MonoTime -> int = {
   let header = input[0..HEADER]
   if !equal header[TOOLCHAIN..HEADER] toolchain.DIGEST then {
@@ -605,7 +596,6 @@ fn work job ref Job, input str, held_tree view byte, disk view byte, began MonoT
   summary run job.compiler header disk notes[0..notes.len] status times[0..times.len]
   status
 }
-
 -- The agent port's records (cell/agent.h).
 const PING u32 = 1
 const STOP u32 = 4
@@ -625,20 +615,17 @@ const LOG_DATA u32 = 127
 const COMPLETED u32 = 129
 const WATCH u32 = 64
 const RECORD_MAX int = 1048576
-
 -- How long a client that stopped sending its job keeps others from sending
 -- theirs, and how long the worker stays up with nothing to do.
 const SENDING Duration = 10sec
 const IDLE Duration = 3600sec
-
 const INVALID int = -1
 const BUSY int = -7
 const NO_BINARY int = -32
-
 global packet arr 1048584 byte
-
 type Target = rec cell u32, reserved u32, incarnation u64
-
+-- when a client last sent some of a job, or a batch ended
+-- a slot's incarnation when last looked at
 type State = rec
   authority cap Instance,
   image cap Memory,
@@ -663,14 +650,13 @@ type State = rec
   total int,
   have int,
   ready bool,
-  touched MonoTime, -- when a client last sent some of a job, or a batch ended
+  touched MonoTime,
   hash arr 32 byte,
   live bool,
   watched bool,
   target Target,
   fresh bool,
-  starts arr 128 u64 -- a slot's incarnation when last looked at
-
+  starts arr 128 u64
 fn emit out wchan arr byte, kind u32, payload str = {
   var chunk = arr 4000 byte
   store chunk 0 kind
@@ -684,11 +670,8 @@ fn emit out wchan arr byte, kind u32, payload str = {
     pos = end
   }
 }
-
 type Done = rec kind u32, reserved u32, result int
-
 fn done s ref State, kind u32, result int = emit (clone s.out) DONE (encode Done { kind, 0, result })
-
 -- Dropping its task would drop the cell, and so end it.
 fn watch owner cell, ended wchan int -> int = {
   let status = await owner
@@ -696,7 +679,6 @@ fn watch owner cell, ended wchan int -> int = {
   try send ended code
   code
 }
-
 -- A piece of a job. The one after its last names it by its hash. Several
 -- clients can share the port, and the answer BUSY says that another's job is
 -- on its way or running.
@@ -742,8 +724,10 @@ fn upload s ref State, payload str = {
   }
   done s PUSH result
 }
-
 -- A job runs at most once: its START takes it.
+-- One batch runs at a time, so all of them use one heap and one store.
+-- A client that lost its link before STARTED looks for its batch here, as
+-- an ended cell has no name. Not to be found says nothing: the log is short.
 fn start s ref State, payload str = {
   if s.live then {
     done s START BUSY
@@ -761,7 +745,6 @@ fn start s ref State, payload str = {
   s.upload = None
   s.ready = false
   s.have = 0
-  -- One batch runs at a time, so all of them use one heap and one store.
   let opened, heap, data = std.instance.spaces s.authority "batch"
   if opened != 0 then {
     done s START opened
@@ -779,16 +762,16 @@ fn start s ref State, payload str = {
   s.fresh = true
   s.watched = load u32 payload 32 & WATCH != 0
   s.target = Target { u32 index, 0, incarnation }
-  -- A client that lost its link before STARTED looks for its batch here, as
-  -- an ended cell has no name. Not to be found says nothing: the log is short.
   print "batch: started " label " " index " " incarnation "\n"
   s.batching = Some (spawn coro watch (try child) (clone s.ended))
   emit (clone s.out) STARTED (encode s.target)
   done s START index
 }
-
-type Launch = rec assets opt cap Memory, heap opt cap Space, data opt cap Space, job opt Job
-
+type Launch = rec
+  assets opt cap Memory,
+  heap opt cap Space,
+  data opt cap Space,
+  job opt Job
 fn cells s ref State = {
   var page = arr 4096 byte
   var next = u64 0
@@ -802,13 +785,8 @@ fn cells s ref State = {
   }
   done s CELLS total
 }
-
 fn record s ref State, kind u32, payload str = {
-  if kind == PING && payload.len == 8 then emit (clone s.out) PONG payload
-  else if kind == PUSH && payload.len > 16 then upload s payload
-  else if kind == START && payload.len == 272 then start s payload
-  else if kind == CELLS && payload.len == 0 then cells s
-  else if (kind == LOG || kind == STOP || kind == FORGET) && payload.len == 16 then {
+  if kind == PING && payload.len == 8 then emit (clone s.out) PONG payload else if kind == PUSH && payload.len > 16 then upload s payload else if kind == START && payload.len == 272 then start s payload else if kind == CELLS && payload.len == 0 then cells s else if (kind == LOG || kind == STOP || kind == FORGET) && payload.len == 16 then {
     let target = try decode Target payload
     var result = INVALID
     if kind == STOP then result = std.instance.stop s.authority (int target.cell) target.incarnation
@@ -833,7 +811,6 @@ fn record s ref State, kind u32, payload str = {
     emit (clone s.out) ERROR row
   }
 }
-
 fn completed s ref State = {
   let ended = s.code
   let code = try ended
@@ -846,7 +823,7 @@ fn completed s ref State = {
       s.tree = kept.tree
       s.store = kept.store
     }
-    default => {}
+    default => { }
   }
   if !s.watched then return
   var row = arr 32 byte
@@ -855,12 +832,11 @@ fn completed s ref State = {
   store row 24 (u64 1)
   emit (clone s.out) COMPLETED row
 }
-
 type Grants = rec assets opt cap Memory, heap opt cap Space, data opt cap Space
-
 -- A test's label is its place in the batch, so all batches use the same few
 -- heaps and stores. That is right only for programs that commit nothing. The
 -- client refuses the others, by the writer flag lang gives.
+-- What started before a batch's first test compiled for it.
 fn begin s ref State, given Ask = {
   var ask = given
   var label = buffer byte
@@ -868,13 +844,12 @@ fn begin s ref State, given Ask = {
   number label ask.place
   let opened, heap, data = std.instance.spaces s.authority label[0..label.len]
   var grants = Grants { None, heap, data }
-  -- What started before a batch's first test compiled for it.
   if s.fresh then { let _ = others s }
   s.fresh = false
   s.began = monotime ()
   let index, incarnation, child = std.instance.start0 s.authority label[0..label.len] ask.image ask.size grants.assets ask.budget grants.heap grants.data
   if index < 0 then {
-    try send ask.reply Ran { index = if opened < 0 then opened else index }
+    try send ask.reply Ran { index = (if opened < 0 then opened else index) }
     return
   }
   s.tested = Ran { index = index, incarnation = incarnation }
@@ -882,13 +857,11 @@ fn begin s ref State, given Ask = {
   s.test = Some (clone ask.reply)
   s.testing = Some (spawn coro watch (try child) (clone s.over))
 }
-
 fn end s ref State, expired bool = {
   s.tested.expired = expired
   s.deadline = None
   let _ = std.instance.stop s.authority s.tested.index s.tested.incarnation
 }
-
 -- How many cells started since the last look. A test is judged by its own cell
 -- alone. A slot keeps the words and the end of its last cell only, so what the
 -- others did cannot be told for sure, and the result says how many there were.
@@ -901,14 +874,16 @@ fn others s ref State -> int = {
     let was = s.starts[i]
     if was != 0 && std.instance.inspect s.authority std.instance.LOG (u64 i) was page >= 0 then continue
     var now = was + 1
-    while now <= was + 256 && std.instance.inspect s.authority std.instance.LOG (u64 i) now page < 0 { now = now + 1 }
+    while now <= was + 256 && std.instance.inspect s.authority std.instance.LOG (u64 i) now page < 0 {
+      now = now + 1
+    }
     if now > was + 256 then return count
     s.starts[i] = now
     count = count + int (now - was)
   }
   return count
 }
-
+-- A supervisor that was stopped is not there to hear it.
 fn tell s ref State, code int = {
   var ran = Ran { index = s.tested.index, incarnation = s.tested.incarnation, expired = s.tested.expired }
   ran.code = code
@@ -924,11 +899,9 @@ fn tell s ref State, code int = {
   s.deadline = None
   let reply = s.test
   s.test = None
-  -- A supervisor that was stopped is not there to hear it.
   if let tx = reply then { let _ = send tx ran }
   if let _ = s.code then completed s
 }
-
 -- A cell that a test started can hold its own Cell and so outlive the test.
 -- While tests run, the only others are this cell and the supervisor.
 fn sweep s ref State = {
@@ -939,12 +912,13 @@ fn sweep s ref State = {
     if n <= 0 then return
     for i in 0..n {
       let index = load u32 page (i * 256)
-      if index != 0 && index != s.target.cell then { let _ = std.instance.stop s.authority (int index) (load u64 page (i * 256 + 32)) }
+      if index != 0 && index != s.target.cell then {
+        let _ = std.instance.stop s.authority (int index) (load u64 page (i * 256 + 32))
+      }
     }
     next = u64 (load u32 page ((n - 1) * 256)) + 1
   }
 }
-
 -- A batch is over when its supervisor and its test are.
 fn supervised s ref State, code int = {
   s.code = Some code
@@ -953,12 +927,9 @@ fn supervised s ref State, code int = {
     end s false
   } else completed s
 }
-
 -- The running test's deadline, or when a worker without a job ends itself.
 fn due s ref State -> opt MonoTime = if s.live then s.deadline else Some (s.touched + IDLE)
-
 type Rights = rec authority opt cap Instance, port opt cap Mailbox
-
 fn root boots rchan std.instance.Boot = {
   var grants = Rights { }
   var image = std.instance.Boot { }
