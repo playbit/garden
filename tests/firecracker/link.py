@@ -7,13 +7,12 @@ Linux with systemd, sshd and iptables, as root, on a machine to throw away.
 It installs both ends here, and they reach each other through the loopback:
 host/firecracker/provider.sh, and the units of the garden-ap checkout DIR. That
 has garden-ap and ap-client for this machine in _build/linux, and a certificate
-for localhost in _build/tls.crt and tls.key. The AP is its deployed unit, with
-the public fixture accounts in place of the live ones.
+for localhost in _build/tls.crt and tls.key. The AP runs by its deployed unit,
+with the words changed that name the live accounts and the object store.
 
 Each client is ap-client, so it signs in, and the AP names its account.
 """
 import argparse
-import atexit
 import contextlib
 import json
 import os
@@ -23,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from service import (ALICE, BOB, COMPLETED, ENDED, INSPECT, LAUNCH, LAUNCHED, LIST, OK, OUTCOME, PROGRAMS,
+from service import (ACQUIRE, ALICE, BOB, COMPLETED, ENDED, INSPECT, LAUNCH, LAUNCHED, LIST, OK, OUTCOME, PROGRAMS,
                      READY, RELEASE, RELEASED, AGENT, CONNECT, E_NONE, Client, check as claim, hosting, printed, request, start)
 from test import ROOT
 
@@ -41,6 +40,9 @@ def run(*words, **more):
     return subprocess.run([str(w) for w in words], check=True, capture_output=True, text=True, **more).stdout
 
 
+OPEN = []
+
+
 class Stream:
     """ap-client's input and output, as Client wants a socket."""
 
@@ -48,7 +50,7 @@ class Stream:
         self.p = subprocess.Popen(["/usr/local/bin/ap-client", "-addr", "localhost:4433", "-ca", ETC / "tls.crt", "-email",
                                    name + "@example.invalid", "-seed-file", ETC / (name + ".seed"), "-service", "playbit.host/1"],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
-        atexit.register(self.close)
+        OPEN.append(self)
 
     def sendall(self, data):
         with contextlib.suppress(BrokenPipeError):
@@ -97,16 +99,21 @@ def install(args):
     shutil.copy(args.ap / "deploy/garden-ap-link@.service", units)
     run("install", "-D", "-m", "0644", args.ap / "deploy/garden-ap-link.conf", "/etc/sysusers.d/garden-ap-link.conf")
     run("systemd-sysusers")
-    unit = (args.ap / "deploy/garden-ap.service").read_text().splitlines()
-    (units / "garden-ap.service").write_text("\n".join(
-        "ExecStart=/usr/local/bin/garden-ap -name ${NAME} -cert /etc/garden-ap/tls.crt -key %d/tls.key -fixtures"
-        " /etc/garden-ap/relay.json $SERVICES" if line.startswith("ExecStart=") else
-        "Type=simple" if line == "Type=notify" else line for line in unit) + "\n")
+    unit = (args.ap / "deploy/garden-ap.service").read_text()
+    for old, new in (("/opt/garden-ap/current ", "/usr/local/bin/garden-ap "), ("ADMISSION=-playbit", "ADMISSION=-fixtures=/etc/garden-ap/relay.json"),
+                     (" -s3-region ${S3_REGION} -s3-bucket ${S3_BUCKET}", ""), ("Type=notify", "Type=simple")):
+        check(f"the AP's unit has {old.strip()}", unit.count(old) == 1)
+        unit = unit.replace(old, new)
+    (units / "garden-ap.service").write_text(unit)
     (units / "garden-ap.service.d").mkdir(exist_ok=True)
     shutil.copy(args.ap / "deploy/services.conf", units / "garden-ap.service.d")
     run("systemctl", "daemon-reload")
     run("systemctl", "restart", "garden-ap-link@host", "garden-ap")
     reachable()
+    for account in ALICE, BOB:  # what a run that failed has left
+        for row in Signed(account).ask(LIST)[1]:
+            if row.state != ENDED:
+                Signed(account).release(row)
 
 
 def reachable(seconds=30):
@@ -183,7 +190,8 @@ def accounts():
     one = request()
     check("Hello runs", hello(a, c.launch(a, one, program)))
     other = Signed(BOB)
-    check("its list is empty", other.ask(LIST) == (OK, []))
+    result, rows = other.ask(LIST)
+    check("its list has none of the first one's", result == OK and not any(row.id == a.id or row.request == asked for row in rows))
     for kind, fields in ((INSPECT, (a.id,)), (RELEASE, (a.id,)), (OUTCOME, (a.id, one)), (LAUNCH, (a.id, a.boot, request(), program)),
                          (CONNECT, (a.id, a.boot, AGENT, 0))):
         check(f"request {kind} names no worker of its", Signed(BOB).ask(kind, *fields) == (E_NONE, []))
@@ -242,6 +250,20 @@ def admission():
     check("with the link up it hears of it at once", gone is not None and gone < 1, gone)
 
 
+def ahead():
+    """A client fills every buffer on the way behind its requests, and its account goes.
+    Its second request waits for the first one meanwhile."""
+    c, a, asked, program = worker()
+    late, second = Signed(), request()
+    late.s.sendall(hosting.record(RELEASE, hosting.REQUESTS[RELEASE].pack(a.id)) + hosting.record(
+        ACQUIRE, hosting.REQUESTS[ACQUIRE].pack(second, b"small", b"worker", 60, 0)) + bytes(35 << 19))
+    late.s.p.stdin.close()
+    given_back(a)  # by the first, or by this if the service took neither
+    time.sleep(3)
+    rows = Signed().ask(LIST)[1]
+    check("the second makes no worker", not any(row.request == second for row in rows), rows[:2])
+
+
 def restarts():
     """Each part starts again under a worker, which goes on."""
     c, a, asked, program = worker()
@@ -283,6 +305,12 @@ def refused():
         check(f"{who} cannot connect to {path}", "PermissionError" in end.stderr, end)
 
 
+def leave():
+    """An account has 8 streams at most."""
+    while OPEN:
+        OPEN.pop().close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--ap", type=Path, required=True)
@@ -293,11 +321,15 @@ def main():
     args = parser.parse_args()
     if os.getuid() or sys.platform != "linux":
         sys.exit("run it as root on Linux")
-    cases = {f.__name__: f for f in (refused, accounts, lost, admission, restarts)}
-    install(args)
-    for name in args.case or cases:
-        print(name, flush=True)
-        cases[name]()
+    cases = {f.__name__: f for f in (refused, accounts, lost, admission, ahead, restarts)}
+    try:
+        install(args)
+        for name in args.case or cases:
+            print(name, flush=True)
+            cases[name]()
+            leave()
+    finally:
+        leave()
 
 
 if __name__ == "__main__":

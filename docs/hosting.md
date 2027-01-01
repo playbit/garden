@@ -52,7 +52,8 @@ stream ends that stream and nothing else.
 
 The service reads up to 16 MiB ahead of what the guest takes, so a batch for the
 compiler can be sent at once. A client with more waits, and the AP ends a
-stream that waits for 5 seconds. A peer stream is one batch: after a client left
+stream that waits for 5 seconds. Before the stream is a guest's, a client that
+sends more than 64 KiB ahead of its answers loses the stream. A peer stream is one batch: after a client left
 in the middle of its own, the next one may get 0 and then the end.
 
 ## Records
@@ -336,9 +337,15 @@ socket and nothing else: no program, file, port or other socket.
 
 **A link that is cut** ends its streams on both sides within 20 seconds, with
 three unanswered questions. Until then the parent cannot hear that an account
-signed out, and a request that it already has may go on. While there is no link the
+signed out. A request that it already has may go on, and so may one that was on its way. While there is no link the
 AP answers `42`. A stream that ended is [a client that left](#when-something-dies):
 its worker and launch go on, and the same IDs find them when the link is back.
+
+**SSH tells of a stream's end behind its last byte.** The service reads requests as
+they come, so it hears of it at once. On a stream that is a guest's it stops reading
+16 MiB ahead of the guest. Of an account that signed out with more than that under
+way, about 2 MiB can still reach the worker that it has. That starts no program and
+no worker.
 
 ```sh
 # Linux with systemd, sshd, KVM or Nitro, to throw away. AP is a garden-ap checkout.

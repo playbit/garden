@@ -46,6 +46,10 @@ STREAMS_MAX = 8  # open streams of one account
 # source comes at once. Past it the client waits, and the AP ends a stream
 # that is not read for 5 s.
 UNREAD_MAX = 16 << 20
+# The same before the stream is a guest's, where a client has nothing to send
+# ahead of an answer. One that does is ended and does not wait: what carries the
+# AP's stream from another machine says that it is over only behind all its bytes.
+REQUESTS_MAX = 64 << 10
 BOOT_SECONDS, STOP_SECONDS = 60, 15  # run.py gives the guest 10 to halt
 SEEN_SECONDS = 10  # how much of its use a parent that loses power can forget
 CONSOLE_KEPT = 64 << 10  # of a worker that is gone. While it runs, run.py keeps 64 MiB.
@@ -81,6 +85,7 @@ class Incoming:
     def __init__(self, reader, writer):
         self.data, self.more, self.ended = bytearray(), asyncio.Event(), asyncio.Event()
         self.writer = writer
+        self.guests = False  # from CONNECT's answer on
         self.poll = select.poll()
         self.poll.register(writer.get_extra_info("socket").fileno(), select.POLLHUP | getattr(select, "POLLRDHUP", 0))
         self.task = asyncio.ensure_future(self.pump(reader))
@@ -88,12 +93,14 @@ class Incoming:
     async def pump(self, reader):
         try:
             while True:
-                while len(self.data) >= UNREAD_MAX and not self.hung_up():
+                while self.guests and len(self.data) >= UNREAD_MAX and not self.hung_up():
                     await asyncio.sleep(.05)
                 data = await reader.read(65536)
                 if not data:
                     break
                 self.data += data
+                if not self.guests and len(self.data) > REQUESTS_MAX:
+                    break
                 self.more.set()
         except ConnectionError:
             pass
@@ -684,6 +691,7 @@ class Service:
                 return False
             clients = self.clients.setdefault(row["id"], set())
             clients.add(writer)
+            incoming.guests = True
             done(OK)
             answered = asyncio.Event()
             works = [asyncio.ensure_future(work) for work in (incoming.ended.wait(), *(

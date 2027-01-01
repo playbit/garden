@@ -6,9 +6,9 @@
 # CONFIG names the user garden-ap as "ap". Only that user can connect to the
 # service's socket, and all it can do here is forward a connection to one: an
 # sshd of its own takes one key from one address and starts no program. The
-# parent's own sshd and its operator are left as they are.
+# configuration of the parent's own sshd is left as it is.
 set -eu
-[ $# = 3 ] || { sed -n 2,11p "$0"; exit 2; }
+[ $# = 3 ] || { sed -n 2,9p "$0"; exit 2; }
 config=$(realpath "$1") key=$(realpath "$2") address=$3
 cd "$(dirname "$0")"
 sha256sum --quiet -c SHA256SUMS
@@ -23,6 +23,7 @@ install -m 0600 "$config" $etc/config
 chmod 0644 $etc/ap.keys
 cat > $etc/sshd_config <<EOF
 Port 443
+PidFile none
 HostKey /etc/ssh/ssh_host_ed25519_key
 AllowUsers garden-ap@$address
 AuthorizedKeysFile $etc/ap.keys
@@ -49,6 +50,7 @@ EOF
 cat > /etc/systemd/system/garden-host-sshd.service <<EOF
 [Unit]
 Description=The access point's way to garden-host
+StartLimitIntervalSec=0
 [Service]
 RuntimeDirectory=sshd
 RuntimeDirectoryPreserve=yes
@@ -61,6 +63,7 @@ EOF
 cat > /etc/systemd/system/garden-host.service <<EOF
 [Unit]
 Description=playbit.host/1, Garden workers for accounts
+StartLimitIntervalSec=0
 [Service]
 RuntimeDirectory=garden-host
 RuntimeDirectoryMode=0711
@@ -73,7 +76,14 @@ EOF
 systemctl daemon-reload
 systemctl enable garden-host garden-host-sshd
 systemctl restart garden-host garden-host-sshd
-for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/garden-host/ap.sock ] && break; sleep 1; done
-systemctl is-active garden-host garden-host-sshd
-# What the AP has to know this machine by.
-cut -d ' ' -f 1,2 /etc/ssh/ssh_host_ed25519_key.pub
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    if [ "$(stat -c %U /run/garden-host/ap.sock 2>/dev/null)" = garden-ap ] && systemctl is-active --quiet garden-host \
+        && systemctl is-active --quiet garden-host-sshd; then
+        # What the AP has to know this machine by.
+        exec cut -d ' ' -f 1,2 /etc/ssh/ssh_host_ed25519_key.pub
+    fi
+    sleep 1
+done
+echo "provider.sh: the service does not run, or its socket is not garden-ap's (\"ap\" in CONFIG):" >&2
+journalctl -u garden-host -u garden-host-sshd -n 12 --no-pager -o cat >&2
+exit 1
