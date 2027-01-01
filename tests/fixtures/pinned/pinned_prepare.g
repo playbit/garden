@@ -111,9 +111,9 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
         name (ref path) word[rest..word.len]
         let what = a.names[pos]
         let source = path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g"
-        let folder = what == pinned_reads.FOLDER || what == pinned_reads.BARE || what == pinned_reads.ALIAS && !source
+        let folder = what == pinned_reads.FOLDER || what == pinned_reads.ALIAS && !source
         if folder then name (ref path) ".g"
-        if (what != pinned_reads.BARE || at_ < word.len) && !prepare.enter t path folder then return refuse out fs.Full path
+        if what != pinned_reads.BARE && !prepare.enter t path folder then return refuse out fs.Full path
         pos = end
       }
     }

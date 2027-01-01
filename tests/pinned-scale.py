@@ -2,7 +2,7 @@
 """What a small program costs to read from one pinned revision of a project, a
 path at a time and whole, as the project grows.
 
-  python3 -B tests/pinned-scale.py --tree small|garden|large|full --out DIR
+  python3 -B tests/pinned-scale.py --tree small|garden|art|large|full --out DIR
 
 The guest is the filesystem program that holds a project in Home, on a store of
 its own, and tests/fixtures/pinned/pinned_scale.g. The import, the pin and the
@@ -71,6 +71,8 @@ def tree(kind):
     files = tracked()
     if kind == "large":
         files |= generated(40, 100, 3600)  # two views of it fit in sys.fs.tree.FILES
+    if kind == "art":  # what no G name reaches, and a listing still looks through
+        files |= {f"src/photos/p{i // 100:02}/i{i:04}.txt": b"photo %d\n" % i for i in range(3000)}
     if kind == "full":
         files |= generated(100, 117, 2000)  # nearly as many entries as one view holds
     return files, "src", ("tests/hello.g", "tests/clicker.g")
@@ -444,7 +446,7 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tree", choices=("small", "garden", "large", "full"), default="small")
+    parser.add_argument("--tree", choices=("small", "garden", "art", "large", "full"), default="small")
     parser.add_argument("--boots", type=int, default=2)
     parser.add_argument("--warm", type=int, default=3)
     parser.add_argument("--memory", type=int, default=4096)
