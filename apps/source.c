@@ -269,15 +269,8 @@ static void emit_bytes(void* arg, const char* bytes, uint32_t n) {
     unit_size += n;
 }
 
-static int peer_event(const struct sys_event* e);
-
 /* What can come from init, or for the raw peer, while a request is served. */
 static int job_event(const struct sys_event* e) {
-    if (e->kind == SYS_EVENT_ROOM && !e->endpoint) {
-        /* NOW | ROOM senders share the cell-wide retry at the pending limit. */
-        peer_event(e);
-        return 1;
-    }
     if (!build_jobs || e->kind != SYS_EVENT_MESSAGE || e->endpoint != (uint64_t)build_jobs)
         return 0;
     if ((e->size != sizeof(struct build_request) && e->size != 32
@@ -1021,9 +1014,7 @@ static void drain_peer(void) {
 }
 
 static int peer_event(const struct sys_event* e) {
-    if (!ap_link && peer_port && e->kind == SYS_EVENT_ROOM
-        && (!e->endpoint || e->endpoint == (uint64_t)peer_port))
-    {
+    if (!ap_link && peer_port && e->kind == SYS_EVENT_ROOM && e->endpoint == (uint64_t)peer_port) {
         drain_peer();
         return 1;
     }

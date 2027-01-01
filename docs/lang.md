@@ -1963,7 +1963,7 @@ discards the queued values and releases their attachments too.
 - **Select.** A send case succeeds when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
-  A free pending slot alone cannot satisfy either case. An inadmissible
+  An inadmissible
   offer on any transferable Channel wins with `false`. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
@@ -1972,10 +1972,7 @@ discards the queued values and releases their attachments too.
   wins, even a late wake cannot send the losing value. As for a local
   `select`, canceling the task leaves the choice pending.
   A losing case can leave a wake request on a handle the cell keeps.
-  When all 128 pending slots are in use, blocking send cases that
-  need a new request share a wake for the next free slot. They retry
-  their choices then, even if another Channel freed the slot. Until
-  then the other cases and deadline still apply. Even with `default`, a send
+  Even with `default`, a send
   asks for ROOM to distinguish temporary pressure from a terminal
   refusal. A receive before another case or in a choice with `default`
   checks the completion queue and asks Bedrock once if it needs a message. An empty poll leaves earlier

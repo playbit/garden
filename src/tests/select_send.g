@@ -202,8 +202,9 @@ fn readparts rx rchan arr byte, gate rchan int, done wchan int = {
   try send done 17
 }
 
--- Seven full queues and fifteen more messages occupy 127 pending slots.
--- The losing send on the eighth leaves a ROOM wait in the last slot.
+-- Eight full queues are all the sends that a cell may have pending. Another
+-- send waits for its own reader, and so does a select's. The queues drain
+-- last, and nothing here can wait for that.
 fn limit = {
   let start, gate = channel int 2
   let tx, rx = channel int
@@ -212,7 +213,15 @@ fn limit = {
   let pipes, inputs = channel rchan int 8
   let _ = try spawn cell drainposts inputs gate
   for _ in 0..7 { let _ = fill (clone pipes) 16 }
-  let held = fill pipes 15
+  let held = fill pipes 16
+  let late, last = channel int
+  let begin, begun = channel int 1
+  let arrived, arrival = channel int 1
+  let _ = try spawn cell target last begun arrived
+  let starter = spawn coro open begin
+  try send late 7
+  try await starter
+  assert try recv arrival == 7
   let local, ready = channel int 1
   select {
     send held 1 _ => panic "pending send selected"
