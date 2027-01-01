@@ -241,9 +241,9 @@ still need admission control.
    [waiting inside a cell](concurrency.md#waiting-inside-a-cell).
 4. **Delete the native counts.** Task and Channel records are in
    [tables that grow](../lang/native/table.h), with saved deliveries and
-   selected values in their owners. After 1 and 2, delete the native frame and
-   Channel count constants and the scratch arrays of their size. Keep the
-   proven bounds until then.
+   selected values in their owners, and no scratch array has the size of
+   either count. After 1 and 2, delete the native frame and Channel count
+   constants. Keep the proven bounds until then.
 
 A cell keeps the pages of its records for reuse. Measure both live storage
 and retained peaks. Returning whole pages, replacing the two buffer arenas

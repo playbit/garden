@@ -151,19 +151,19 @@ enum {
     PACKED_SIZE = ARRAY_SIZE + 1,
     SIZED_SIZE = ARRAY_SIZE + 2
 };
-static uint8_t*     arrays;
-static struct queue runnable;
-/* The waits that are in no channel's lists. In one struct they are one
+static uint8_t* arrays;
+/* What runs next, and the waits in no channel's lists. In one struct they are one
  * section of the 1,536 that a program can link (SECTIONS in
  * src/sys/compiler/linker.g). */
 static struct {
+    struct queue runnable;
     struct queue blocked;   /* by Bedrock having no room, the oldest first */
     struct waits watching;  /* for a handle, in the order of their tasks' slots */
     struct task* deadlines; /* the first to come, above the others */
     uint64_t     begun;
     uint32_t     selecting; /* tasks that wait in a select */
     uint32_t     unclocked; /* turns since the last look at the clock */
-} parked;
+} sched;
 static uint64_t readiness;
 
 /* The tasks and channels. The first few are part of the program, so most
@@ -254,7 +254,7 @@ static struct channel* channel_named(int64_t h) {
 /* The list for waits on h, whose channel the caller has looked up. */
 static struct waits* waits_at(struct channel* ch, int64_t h) {
     if (!ch)
-        return &parked.watching;
+        return &sched.watching;
     return kind_of(h) == TX ? &ch->senders : &ch->receivers;
 }
 
@@ -326,7 +326,7 @@ static void share(struct channel* ch) {
  * of it. Only Bedrock can complete that one. */
 static void join(void) {
     struct task* t = current;
-    t->since = ++parked.begun;
+    t->since = ++sched.begun;
     /* Main has its record from the start, which never went through table_take. */
     uint32_t id = t == &first_tasks[1] ? 1 : t->row.id;
     for (uint32_t j = 0; j < t->count; ++j) {
@@ -339,7 +339,7 @@ static void join(void) {
         struct waits* q = waits_at(ch, a->h);
         struct offer* before = q->last;
         /* Bound: the cases of all tasks that wait for a cell, a loan or init */
-        while (q == &parked.watching && before && before->task > id)
+        while (q == &sched.watching && before && before->task > id)
             before = before->prev;
         a->task = id;
         a->prev = before;
@@ -353,7 +353,7 @@ static void join(void) {
             t->blocked = true;
     }
     if (t->blocked)
-        push(&parked.blocked, t);
+        push(&sched.blocked, t);
 }
 
 static void leave(struct offer* a) {
@@ -394,7 +394,7 @@ static struct task* merge(struct task* a, struct task* b) {
 /* A deadline is live only until the instant that ANY case wins. */
 static void forget_deadline(struct task* t) {
     struct task*  rest = merge(t->left, t->right);
-    struct task** at = !t->up ? &parked.deadlines : t->up->left == t ? &t->up->left : &t->up->right;
+    struct task** at = !t->up ? &sched.deadlines : t->up->left == t ? &t->up->left : &t->up->right;
     *at = rest;
     if (rest)
         rest->up = t->up;
@@ -410,16 +410,16 @@ static void ready(struct task* t) {
             if (t->offers[j].task)
                 leave(&t->offers[j]);
         if (t->blocked)
-            unqueue(&parked.blocked, t);
+            unqueue(&sched.blocked, t);
         t->blocked = false;
         if (t->state == SELECT) {
-            --parked.selecting;
+            --sched.selecting;
             if (t->deadline)
                 forget_deadline(t);
         }
     }
     t->state = READY;
-    push(&runnable, t);
+    push(&sched.runnable, t);
 }
 
 /* Turns since the last look at the clock, while some task sleeps. A look
@@ -430,9 +430,9 @@ static void ready(struct task* t) {
 enum { CLOCK_EVERY = 64 };
 
 static void wake_due(int64_t now) {
-    parked.unclocked = 0;
-    while (parked.deadlines && parked.deadlines->deadline <= now) {
-        struct task* t = parked.deadlines;
+    sched.unclocked = 0;
+    while (sched.deadlines && sched.deadlines->deadline <= now) {
+        struct task* t = sched.deadlines;
         t->chosen = t->timer;
         ready(t);
     }
@@ -441,7 +441,7 @@ static void wake_due(int64_t now) {
 /* Tasks that wake each other, or a stream of events, must yield to
  * deadlines. */
 static void look(void) {
-    if (parked.deadlines && ++parked.unclocked == CLOCK_EVERY)
+    if (sched.deadlines && ++sched.unclocked == CLOCK_EVERY)
         wake_due(app_monotime());
 }
 
@@ -504,7 +504,7 @@ static void watch(enum state state, uint64_t h) {
 
 /* The first task in slot order that waits for h in one of two ways. */
 static struct task* watcher(uint64_t h, enum state one, enum state other) {
-    for (struct offer* a = parked.watching.first; a; a = a->next) {
+    for (struct offer* a = sched.watching.first; a; a = a->next) {
         struct task* t = task_at(a->task);
         if ((uint64_t)a->h == h && (t->state == one || t->state == other))
             return t;
@@ -631,11 +631,11 @@ static bool awaited(void);
 static void dispatch(void) {
     for (;;) {
         notices();
-        pulls(!runnable.first);
+        pulls(!sched.runnable.first);
         /* After a push no task can run, and doze reads the clock. */
         if (!demands.asked.first)
             look();
-        if (runnable.first)
+        if (sched.runnable.first)
             break; /* Whatever has arrived since waits for its turn. */
         if (!demands.asked.first && cell_event_peek(0))
             continue;
@@ -646,7 +646,7 @@ static void dispatch(void) {
     }
     struct task* old = current;
     old->kept = app_stack_kept;
-    current = pop(&runnable);
+    current = pop(&sched.runnable);
     current->state = RUNNING;
     app_stack_kept = current->kept;
     if (current != old)
@@ -663,7 +663,7 @@ static void turn(void) {
     if (!taken)
         return;
     look();
-    if (!runnable.first)
+    if (!sched.runnable.first)
         return;
     ready(current);
     dispatch();
@@ -675,7 +675,7 @@ bool app_canceled(void) {
 
 void app_yield(void) {
     notices();
-    if (parked.deadlines)
+    if (sched.deadlines)
         wake_due(app_monotime());
     ready(current);
     dispatch();
@@ -1091,7 +1091,7 @@ static struct task* forget(uint64_t sequence) {
  * task can run, they all sleep forever. Bedrock completes a send that it has
  * accepted, even after another task closed the end it was made on. */
 static bool awaited(void) {
-    if (demands.external || parked.deadlines || parked.watching.first)
+    if (demands.external || sched.deadlines || sched.watching.first)
         return true;
     for (uint32_t i = 0; i < pending.count; ++i)
         if (pending.item[i].sender && !channel_of(pending.item[i].sender->offers[0].h, TX))
@@ -1742,7 +1742,7 @@ static void push_pull(struct channel* ch, uint32_t flags) {
  * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
  * the time, or 0 if no task has a deadline. */
 static int64_t doze(void) {
-    uint64_t until = parked.deadlines ? (uint64_t)parked.deadlines->deadline : 0;
+    uint64_t until = sched.deadlines ? (uint64_t)sched.deadlines->deadline : 0;
     int64_t  now = 0;
     cell_stack_offer_free();
     uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
@@ -1850,7 +1850,7 @@ static void channel_event(const struct sys_event* e) {
             }
             return;
         }
-        for (struct task *t = parked.blocked.first, *next; t; t = next) {
+        for (struct task *t = sched.blocked.first, *next; t; t = next) {
             next = t->next;
             for (uint32_t j = 0; j < t->count; ++j) {
                 const struct offer* a = &t->offers[j];
@@ -1946,7 +1946,7 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
  * already. Leave it to the receive that comes next. Only that sets the
  * channel's record, which says how to keep a message. */
 static void choices(void) {
-    if (current->then || !parked.selecting || !cell_event_peek(0))
+    if (current->then || !sched.selecting || !cell_event_peek(0))
         return;
     notices();
     pulls(false);
@@ -1959,7 +1959,7 @@ static void choices(void) {
  * last, since that also finishes the cell's own work (cell_sync_idle). */
 static struct channel* reply_to(const struct channel* ch) {
     int64_t         h = current->then;
-    struct channel* reply = h && !runnable.first && ch->shared ? channel_of(h, RX) : NULL;
+    struct channel* reply = h && !sched.runnable.first && ch->shared ? channel_of(h, RX) : NULL;
     if (!reply || !reply->rx || !reply->shared || reply->closed || reply->stored || reply->batch
         || reply->malformed)
         return NULL;
@@ -2472,10 +2472,10 @@ static int64_t choose(void) {
             continue;
         if (me->deadline) {
             me->left = me->right = NULL;
-            parked.deadlines = merge(parked.deadlines, me);
+            sched.deadlines = merge(sched.deadlines, me);
         }
         me->state = SELECT;
-        ++parked.selecting;
+        ++sched.selecting;
         join();
         dispatch();
         if (!me->chosen || !me->accepted)
@@ -2540,7 +2540,7 @@ void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
         fail("drop boot\n");
     cell_ready();
     /* The entry runs after the tasks that global initializers started. */
-    if (runnable.first)
+    if (sched.runnable.first)
         app_yield();
     if (!root) {
         app_call_child(child.entry, child.args);
@@ -3505,7 +3505,7 @@ static int64_t send_record(
         return 0;
     }
     if (ch && ch->size) {
-        /* Keep the packed snapshot live while an offer is parked.
+        /* Keep the packed snapshot live while an offer is sched.
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
