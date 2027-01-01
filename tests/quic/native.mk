@@ -13,12 +13,11 @@ QUIC_VECTOR_TREE := _build/quic-vector-src/tree
 # everyday source graph and always see the current QUIC implementation.
 $(QUIC_VECTOR_TREE)/.ready: tests/quic/native.mk
 	@mkdir -p $(@D)
-	@for path in src/prelude.g src/std src/std.g src/sys src/sys.g; do ln -sfn "$(CURDIR)/$$path" $(@D)/; done
+	@for path in prelude.g sketch sketch.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@ln -sfn "$(CURDIR)/tests/quic/vectors" $(@D)/tests
 	@touch $@
 
-$(QUIC_VECTOR_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(QUIC_VECTOR_TREE)
-$(QUIC_VECTOR_APPS:%=$(B)/obj/%.c.stamp): $(QUIC_VECTOR_TREE)/.ready $(SRC_TREE) $(wildcard tests/quic/vectors/*.g)
+QUIC_PROGRAMS := $(foreach a,$(QUIC_VECTOR_APPS:.g=),$(subst /,.,$a).main=$a.g.bin)
 
 .PHONY: quic-vectors
 quic-vectors: $(QUIC_VECTOR_BINS)

@@ -39,14 +39,12 @@ dedicated to that wait. The [earlier four-slot count](measurements/borrowed-argu
 included an unused prefix. Today only executed paths take stacks.
 
 Use these calls to separate [argument forwarding](lang_plan.md#passing-and-returning-values)
-from packing. Delete the second request path, the body of `call`, once
-the [native image build](native_compiler_plan.md#building-the-image-in-garden)
-can build Home without C. Checks [no longer generate
-it](native_compiler_plan.md#1-check-without-emitting). The branch
+from packing. Delete the second request path, the body of `call`. The
+[image build](running.md#g-programs) no longer passes Home through C, whose
+emitter refused it. The branch
 [`claude/std-fs-plain-request-path`](https://github.com/playbit/garden/tree/claude/std-fs-plain-request-path)
 does it with `exchange s q ""`. It [passes the filesystem tests and Home's
-settings in native G](measurements/fs-request-path.md) and shrinks Home, but
-[overflows the C emitter](measurements/private-arguments.md#filesystem-calls).
+settings in native G](measurements/fs-request-path.md) and shrinks Home.
 Keep `follow` for the separate receive in a select. Keep `send`. It can take
 back the second part of a long path, and [posting saves little](measurements/fs-request-path.md#submitting-a-request-without-waiting).
 Check
@@ -71,6 +69,10 @@ Rows and heads kept for a branch view and for an archive being staged are
 globals, so the service holds a stack for each from the start. Keep rows,
 facts and edits borrowed in the resolver, which also saves copies. One Blob
 stream needs its requests in order anyway.
+
+Use the linked ten-session run to check [native record growth](cells_plan.md#capacity-inside-one-cell).
+Count live Channels, machine stack bytes and owned data stacks separately.
+Keep the session count fixed for that comparison.
 
 **Workloads.** Each boots from a fresh disk and ends by itself.
 Run them unchanged before and after each change.
@@ -107,6 +109,13 @@ test lookup of a child, absence of a child and reading a file against
 the same retained view while another writer saves. A reader with a
 subtree grant should need neither a full export nor access to its
 parent. G name resolution belongs to the caller.
+A [prototype](https://github.com/playbit/garden/blob/eefafc1e69e55511a654fc332cee01efc22236a7/tests/fixtures/pinned/pinned_reads.g) did this
+with the operations that exist, on projects of up to 15,507 files
+([measurements](measurements/pinned-namespace-reads.md)). It found two gaps.
+Opening a name that branches contest answers `Ok`, and only the folder's
+listing shows the [other file](file_system.md#sibling-name-collisions).
+All open views share one table of 16,384 entries, so a project above about
+8,000 cannot show Main and another revision at once.
 
 | Operation | Result |
 |---|---|

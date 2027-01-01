@@ -199,6 +199,117 @@ occupied execution slots and memory, ordinary Channel traffic and Hello.
 No job waits for management to read. A supervisor can still exhaust its
 own budget for retained objects.
 
+## Capacity inside one cell
+
+**Decided for native G, M14 (A6/A6b).** Opening another project in Home
+should cost the resources that project uses. A pair of coroutines passing
+an integer should do the same work with a thousand unrelated readers
+as with none, including after those readers go away.
+
+Today the [native scheduler](../lang/native/coro.c) reserves tables up to
+the [current limits](lang.md#channels). A larger Channel table can cost
+stack space in *every* coroutine. Dropping the last reader can drop a queued
+reader, which drops its own messages. Dropping a finished task can do the
+same through its result. The [stack check](../tools/native-stack.py) uses
+both counts to bound this recursion. A temporary increase to keep
+[Home running](https://github.com/playbit/garden/pull/1101) must still fit
+that proof.
+
+Keep the G operations, [placement](#3-channel-placement), ownership and
+failure rules. Allocate records against the cell's memory budget. A real
+allocation failure ends that cell with a diagnostic. Never wait for memory
+that the caller might have to release. Services that accept outside work
+still need admission control.
+
+### Four changes
+
+1. **Release owned values iteratively.** Mark the last reader closed
+   immediately. Use the retiring Channel or completed task itself to link
+   pending cleanup. Drain before another coroutine runs, without allocating
+   or recursing down the ownership chain. Keep a cursor in the owner where
+   release order matters. Release each value once, including unread grants.
+   A writer may still own the Channel. A canceled task can still owe a
+   completion. Recycle only after all such obligations end. Remove both
+   count-based recursion allowances and [prove the new reserve](native_compiler_plan.md#4-account-for-coroutine-memory)
+   before removing either limit.
+2. **Keep offers with the operation.** A plain send or receive needs one.
+   A `select` needs space for its own cases in a frame live through the
+   wait, retry and final transfer or discard. Remove the per-task array
+   sized by the maximum number of function parameters. Evaluate once,
+   skip disabled send values and register only enabled cases that wait.
+3. **Register waits at the resource.** Keep the runnable FIFO. Link pending
+   sends and receives in arrival order at their Channel, separately from
+   buffered values. Keep deadlines ordered among active timers and route
+   [external completions](lang_plan.md#completion-dispatch) to their waits.
+   Delete global matching and unlink searches. A diagnostic can still
+   enumerate live records.
+4. **Grow records in stable pages.** Take pages of typed records from the
+   [cell pool](../cell/stack.c) as needed. Reuse free slots deterministically
+   without moving live records or scanning the population. Widen the
+   eight-bit local index, check kind, range, liveness and generation on
+   reuse, and prevent generation wrap. Keep a local clone on the same
+   record. Move side tables for saved deliveries and selected values to
+   their owners. Delete the native frame and Channel count constants and
+   their scratch arrays. Keep the proven bounds while integrating 1–3.
+
+The first implementation may retain pages for reuse in the cell. Measure
+both live storage and retained peaks. Returning whole pages, replacing
+the two buffer arenas and changing [variable-size data stacks](stacks.md)
+are separate decisions. Track occupied buffer ranges independently of
+unbuffered Channels so reserving a buffer never walks all Channel records.
+
+### One wait, one outcome
+
+Suppose task 7 waits for a local message on A, a Bedrock delivery on B or
+a deadline. A sender gives it 41. The match commits before the task runs.
+
+```mermaid
+flowchart LR
+    W["Task 7, one select"] -->|receive| A["A reader FIFO"]
+    W -->|receive| B["B reader FIFO"]
+    W -->|until| T["Deadlines"]
+    A -->|41| C["Commit A once"]
+    C -->|unlink| B
+    C -->|remove| T
+    C -->|after unlinking all cases| R["Runnable, holding 41"]
+```
+
+If B lost its last waiter, withdraw unused demand. If Bedrock already
+posted a message, preserve it and its grants for the reader under the
+[receive contract](concurrency.md#receiving-on-a-channel). A wake for
+room only retries the original offers in source order. It cannot commit
+a loser. Cancellation of an ordinary operation can withdraw it. Canceling
+a task leaves a pending `select` intact. Preserve closure, repeated cases
+on one endpoint, equal-deadline slot order and deterministic replay.
+
+Update external demand as waiters join and leave. Retire lost demand
+before assigning it to the oldest eligible waiter. Keep current alias,
+prefetch and reply rules until [independent readers](#independent-readers)
+land. Replace the per-turn reconstruction in `pulls` and its historical
+high-water scan with work on changed readers. Bound submission batches
+by available ring space, settle results before slot reuse and leave room
+for waiting and reading the clock. Never sleep with runnable work or
+report deadlock while an external completion can make progress.
+
+### Acceptance
+
+- Run [nested drops](../tests/compiler/nested_drop.g) and chains mixing
+  queued endpoints and task results beside a parked task. Check one
+  release per owner, stale handles, delayed completion, reuse and real
+  exhaustion. Include [cancellation](../src/tests/channel_cancel.g),
+  simultaneous readiness, moves, a full ring and late deliveries.
+- Hold 1,000 simple coroutines and over 255 unbuffered Channels at once.
+  Compare [local](measurements/current/g-ping-pong.md) and
+  [two-cell](measurements/current/g-ping.md) exchanges alone, with 1,000
+  unrelated idle Channels, with 1,000 unrelated waits and after closing
+  a peak of 10,000 Channels. Count records visited, bytes, doorbells and
+  latency. Check many waiters on one Channel and large choices separately.
+  Repeat [Hello](measurements/current/hello.md) as the control.
+- Reopen Home with saved settings, eight projects, six drawings, review
+  and a run. Exercise [ten filesystem sessions](file_system_plan.md#sessions-and-data-stacks)
+  with a linked peer and [QUIC admission](quic.md#stream-capacity) separately.
+  Report the first remaining resource exhausted in each workload.
+
 ## 3) Channel placement
 
 **Implemented 2026-12-14.** Keep `channel T`,

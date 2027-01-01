@@ -433,12 +433,12 @@ def invariant():
             root = lang(*graph, "import", "s", src)
             result = (lang("full", src, "weather.display"), root,
                       lang(*graph, "hash", "s", "weather.main"),
-                      lang("hash", src, "weather.main"), lang("build", src, "weather.main"))
+                      lang("hash", src, "weather.main"))
             if control is None:
                 assert b"@weather.sensor.read" in result[0] and len(result[2].split()[1]) == 64
                 control = result
             assert result == control
-        print("same full form, root, source/code/text hashes and emitted C:", control[2].decode().strip())
+        print("same full form, root, source/code/text hashes:", control[2].decode().strip())
 
 
 METHODS = {"names": "names", "guard": "guard", "infer": infer, "hint": evidence, "ids": stable}
