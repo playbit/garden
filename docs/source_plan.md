@@ -382,6 +382,34 @@ retained at peak, peak memory and elapsed time cold, repeated and after
 an edit. Add unrelated files while holding the requested program fixed.
 Count capture and transport separately from parsing.
 
+#### G preparation, measured
+
+[The prototype](measurements/demand-preparation.md) gives the same records
+as the whole-tree reader for all 381 programs of `src/`. Extend **one
+selected unit**. A file is parsed once into it, and its numbers stay.
+
+```mermaid
+flowchart LR
+    W["Walk a definition of sketch.main"] -->|"std.ui.button: std not listed"| Q["Queue the directory and go on"]
+    Q -->|"end of the walk"| S["List and parse all that was queued"]
+    S -->|"walk it again"| W
+    W -->|"nothing queued"| R["Write its record"]
+```
+
+A lookup asks for a directory's names or one file's bytes, and nothing else.
+It asks before it can take a name for absent, so it never reaches an outer
+name past a namespace that is unread or refused. A caller that reads one
+pinned revision can answer the same two questions.
+
+| To land it | |
+|---|---|
+| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, and the fresh unit in `tools/compiler/batch.g` |
+| Remove | The pass that parses, declares and types the whole tree before the first root, and its tables with an entry for each token of the project |
+| Size | 620 lines added and 215 removed in the compiler and `/batch`, without tests |
+| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file |
+| Fix first | An empty program needs 192 MiB and not 144, since the tables are sized for the limits |
+| Leave | The framed capture and its 20 MiB, until project reads replace it |
+
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
 parser tables. Retire whole-tree reconstruction for named builds when

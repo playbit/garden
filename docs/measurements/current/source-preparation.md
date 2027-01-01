@@ -1,5 +1,13 @@
 # Source preparation outside Garden
 
+## Reading only what a program consults, M5 Max
+
+In a prototype, preparing Hello took 3.3 ms and Home 346 ms in the guest,
+against 375 and 762 ms with the whole tree read. From start to binary, Hello
+took 0.47 s and not 0.95, and Home 3.5 s and not 4.1. A batch of all 381
+programs took as long as before. All results were the same.
+[Dec 31, preparing a program from the files it consults](../demand-preparation.md)
+
 ## Stored source on an M5 Max
 
 Hello reached 887 tokens and Home's session reached 797,487 of
