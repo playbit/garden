@@ -22,9 +22,9 @@ enum state {
     FREE,
     RUNNING,
     READY,
-    SENDING,
-    RECEIVING,
     AWAITING,
+    SENDING, /* from here to WAIT_PROGRAM its offers are linked where it waits */
+    RECEIVING,
     SELECT,
     STARTING,
     WAIT_CELL,
@@ -42,6 +42,9 @@ struct source {
     bool     local; /* a handle within the cell */
     bool     replica, duplex;
 };
+/* What a task waits for: a send, a receive, a case of a select, or a handle
+ * that Bedrock will speak of. While the task waits, each is in the list of
+ * what it waits for. */
 struct offer {
     int64_t  h;
     uint64_t word;
@@ -50,7 +53,12 @@ struct offer {
         const struct record_offer* record;
         const struct expected*     expected;
     };
-    uint32_t stride;
+    uint32_t      stride;
+    uint32_t      task; /* whose it is while in a list, else 0 */
+    struct offer *prev, *next;
+};
+struct waits {
+    struct offer *first, *last;
 };
 /* An array stride is always a positive width at most SYS_MSG_MAX. */
 enum { RECORD_OFFER = UINT32_MAX, MESSAGE_OFFER = UINT32_MAX - 1 };
@@ -63,11 +71,24 @@ struct drops {
 };
 
 struct task {
-    struct row           row;
+    struct row row;
+    /* What every wait touches comes first and together. */
+    struct task *prev, *next; /* in the one queue it is in */
+    enum state   state;
+    bool         retry;
+    bool         blocked; /* in the queue of that name */
+    bool         accepted, canceled, dropped;
+    uint64_t     since; /* counts up with each wait */
+    uint64_t     seq;   /* of a send that Bedrock has accepted but no one took */
+    uint64_t     word;
+    int64_t      then; /* what it receives from right after the send it makes, or 0 */
+    int64_t      deadline;
+    uint32_t     count, filled, chosen, timer;
+    struct offer offers[FN_PARAMS_MAX];
+
     struct context       regs;
     uintptr_t            top;
     const char*          child_name;
-    struct task*         next; /* in the one queue it is in */
     uint32_t             stack;
     uint64_t             kept, slots; /* data stacks of its arguments, and of its result */
     int64_t              result_stride;
@@ -75,21 +96,13 @@ struct task {
     uint64_t             header[8];
     uint32_t             strides[8];
     const struct drops*  owners;
-    enum state           state;
     struct task*         awaiter;
     uint32_t             waiting; /* the index of the channel or task it waits for */
-    uint64_t             child, seq;
-    bool                 retry;
     struct sys_event*    packet;
     int64_t              selected;
     struct source        from; /* of selected */
-    struct offer         offers[FN_PARAMS_MAX];
-    uint32_t             count, filled, chosen, timer;
     bool                 fallback;
-    int64_t              deadline;
-    uint64_t             word;
-    bool                 accepted, canceled, dropped;
-    int64_t              then; /* what it receives from right after the send it makes, or 0 */
+    struct task *        up, *left, *right; /* in deadlines, while it waits for one */
     /* A peer deposits a message here before it wakes this task from a
      * select (select_buffer): a page, and a run for a value over one. */
     struct sys_event* selected_page;
@@ -110,6 +123,11 @@ struct channel {
     struct channel *below, *above; /* the buffers next to this one in its arena */
     uint64_t        saved;
     uint64_t        lo, hi;
+    struct waits    senders, receivers; /* the oldest first */
+    struct demand*  demand;             /* the one of the lists below it is in, or NULL */
+    struct channel *before, *after;     /* in that list */
+    uint32_t        slot;               /* of its pull in the ring, while asked */
+    bool            outside;            /* counted in external */
     struct events*  events;
     /* A canceled pull leaves its event for the next waiter. An explicit
      * prefetch may fill a separate bounded queue behind that first page. */
@@ -117,6 +135,10 @@ struct channel {
 };
 struct ends {
     int64_t tx, rx;
+};
+/* Channels whose receive credit in Bedrock is not what their readers need. */
+struct demand {
+    struct channel *first, *last;
 };
 
 /* Include the eight-byte header in the stride, as in lang/crt.c.
@@ -131,10 +153,18 @@ enum {
 };
 static uint8_t*     arrays;
 static struct queue runnable;
-static struct queue waiting;
-static uint32_t     sleepers;
-static uint32_t     watchers;
-static uint64_t     readiness;
+/* The waits that are in no channel's lists. In one struct they are one
+ * section of the 1,536 that a program can link (SECTIONS in
+ * src/sys/compiler/linker.g). */
+static struct {
+    struct queue blocked;   /* by Bedrock having no room, the oldest first */
+    struct waits watching;  /* for a handle, in the order of their tasks' slots */
+    struct task* deadlines; /* the first to come, above the others */
+    uint64_t     begun;
+    uint32_t     selecting; /* tasks that wait in a select */
+    uint32_t     unclocked; /* turns since the last look at the clock */
+} parked;
+static uint64_t readiness;
 
 /* The tasks and channels. The first few are part of the program, so most
  * programs take no memory for more. Main is task 1. */
@@ -163,13 +193,21 @@ static struct channel* channel_at(uint32_t id) {
     return table_row(&channels, sizeof(struct channel), FIRST_CHANNELS, id);
 }
 
-/* The pulls pushed since the last doorbell, and the slots of their results. */
-struct pushed {
-    uint32_t slot, id;
-};
-static struct pushed pushed[CO_CHANNELS_MAX];
-static uint32_t      pushed_count;
-static const char*   child_name;
+static struct {
+    /* Readers wait and no credit is out, the one that has waited longest first. */
+    struct demand wanted;
+    /* A credit is out and no reader waits. */
+    struct demand unwanted;
+    /* A pull is in the ring, and its result not yet read. */
+    struct demand asked;
+    uint32_t      asked_count;
+    /* Channels that another cell can end a wait on. */
+    uint32_t external;
+} demands;
+static struct {
+    const char* name;
+    uint64_t    entry, args[8];
+} child;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -184,69 +222,203 @@ static _Noreturn void fail(const char* s) {
     __builtin_unreachable();
 }
 
-/* A slot belongs to at most one list. Cancellation unlinks its node
- * immediately, before another coroutine can accept a withdrawn send. */
 static void push(struct queue* q, struct task* t) {
-    if (q->last)
-        q->last->next = t;
-    else
-        q->first = t;
-    q->last = t;
+    t->prev = q->last;
     t->next = NULL;
+    *(q->last ? &q->last->next : &q->first) = t;
+    q->last = t;
+}
+
+static void unqueue(struct queue* q, struct task* t) {
+    *(t->prev ? &t->prev->next : &q->first) = t->next;
+    *(t->next ? &t->next->prev : &q->last) = t->prev;
 }
 
 static struct task* pop(struct queue* q) {
     struct task* t = q->first;
     cell_assert(t != NULL);
-    q->first = t->next;
-    if (!q->first)
-        q->last = NULL;
+    unqueue(q, t);
     return t;
 }
 
-static void remove_wait(struct queue* q, struct task* t) {
-    struct task* prev = NULL;
-    for (struct task* i = q->first; i; i = i->next) {
-        if (i == t) {
-            if (prev)
-                prev->next = t->next;
-            else
-                q->first = t->next;
-            if (q->last == t)
-                q->last = prev;
-            return;
-        }
-        prev = i;
-    }
-    cell_assert(0);
+enum kind { TASK = 1, TX, RX };
+static uint32_t  index_of(int64_t h);
+static enum kind kind_of(int64_t h);
+static bool      names(const struct channel* ch, int64_t h);
+
+static struct channel* channel_named(int64_t h) {
+    return h < 0 ? channel_at(index_of(h)) : NULL;
 }
 
-static void ready(struct task* t) {
-    if (t->state == SENDING || t->state == RECEIVING || t->state == SELECT) {
-        remove_wait(&waiting, t);
-        if (t->deadline) {
-            --sleepers;
-            t->deadline = 0;
-        }
+/* The list for waits on h, whose channel the caller has looked up. */
+static struct waits* waits_at(struct channel* ch, int64_t h) {
+    if (!ch)
+        return &parked.watching;
+    return kind_of(h) == TX ? &ch->senders : &ch->receivers;
+}
+
+static void withdraw(struct channel* ch) {
+    struct demand* d = ch->demand;
+    if (!d)
+        return;
+    *(ch->before ? &ch->before->after : &d->first) = ch->after;
+    *(ch->after ? &ch->after->before : &d->last) = ch->before;
+    ch->demand = NULL;
+}
+
+static void file(struct channel* ch, struct demand* d, struct channel* before) {
+    ch->demand = d;
+    ch->before = before;
+    ch->after = before ? before->after : d->first;
+    *(before ? &before->after : &d->first) = ch;
+    *(ch->after ? &ch->after->before : &d->last) = ch;
+}
+
+/* Whether the first reader of one channel has waited longer than that of
+ * another. The cases of one select count in source order. */
+static bool longer(const struct channel* one, const struct channel* other) {
+    const struct offer *a = one->receivers.first, *b = other->receivers.first;
+    if (a->task == b->task)
+        return a < b;
+    return task_at(a->task)->since < task_at(b->task)->since;
+}
+
+/* Call after any change to a channel's waiters, ends, credit, batch, closed
+ * or shared. Keeps the channel in the list for what pulls() owes Bedrock.
+ * Another task can close a global end while a select waits on it, and that
+ * waiter is owed nothing. */
+static void refile(struct channel* ch) {
+    bool reads = ch->readers && ch->receivers.first;
+    bool outside = ch->shared && (reads || (ch->writers && ch->senders.first));
+    demands.external += (uint32_t)outside - (uint32_t)ch->outside;
+    ch->outside = outside;
+    withdraw(ch);
+    if (!ch->rx || (ch->credit && reads))
+        return;
+    if (ch->credit)
+        file(ch, &demands.unwanted, demands.unwanted.last);
+    else if (reads && !ch->closed && !ch->batch) {
+        /* A reader that now waits alone at the head can be older than the
+         * last in the list. Bound: the channels that wait for a credit,
+         * which only refused aliases do for long. */
+        struct channel* before = demands.wanted.last;
+        while (before && longer(ch, before))
+            before = before->before;
+        file(ch, &demands.wanted, before);
     }
-    if (t->state == STARTING || t->state == WAIT_CELL || t->state == WAIT_LOAN
-        || t->state == WAIT_PROGRAM)
-        --watchers;
-    t->state = READY;
-    push(&runnable, t);
+}
+
+static inline void changed(struct channel* ch) {
+    if (ch->rx || ch->shared || ch->demand) /* else all within the cell */
+        refile(ch);
+}
+
+/* The other end has gone to another cell. */
+static void share(struct channel* ch) {
+    ch->shared = true;
+    changed(ch);
+}
+
+/* Puts each enabled case of the running task in the list of what it waits
+ * for. The cases of one task are next to each other there, in source order.
+ * A send can outlive its channel's record, as when it carries the last end
+ * of it. Only Bedrock can complete that one. */
+static void join(void) {
+    struct task* t = current;
+    t->since = ++parked.begun;
+    /* Main has its record from the start, which never went through table_take. */
+    uint32_t id = t == &first_tasks[1] ? 1 : t->row.id;
+    for (uint32_t j = 0; j < t->count; ++j) {
+        struct offer* a = &t->offers[j];
+        if (a->h == DISABLED || a->h == UNTIL)
+            continue;
+        struct channel* ch = channel_named(a->h);
+        if (ch && !names(ch, a->h))
+            continue;
+        struct waits* q = waits_at(ch, a->h);
+        struct offer* before = q->last;
+        /* Bound: Bedrock's limits on the cells and loans of one cell */
+        while (q == &parked.watching && before && before->task > id)
+            before = before->prev;
+        a->task = id;
+        a->prev = before;
+        a->next = before ? before->next : q->first;
+        *(before ? &before->next : &q->first) = a;
+        *(a->next ? &a->next->prev : &q->last) = a;
+        if (!ch)
+            continue;
+        changed(ch);
+        if (kind_of(a->h) == TX && ch->tx && !t->seq)
+            t->blocked = true;
+    }
+    if (t->blocked)
+        push(&parked.blocked, t);
+}
+
+static void leave(struct offer* a) {
+    struct channel* ch = channel_named(a->h);
+    struct waits*   q = waits_at(ch, a->h);
+    *(a->prev ? &a->prev->next : &q->first) = a->next;
+    *(a->next ? &a->next->prev : &q->last) = a->prev;
+    a->task = 0;
+    if (ch)
+        changed(ch);
 }
 
 /* Selects found due at one reading run in deadline order. Break ties
- * in slot order as in lang/crt.c g_wake_due. A deadline is live only
- * until the instant that ANY case wins. */
-static struct task* earliest(void) {
-    struct task* first = NULL;
-    for (uint32_t i = 1; i <= tasks.high; ++i) {
-        struct task* t = task_at(i);
-        if (t->state == SELECT && t->deadline && (!first || t->deadline < first->deadline))
-            first = t;
+ * in slot order as in lang/crt.c g_wake_due. */
+static bool sooner(const struct task* a, const struct task* b) {
+    return a->deadline != b->deadline ? a->deadline < b->deadline : a->row.id < b->row.id;
+}
+
+/* Merges two heaps of deadlines. As in table.h, what a merge passes trades
+ * its sides, so that a run of merges takes a logarithm of them for each. */
+static struct task* merge(struct task* a, struct task* b) {
+    struct task *root = NULL, *up = NULL, **at = &root;
+    while (a && b) { /* Bound: the tasks with a deadline, each once */
+        struct task* first = sooner(a, b) ? a : b;
+        b = first == a ? b : a;
+        a = first->right;
+        first->right = first->left;
+        first->up = up;
+        *at = up = first;
+        at = &first->left;
     }
-    return first;
+    *at = a ? a : b;
+    if (*at)
+        (*at)->up = up;
+    return root;
+}
+
+/* A deadline is live only until the instant that ANY case wins. */
+static void forget_deadline(struct task* t) {
+    struct task*  rest = merge(t->left, t->right);
+    struct task** at = !t->up ? &parked.deadlines : t->up->left == t ? &t->up->left : &t->up->right;
+    *at = rest;
+    if (rest)
+        rest->up = t->up;
+    t->deadline = 0;
+}
+
+/* One case has won, or the task is to look at all of them again. None is
+ * left for another task to answer before this one runs. */
+static void ready(struct task* t) {
+    if (t->state >= SENDING) {
+        cell_assert(t->state != DONE);
+        for (uint32_t j = 0; j < t->count; ++j)
+            if (t->offers[j].task)
+                leave(&t->offers[j]);
+        if (t->blocked)
+            unqueue(&parked.blocked, t);
+        t->blocked = false;
+        if (t->state == SELECT) {
+            --parked.selecting;
+            if (t->deadline)
+                forget_deadline(t);
+        }
+    }
+    t->state = READY;
+    push(&runnable, t);
 }
 
 /* Turns since the last look at the clock, while some task sleeps. A look
@@ -255,28 +427,22 @@ static struct task* earliest(void) {
  * (docs/measurements/native-turns.md). The count must not follow the time,
  * so that a simulated run repeats itself (docs/sim.md). */
 enum { CLOCK_EVERY = 64 };
-static uint32_t unclocked;
 
 static void wake_due(int64_t now) {
-    unclocked = 0;
-    while (sleepers) {
-        struct task* first = earliest();
-        cell_assert(first != NULL);
-        if (first->deadline > now)
-            break;
-        first->chosen = first->timer;
-        ready(first);
+    parked.unclocked = 0;
+    while (parked.deadlines && parked.deadlines->deadline <= now) {
+        struct task* t = parked.deadlines;
+        t->chosen = t->timer;
+        ready(t);
     }
 }
 
 /* Tasks that wake each other, or a stream of events, must yield to
  * deadlines. */
 static void look(void) {
-    if (sleepers && ++unclocked == CLOCK_EVERY)
+    if (parked.deadlines && ++parked.unclocked == CLOCK_EVERY)
         wake_due(app_monotime());
 }
-
-static uint32_t index_of(int64_t h);
 
 static _Noreturn void deadlock(void) {
     write_text("fatal: every coroutine is asleep\n");
@@ -286,7 +452,7 @@ static _Noreturn void deadlock(void) {
             && t->state != SELECT)
             continue;
         write_text("  ");
-        write_text(i == 1 ? (child_name ? child_name : "main") : "coro");
+        write_text(i == 1 ? (child.name ? child.name : "main") : "coro");
         if (t->state == AWAITING)
             write_text(": await of coro\n");
         else if (t->state == SELECT) {
@@ -324,82 +490,94 @@ static int take_cell(uint64_t h, uint64_t* code) {
     return 1;
 }
 
+static void dispatch(void);
+
+/* The running task waits for an event that names h. */
+static void watch(enum state state, uint64_t h) {
+    current->state = state;
+    current->count = 1;
+    current->offers[0] = (struct offer){ .h = (int64_t)h };
+    join();
+    dispatch();
+}
+
+/* The first task in slot order that waits for h in one of two ways. */
+static struct task* watcher(uint64_t h, enum state one, enum state other) {
+    for (struct offer* a = parked.watching.first; a; a = a->next) {
+        struct task* t = task_at(a->task);
+        if ((uint64_t)a->h == h && (t->state == one || t->state == other))
+            return t;
+    }
+    return NULL;
+}
+
 static void cell_end(uint64_t h, bool ended) {
-    for (uint32_t i = 1; i <= tasks.high; ++i) {
-        struct task* t = task_at(i);
-        if (t->state == SELECT) {
-            /* An await is a borrow. Wake each interested select to
-             * repoll in source order, including when ownership moved. */
-            for (uint32_t j = 0; j < t->count; ++j) {
-                if (t->offers[j].h > UNTIL && (uint64_t)t->offers[j].h == h) {
-                    ready(t);
-                    break;
-                }
-            }
+    struct task* t;
+    /* An await in a select is a borrow. Wake each to repoll in source
+     * order, including when ownership moved. */
+    while ((t = watcher(h, SELECT, WAIT_CELL))) {
+        if (t->state == WAIT_CELL) {
+            int result = ended ? take_cell(h, &t->word) : 0;
+            cell_assert(result >= 0);
+            t->accepted = result != 0;
+            ended = false;
         }
-        if (t->state != WAIT_CELL || t->child != h)
-            continue;
-        int result = ended ? take_cell(h, &t->word) : 0;
-        cell_assert(result >= 0);
-        t->accepted = result != 0;
-        ended = false;
         ready(t);
     }
 }
 
 /* An offered Memory or Display stays with its lender. A handle can
  * have one accepted loan. Include RETURNED events still in the CQ. */
-static uint64_t loans[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
-static uint32_t loan_count;
+static struct {
+    uint64_t item[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
+    uint32_t count;
+} loans;
 
 int64_t app_offer(int64_t h) {
     return h > 0 ? -h : h;
 }
 
 static void loan_end(uint64_t h) {
-    for (uint32_t k = 0; k < loan_count; ++k) {
-        if (loans[k] != h)
+    for (uint32_t k = 0; k < loans.count; ++k) {
+        if (loans.item[k] != h)
             continue;
-        loans[k] = loans[--loan_count];
-        for (uint32_t i = 1; i <= tasks.high; ++i)
-            if (task_at(i)->state == WAIT_LOAN && task_at(i)->child == h)
-                ready(task_at(i));
+        loans.item[k] = loans.item[--loans.count];
+        struct task* t;
+        while ((t = watcher(h, WAIT_LOAN, WAIT_LOAN)))
+            ready(t);
         return;
     }
 }
 
 void app_forget_cell(uint64_t h) {
     loan_end(h);
-    if (watchers || waiting.first)
-        cell_end(h, false);
+    cell_end(h, false);
 }
 
-static bool    pulls(bool last);
+static void    pulls(bool last);
 static int64_t doze(void);
 static void    channel_event(const struct sys_event* e);
 static void    retire(const struct sys_event* e);
 
-/* Init's answer to one resolve below: status zero with a Program, or a refusal. */
+/* Init's answer to one resolve below: status zero with a Program, or a refusal.
+ */
 static bool program_event(const struct sys_event* e) {
     if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
         return false;
-    for (uint32_t i = 1; i <= tasks.high; ++i) {
-        struct task* t = task_at(i);
-        if (t->state != WAIT_PROGRAM || t->child != e->endpoint)
-            continue;
-        int64_t status = SYS_E_INVALID;
-        if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
-            memcpy(&status, e->payload, sizeof status);
-        t->accepted = !status && e->ncaps == 1;
-        if (t->accepted)
-            t->word = e->caps[0];
-        else
-            retire(e);
-        cell_assert(!cell_cap_drop((int64_t)e->endpoint));
-        ready(t);
-        return true;
-    }
-    return false;
+    struct task* t = watcher(e->endpoint, WAIT_PROGRAM, WAIT_PROGRAM);
+    if (!t)
+        return false;
+    int64_t status = SYS_E_INVALID;
+    if (e->kind == SYS_EVENT_MESSAGE && e->size == sizeof status)
+        memcpy(&status, e->payload, sizeof status);
+    t->accepted = !status && e->ncaps == 1;
+    if (t->accepted)
+        t->word = e->caps[0];
+    else
+        retire(e);
+    cell_assert(!cell_cap_drop((int64_t)e->endpoint));
+    ready(t);
+    return true;
 }
 
 static _Noreturn void start_failure(const char* name, int64_t code) {
@@ -428,15 +606,12 @@ static void notices(void) {
                 ++readiness;
                 cell_end(e->endpoint, true);
             }
-            for (uint32_t i = 1; i <= tasks.high; ++i) {
-                struct task* t = task_at(i);
-                if (t->state != STARTING || t->child != e->endpoint)
-                    continue;
+            struct task* t = watcher(e->endpoint, STARTING, STARTING);
+            if (t) {
                 if (e->kind == SYS_EVENT_ENDED && !(end.flags & SYS_ENDED_READY)
                     && end.code != SYS_EXIT_STOPPED)
                     start_failure(t->child_name, end.code);
                 ready(t);
-                break;
             }
         } else if (e->kind == SYS_EVENT_RETURNED)
             loan_end(e->endpoint);
@@ -451,18 +626,20 @@ extern uint64_t app_stack_kept;
 void            app_stack_give(uint64_t slots);
 void*           app_stack_copy(int64_t*, const void*, int64_t, int64_t, int64_t);
 
+static bool awaited(void);
+
 static void dispatch(void) {
     for (;;) {
         notices();
-        bool external = pulls(!runnable.first);
+        pulls(!runnable.first);
         /* After a push no task can run, and doze reads the clock. */
-        if (!pushed_count)
+        if (!demands.asked.first)
             look();
         if (runnable.first)
             break; /* Whatever has arrived since waits for its turn. */
-        if (!pushed_count && cell_event_peek(0))
+        if (!demands.asked.first && cell_event_peek(0))
             continue;
-        if (sleepers || watchers || external)
+        if (awaited())
             wake_due(doze());
         else
             deadlock();
@@ -498,7 +675,7 @@ bool app_canceled(void) {
 
 void app_yield(void) {
     notices();
-    if (sleepers)
+    if (parked.deadlines)
         wake_due(app_monotime());
     ready(current);
     dispatch();
@@ -507,7 +684,6 @@ void app_yield(void) {
 /* Negative handles distinguish local ownership from cell capabilities.
  * An await releases its slot before the task binding goes out of scope.
  * A stale drop must never cancel a new occupant of the same slot. */
-enum kind { TASK = 1, TX, RX };
 _Static_assert(2 + TABLE_INDEX_BITS + TABLE_GENERATION_BITS == 63, "a local handle is negative");
 
 static int64_t handle(enum kind kind, uint32_t id, uint64_t gen) {
@@ -877,6 +1053,52 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
     return 1;
 }
 
+static struct channel* channel_of(int64_t h, enum kind kind);
+
+/* The sends that Bedrock has accepted and not yet reported as taken or
+ * closed, and the task that waits for each, or NULL after a post. A batch
+ * can refill up to a CQ of pending slots before notices() has accounted for
+ * the corresponding TAKEN or CLOSED events. */
+enum { MAX_PENDING = SYS_SENDS_PENDING_MAX + SYS_CQ_ENTRIES };
+static struct {
+    uint32_t count;
+    struct {
+        uint64_t     sequence;
+        struct task* sender;
+    } item[MAX_PENDING];
+} pending;
+
+static void remember(uint64_t sequence, struct task* sender) {
+    cell_assert(pending.count < MAX_PENDING);
+    pending.item[pending.count].sequence = sequence;
+    pending.item[pending.count++].sender = sender;
+}
+
+/* Takes one out of the table, which has room for no more than Bedrock lets
+ * a cell have. The latest is often the next to end. */
+static struct task* forget(uint64_t sequence) {
+    for (uint32_t i = pending.count; i--;) {
+        if (pending.item[i].sequence != sequence)
+            continue;
+        struct task* sender = pending.item[i].sender;
+        pending.item[i] = pending.item[--pending.count];
+        return sender;
+    }
+    fail("send: unexpected completion\n");
+}
+
+/* Whether anything outside the cell can still end a wait. If not and no
+ * task can run, they all sleep forever. Bedrock completes a send that it has
+ * accepted, even after another task closed the end it was made on. */
+static bool awaited(void) {
+    if (demands.external || parked.deadlines || parked.watching.first)
+        return true;
+    for (uint32_t i = 0; i < pending.count; ++i)
+        if (pending.item[i].sender && !channel_of(pending.item[i].sender->offers[0].h, TX))
+            return true;
+    return false;
+}
+
 static void cancel(struct task* t) {
     t->dropped = true;
     if (t->state == DONE) {
@@ -894,10 +1116,11 @@ static void cancel(struct task* t) {
             if (!r)
                 return; /* A completion is owed. */
             cell_assert(r == 1);
+            cell_assert(forget(t->seq) == t);
             t->seq = 0;
         }
         ready(t);
-        (void)pulls(false);
+        pulls(false);
     }
 }
 
@@ -943,6 +1166,13 @@ static void channel_free(struct channel* ch) {
     if (!ch->live || ch->readers || ch->writers || ch->count)
         return;
     cell_assert(!ch->tx && !ch->rx);
+    /* Another task can close a global end while one waits on it. The next
+     * channel in this record is not that one's. */
+    while (ch->senders.first)
+        leave(ch->senders.first);
+    while (ch->receivers.first)
+        leave(ch->receivers.first);
+    cell_assert(!ch->demand && !ch->outside);
     ch->live = false;
     if (ch->capacity)
         unlink_buffer(ch);
@@ -1115,6 +1345,11 @@ struct ends app_channel(int64_t capacity) {
     return app_fixed_channel(capacity, 0);
 }
 
+/* Whether h is an end of the channel now in the record, open or not. */
+static bool names(const struct channel* ch, int64_t h) {
+    return ch->live && h == handle(kind_of(h), ch->row.id, ch->row.generation);
+}
+
 static struct channel* channel_of(int64_t h, enum kind kind) {
     uint32_t id = index_of(h);
     if (!id || id > channels.high || (kind != TX && kind != RX))
@@ -1164,47 +1399,40 @@ int64_t app_local_clone(int64_t h) {
     return h;
 }
 
-/* A single FIFO covers all pending operations, at most CO_FRAMES_MAX
- * coroutines of FN_PARAMS_MAX cases each. Taking one offer removes
- * every other case in that select before the peer can run again.
- * Closure (word == NULL) asks a selector to retry in source order. */
-static bool match(int64_t h, uint64_t* word) {
-    for (struct task* t = waiting.first; t; t = t->next) {
-        for (uint32_t j = 0; j < t->count; ++j) {
-            struct offer a = t->offers[j];
-            if (a.h != h)
-                continue;
-            if (word) {
-                struct channel* ch = channel_at(index_of(h));
-                uint32_t        size = ch->size;
-                if ((size == SIZED_SIZE || size == PACKED_SIZE) && kind_of(h) == TX && !*word) {
-                    if (!buffer_sized(ch, (const void*)(uintptr_t)a.word))
-                        return false;
-                } else if (size == ARRAY_SIZE && a.stride && kind_of(h) == TX) {
-                    array_packet(
-                        (void*)(uintptr_t)*word, (const uint64_t*)(uintptr_t)a.word, a.stride);
-                } else if (size) {
-                    /* The parked frame stays live until the copy finishes.
-                     * Neither peer can run between this and ready. */
-                    bool sender = kind_of(h) == TX;
-                    copy_value(
-                        (void*)(uintptr_t)(sender ? *word : a.word),
-                        (const void*)(uintptr_t)(sender ? a.word : *word),
-                        size);
-                } else if (kind_of(h) == TX)
-                    *word = a.word;
-                else
-                    t->word = *word;
-                if (kind_of(h) == RX)
-                    t->from = source_of(ch);
-                t->chosen = j + 1;
-                t->accepted = true;
-            }
-            ready(t);
-            return true;
-        }
+/* The oldest operation at this end. Taking it removes every other case of
+ * its select before the peer can run again. Closure (word == NULL) asks a
+ * selector to retry in source order. */
+static bool match(struct channel* ch, enum kind kind, uint64_t* word) {
+    struct offer* a = (kind == TX ? &ch->senders : &ch->receivers)->first;
+    if (!a)
+        return false;
+    struct task* t = task_at(a->task);
+    if (word) {
+        uint32_t size = ch->size;
+        if ((size == SIZED_SIZE || size == PACKED_SIZE) && kind == TX && !*word) {
+            if (!buffer_sized(ch, (const void*)(uintptr_t)a->word))
+                return false;
+        } else if (size == ARRAY_SIZE && a->stride && kind == TX) {
+            array_packet((void*)(uintptr_t)*word, (const uint64_t*)(uintptr_t)a->word, a->stride);
+        } else if (size) {
+            /* The parked frame stays live until the copy finishes.
+             * Neither peer can run between this and ready. */
+            bool sender = kind == TX;
+            copy_value(
+                (void*)(uintptr_t)(sender ? *word : a->word),
+                (const void*)(uintptr_t)(sender ? a->word : *word),
+                size);
+        } else if (kind == TX)
+            *word = a->word;
+        else
+            t->word = *word;
+        if (kind == RX)
+            t->from = source_of(ch);
+        t->chosen = (uint32_t)(a - t->offers) + 1;
+        t->accepted = true;
     }
-    return false;
+    ready(t);
+    return true;
 }
 
 /* A peer deposits its message before waking the selecting task. Keep
@@ -1240,29 +1468,24 @@ static void retire(const struct sys_event* e) {
 }
 
 static void deliver(int64_t h, const struct sys_event* e) {
-    for (struct task* t = waiting.first; t; t = t->next) {
+    struct channel* ch = channel_at(index_of(h));
+    struct offer*   a = ch->receivers.first;
+    if (a) {
+        cell_assert(a->h == h);
+        struct task*      t = task_at(a->task);
+        struct sys_event* dst = t->packet;
         if (t->state == SELECT) {
-            for (uint32_t j = 0; j < t->count; ++j) {
-                if (t->offers[j].h != h)
-                    continue;
-                cell_assert(t->selected_page && t->offers[j].word == (uintptr_t)t->selected_page);
-                memcpy(t->selected_page, e, sizeof *e);
-                t->from = source_of(channel_at(index_of(h)));
-                t->chosen = j + 1;
-                t->accepted = true;
-                ready(t);
-                return;
-            }
+            dst = t->selected_page;
+            cell_assert(a->word == (uintptr_t)dst);
+            t->from = source_of(ch);
+            t->chosen = (uint32_t)(a - t->offers) + 1;
         }
-        if (t->state != RECEIVING || t->offers[0].h != h)
-            continue;
-        cell_assert(t->packet != NULL);
-        memcpy(t->packet, e, sizeof *e);
+        cell_assert(dst != NULL);
+        memcpy(dst, e, sizeof *e);
         t->accepted = true;
         ready(t);
         return;
     }
-    struct channel* ch = channel_at(index_of(h));
     if (ch->stored) {
         *queued(ch, ch->count_in) = *e;
         ch->count_in++;
@@ -1383,14 +1606,15 @@ static void close_end(struct channel* ch, enum kind kind) {
         if (ch->tx != ch->rx && cell_cap_drop(*own) < 0)
             fail("channel: drop\n");
         *own = 0;
+        changed(ch);
         return;
     }
+    changed(ch);
     /* Moving out the sole reader leaves the Bedrock sender live.
      * Only its TAKEN or CLOSED event can complete a pending send. */
     if (kind == TX ? ch->rx : ch->tx)
         return;
-    int64_t opposite = handle(kind == TX ? RX : TX, ch->row.id, ch->row.generation);
-    while (match(opposite, NULL)) {}
+    while (match(ch, kind == TX ? RX : TX, NULL)) {}
 }
 
 int64_t app_local_drop(int64_t h) {
@@ -1409,6 +1633,36 @@ int64_t app_local_drop(int64_t h) {
     return 1;
 }
 
+/* The channel of each Bedrock handle that is or was an end, by the handle's
+ * index. Bedrock reuses the lowest free index, so the table stays as short as
+ * the cell's capabilities are few. An entry needs no removal: the channel
+ * itself says which handles it has. */
+enum { FIRST_ENDS = 8 }; /* log2 */
+static uint32_t     first_ends[1 << FIRST_ENDS];
+static struct table ends_by_index = {
+    .size = sizeof(uint32_t),
+    .first = FIRST_ENDS,
+    .block = { (uint8_t*)first_ends },
+};
+
+static void bind(struct channel* ch, int64_t cap) {
+    if (cap <= 0)
+        return;
+    uint32_t index = (uint32_t)SYS_HANDLE_INDEX((uint64_t)cap);
+    if (!table_grow(&ends_by_index, index))
+        fail("channel: no RAM for the table of Bedrock Channels\n");
+    *(uint32_t*)table_row(&ends_by_index, sizeof(uint32_t), FIRST_ENDS, index) = ch->row.id;
+}
+
+/* The channel that may have an end with this handle, or NULL. */
+static struct channel* bound(uint64_t cap) {
+    uint32_t index = (uint32_t)SYS_HANDLE_INDEX(cap);
+    if (!*table_block(&ends_by_index, index))
+        return NULL;
+    uint32_t id = *(uint32_t*)table_row(&ends_by_index, sizeof(uint32_t), FIRST_ENDS, index);
+    return id ? channel_at(id) : NULL;
+}
+
 /* The placement pass chooses which pairs need real endpoints. A
  * local clone holds a share of one endpoint. Clone the capability
  * only when a share crosses, and move it when the last share goes. */
@@ -1423,6 +1677,8 @@ struct ends app_wire_channel(int64_t depth) {
     if (ch->tx <= 0 || reader <= 0)
         fail("channel: Bedrock refused to make a Channel\n");
     ch->rx = reader;
+    bind(ch, ch->tx);
+    bind(ch, ch->rx);
     return ends;
 }
 
@@ -1437,37 +1693,46 @@ static uint32_t enqueue(uint32_t op, uint32_t flags, uint64_t a, uint64_t b, uin
     return slot;
 }
 
-static void push_pull(uint32_t id, uint32_t flags) {
-    cell_assert(pushed_count < CO_CHANNELS_MAX);
-    pushed[pushed_count++] =
-        (struct pushed){ enqueue(SYS_OP_MSG_RECV, flags, channel_at(id)->rx, 1, 0), id };
-    channel_at(id)->credit = true;
-}
-
 /* Read the results of the pulls rung with a WAIT. Another handle of this
  * cell can own the credit of the same receiver. Its refusal ends the WAIT
  * at once (cell/sys.h, SYS_OP_WAIT), so such a channel asks before the
  * WAIT from then on, as pulls() does, and the next WAIT sleeps. */
 static bool settle(void) {
     bool refused = false;
-    for (uint32_t i = 0; i < pushed_count; ++i) {
-        struct channel* ch = channel_at(pushed[i].id);
-        int64_t         r = ring->slots[pushed[i].slot].result;
+    for (struct channel* ch; (ch = demands.asked.first);) {
+        int64_t r = ring->slots[ch->slot].result;
         if (r == SYS_E_BUSY) {
             ch->credit = false;
             ch->alias = refused = true;
         } else if (r < 0 && r != SYS_E_CLOSED)
             fail("recv: Bedrock refused a pull\n");
+        changed(ch);
     }
-    pushed_count = 0;
+    demands.asked_count = 0;
     return refused;
+}
+
+/* As many pulls as leave room behind them for a WAIT and a CLOCK. Then no
+ * slot is used again before its result is read. */
+enum { ASKED_MAX = SYS_RING_SLOT_COUNT - 1 - 2 };
+
+static void push_pull(struct channel* ch, uint32_t flags) {
+    if (demands.asked_count == ASKED_MAX) {
+        hcall_flush();
+        (void)settle();
+    }
+    withdraw(ch);
+    ch->slot = enqueue(SYS_OP_MSG_RECV, flags, ch->rx, 1, 0);
+    ch->credit = true;
+    file(ch, &demands.asked, demands.asked.last);
+    ++demands.asked_count;
 }
 
 /* The cell's last doorbell before it sleeps carries the pulls of all its
  * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
  * the time, or 0 if no task has a deadline. */
 static int64_t doze(void) {
-    uint64_t until = sleepers ? (uint64_t)earliest()->deadline : 0;
+    uint64_t until = parked.deadlines ? (uint64_t)parked.deadlines->deadline : 0;
     int64_t  now = 0;
     cell_stack_offer_free();
     uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
@@ -1484,55 +1749,26 @@ static int64_t doze(void) {
 /* All waiters of a given local end share one pull. Withdraw it when
  * its last waiter leaves, e.g. because another arm of a select won.
  * A message posted before withdrawal is saved for the next receive.
+ * A returned alias shares the receiver, not its authority. Retire lost
+ * demand before assigning its credit to the oldest waiter.
  * With last, the caller sleeps next, so push the pulls for its WAIT. */
-static bool pulls(bool last) {
-    bool     need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
-    uint8_t  order[CO_CHANNELS_MAX];
-    uint32_t count = 0;
-    for (struct task* t = waiting.first; t; t = t->next) {
-        for (uint32_t j = 0; j < t->count; ++j) {
-            int64_t h = t->offers[j].h;
-            if (h > UNTIL)
-                external = true;
-            if (h >= 0)
-                continue;
-            /* Another task can close a global end while a select waits on
-             * it. The channel now in its place is not this waiter's. */
-            const struct channel* ch = channel_of(h, kind_of(h));
-            if (!ch) {
-                /* Bedrock still completes a send that it has accepted. */
-                if (t->seq)
-                    external = true;
-                continue;
-            }
-            uint32_t i = index_of(h);
-            if (ch->shared)
-                external = true;
-            if (kind_of(h) == RX && ch->rx && !need[i]) {
-                need[i] = true;
-                order[count++] = (uint8_t)i;
-            }
-        }
-    }
-    for (uint32_t i = 1; i <= channels.high; ++i) {
-        struct channel* ch = channel_at(i);
-        if (!ch->rx || !ch->credit || need[i])
-            continue;
+static void pulls(bool last) {
+    for (struct channel *ch = demands.unwanted.first, *next; ch; ch = next) {
+        next = ch->after;
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_CANCEL, ch->rx, 1, 0, 0, 0, 0);
         if (r < 0)
             fail("recv: Bedrock refused to cancel a pull\n");
         /* Zero means a delivery is already in our completion queue. */
-        ch->credit = !r;
+        if (r) {
+            ch->credit = false;
+            changed(ch);
+        }
     }
-    last = last && (external || watchers || sleepers); /* else dispatch reports a deadlock */
-    /* A returned alias shares the receiver, not its authority. Retire
-     * lost demand before assigning its credit to the oldest waiter. */
-    for (uint32_t i = 0; i < count; ++i) {
-        struct channel* ch = channel_at(order[i]);
-        if (ch->closed || ch->credit || ch->batch)
-            continue;
+    last = last && demands.wanted.first && awaited(); /* else dispatch reports a deadlock */
+    for (struct channel *ch = demands.wanted.first, *next; ch; ch = next) {
+        next = ch->after;
         if (last && !ch->alias) {
-            push_pull(order[i], 0);
+            push_pull(ch, 0);
             continue;
         }
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
@@ -1541,20 +1777,8 @@ static bool pulls(bool last) {
         if (r < 0 && r != SYS_E_CLOSED)
             fail("recv: Bedrock refused a pull\n");
         ch->credit = true;
+        changed(ch);
     }
-    return external;
-}
-
-/* Only synchronous sends have a waiting task. */
-/* A batch can refill up to a CQ of pending slots before notices()
- * has accounted for the corresponding TAKEN or CLOSED events. */
-enum { MAX_PENDING = SYS_SENDS_PENDING_MAX + SYS_CQ_ENTRIES };
-static uint64_t pending[MAX_PENDING];
-static uint32_t pending_count;
-
-static void remember(uint64_t sequence) {
-    cell_assert(pending_count < MAX_PENDING);
-    pending[pending_count++] = sequence;
 }
 
 static bool malformed(int64_t);
@@ -1587,34 +1811,38 @@ static void channel_event(const struct sys_event* e) {
         return;
     }
     if ((e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) && word) {
-        for (struct task* t = waiting.first; t; t = t->next) {
-            if (t->state != SENDING || t->seq != word)
-                continue;
+        struct task* t = forget(word);
+        if (t) {
+            cell_assert(t->state == SENDING && t->seq == word);
             t->seq = 0;
             t->accepted = e->kind == SYS_EVENT_TAKEN;
             ready(t);
-            return;
         }
-        for (uint32_t i = 0; i < pending_count; ++i) {
-            if (pending[i] != word)
-                continue;
-            pending[i] = pending[--pending_count];
-            return;
-        }
-        fail("send: unexpected completion\n");
+        return;
     }
     if (e->kind == SYS_EVENT_ROOM) {
         ++readiness;
-        for (struct task *t = waiting.first, *next; t; t = next) {
-            next = t->next;
-            if (t->seq)
-                continue;
-            for (uint32_t j = 0; j < t->count; ++j) {
-                int64_t h = t->offers[j].h;
-                if (h >= 0 || kind_of(h) != TX)
+        if (e->endpoint) {
+            struct channel* ch = bound(e->endpoint);
+            if (!ch || (uint64_t)ch->tx != e->endpoint)
+                return;
+            for (struct offer *a = ch->senders.first, *next; a; a = next) {
+                struct task* t = task_at(a->task);
+                next = a->next;
+                while (next && next->task == a->task)
+                    next = next->next;
+                if (t->seq)
                     continue;
-                int64_t tx = channel_at(index_of(h))->tx;
-                if (tx && (!e->endpoint || (uint64_t)tx == e->endpoint)) {
+                t->retry = true;
+                ready(t);
+            }
+            return;
+        }
+        for (struct task *t = parked.blocked.first, *next; t; t = next) {
+            next = t->next;
+            for (uint32_t j = 0; j < t->count; ++j) {
+                const struct offer* a = &t->offers[j];
+                if (a->task && a->h < 0 && kind_of(a->h) == TX && channel_at(index_of(a->h))->tx) {
                     t->retry = true;
                     ready(t);
                     break;
@@ -1627,35 +1855,34 @@ static void channel_event(const struct sys_event* e) {
         return;
     if (!e->endpoint)
         fail("recv: unexpected startup message\n");
-    for (uint32_t i = 1; i <= channels.high; ++i) {
-        struct channel* ch = channel_at(i);
-        if ((uint64_t)ch->rx != e->endpoint)
-            continue;
-        int64_t h = handle(RX, i, ch->row.generation);
-        ch->credit = false;
-        if (ch->batch)
-            ch->batch--;
-        if (e->kind == SYS_EVENT_CLOSED) {
-            ch->batch = 0;
-            ch->closed = true;
-            ++readiness;
-            while (match(h, NULL)) {}
-        } else if (ch->record) {
-            deliver(h, e);
-        } else if (e->size != sizeof word || e->ncaps) {
-            retire(e);
-            if (malformed(h)) /* A reader watched by valid wakes with None. */
-                ++readiness;
-        } else if (!match(h, &word)) {
-            cell_assert(!ch->stored);
-            ch->saved = word;
-            ch->stored = true;
-            ++readiness;
-        }
+    struct channel* ch = bound(e->endpoint);
+    if (!ch || (uint64_t)ch->rx != e->endpoint) {
+        /* Already delivered when the owning handle was dropped. */
+        retire(e);
         return;
     }
-    /* Already delivered when the owning handle was dropped. */
-    retire(e);
+    int64_t h = handle(RX, ch->row.id, ch->row.generation);
+    ch->credit = false;
+    if (ch->batch)
+        ch->batch--;
+    if (e->kind == SYS_EVENT_CLOSED) {
+        ch->batch = 0;
+        ch->closed = true;
+        ++readiness;
+        while (match(ch, RX, NULL)) {}
+    } else if (ch->record) {
+        deliver(h, e);
+    } else if (e->size != sizeof word || e->ncaps) {
+        retire(e);
+        if (malformed(h)) /* A reader watched by valid wakes with None. */
+            ++readiness;
+    } else if (!match(ch, RX, &word)) {
+        cell_assert(!ch->stored);
+        ch->saved = word;
+        ch->stored = true;
+        ++readiness;
+    }
+    changed(ch);
 }
 
 static void consume(struct channel* ch) {
@@ -1674,16 +1901,17 @@ static void consume(struct channel* ch) {
 
 static int wire_recv(struct channel* ch, uint64_t* word) {
     notices();
-    (void)pulls(false); /* An earlier waiter receives first. */
+    pulls(false); /* An earlier waiter receives first. */
     /* Report a malformed word before a poll can bring the next one. A
      * credit from an earlier send or select may have delivered it just now. */
     if (ch->strict && ch->malformed)
         return 0;
     if (ch->rx && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
-        if (r == SYS_E_CLOSED)
+        if (r == SYS_E_CLOSED) {
             ch->closed = true;
-        else if (r < 0 && r != SYS_E_BUSY)
+            changed(ch);
+        } else if (r < 0 && r != SYS_E_BUSY)
             fail("recv: Bedrock refused a poll\n");
         notices();
     }
@@ -1706,15 +1934,10 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
  * already. Leave it to the receive that comes next. Only that sets the
  * channel's record, which says how to keep a message. */
 static void choices(void) {
-    if (current->then || !cell_event_peek(0))
+    if (current->then || !parked.selecting || !cell_event_peek(0))
         return;
-    for (struct task* t = waiting.first; t; t = t->next) {
-        if (t->state == SELECT) {
-            notices();
-            (void)pulls(false);
-            return;
-        }
-    }
+    notices();
+    pulls(false);
 }
 
 /* The channel a send to ch can sleep for, or NULL to send at once. The
@@ -1728,7 +1951,7 @@ static struct channel* reply_to(const struct channel* ch) {
     if (!reply || !reply->rx || !reply->shared || reply->closed || reply->stored || reply->batch
         || reply->malformed)
         return NULL;
-    (void)pulls(false);
+    pulls(false);
     return reply->credit || cell_event_next() ? NULL : reply;
 }
 
@@ -1752,11 +1975,13 @@ static int64_t transmit(
     }
     hcall_flush(); /* the three slots need one doorbell */
     uint32_t slot = enqueue(SYS_OP_MSG_SEND, flags, (uint64_t)ch->tx, (uintptr_t)bytes, size);
-    push_pull(reply->row.id, SYS_RECV_IF_SENT);
+    push_pull(reply, SYS_RECV_IF_SENT);
     doze();
     int64_t r = ring->slots[slot].result;
-    if (r)
+    if (r) {
         reply->credit = false;
+        changed(reply);
+    }
     return r;
 }
 
@@ -1781,6 +2006,7 @@ static int wire_send(struct channel* ch, uint64_t word, bool select) {
     if (r < 0 || select || me->canceled)
         fail("send: unexpected reply from Bedrock\n");
     me->seq = (uint64_t)r;
+    remember(me->seq, me);
     return -1;
 }
 
@@ -1799,7 +2025,7 @@ static int try_send(int64_t tx, uint64_t word, bool select) {
         return wire_send(ch, word, select);
     if (!ch || !ch->readers)
         return 0;
-    if (match(handle(RX, index_of(tx), ch->row.generation), &word))
+    if (match(ch, RX, &word))
         return 1;
     if (ch->count == ch->capacity)
         return -1;
@@ -1815,11 +2041,10 @@ static int try_recv(int64_t rx, uint64_t* word) {
         return 0;
     if (ch->rx || ch->events)
         return wire_recv(ch, word);
-    int64_t tx = handle(TX, index_of(rx), ch->row.generation);
     if (ch->count && (ch->size == SIZED_SIZE || ch->size == PACKED_SIZE)) {
         pop_sized(ch, (void*)(uintptr_t)*word);
         uint64_t refill = 0;
-        (void)match(tx, &refill);
+        (void)match(ch, TX, &refill);
         return 1;
     }
     if (ch->count) {
@@ -1830,7 +2055,7 @@ static int try_recv(int64_t rx, uint64_t* word) {
         --ch->count;
         /* A parked sender implies a full queue. Refill the vacated slot. */
         uint64_t next = (uintptr_t)slot;
-        if (match(tx, &next)) {
+        if (match(ch, TX, &next)) {
             if (ch->size)
                 ++ch->count;
             else
@@ -1838,7 +2063,7 @@ static int try_recv(int64_t rx, uint64_t* word) {
         }
         return 1;
     }
-    if (match(tx, word))
+    if (match(ch, TX, word))
         return 1;
     return ch->writers ? -1 : 0;
 }
@@ -1853,7 +2078,7 @@ static bool park(int64_t h, enum state state, uint64_t word) {
     me->state = state;
     me->count = 1;
     me->offers[0] = (struct offer){ .h = h, .word = word };
-    push(&waiting, current);
+    join();
     dispatch();
     return me->accepted;
 }
@@ -2095,7 +2320,7 @@ static int try_end(struct offer a) {
         return 1;
     struct channel* moved = channel_at(index_of(end));
     if (end == handle(kind_of(end), index_of(end), moved->row.generation))
-        moved->shared = true;
+        share(moved);
     return 1;
 }
 
@@ -2233,10 +2458,13 @@ static int64_t choose(void) {
          * in source order while the evaluated offers are still live. */
         if (readiness != before)
             continue;
-        if (me->deadline)
-            ++sleepers;
+        if (me->deadline) {
+            me->left = me->right = NULL;
+            parked.deadlines = merge(parked.deadlines, me);
+        }
         me->state = SELECT;
-        push(&waiting, current);
+        ++parked.selecting;
+        join();
         dispatch();
         if (!me->chosen || !me->accepted)
             continue;
@@ -2288,11 +2516,8 @@ void app_wait_until(int64_t deadline) {
 const uint32_t cell_starts_itself = 1;
 void           app_call_child(uint64_t entry, const uint64_t args[8]);
 
-static uint64_t child_args[8];
-static uint64_t child_entry;
-
 int64_t app_is_root(const struct sys_boot_info* boot) {
-    if (boot->entry && !child_entry)
+    if (boot->entry && !child.entry)
         fail("spawn: no such entry\n");
     return !boot->entry;
 }
@@ -2306,7 +2531,7 @@ void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
     if (runnable.first)
         app_yield();
     if (!root) {
-        app_call_child(child_entry, child_args);
+        app_call_child(child.entry, child.args);
         cell_exit(0);
     }
 }
@@ -2316,6 +2541,7 @@ static int64_t import_end(uint64_t cap, enum kind kind) {
     struct channel* ch = channel_of(ends.tx, TX);
     ch->shared = true;
     ch->foreign = true;
+    bind(ch, (int64_t)cap);
     if (kind == TX) {
         ch->tx = (int64_t)cap;
         ch->readers = 0;
@@ -2351,6 +2577,7 @@ struct ends app_split(int64_t cap) {
     ch->duplex = true;
     ch->narrow = true;
     ch->tx = ch->rx = cap;
+    bind(ch, cap);
     int64_t kind_id = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_IDENTIFY, cap, 0, 0, 0, 0, 0);
     ch->closed = kind_id < 0;
     ch->sole = kind_id > 0 && (kind_id & 1);
@@ -2558,7 +2785,7 @@ int64_t app_child(
     uint64_t                    objects) {
     if (boot->entry != tag)
         return 0;
-    uint64_t*               args = child_args;
+    uint64_t*               args = child.args;
     const struct sys_event* e = cell_event_next();
     if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
         fail("spawn: the cell has no first message\n");
@@ -2611,8 +2838,8 @@ int64_t app_child(
             memcpy(&args[i], payload + m.at[i], 8);
     }
     cell_event_done();
-    child_entry = entry;
-    child_name = name;
+    child.entry = entry;
+    child.name = name;
     return 1;
 }
 
@@ -2640,12 +2867,14 @@ static int64_t stage(int64_t h, uint32_t k, struct channel** moved) {
             cap = *own;
             *own = 0;
             ch->closed = true;
+            changed(ch);
         }
         if (!app_local_drop(h))
             fail("channel: cannot release consumed end\n");
     } else {
         *refs = 0;
         *own = 0;
+        changed(ch);
         channel_free(ch);
     }
     return cap;
@@ -2656,7 +2885,9 @@ static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** m
     if (cap == SYS_E_FULL)
         fail("channel: Bedrock has no room to transfer the channel value\n");
     if (cap <= 0)
-        fail("spawn: an argument's channel is closed here and cannot be passed on\n");
+        fail(
+            "spawn: an argument's channel is closed here and cannot be passed "
+            "on\n");
     return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
 }
 
@@ -2699,7 +2930,7 @@ static int64_t fork_child(
     if (h > 0) {
         for (uint32_t i = 0; i < count; ++i)
             if (moved[i])
-                moved[i]->shared = true;
+                share(moved[i]);
     } else {
         for (uint32_t i = 0; i < count; ++i)
             if (cell_cap_drop((int64_t)caps[i].handle) < 0)
@@ -2719,13 +2950,12 @@ static struct optional_cell start_result(int64_t h, const char* name) {
         return (struct optional_cell){ 0 };
     if (h <= 0)
         fail(
-            "spawn: refused by Bedrock (no free cell slot, or no room in the machine's "
-            "memory or in the program's share of it for the cell and its binary's .bss)\n");
-    current->child = (uint64_t)h;
+            "spawn: refused by Bedrock (no free cell slot, or no room in the "
+            "machine's "
+            "memory or in the program's share of it for the cell and its binary's "
+            ".bss)\n");
     current->child_name = name;
-    current->state = STARTING;
-    ++watchers;
-    dispatch();
+    watch(STARTING, (uint64_t)h);
     return (struct optional_cell){ 1, h };
 }
 
@@ -2768,7 +2998,9 @@ struct optional_cell app_cell_spawn(
             write_text((const char*)word);
             write_text("\"");
         }
-        fail(": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)\n");
+        fail(
+            ": Bedrock refused the spawn arguments or data spaces "
+            "(SYS_E_INVALID)\n");
     }
     return start_result(h, name);
 }
@@ -2872,10 +3104,7 @@ static int64_t resolve(const uint8_t* code, const uint8_t* boot) {
     cell_msg_recv(reply, 1);
     hcall_flush(); /* a sibling that only yields rings no doorbell */
     struct task* me = current;
-    me->state = WAIT_PROGRAM;
-    me->child = (uint64_t)reply;
-    ++watchers;
-    dispatch();
+    watch(WAIT_PROGRAM, (uint64_t)reply);
     return me->accepted ? (int64_t)me->word : SYS_E_NO_PROGRAM;
 }
 
@@ -2928,7 +3157,7 @@ struct optional_cell app_program(
     for (uint32_t i = 0; i < request.ncaps; ++i) {
         if (h > 0) {
             if (moved[i])
-                moved[i]->shared = true;
+                share(moved[i]);
         } else if (cell_cap_drop((int64_t)caps[i].handle) < 0)
             fail("spawn: drop refused capability\n");
     }
@@ -2941,13 +3170,10 @@ struct optional_cell app_program(
 
 /* Cancellation cannot let the lender resume before RETURNED. */
 void app_wait_loan(uint64_t h) {
-    for (uint32_t i = 0; i < loan_count; ++i) {
-        if (loans[i] != h)
+    for (uint32_t i = 0; i < loans.count; ++i) {
+        if (loans.item[i] != h)
             continue;
-        current->state = WAIT_LOAN;
-        current->child = h;
-        ++watchers;
-        dispatch();
+        watch(WAIT_LOAN, h);
         return;
     }
 }
@@ -2959,11 +3185,8 @@ int64_t app_wait_cell(uint64_t h, uint64_t* code) {
     struct task* me = current;
     if (me->canceled)
         return 0;
-    me->state = WAIT_CELL;
-    me->child = h;
     me->accepted = false;
-    ++watchers;
-    dispatch();
+    watch(WAIT_CELL, h);
     if (me->accepted)
         *code = me->word;
     return me->accepted;
@@ -3121,10 +3344,11 @@ static void transferred(const struct outgoing* out, bool accepted) {
                     ch->credit = false;
                 }
             }
+            changed(ch);
             cell_assert(app_local_drop(end));
         } else if (out->caps[i].disposition == SYS_CAP_LEND) {
-            cell_assert(loan_count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
-            loans[loan_count++] = (uint64_t)h;
+            cell_assert(loans.count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
+            loans.item[loans.count++] = (uint64_t)h;
         } else
             app_forget_cell((uint64_t)h);
     }
@@ -3373,10 +3597,11 @@ static int64_t send_record(
                 return 1;
             }
             if (mode == POST) {
-                remember((uint64_t)r);
+                remember((uint64_t)r, NULL);
                 return 1;
             }
             me->seq = (uint64_t)r;
+            remember(me->seq, me);
             return park(h, SENDING, 0);
         }
         if (mode == POST || r != SYS_E_AGAIN || me->canceled)
@@ -3488,7 +3713,7 @@ static bool malformed(int64_t h) {
     ch->malformed = true;
     if (!ch->strict)
         return false;
-    while (match(h, NULL)) {}
+    while (match(ch, RX, NULL)) {}
     return true;
 }
 
@@ -3510,9 +3735,10 @@ static bool receive(int64_t h, struct sys_event* event) {
         return false;
     if (ch->rx && me->canceled && !ch->stored && !ch->closed && !ch->credit && !ch->batch) {
         int64_t r = hcall_flags(SYS_OP_MSG_RECV, SYS_RECV_NOW, ch->rx, 1, 0, 0, 0, 0);
-        if (r == SYS_E_CLOSED)
+        if (r == SYS_E_CLOSED) {
             ch->closed = true;
-        else if (r < 0 && r != SYS_E_BUSY)
+            changed(ch);
+        } else if (r < 0 && r != SYS_E_BUSY)
             fail("recv: Bedrock refused a poll\n");
         notices();
     }
@@ -3861,7 +4087,7 @@ static int64_t submit(
     int64_t r = cell_msg_send_attached(
         ch->tx, n ? bytes : NULL, n, gift ? &cap : NULL, gift ? 1 : 0, 0);
     if (r > 0)
-        remember((uint64_t)r);
+        remember((uint64_t)r, NULL);
     return r;
 }
 
@@ -3897,6 +4123,7 @@ int64_t app_mail_prefetch(int64_t reader, uint64_t n) {
     ch->first = 0;
     ch->batch = (uint8_t)(ch->sole ? n : (uint64_t)got);
     ch->record = true;
+    changed(ch);
     return 1;
 }
 
@@ -3936,7 +4163,7 @@ int64_t app_mail_many(
         int64_t r = ring->slots[(first + i) % SYS_RING_SLOT_COUNT].result;
         out[i] = r;
         if (r > 0)
-            remember((uint64_t)r);
+            remember((uint64_t)r, NULL);
     }
     return 1;
 }
@@ -3992,7 +4219,7 @@ int64_t app_sendraw(int64_t h, int64_t gift, const void* data, uint64_t n, uint6
     int64_t               r = submit(ch, data, n, gift ? &attachment : NULL);
     if (r >= 0) {
         if (moved)
-            moved->shared = true;
+            share(moved);
         return 1;
     }
     if (gift && cell_cap_drop(gift) < 0)
