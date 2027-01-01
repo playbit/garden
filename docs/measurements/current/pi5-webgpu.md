@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+V3D shader compilation accounted for 98% of the 273–283 ms draw
+submission on two warm controls. Preparing fragment variants on two
+workers reduced the submission to 20.3–20.4 ms. The experimental
+driver is separate from the stock image.
+[Dec 31, shader preparation](../pi5-shader-overlap.md)
+
 On four protected warm boots, eight pipeline creations took 460–477 ms
 and four submissions took 398–406 ms before the first flip. The second
 submission alone took 270–277 ms. Requesting the performance governor
