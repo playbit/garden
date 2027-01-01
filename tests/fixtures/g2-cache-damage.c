@@ -39,36 +39,43 @@ static void misplace(struct kv* db) {
     cell_assert(kv_commit(db, w) >= 0);
 }
 
-/* A byte flipped in the Space of the binary the row names: the Space's id
- * is at byte 16 of the binary's entry (docs/store.md, "The binary cache").
- * The handle of the Space, to commit. */
-static int64_t damage(struct kv* db) {
+/* A byte flipped in the Space of the binary the row names, under the key
+ * that every init reads and under a saved program's: the Space's id is at
+ * byte 16 of the binary's entry (docs/store.md, "The binary cache"). The
+ * handles of the Spaces, to commit, and how many. */
+static uint32_t damage(struct kv* db, int64_t* spaces) {
     int64_t w = kv_begin_write(db, 0);
     cell_assert(w >= 0);
     uint8_t key[65];
     (void)compiled_row(db, w, key);
     struct build_metadata m;
     memcpy(&m, row + TAG, sizeof m);
-    uint8_t binary[33] = { 'i' };
+    uint8_t  binary[33];
+    uint64_t ids[2][2];
+    uint32_t n = 0;
     memcpy(binary + 1, m.binary, 32);
-    const uint8_t* entry;
-    cell_assert(kv_get(db, w, binary, sizeof binary, &entry) == 32);
-    uint64_t id[2];
-    memcpy(id, entry + 16, sizeof id);
-    cell_assert(kv_abort(db, w) >= 0);
-    int64_t space = cell_space_open(cell_store_handle(), id);
-    cell_assert(space > 0);
-    uint8_t* bytes = cell_space_map(space, 0, 1);
-    cell_assert(bytes != NULL);
-    bytes[0] ^= 1;
-    return space;
+    for (binary[0] = 'i'; binary[0] <= 'j'; binary[0]++) {
+        const uint8_t* entry;
+        if (kv_get(db, w, binary, sizeof binary, &entry) == 32)
+            memcpy(ids[n++], entry + 16, sizeof *ids);
+    }
+    cell_assert(n > 0 && kv_abort(db, w) >= 0);
+    for (uint32_t i = 0; i < n; i++) {
+        spaces[i] = cell_space_open(cell_store_handle(), ids[i]);
+        cell_assert(spaces[i] > 0);
+        uint8_t* bytes = cell_space_map(spaces[i], 0, 1);
+        cell_assert(bytes != NULL);
+        bytes[0] ^= 1;
+    }
+    return n;
 }
 
 void cell_main(const struct sys_boot_info* boot) {
     (void)boot;
     struct kv* db = cell_store();
     misplace(db);
-    int64_t handles[2] = { cell_store_handle(), damage(db) };
-    cell_assert(cell_commit(handles, 2, SYS_COMMIT_SYNC) > 0);
+    int64_t  handles[3] = { cell_store_handle() };
+    uint32_t n = damage(db, handles + 1);
+    cell_assert(cell_commit(handles, 1 + n, SYS_COMMIT_SYNC) > 0);
     cell_write("g2: damaged disposable rows\n", sizeof "g2: damaged disposable rows\n" - 1);
 }

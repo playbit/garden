@@ -216,7 +216,9 @@ chooses its own document.
   before it saves. After a failed read, or when no session is free, Home
   looks again every two seconds. **Edit as Text** opens the document in
   the [text editor](../src/sys/text_editor.g). Its two sessions start at
-  this file, so the rest of Personal is out of reach.
+  this file, so the rest of Personal is out of reach. With an llm cell,
+  Home also gives the editor a clone of its Channel to the model, for
+  [rewriting a passage](running.md#rewriting-a-passage-with-the-model).
 - **Saving** replaces the revision last read, and only the number in it.
   Notes and spacing stay as they were.
 - **A conflicting save** changes nothing. Home reads the newer document,

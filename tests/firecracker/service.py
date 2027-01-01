@@ -13,6 +13,7 @@ real one then.
 import argparse
 import asyncio
 import contextlib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -20,6 +21,7 @@ import os
 from pathlib import Path
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -44,7 +46,7 @@ SMALL = 256 << 20
 
 class Allocation:
     def __init__(self, data):
-        (self.id, self.boot, self.request, self.size, self.system, self.state, self.reason, self.vcpus, _, self.memory,
+        (self.id, self.boot, self.request, self.size, self.system, self.state, self.reason, self.vcpus, self.flags, self.memory,
          self.created, self.ready, self.deadline, self.ended, self.vcpu_ms, self.byte_s) = \
             hosting.ALLOCATION_RECORD.unpack(data)
 
@@ -193,7 +195,8 @@ class Bench:
             "systems": {"worker": worker, "broken": dict(worker, line="-- /none"),
                         "mute": dict(worker, line="-- /gateway"),
                         "compiler": {"initramfs": "compiler.cpio", "line": "peer=0 first=1 -- /batch /first", "port": "peer"}},
-            "accounts": {ALICE.hex(): {"workers": 2, "seconds": 600}, BOB.hex(): {"workers": 3, "seconds": 600}},
+            "accounts": {ALICE.hex(): {"workers": 2, "daily": 100, "seconds": 600},
+                         BOB.hex(): {"workers": 3, "daily": 100, "seconds": 600}},
             "run": ["--firecracker", str(args.vmm)] + (["--kvm"] if args.kvm else [])}
         self.start()
 
@@ -209,6 +212,13 @@ class Bench:
                 return
             time.sleep(.02)
         sys.exit("FAIL the service does not listen")
+
+    def refused(self):
+        """What a service says that does not start with this configuration."""
+        (self.home.parent / "config").write_text(json.dumps(self.config))
+        end = subprocess.run([sys.executable, self.args.bundle / "service.py", self.home, self.home.parent / "config", self.path],
+                             env=self.env, capture_output=True, text=True, timeout=30)
+        return end.stderr if end.returncode == 1 else ""
 
     def kill(self):
         self.service.kill()
@@ -248,6 +258,11 @@ class Bench:
             check(f"it takes {name}", agent.push(self.program(name))[-1][0] == 107, name)
         return agent
 
+
+    def age(self, a, by):
+        """Make its record so many ms older."""
+        with contextlib.closing(sqlite3.connect(self.home / "ledger", timeout=10)) as db, db:
+            db.execute("UPDATE allocations SET created = created - ? WHERE id = ?", (by, a.id))
 
     def agent(self, a):
         """The boot's own agent stream, which no client of the service has."""
@@ -375,6 +390,38 @@ def crowd(bench):
           and c.acquire(request())[0] == OK, "")
 
 
+def daily(bench):
+    """An account has so many workers in 24 hours, whatever became of them."""
+    bench.kill()
+    del bench.config["accounts"][BOB.hex()]["daily"]
+    said = bench.refused()
+    check("a service without the limit of an account does not start", f"{BOB.hex()} needs a whole number as daily" in said, said)
+    for account in bench.config["accounts"].values():
+        account["daily"] = 3
+    bench.start()
+    c, one = Client(bench), request()
+    a = c.acquire(one)[1]
+    check("a request that is refused", c.acquire(request(), size=b"none")[0] == E_REFUSED, "")
+    c.release(a)
+    check("and one that is repeated do not count", c.acquire(one)[1].id == a.id, "")
+    check("one that fails does", c.release(c.acquire(request(), system=b"broken")[1]).reason == FAILED, "")
+    got = together(*[lambda: Client(bench).acquire(request()) for _ in range(5)])
+    check("of five at once the last of the day gets a worker", sorted(r for r, _ in got) == [OK] + [E_LIMIT] * 4, got)
+    last = next(a for r, a in got if r == OK)
+    c.release(last)
+    check("with none left running it is still the last", c.acquire(request()) == (E_LIMIT, None), "")
+    check("what it had can be asked for", c.acquire(one)[1].id == a.id and c.inspect(last).state == ENDED, "")
+    check("another account has its own", Client(bench, BOB).acquire(request())[0] == OK, "")
+    bench.kill()
+    bench.start()
+    check("a new service counts on", Client(bench).acquire(request()) == (E_LIMIT, None), "")
+    bench.age(a, 23 * 3600_000)
+    check("23 hours later too", Client(bench).acquire(request()) == (E_LIMIT, None), "")
+    bench.age(a, 3600_000)
+    got = together(*[lambda: Client(bench).acquire(request()) for _ in range(3)])
+    check("after 24 hours there is one more", sorted(r for r, _ in got) == [OK, E_LIMIT, E_LIMIT], got)
+
+
 def accounts(bench):
     """One account cannot tell another's worker from none."""
     check("an unknown account is turned away", Client(bench, bytes(16)).opened == b"\x43", "")
@@ -420,12 +467,12 @@ def failed(bench):
 
 
 def expiry(bench):
-    short = 15 if bench.args.kvm else 4  # nested, a boot takes some of it
+    short = 45 if bench.args.kvm else 4  # nested, a boot takes some of it
     c, a = bench.worker(seconds=short)
     agent = bench.give(a)
     began = time.monotonic()
     check("the deadline ends its streams", agent.s.recv(1) == b"" and time.monotonic() - began < short, "")
-    until("and the worker", lambda: c.inspect(a).state == ENDED)
+    until("and the worker", lambda: c.inspect(a).state == ENDED, 60)
     end = c.inspect(a)
     check("which used no more than its time", end.reason == EXPIRED and end.ended <= end.deadline
           and end.vcpu_ms <= short * 1000, end)
@@ -449,11 +496,11 @@ def expiry(bench):
 def stuck(bench):
     """At the deadline nobody can halt the guest: the service is gone, and run.py and the VM do nothing.
     Systemd wakes run.py to end it, and that kills the VM after 10 s. The stand-in kills both after 15."""
-    _, a = bench.worker(seconds=15 if bench.args.kvm else 4)
+    _, a = bench.worker(seconds=45 if bench.args.kvm else 4)
     bench.kill()
     for who in ("vm_pid", "runner_pid"):
         os.kill(boots.state(bench.run(a))[who], signal.SIGSTOP)
-    until("the unit's end takes the VM with it", lambda: not bench.alive(a), 45)
+    until("the unit's end takes the VM with it", lambda: not bench.alive(a), 75)
     after = time.time() - a.deadline / 1000
     check(f"{after:.1f} s after the deadline", 9 < after < 20, after)
     bench.start()
@@ -696,11 +743,16 @@ def replies(bench):
         check(f"flag {flags} is not the client's to set", c.launch(a, request(), start(b"x", flags=flags)) == E_REFUSED, "")
 
 
-async def revoked(bundle):
-    """What reaches a guest of bytes that came together with the end of their stream."""
+def provider_of(bundle):
     spec = importlib.util.spec_from_file_location("provider", bundle / "service.py")
     provider = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(provider)
+    return provider
+
+
+async def revoked(bundle):
+    """What reaches a guest of bytes that came together with the end of their stream."""
+    provider = provider_of(bundle)
     ours, theirs = socket.socketpair()
     got = []
 
@@ -872,6 +924,381 @@ def compiler(bench):
     idle(bench)
 
 
+IDLE_SECONDS = 3  # a named instance's in these tests
+
+
+def keep(bench, **changes):
+    """One named instance of Alice's, whose store is not under the service's home."""
+    store = bench.home.parent / "mine.store"
+    if not store.exists():
+        with store.open("xb") as f:
+            f.truncate(256 << 20)
+    instance = dict({"account": ALICE.hex(), "size": "small", "store": str(store), "management": ["/gateway", "/start"],
+                     "idle": IDLE_SECONDS}, **changes)
+    bench.config["systems"]["mine"] = dict(bench.config["systems"]["worker"], instance=instance)
+    bench.kill()
+    bench.start()
+    return store
+
+
+def wake(bench, one=None, seconds=120, size=b"small"):
+    c = Client(bench)
+    result, a = c.acquire(one or request(), size=size, system=b"mine", seconds=seconds)
+    check("the instance is up", result == OK and a.state == READY, (result, a))
+    return c, a
+
+
+def count(bench, a, want):
+    """Run a program that counts its runs in the instance's store."""
+    end = Client(bench).launch(a, request(), start(bench.program("counter.main"), b"counter"))
+    check(f"its store says {want}", end.state == COMPLETED and printed(end) == f"counter: {want}\n", end)
+    return end
+
+
+def stopped(bench, a):
+    until("it stops by itself", lambda: Client(bench).inspect(a).state == ENDED, IDLE_SECONDS + 15)
+    end = Client(bench).inspect(a)
+    check("because it had no work", end.reason == IDLE and not bench.alive(a), end)
+    log = (bench.run(a) / "console.log").read_text(errors="replace")
+    check("and in order", "bedrock: halt" in log, log)
+    return end
+
+
+def named(bench):
+    """An instance keeps its store and its programs while it uses no machine."""
+    keep(bench)
+    c, a = wake(bench, one := request())
+    check("and says that it stops by itself", a.flags == STOPS_IDLE, a)
+    agent = bench.give(a, "counter.main")
+    count(bench, a, 1)
+    last = count(bench, a, 2)
+    agent.guest(5)
+    end = stopped(bench, a)
+    waited = (end.ended - last.ended) / 1000
+    check(f"{waited:.1f} s after its last work, with a client connected", IDLE_SECONDS <= waited < IDLE_SECONDS + 3, "")
+    check("its use ends there", end.vcpu_ms == end.ended - end.ready, end)
+    for _ in range(5):
+        now = c.inspect(a)
+        c.ask(LIST)
+        check("to look at it neither wakes nor charges it", vars(now) == vars(end) and not bench.alive(a), now)
+    check("the request that woke it gives that end, not another start", c.acquire(one, system=b"mine")[1].state == ENDED
+          and not bench.alive(a), "")
+    old = a
+    c, a = wake(bench)
+    check("a wake is an allocation and a boot of its own", a.id != old.id and a.boot != old.boot, a)
+    again = count(bench, a, 3)  # nobody pushed it this time
+    check("its cell has the slot and incarnation of the last boot's",
+          (again.cell, again.incarnation) == (last.cell, last.incarnation - 1), (last, again))
+    job = start(b"x")
+    check("the last boot's handles are over", c.ask(CONNECT, old.id, old.boot, AGENT, 0)[0] == E_ENDED
+          and c.launch(old, request(), job) == E_ENDED, "")
+    check("also with the new allocation", c.ask(CONNECT, a.id, old.boot, AGENT, 0)[0] == E_STALE
+          and c.ask(LAUNCH, a.id, old.boot, request(), job)[0] == E_STALE, "")
+    os.kill(boots.state(bench.run(a))["runner_pid"], signal.SIGKILL)
+    until("its machine is lost", lambda: c.inspect(a).state == ENDED)
+    c, a = wake(bench)
+    count(bench, a, 4)
+    c.release(a)
+    idle(bench)
+
+
+def warm(bench):
+    """What keeps an instance up: any program in it that lives, and nothing else."""
+    keep(bench)
+    c, a = wake(bench)
+    bench.give(a, "cell_stop.main", "ping.main").close()
+    c.send(LAUNCH, a.id, a.boot, request(), start(bench.program("cell_stop.main")))
+    while Launch(c.read()[1]).state != PENDING:
+        pass
+    c.close()
+    time.sleep(IDLE_SECONDS + 2)
+    check("a program that sleeps and has no client keeps it up", Client(bench).inspect(a).state == READY, "")
+    guest = bench.agent(a)
+    finish(guest)
+    began = time.time()
+    stopped(bench, a)
+    check("until some time after its end", IDLE_SECONDS - .1 <= time.time() - began < IDLE_SECONDS + 5, "")
+
+    c, a = wake(bench)
+    guest = bench.agent(a)
+    guest.guest(START, start(bench.program("cell_stop.main")))  # the service knows nothing of it
+    time.sleep(IDLE_SECONDS + 2)
+    check("so does one that nobody launched here", c.inspect(a).state == READY, "")
+    bench.kill()
+    bench.start()
+    time.sleep(IDLE_SECONDS + 2)
+    check("also for a service that starts again", Client(bench).inspect(a).state == READY, "")
+    child, incarnation = max((i, n) for i, (n, name) in cells(guest).items() if name[0] != "/")
+    guest.guest(30, struct.pack("<IIQ", child, 0, incarnation))  # AGENT_PAUSE
+    time.sleep(IDLE_SECONDS + 1)
+    check("and one that is paused", Client(bench).inspect(a).state == READY, "")
+    finish(guest)
+    stopped(bench, a)
+
+    # The watch is lost while the program runs, after the guest named its cell
+    # and before the service has that in its ledger.
+    for named_ in (True, False):
+        c, a = wake(bench)
+        if not named_:
+            bench.kill()
+            bench.start(dies=("started", "before"))
+            c = Client(bench)
+        ask = request()
+        c.send(LAUNCH, a.id, a.boot, ask, start(bench.program("cell_stop.main")))
+        with contextlib.suppress(EOFError):
+            while not Launch(c.read()[1]).incarnation:
+                pass
+        bench.kill()
+        bench.start()
+        time.sleep(IDLE_SECONDS + 2)
+        check("a program whose watch was lost keeps it up", Client(bench).inspect(a).state == READY, "")
+        guest = bench.agent(a)
+        finish(guest)
+        end = Client(bench).outcome(a, ask)
+        check("and its end is " + ("read from the guest" if named_ else "unknown"),
+              (end.state, end.evidence) == ((COMPLETED, INSPECTED) if named_ else (UNKNOWN, 0)), end)
+        stopped(bench, a)
+
+    keep(bench, management=["/gateway"])
+    c, a = wake(bench)
+    time.sleep(IDLE_SECONDS + 2)
+    check("one that runs more than was said stays up", (c.inspect(a).state, a.flags) == (READY, 0), a)
+    c.release(a)
+    c, a = wake(bench, seconds=45 if bench.args.kvm else 6)
+    until("to its deadline", lambda: c.inspect(a).state == ENDED, 60)
+    check("which holds for it too", c.inspect(a).reason == EXPIRED, "")
+
+
+async def nonsense(bundle, *answers):
+    """How a launch ends in a guest that this plays, which says what no guest should."""
+    provider, answers, ends, kept = provider_of(bundle), list(answers), [], []
+
+    class Guest(provider.Guest):
+        @classmethod
+        async def open(cls, run, life):
+            return cls()
+
+        def send(self, kind, payload=b""):
+            pass
+
+        async def read(self):
+            if not answers:
+                raise EOFError
+            return answers.pop(0)
+
+        def close(self):
+            pass
+
+    def settle(launch, state, evidence=0, code=0, flags=0, output=None):
+        sqlite3.connect(":memory:").execute("SELECT ?", (flags,))  # which takes 63 bits
+        ends.append(state)
+    provider.Guest = Guest
+    ledger = types.SimpleNamespace(dispatch=lambda _: True, started=lambda _, target: kept.append(target), settle=settle)
+    service = types.SimpleNamespace(ledger=ledger, notify=lambda: None, run=lambda _: Path("/none"))
+    service.look = lambda *launch: provider.Service.look(service, *launch)
+    await provider.Service.watch(service, dict(allocation=b"a", boot=b"b", target=None, state=WAITING, start=start(b"x")))
+    return ends, all(len(target) == 16 for target in kept)
+
+
+def many(bench):
+    """Many launches at once in one instance, by several clients."""
+    target = struct.pack("<IIQ", 1, 0, 1)
+    for what, said in ("a target of 3 bytes", [(STARTED, b"abc")]), ("flags of 64 bits", [
+            (STARTED, target), (129, target + struct.pack("<qQ", 0, 1 << 63))]):  # AGENT_COMPLETED
+        ends = asyncio.run(nonsense(bench.args.bundle, *said))
+        check(f"a guest that answers {what} leaves its launch unknown", ends == ([UNKNOWN], True), ends)
+    keep(bench, size="build")  # each label has memory of its own
+    c, a = wake(bench, size=b"build")
+    bench.give(a, "ping.main", "cell_stop.main").close()
+
+    def client(label):
+        mine, job = Client(bench), start(bench.program("ping.main"), label)
+        return [mine.launch(a, request(), job) for _ in range(20)]
+    alone = client(b"a")
+    check("20 in a row complete with their output", all(e.state == COMPLETED and "ping: ok" in printed(e)
+                                                        for e in alone), alone)
+    ends = sum(together(*[lambda label=label: client(label) for label in (b"a", b"b", b"c")]), [])
+    check("each of 60 by three clients completes", all(e.state == COMPLETED and e.code == 0 for e in ends),
+          [vars(e) if isinstance(e, Launch) else e for e in ends if not isinstance(e, Launch) or e.state != COMPLETED or e.code])
+    # Another cell may have got the slot before the output was read.
+    kept = [printed(e) for e in ends if e.output]
+    check("and has its own output or none", kept and all("ping: ok" in p for p in kept), kept)
+    print(f"      {60 - len(kept)} of them have none")
+
+    held = []
+    for i in range(17):
+        held.append(Client(bench))
+        held[-1].send(LAUNCH, a.id, a.boot, request(), start(bench.program("cell_stop.main"), b"%d" % i))
+        if i < 16:
+            while not (launch := Launch(held[-1].read()[1])).incarnation:
+                if launch.state == REFUSED:
+                    check(f"program {i + 1} starts", False, vars(launch))
+            held[-1].close()
+    check("the 17th at once is refused before it is sent", held[-1].answer() == (E_LIMIT, []), "")
+    check("and the 16 are known", [e.state for e in c.ask(INSPECT, a.id)[1][1:]].count(PENDING) == 16, "")
+    c.release(a)
+
+    # An upload longer than the idle time, in pieces.
+    c, a = wake(bench, size=b"build")
+    agent, piece, total = bench.give(a), 4096, 4096 * 14
+    began = time.time()
+    for at in range(0, total, piece):
+        said = agent.guest(10, struct.pack("<QQ", total, at) + bytes(piece))
+        if said[-1][0] != 107:
+            check("a piece is taken", False, said)
+        time.sleep(.5)
+    check(f"an upload of {time.time() - began:.0f} s is not cut off", c.inspect(a).state == READY, "")
+    stopped(bench, a)
+    idle(bench)
+
+
+def wakes(bench):
+    """Who may wake it, when and how often at once."""
+    store = keep(bench)
+    ones = [request() for _ in range(5)]
+    got = together(*[lambda one=one: Client(bench).acquire(one, system=b"mine") for one in ones])
+    check("five wakes at once are one", len({a.id for _, a in got}) == 1 and all(r == OK for r, _ in got), got)
+    a = got[0][1]
+    c = Client(bench)
+    check("which holds its size once", len([b for b in c.ask(LIST)[1] if b.state == READY]) == 1, "")
+    check("another account cannot", Client(bench, BOB).acquire(request(), system=b"mine")[0] == E_REFUSED, "")
+    check("nor its own at another size", c.acquire(request(), size=b"build", system=b"mine")[0] == E_REFUSED, "")
+    bench.give(a, "counter.main").close()
+    count(bench, a, 1)
+    c.send(RELEASE, a.id)
+    c.read()  # it is stopping
+    got = together(*[lambda: Client(bench).acquire(request(), system=b"mine") for _ in range(3)])
+    b = got[0][1]
+    check("wakes while it stops wait for that and are one boot after it", {(r, w.id) for r, w in got} == {(OK, b.id)}
+          and b.id != a.id and b.state == READY, got)
+    check("which had the store after the last had left it", b.created >= Client(bench).inspect(a).ended, b)
+    count(bench, b, 2)
+    check("each of the first five has the first, over by now",
+          {Client(bench).acquire(one, system=b"mine")[1].id for one in ones} == {a.id}, "")
+    Client(bench).release(b)
+
+    with store.open("rb") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        result, a = Client(bench).acquire(request(), system=b"mine")
+        check("a store in use elsewhere fails the wake", (a.reason, a.vcpu_ms) == (FAILED, 0), a)
+        until("and gives the capacity back", lambda: Client(bench).inspect(a).state == ENDED)
+    c, a = wake(bench)
+    count(bench, a, 3)
+    mine = bench.config["systems"].pop("mine")
+    bench.kill()
+    bench.start()
+    stopped(bench, a)  # also when nobody can wake it any more
+    check("a name that is gone wakes nothing", Client(bench).acquire(request(), system=b"mine")[0] == E_REFUSED, "")
+    bench.config["systems"]["mine"] = mine
+    bench.kill()
+    bench.start()
+    c, a = wake(bench)
+    late = Client(bench)
+    c.send(RELEASE, a.id)
+    c.read()
+    late.send(ACQUIRE, request(), b"small", b"mine", 60, 0)
+    late.close()
+    check("a client that left while it waited wakes nothing", c.answer()[0] == OK, "")
+    time.sleep(1)
+    idle(bench)
+    config = bench.home.parent / "bad"
+    bad = json.loads(json.dumps(bench.config))
+    bad["systems"]["mine"]["instance"]["store"] = str(bench.home / "x")
+    config.write_text(json.dumps(bad))
+    bench.kill()
+    done = subprocess.run([sys.executable, bench.args.bundle / "service.py", bench.home, config, bench.path],
+                          capture_output=True, text=True, timeout=20)
+    check("a store among the workers' is refused", done.returncode == 1 and "its store" in done.stderr, done)
+    for key in ("management", "idle", "account", "size"):
+        bad = json.loads(json.dumps(bench.config))
+        del bad["systems"]["mine"]["instance"][key]
+        config.write_text(json.dumps(bad))
+        done = subprocess.run([sys.executable, bench.args.bundle / "service.py", bench.home, config, bench.path],
+                              capture_output=True, text=True, timeout=20)
+        check(f"so is one without {key}", done.returncode == 1 and key in done.stderr, done)
+    for key, value in ("management", ["/gateway", 1]), ("store", "relative"), ("idle", 0):
+        bad = json.loads(json.dumps(bench.config))
+        bad["systems"]["mine"]["instance"][key] = value
+        config.write_text(json.dumps(bad))
+        done = subprocess.run([sys.executable, bench.args.bundle / "service.py", bench.home, config, bench.path],
+                              capture_output=True, text=True, timeout=20)
+        check(f"and one with {key} {value}", done.returncode == 1 and key in done.stderr, done)
+    # The name goes to another account while it is up.
+    bench.start()
+    c, a = wake(bench)
+    bench.config["systems"]["mine"]["instance"]["account"] = BOB.hex()
+    bench.kill()
+    bench.start()
+    result, b = Client(bench, BOB).acquire(request(), system=b"mine")
+    check("a new owner does not get the last one's allocation", b.id != a.id and b.reason == FAILED, (result, b))
+    Client(bench).release(a)
+    bench.kill()
+    bench.start()
+
+
+def joins(bench):
+    """A wake counts for the day. A request that joins an instance that is up does not."""
+    bench.config["accounts"][ALICE.hex()]["daily"] = 2
+    keep(bench)
+    c, a = wake(bench)
+    got = [c.acquire(request(), system=b"mine") for _ in range(3)]
+    check("three more requests get the one that is up", {(r, b.id) for r, b in got} == {(OK, a.id)}, got)
+    c.release(a)
+    c, b = wake(bench, one := request())
+    check("and the next wake is the last of the day", b.id != a.id, b)
+    check("which others can still join", c.acquire(request(), system=b"mine")[1].id == b.id, "")
+    c.release(b)
+    check("one that stopped does not wake again that day", c.acquire(request(), system=b"mine") == (E_LIMIT, None), "")
+    bench.age(a, 24 * 3600_000)
+    wake(bench)
+
+
+def edge(bench):
+    """Starts that arrive just as the instance stops. Each runs once or is refused."""
+    keep(bench, idle=.6)
+    done = refused = 0
+    c, a = wake(bench)
+    # The guest takes a while to say that it is empty, and a start comes meanwhile.
+    bench.give(a, "counter.main").close()
+    vm = boots.state(bench.run(a))["vm_pid"]
+    os.kill(vm, signal.SIGSTOP)
+    time.sleep(7)
+    check("a guest that does not answer is not empty", c.inspect(a).state == READY, "")
+    os.kill(vm, signal.SIGCONT)  # it answers, and the time without work begins
+    time.sleep(.3)
+    os.kill(vm, signal.SIGSTOP)
+    time.sleep(1.5)
+    c.send(LAUNCH, a.id, a.boot, request(), start(bench.program("ping.main")))
+    c.s.settimeout(1)
+    check("a start is taken while it is asked", Launch(c.read()[1]).state in (WAITING, PENDING), "")
+    c.s.settimeout(90)
+    os.kill(vm, signal.SIGCONT)
+    check("and has an answer of the guest's", c.answer()[1][-1].state == REFUSED
+          and c.inspect(a).state == READY, "")
+    total, pause = 0, .6
+    a = Client(bench).acquire(request(), system=b"mine")[1]
+    for _ in range(60):
+        if done >= 5 and refused >= 5:
+            break
+        end = Client(bench).launch(a, request(), start(bench.program("counter.main"), b"counter"))
+        if isinstance(end, Launch):
+            total += 1
+            if end.state != COMPLETED or printed(end) != f"counter: {total}\n":
+                check("a start that was taken ran", False, (total, end))
+            done += 1
+            pause += .05
+        elif end == E_ENDED:
+            refused += 1
+            pause -= .05
+            a = Client(bench).acquire(request(), system=b"mine")[1]
+        else:
+            check("a start is taken or refused", False, end)
+        time.sleep(pause)  # which finds the moment of the stop, wherever this machine has it
+    check(f"{done} starts ran, {refused} came too late and none is unknown", done >= 5 and refused >= 5, "")
+    count(bench, a if Client(bench).inspect(a).state == READY else Client(bench).acquire(request(), system=b"mine")[1],
+          total + 1)
+
+
 def worked(bench):
     """hosting.json, one exchange for the tests of other clients."""
     del bench
@@ -932,8 +1359,8 @@ def main():
     parser.add_argument("case", nargs="*")
     args = parser.parse_args()
     args.vmm = args.vmm or build_standin()
-    cases = {f.__name__: f for f in (worked, use, crowd, accounts, failed, expiry, stuck, runner, ended, late, replies, hangup,
-                                     lives, compiler)}
+    cases = {f.__name__: f for f in (worked, use, crowd, daily, accounts, failed, expiry, stuck, runner, ended, late, replies, hangup,
+                                     lives, compiler, named, warm, wakes, joins, edge, many)}
     for names in ("acquire", "ready"), ("launch", "dispatch"), ("started", "settle"), ("close", "freed"):
         cases["crash-" + names[0]] = lambda bench, names=names: crashes(bench, *names)
     if args.serve:

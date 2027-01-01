@@ -21,7 +21,7 @@ REQUESTS = {
 }
 AGENT, PEER = 1, 2  # the port CONNECT asks for
 
-# id, boot, request, size, system, state, reason, vCPUs, 0, bytes of RAM,
+# id, boot, request, size, system, state, reason, vCPUs, STOPS_IDLE or 0, bytes of RAM,
 # created, ready, deadline, ended, vCPU-milliseconds, byte-seconds
 ALLOCATION_RECORD = struct.Struct("<16s16s16s16s16sIIIIQQQQQQQ")
 # allocation, boot, request, state, evidence, cell, 0, incarnation, code, flags, accepted, ended
@@ -30,7 +30,8 @@ DONE_RECORD = struct.Struct("<Ii")  # the request's type and its result
 
 # An allocation's state, and why it stopped serving.
 BOOTING, READY, STOPPING, ENDED = 1, 2, 3, 4
-RELEASED, EXPIRED, FAILED, GUEST, LOST = 1, 2, 3, 4, 5
+RELEASED, EXPIRED, FAILED, GUEST, LOST, IDLE = 1, 2, 3, 4, 5, 6
+STOPS_IDLE = 1  # it stops by itself some time after its last work
 
 # A launch's state. WAITING and NEVER were not sent to the guest.
 WAITING, PENDING, COMPLETED, REFUSED, UNKNOWN, NEVER = 1, 2, 3, 4, 5, 6

@@ -1203,7 +1203,9 @@ roleless cells directly. With roles or a peer, `first=<cell>` selects
 init in the last slot. It receives the other binaries as Memory and
 starts them in line order to preserve test indices. Keep `fork=`,
 `snapshot=` and `discard=` on bare runs. Development loads use gateway
-discard. Init wires the roles and peer ports. Frames, input and port
+discard. Init wires the roles and peer ports. It queues the grants of the
+vault, llm cell, QUIC provider and AP client before starting each, since
+the run goes on when one of them exits. Frames, input and port
 wakes follow the actual holders. The replicator still needs an explicit
 flag for [writer exclusion](kvr.md).
 
@@ -1402,7 +1404,10 @@ and exit processing.
 2. Stop that slot and incarnation. Drop temporary heap and store grants
    before waiting for exit. Reopen committed data after the writer closes.
    Even the same hash gets a new incarnation and the requested wiring.
-3. Only after successful wiring, pin the requested hash as `app/<label>`.
+3. Only after successful wiring, pin `app/<label>` to the
+   [saved program](store.md#saved-programs). A start by the hash of a binary
+   that this label did not save pins those bytes alone. A program that could not be saved whole is
+   pinned by the requested hash, and the reply says so.
    If final allocation or wiring fails after retirement, the label stays
    idle and the previous pin stands. Exit and orderly reboot preserve the
    pin. Explicit unpin releases it.
