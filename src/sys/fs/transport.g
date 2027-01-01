@@ -17,7 +17,10 @@ fn refuse = {
   exit 1
 }
 
--- Home closes the port of a transport when the other Garden goes away.
+-- What Bedrock answers a send that nobody can receive.
+const CLOSED int = -8
+
+-- Home closes the port of a transport that it stops.
 fn gone = {
   write "fspeer: the port closed\n"
   exit 0
@@ -81,7 +84,11 @@ const ROOM int = 4000
 global epochid arr 32 byte
 global ids arr 64 byte
 
-fn emit p ref Port, data str = { if std.mailbox.submit p.link.tx data < 0 then gone () }
+fn emit p ref Port, data str = {
+  let sent = std.mailbox.submit p.link.tx data
+  if sent == CLOSED then gone ()
+  if sent < 0 then refuse ()
+}
 
 -- The connection request answered last.
 global answered arr 32 byte
