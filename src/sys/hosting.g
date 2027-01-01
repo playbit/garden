@@ -215,6 +215,7 @@ type Reply = rec
   past int,
   chunks int,
   output buffer std.compute.OUTPUT byte,
+  own buffer std.compute.OUTPUT byte,
   cut bool,
   over bool,
   result int
@@ -224,6 +225,7 @@ fn expect r ref Reply, kind u32 = {
   trim r.body
   trim r.rows
   trim r.output
+  trim r.own
   trim r.chunk
   r.past = 0
   r.chunks = -1
@@ -275,11 +277,14 @@ fn take r ref Reply, bytes str -> bool = {
 }
 
 -- The end of a log says how a program ended, so the oldest lines go first.
+-- own is what the program itself wrote, without Bedrock's lines about it.
+-- It is all of that unless the log is cut.
 fn line r ref Reply -> bool = {
   if r.chunks < 0 then r.past = load int r.chunk 0 else {
+    use std.compute
     let size = int (load u32 r.chunk 8)
     if size > LINE then return false
-    let over = r.output.len + size - std.compute.OUTPUT
+    let over = r.output.len + size - compute.OUTPUT
     if over > 0 then {
       r.cut = true
       let kept = copy r.output[over..r.output.len]
@@ -287,6 +292,9 @@ fn line r ref Reply -> bool = {
       for b in kept { push r.output b }
     }
     for b in r.chunk[12..12 + size] { push r.output b }
+    if load u32 r.chunk 268 == 0 then {
+      for b in r.chunk[12..12 + size] { if b != 13 && r.own.len < compute.OUTPUT then push r.own b }
+    }
   }
   r.chunks = r.chunks + 1
   trim r.chunk

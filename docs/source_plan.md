@@ -768,7 +768,7 @@ decide which services a selected system receives.
 | Evidence | Consequence |
 |---|---|
 | [Restart trace](measurements/build-reuse.md) | In one edit trace, confining reuse to a boot cost six extra jobs and a median 4.4 s per restart. A kept app lost its encoder after its draft was discarded. Keep persistent hits. |
-| [Collection](measurements/retained-selections.md) | Exact selections kept the right bytes through compiler replacement. The prototype added code and saved no reads or memory. Fix ownership before changing the sweep. |
+| [Collection](measurements/retained-selections.md) | Exact selections kept the right bytes through compiler replacement. The prototype added code and saved no reads or memory. [Saved programs](store.md#saved-programs) replaced it. |
 | [Approval](measurements/approval-study.md) | Authenticating the whole choice survived empty compiler rows and caught a changed child. An external digest required a second durable write and crash ordering. Reuse the installation key. The Pi and hosted installation were simulated. |
 
 **1. Authenticate the [owner's choice](system.md#approving-a-system-on-one-instance).**
@@ -802,16 +802,12 @@ slots in a VM on a Mac. Still open:
 Do not add a fallback that grants access on a cache hit. Preserve the
 [stored-data contract](store.md#the-boot-space).
 
-**2. Make retained choices self-contained.** In parallel, prove that a
-named app and a saved drawing reopen their exact programs and delayed
-children after collection, without the original draft or compiler.
-Keep the runtime even when only the old Bedrock supplied it. Account
-for both banks, pending starts, builds in progress and live holds.
-Handle old P-only pins without guessing between builds. Prove an older
-collector cannot sweep the new records' bytes after rollback and that
-a full store can still repair or release an incomplete choice. Refuse
-unsafe collection. Only then retire traversal by historical toolchain
-for those owners.
+**2. Make retained choices self-contained.** A named app start now
+[saves its exact programs, delayed children, blobs and runtime](store.md#saved-programs)
+and collection keeps them from that record alone. Give a saved drawing
+the same hold. Pins made before this name only a P or a B, so they keep
+the rows of every toolchain. Retire that traversal once no supported
+store has such pins.
 
 **3. Reconsider reuse separately.** Repeat the restart trace with real
 retained choices, including after collection. Include a changed gateway
