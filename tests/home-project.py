@@ -3,6 +3,7 @@
 installed Garden, with a restart in the middle. Everything after the install
 happens in Home, with keys and presses."""
 from importlib import import_module
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import os
 from pathlib import Path
@@ -36,7 +37,7 @@ class Desktop:
         self.console = BUILD / (self.name + ".console")
         self.link = BUILD / (self.name + ".store.img")
         self.link.symlink_to(profile / "disk.img")
-        self.package = None
+        self.package = self.vm = None
 
     def __call__(self, op, *args, ok=True):
         r = subprocess.run([BUILD / "garden", op, "-n", self.name, *map(str, args)], cwd=ROOT, text=True,
@@ -81,17 +82,25 @@ class Desktop:
         """Only the runner that ships a packaged root boots it on a disk with a lasting key."""
         files, at = self.package / "Resources", str(BUILD / self.name)
         with self.console.open("wb") as console:
-            vm = subprocess.Popen(
+            self.vm = subprocess.Popen(
                 [self.package / "MacOS/GardenVM", files / "Image", files / "initramfs.cpio",
                  "console=hvc0 driver_async_probe=virtio-pci", MEMORY.partition("=")[2], "4",
                  f"disk={self.profile}/disk.img", f"pid={at}.pid", f"agent={at}.sock", "gpu=1"],
                 env=dict(os.environ, GARDEN_PROFILE=str(self.profile)), stdin=subprocess.DEVNULL,
                 stdout=console, stderr=console)
-        wait(lambda: vm.poll() is not None or "pong" in self("ping", ok=False), "the packaged Garden", 60)
-        assert vm.poll() is None, self.log()[-3000:]
+        wait(lambda: self.vm.poll() is not None or "pong" in self("ping", ok=False), "the packaged Garden", 60)
+        assert self.vm.poll() is None, self.log()[-3000:]
 
     def halt(self):
-        self("halt")
+        if self.vm:
+            # garden halt waits for the process to go. It is this one's child, so reap it meanwhile.
+            with ThreadPoolExecutor(1) as pool:
+                ended = pool.submit(self.vm.wait, 60)
+                self("halt")
+                ended.result()
+            self.vm = None
+        else:
+            self("halt")
 
     def see(self, pattern, seconds=30):
         try:
@@ -285,6 +294,9 @@ def exercise(profile, shots, package):
             d.halt()
     finally:
         d("halt", ok=False)
+        if d.vm:
+            d.vm.kill()
+            d.vm.wait()
         d.link.unlink(missing_ok=True)
 
 

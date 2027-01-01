@@ -254,13 +254,27 @@ def packaged(at):
         at.garden("halt")
     runs(boot(), shipped, "good")
     log = boot("system=" + other, ok=False)
-    assert refusal in log and "no slot holds that root" in log, log[-1500:]
+    assert "system=: names a packaged root that is refused" in log and "no slot holds" not in log, log[-1500:]
     runs(boot("system=" + shipped), shipped, "good")
 
     # Without the key it runs as before and can become good. Then neither slot may boot with it.
     runs(boot("buildport=0"), other, "current", key=False, good=True)
     log = boot(ok=False)
     assert f"slot good {refusal}" in log and "no root in current to boot, powering off" in log, log[-1500:]
+
+    # Garden.app by itself can offer the device secret without the key, so it names its root then too.
+    resources = version.parent
+    shutil.copyfile(at.build / "linux/Image", resources / "Image")
+    shutil.copyfile(at.build / "initramfs.cpio", resources / "initramfs.cpio")
+    starter = resources / "disk.tar.xz"  # what makes a bundle boot by itself. The profile has its disk.
+    starter.touch()
+    shutil.copyfile(version, at.profile / "disk.version")
+    alone = subprocess.run([resources.parent / "MacOS/garden", "boot", "network=0", other], capture_output=True, text=True,
+                           env=dict(os.environ, GARDEN_PROFILE=str(at.profile)), stdin=subprocess.DEVNULL, timeout=60)
+    log = alone.stdout + alone.stderr
+    assert alone.returncode and refusal in log and "init has the installation" not in log, log[-1500:]
+    assert "fetching" not in log, log[-1500:]  # a refused root isn't a missing one
+    starter.unlink()
     ship(other)
     runs(boot(), other, "current")
 

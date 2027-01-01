@@ -571,9 +571,12 @@ static uint32_t choose_system(uint32_t space, const char* w) {
     }
     parse_hash(w, want);
     for (uint32_t k = 0; k < SYS_BOOT_SLOTS; k++) {
-        if (slot_load(space, k) != NULL)
-            continue;
+        const char*                 why = slot_load(space, k);
         const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
+        if (why == slot_foreign && !memcmp(s->root, want, sizeof want))
+            power_off("system=: names a packaged root that is refused"); /* present, so no miss */
+        if (why)
+            continue;
         bool named = boot_source(s) && !memcmp(s->binding, want, sizeof want);
         if (!named && memcmp(s->root, want, sizeof want))
             continue;
