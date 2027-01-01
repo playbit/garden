@@ -604,7 +604,10 @@ fn view pane ref files.Browser, w int = {
   files.rule ()
   projects.shown n.view
   if n.kind == Talk then {
-    ui.box { w = ui.FILL, padx = 20 } { versions.runlist pane n.view }
+    ui.box { w = ui.FILL, padx = 20 } {
+      review.progress pane n.view
+      versions.runlist pane n.view
+    }
     return work.conversation pane w (thread n.view)
   }
   if n.kind == File then return file pane id w
@@ -663,14 +666,12 @@ fn tools pane ref files.Browser, v int = {
   }
 }
 
--- Below the last message: what waits for the person's decision, the last test
--- and the last review.
+-- Below the last message: what waits for the person's decision, and the last
+-- test.
 fn outcome pane ref files.Browser, v int = {
   tests.requests pane v
   tests.latest pane v
-  review.progress pane v
-  let r = review.last v
-  if r >= 0 then files.link pane (top r) (if all[r].merged then "Finished" else "Not finished") ""
+  review.unfinished pane v
 }
 
 fn spoken v int -> int = {

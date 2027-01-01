@@ -205,8 +205,9 @@ fn conversation pane ref files.Browser, w int, t int = {
   }
   let bound = views.talk pane.place.id
   if t < 0 then {
-    ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 12 } {
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 12, scroll = true } {
       ui.para "No messages yet. A conversation here stays with this branch when either is renamed." look.colors.quiet
+      if bound then views.outcome pane (views.node pane.place.id).view
     }
     return
   }

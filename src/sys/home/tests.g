@@ -665,7 +665,7 @@ fn buttons v int = {
 fn left v int -> buffer 128 byte = {
   let i = grantof v
   var out = buffer 128 byte
-  if i < 0 then data.add128 (ref out) ". It cannot run anything. A test run would get one minute, and no window, files or network." else {
+  if i < 0 then data.add128 (ref out) ". They cannot run anything. A test run would get one minute, and no window, files or network." else {
     data.add128 (ref out) " and run tests. "
     if granted[i].left == 0 then data.add128 (ref out) "No" else data.add128 (ref out) (look.num "" granted[i].left)
     data.add128 (ref out) (if granted[i].left == 1 then " run is left." else " runs are left.")

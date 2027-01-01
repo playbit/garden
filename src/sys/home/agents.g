@@ -168,21 +168,26 @@ fn offer v int = {
 
 -- Over the composer of the branch's conversation: who gets what is written
 -- there, what an agent may do, and the same buttons as on the branch's page.
+-- The agent chose its name itself, so it is quoted and never the subject.
 fn permits v int = {
   if !offered v then return
   let held = allowed v
   let t = views.thread v
   var text = buffer 512 byte
-  if !held && t >= 0 && data.waiting t > 0 then data.addtext (ref text) "No agent has read this. "
-  if data.agent.len > 0 then data.addtext (ref text) data.agent else data.addtext (ref text) "An agent"
   if held then {
-    data.addtext (ref text) " can open and save the files of "
+    data.addtext (ref text) "Agents can open and save the files of "
     data.addtext (ref text) views.all[v].name
     data.addtext (ref text) (tests.left v)
   } else {
-    data.addtext (ref text) " cannot open this branch. If you let agents edit, one gets this conversation and the files of "
+    if t >= 0 && data.waiting t > 0 then data.addtext (ref text) "No agent has answered this. "
+    data.addtext (ref text) "Agents cannot open this branch. If you let them edit, they get this conversation and the files of "
     data.addtext (ref text) views.all[v].name
-    data.addtext (ref text) ", and sends what it reads to its maker's servers."
+    data.addtext (ref text) ", and send what they read to their makers."
+  }
+  if data.agent.len > 0 && !data.same data.agent llm.AGENT then {
+    data.addtext (ref text) " The one connected now calls itself \""
+    data.addtext (ref text) data.agent
+    data.addtext (ref text) "\"."
   }
   std.ui.para text look.colors.quiet
   std.ui.box { row = true, gap = 8 } {

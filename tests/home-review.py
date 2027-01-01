@@ -45,6 +45,9 @@ def scenario(shot):
     outline("Anna")
     wait('"Main does not have the latest saves from here."')
     shot("anna")
+    # Nobody has written here, and the page still has the review and its state.
+    click("Conversation")
+    wait('"No messages yet[^"]*"')
     click("Review...")
     wait(f'"Weather   /   {RESULT}"[\\s\\S]*"2 questions are open."', timeout=60)
     shot("questions")
@@ -55,6 +58,11 @@ def scenario(shot):
     assert re.search('"weather.POLL"[\\s\\S]*"Changed in Main"', tree)
     assert re.search('"weather.trend"[\\s\\S]*"Changed in Anna"', tree)
     shot("newer")
+    outline("Anna")
+    click("Conversation")
+    wait(f'"No messages yet[^"]*"[\\s\\S]*"{RESULT}"[\\s\\S]*"Not finished"')
+    shot("conversation")
+    review()
     # Only Anna changed this one, and Source compares it by its digest.
     click("plan.txt")
     wait('"Before"[\\s\\S]*"Rain"[\\s\\S]*"Rain, then sun"')

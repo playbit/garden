@@ -248,8 +248,8 @@ fn crowd v int = {
 fn standing pane ref files.Browser, v int = {
   let main = target v
   if views.exact v || !views.granted v || main < 0 || views.all[v].source != views.PERSONAL then return
-  if blocked v >= 0 then return crowd (blocked v)
   if main == v then return
+  if blocked v >= 0 then return crowd (blocked v)
   var text = buffer 512 byte
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
@@ -257,22 +257,24 @@ fn standing pane ref files.Browser, v int = {
   progress pane v
 }
 
--- How the review that a person just asked for gets on, until it has a page.
+-- How the review that a person just asked for gets on, until it has a page,
+-- or why none can be asked for.
 fn progress pane ref files.Browser, v int = {
   let main = target v
-  if main < 0 then return
+  if main < 0 || main == v || !views.granted v then return
+  if blocked v >= 0 then return crowd (blocked v)
   if waits v then return std.ui.para "Comparing the two versions..." look.colors.quiet
   if job.source != v || job.view != 0 then return
   if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble pane views.all[main].name views.all[v].name
 }
 
--- The branch's last review, which goes on where the person left it.
-fn last v int -> int = {
-  var found = -1
+-- The reviews of this branch that Main has not taken. Nothing says which of
+-- them began last, so each has its row.
+fn unfinished pane ref files.Browser, v int = {
   for i in views.PERSONAL + 1..views.all.len {
-    if views.all[i].source == v && !views.exact i && !views.all[i].closed && views.granted i then found = i
+    let r = ref views.all[i]
+    if r.source == v && !r.merged && !r.closed && !views.exact i && views.granted i then files.link pane (views.top i) "Not finished" ""
   }
-  found
 }
 
 fn held there worker.Version -> int = match there {

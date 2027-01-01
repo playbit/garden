@@ -2484,9 +2484,10 @@ keeps 64.
 
 The conversation has the rest of the work within reach. **Run**, **Files** and
 **Review...** are above it. After the last message come what an agent asked
-a person to review, the newest test result, and the branch's last review,
-which goes on where the person left it. All of it is the state that the
-branch's page shows, and survives a restart. What an agent writes scrolls
+a person to review, the newest test result, and the branch's reviews that
+are not finished. All of it is the state that the branch's page shows, and
+survives a restart. An agent names itself, so Home quotes that name beside
+the permission and does not build on it. What an agent writes scrolls
 above the message box, so it cannot move **Stop Agents** or **Stop Tests**.
 
 The work runs in the project's own cell. Each path starts at the branch's
