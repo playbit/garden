@@ -172,7 +172,7 @@ already is waited for. [Time and CPU](measurements/current/many-worktrees.md)
   script on the way.
 - To cancel a build, press Ctrl-C in its terminal or send its `gmake` a TERM. The
   replica checks end with it, and an equal check that waited elsewhere then runs.
-  After a `kill -9`, other parts of the build go on.
+  After a `kill -9`, other parts of the build go on, and all of a `gmake full`.
 - To run a check again that has passed, remove its stamp and turn the
   [shared programs](source-build.md#programs-shared-between-worktrees) off:
   `rm _build/replicas.ok; GARDEN_PROGRAM_CACHE= gmake _build/replicas.ok`.
