@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With the early panel and a smaller WGSL module for vertex stages
+and simple transfers, one physical cold boot showed Home at 8.906 s
+and responded to Alt-Space at 9.119 s. From the G supervisor to
+first flip the warm median fell from 923 to 785 ms, three runs each.
+[Jan 1, first paint](../pi5-first-paint.md)
+
 On two warm boots the experimental early panel kernel showed Home
 at 9.257–9.284 s and the shortcut response at 9.446–9.501 s. The
 control responses took 9.642–9.733 s on the same firmware clock.

@@ -528,9 +528,12 @@ numbers, the seed and the scene's time what the stage reads.
 - A pipeline is built the first time its entry is drawn. The painter's
   bind groups serve it: their layout is written out, where it was the
   painter's pipeline's own.
-- An entry's WGSL is a file whose bytes its definition names by a blob
-  constant, as the painter's is ([paint.wgsl](../src/std/paint.wgsl)),
-  and no string in G. The image carries it among its system assets.
+- An entry's WGSL lives in a file named by a blob constant. The image
+  carries it among its system assets. The painter uses a [small shader
+  module](../src/std/paint/base.wgsl) for vertex stages, interior fills
+  and pixel transfers. Shape and effect fragments add [the painter's
+  coverage and shading code](../src/std/paint.wgsl) and outline coverage
+  to that same source.
 
 The catalog has one entry, a shimmer for what waits: bands of light
 that go from left to right over the display, of which a shape shows

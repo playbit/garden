@@ -216,7 +216,7 @@ fn pointerframe g ref std.wgpu.Gpu, s std.paint.Screen, view std.wgpu.TextureVie
   let all = paint.Clip { 0, 0, s.w, s.h, 0 }
   let k = paint.clipto all left top w h
   if scene.patch.group.id == 0 then scene.patch = paint.target g (u32 w) (u32 h)
-  if paint.renderer.copypatch.id == 0 then paint.renderer.copypatch = paint.pipeline g "" "copyPatch"
+  paint.preparecopy g
   var none = arr 1 paint.Round
   paint.beginat g paint.Screen { w, h, 1 } left top none[0..0]
   paint.image k { x = left, y = top, w = w, h = h } paint.Source { left, top, w, h } scene.ink.group paint.FLAG_ENCODED
