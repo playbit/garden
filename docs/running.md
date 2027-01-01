@@ -3778,11 +3778,18 @@ three passes. The first frees a 120-queue cycle. The second keeps
 rest through a dormant receiver. Both start with a handle and end
 after pair teardown. The trial also checks refusals with earlier work
 pending, a charged Space drop and a table drop with no queue to drain.
-[The last two cases](bedrock_plan.md#clone-through-pair-teardown) clone
+[Two cases](bedrock_plan.md#clone-through-pair-teardown) clone
 a duplex endpoint, drop the source and then drop the returned handle.
 In `clone_chain`, the RECV clone keeps all queues until the second drop.
 In `clone_mixed`, the SEND clone keeps the first pair while the first
 drop drains 60 queues. The second drop releases that pair.
+
+For each [bounded stream](bedrock_plan.md#bounded-clone-and-drop-streams)
+the harness times 64 requests and reports ns per request. `stream_channel`
+reuses a slot, chains two clones, retries a stale handle and drains
+120 queues on the final drop. `stream_space` exercises snapshot charges,
+denied rights, stale drops and references to zero or failed results.
+The trial compares all 64 prefixes of each stream outside the timer.
 Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates
