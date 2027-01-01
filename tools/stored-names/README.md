@@ -28,5 +28,12 @@ python3 tools/stored-names/guest.py ../ctl
 | `guest.py` | The same edits and builds in both images, across a restart. |
 
 [results/](results/) holds the output the measurement entry cites. Differences
-between `tree` and `named` are marked `DIFFER` there. `host.sh` shows one: a
-prelude that declares a builtin this compiler lacks.
+between `tree` and `named` are marked `DIFFER` there, and `host.sh` shows three:
+
+- A prelude that declares a builtin this compiler lacks. Intended.
+- **A hole.** `print` reaches the prelude's printers without naming them. A
+  record that leaves one out is refused by the whole read and builds here.
+- A constructor whose type the record leaves out gets another diagnostic.
+
+`home-overlapped.txt` is a round of Home that another boot overlapped. The
+medians leave it out. `import.txt` is one import into each image.

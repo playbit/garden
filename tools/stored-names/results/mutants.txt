@@ -1,8 +1,8 @@
-host.sh mutants: cases whose two answers differ, 1 without a bug
-mutant 1, source hashes not compared with the tree: 108
-mutant 2, unresolved names not looked up in the tree: 10
-mutant 3, the tree's order not restored: 59
-mutant 4, entries the tree lacks accepted: 1 (equivalent)
+host.sh mutants: cases whose two answers differ, 3 without a bug
+mutant 1, source hashes not compared with the tree: 110
+mutant 2, unresolved names not looked up in the tree: 12
+mutant 3, the tree's order not restored: 61
+mutant 4, entries the tree lacks accepted: 3 (no case sees it: hashes made again refuse those trees)
 a retired callee                             DIFFER tree 2/2 named 2/2
     tree:  E007 app.main:1 Unresolved @lib.count (final)
     named: E007 app.main:1 Unresolved @lib (final)
@@ -41,4 +41,13 @@ a builtin this compiler lacks, unused        DIFFER tree 2/1 named 0/8
     tree:  E032 ancient:0 Undefined ancient has no body
 lang: invalid stored source tree
     named: 
+DIFFERENCES ABOVE
+a printer its record leaves out              DIFFER tree 2/1 named 0/8
+    tree:  lang: stored source references disagree with the namespace
+    named: 
+an unresolved constructor                    same   tree 2/2 named 2/2
+--
+a constructor its record leaves out          DIFFER tree 2/1 named 2/2
+    tree:  lang: stored source references disagree with the namespace
+    named: E007 z.user:1 Unresolved Circle (pending)
 DIFFERENCES ABOVE

@@ -96,3 +96,13 @@ no difference
 main, moved                                  same   tree 0/8 named 0/8
 the commit main was at                       same   tree 0/8 named 0/8
 no difference
+print with no printers                       same   tree 0/8 named 0/8
+a printer its record leaves out              DIFFER tree 2/1 named 0/8
+    tree:  lang: stored source references disagree with the namespace
+    named: 
+an unresolved constructor                    same   tree 2/2 named 2/2
+    tree:  E007 z.user:1 Unresolved Circle (pending)
+a constructor its record leaves out          DIFFER tree 2/1 named 2/2
+    tree:  lang: stored source references disagree with the namespace
+    named: E007 z.user:1 Unresolved Circle (pending)
+DIFFERENCES ABOVE

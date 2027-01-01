@@ -21,9 +21,9 @@ compile() {
     (cd $work/$1 && xcrun clang -std=c11 -g $4 -DNAMED -Wno-unused-function -Wno-deprecated-declarations -I. \
         -march=armv8.2-a+crypto $here/$2 $(ls lang/*.c | grep -v lang/main.c) $LIB -o $work/$3)
 }
-# parts PROGRAM PREFIX: the nine parts of cases.c at once.
+# parts PROGRAM PREFIX: the ten parts of cases.c at once.
 parts() {
-    for i in 0 1 2 3 4 5 6 7 8; do $work/$1 $i > $work/$2.$i 2>&1 & done
+    for i in 0 1 2 3 4 5 6 7 8 9; do $work/$1 $i > $work/$2.$i 2>&1 & done
     wait
 }
 
@@ -40,7 +40,7 @@ open(path, "w").write(text.replace(old, new))
 P
         compile mut$1 cases.c mutant$1 -O1
         parts mutant$1 mutant$1.txt
-        echo "mutant $1: $(cat $work/mutant$1.txt.* | grep -c 'WRONG\|DIFFER ') cases differ, 1 without a bug"
+        echo "mutant $1: $(cat $work/mutant$1.txt.* | grep -c 'WRONG\|DIFFER ') cases differ, 3 without a bug"
     }
     mutant 1 "if (memcmp(e->source, it.hash, 32))" "if (0)" &
     mutant 2 "if (!g->partial || g->walk->disagrees)" "if (1)" &

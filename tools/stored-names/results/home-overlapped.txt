@@ -1,0 +1,40 @@
+tree  sys.home.main     cold                      5251.6 ms 246fcd16eda5
+tree  sys.home.main     warm                       579.7 ms 246fcd16eda5
+tree  sys.home.main     warm                       560.0 ms 246fcd16eda5
+tree  sys.home.main     warm                       602.6 ms 246fcd16eda5
+tree  sys.home.main     browse after build         387.4 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                10.0 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                18.9 ms 3cfa0339a523:2145
+tree  sys.home.main     warm after browse          558.2 ms 246fcd16eda5
+tree  sys.home.main     list after build           407.2 ms 7f65689ee361:20753
+tree  sys.home.main     draft after edit          4534.1 ms 156e9b904edd
+tree  sys.home.main     draft warm                 574.6 ms 156e9b904edd
+tree  sys.home.main     main beside draft          560.3 ms 246fcd16eda5
+tree  sys.home.main     main after commit          569.4 ms 156e9b904edd
+tree  sys.home.main     the older commit           552.9 ms 246fcd16eda5
+tree  sys.home.main     older, after restart      4853.4 ms 246fcd16eda5
+tree  sys.home.main     MiB held, build only       290.0 ms 
+tree  sys.home.main     main, after restart       4511.5 ms 156e9b904edd
+tree  sys.home.main     no such name               460.0 ms 2 lang: no definition named sys.home.mainx
+tree  sys.home.main     no such name               536.9 ms 2 lang: no definition named none.main
+tree  sys.home.main     cells                        0.0 ms cell 1: source, waiting, 273 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sys.home.main     cold                      3705.3 ms 246fcd16eda5
+named sys.home.main     warm                       263.7 ms 246fcd16eda5
+named sys.home.main     warm                       265.3 ms 246fcd16eda5
+named sys.home.main     warm                       259.5 ms 246fcd16eda5
+named sys.home.main     browse after build         531.4 ms 3cfa0339a523:2145
+named sys.home.main     browse again                12.8 ms 3cfa0339a523:2145
+named sys.home.main     browse again                35.0 ms 3cfa0339a523:2145
+named sys.home.main     warm after browse          840.8 ms 246fcd16eda5
+named sys.home.main     list after build          1539.7 ms 7f65689ee361:20753
+named sys.home.main     draft after edit          9749.2 ms 156e9b904edd
+named sys.home.main     draft warm                 262.5 ms 156e9b904edd
+named sys.home.main     main beside draft          275.5 ms 246fcd16eda5
+named sys.home.main     main after commit          907.7 ms 156e9b904edd
+named sys.home.main     the older commit           581.6 ms 246fcd16eda5
+named sys.home.main     older, after restart      7236.8 ms 246fcd16eda5
+named sys.home.main     MiB held, build only       234.0 ms 
+named sys.home.main     main, after restart      16271.6 ms 156e9b904edd
+named sys.home.main     no such name              2703.4 ms 2 lang: no definition named sys.home.mainx
+named sys.home.main     no such name              5029.1 ms 2 lang: no definition named none.main
+named sys.home.main     cells                        0.0 ms cell 1: source, waiting, 401 exits, incarnation 1; 290.0 of 960.0 MiB held

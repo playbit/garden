@@ -569,6 +569,20 @@ int main(int argc, char** argv) {
         both("the commit main was at", old, "m.main");
         must(!memcmp(b.program, intact.program, 32), "the old commit keeps its program");
     }
+    if (part < 0 || part == 9) {
+        /* What the third check misses: the prelude's printers, which print
+         * reaches without naming them, and constructors, which are no entries. */
+        fresh();
+        put("z", "fn lit = print \"on\"\n");
+        now_both("print with no printers", "z.lit");
+        slip_in("", "printflush", "fn printflush -> int = 1\n", root);
+        both("a printer its record leaves out", root, "z.lit");
+        fresh();
+        put("z", "fn user = exit (take Circle)\n\nfn take n int -> int = n\n");
+        now_both("an unresolved constructor", "z.user");
+        slip_in("z", "Shape", "type Shape = enum Circle | Square\n", root);
+        both("a constructor its record leaves out", root, "z.user");
+    }
     printf("%s\n", bad ? "DIFFERENCES ABOVE" : "no difference");
     return bad != 0;
 }
