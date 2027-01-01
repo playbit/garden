@@ -2,10 +2,10 @@
 
 **An empty program is prepared in a VM of 112 MiB, where the
 [prototype](demand-preparation.md) took 184 and the whole-tree reader 104.
-Every program of `src/` needs less than with the whole-tree reader.** The
-times are the prototype's.
+The four programs of `src/` measured here need less than with the whole-tree
+reader.** The times are the prototype's.
 
-The prototype made three tables with an entry for each token, 37 MiB for the
+The prototype made three tables with an entry for each token, 36 MiB for the
 most tokens of a unit. A cell pays for all of a Memory when it makes it. Now
 what the names refer to is a Memory that at least doubles when a file does not
 fit, and the definitions they belong to are on a data stack.
@@ -35,7 +35,21 @@ Two runs gave the same.
 | These four at once | 368 | 344 | 312 |
 
 In steps of 2 MiB the first row is 104 for the whole tree and 108 now, twice.
-The table of definitions is still sized for its limit, 1 MiB.
+The table of definitions is still sized for its limit, 1 MiB. The rows fall by
+48 to 72 MiB, more than the 36 of the tables. What the rest was is not known.
+
+A build also needs a compiler cell, which now copies the program's records
+once, up to 8 MiB. This is the least VM for a whole build with one job, in
+steps of 16 MiB, each found once with `tools/native-build.py --memory`.
+
+| Tree and program | Whole tree | Now |
+|---|---:|---:|
+| A prelude and an empty `main` | 160 | 176 |
+| Hello in `src/` | 368 | 192 |
+| Sketch | 368 | 224 |
+| Home | 512 | 512 |
+
+Compiling Home sets its peak, not preparing it.
 
 ## Time
 
