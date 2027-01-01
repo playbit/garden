@@ -7,7 +7,7 @@
 
 enum { sector = 512, payload = 0x02000000, limit = 128 << 20 };
 struct plan {
-    uint32_t version, size, reserve, inode, generation, lba;
+    uint32_t version, size, archive_offset, inode, generation, lba;
     uint8_t  uuid[16], mbr[32], image[32], id[64], command[1024], checksum[32];
 };
 
@@ -105,6 +105,67 @@ static uint32_t le(const void* p) {
     return n;
 }
 
+// One raw LZ4 block per kernel. See doc/lz4_Block_format.md in LZ4.
+// The input digest is checked before decoding. Bound both sides of each
+// copy and allow matches to refer to their own previously emitted bytes.
+static int length_field(const uint8_t** src, const uint8_t* end, unsigned base, unsigned* len) {
+    unsigned n = base;
+    if (base == 15) {
+        unsigned ext;
+        do {
+            if (*src == end || n > (16u << 20))
+                return 0;
+            ext = *(*src)++;
+            n += ext;
+        } while (ext == 255);
+    }
+    *len = n;
+    return 1;
+}
+
+static int expand_block(const uint8_t* src, size_t size, uint8_t* dst, size_t cap) {
+    const uint8_t* end = src + size;
+    size_t         pos = 0;
+    while (src < end) {
+        unsigned tag = *src++, n;
+        if (!length_field(&src, end, tag >> 4, &n) || n > (size_t)(end - src) || n > cap - pos)
+            return 0;
+        __builtin_memcpy(dst + pos, src, n);
+        pos += n;
+        src += n;
+        if (src == end)
+            return pos == cap;
+        if (end - src < 2)
+            return 0;
+        unsigned back = src[0] + 256u * src[1];
+        src += 2;
+        if (!back || back > pos || !length_field(&src, end, tag & 15, &n) || n + 4 > cap - pos)
+            return 0;
+        for (unsigned i = 0; i < n + 4; i++, pos++)
+            dst[pos] = dst[pos - back];
+    }
+    return 0;
+}
+
+// Firmware payload occupies at most [32, 160) MiB. Keep the expanded
+// Image below the DTB (at least 256 MiB) and aligned to 2 MiB. The first
+// 40 bytes hold the decoded and encoded sizes and the bank Image digest.
+enum { kernel_address = 192 << 20 };
+
+int expand_image(const uint8_t* data, size_t size, const uint8_t* expected) {
+    if (size < 40 || !verified(data, size, expected))
+        return 0;
+    uint32_t bytes = le(data), packed = le(data + 4);
+    uint8_t* out = (uint8_t*)kernel_address;
+    if (bytes < 64 || bytes > (16u << 20) || packed > size - 40
+        || !expand_block(data + 40, packed, out, bytes) || !verified(out, bytes, data + 8))
+        return 0;
+    // A76 cache lines are 64 bytes. start.S issues DSB before disabling caches.
+    for (size_t i = 0; i < bytes; i += 64)
+        __asm__ volatile("dc cvac, %0" ::"r"(out + i) : "memory");
+    return 1;
+}
+
 // Only the installed 4 KiB ext4 layout. Bind the installer-provided sector to
 // the live inode as well as the MBR and filesystem UUID. Refuse a file that
 // moved, was replaced, split, made unwritten or linked. Linux Documentation/
@@ -169,7 +230,7 @@ static uint32_t be(const uint8_t* b) {
 // Flattened devicetree v17. Change only existing /chosen properties, within
 // their original storage. No firmware-supplied words reach the new kernel.
 static int chosen(uint8_t* dt, const struct plan* plan) {
-    if ((uintptr_t)dt < payload + limit || (uintptr_t)dt >= 0x3fe00000 || ((uintptr_t)dt & 7)
+    if ((uintptr_t)dt < 0x10000000 || (uintptr_t)dt >= 0x3fe00000 || ((uintptr_t)dt & 7)
         || be(dt) != 0xd00dfeed)
         return 0;
     uint32_t size = be(dt + 4), pos = be(dt + 8), names = be(dt + 12);
@@ -226,7 +287,7 @@ static int chosen(uint8_t* dt, const struct plan* plan) {
                 args[i] = i < sizeof plan->command ? plan->command[i] : 0;
             if (args[capacity - 1])
                 return 0;
-            uint32_t next = __builtin_bswap32(payload + plan->reserve);
+            uint32_t next = __builtin_bswap32(payload + plan->archive_offset);
             memcpy(start, &next, 4);
             return 1;
         } else if (tag != 4)
@@ -237,8 +298,9 @@ static int chosen(uint8_t* dt, const struct plan* plan) {
 
 uintptr_t select_bank(uint8_t* dt, const struct plan* p) {
     log_line("loader: start\n");
-    if (!verified(p, offsetof(struct plan, checksum), p->checksum) || p->version != 1
-        || p->reserve < 64 || p->reserve >= p->size || p->size > limit || !chosen(dt, p))
+    if (!verified(p, offsetof(struct plan, checksum), p->checksum) || p->version != 2
+        || p->archive_offset < 64 || p->archive_offset >= p->size || p->size > limit
+        || !chosen(dt, p))
     {
         log_line("loader: plan or DTB\n");
         return 0;
@@ -252,5 +314,5 @@ uintptr_t select_bank(uint8_t* dt, const struct plan* p) {
         return 0;
     }
     log_line("loader: verified\n");
-    return payload;
+    return kernel_address;
 }

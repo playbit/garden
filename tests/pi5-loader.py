@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the independent loader's envelope without a disk or Pi."""
+import ctypes
+import ctypes.util
 import hashlib
 from pathlib import Path
 import struct
@@ -11,9 +13,22 @@ from loader.pack import pack
 from standalone import shared_identity
 
 
+def check_payload(payload, offset, kernel, archive, witness):
+    decoded, size = struct.unpack_from("<II", payload)
+    assert decoded == len(kernel) and 0 < size < decoded
+    assert payload[8:40] == hashlib.sha256(kernel).digest()
+    assert offset == (40 + size + 4095) & ~4095
+    assert not any(payload[40 + size:offset])
+    buf = ctypes.create_string_buffer(decoded)
+    decompress = ctypes.CDLL(ctypes.util.find_library("lz4")).LZ4_decompress_safe
+    assert decompress(payload[40:40 + size], buf, size, decoded) == decoded
+    assert buf.raw == kernel
+    assert payload[offset:] == archive + bytes(-len(archive) % 4) + witness
+
+
 def main():
     loader = Path("_build/linux-pi5/loader.bin").read_bytes()
-    kernel = bytes(8) + struct.pack("<QQQ", 0, 8192, 10) + bytes(24) + b"ARMd" + bytes(4)
+    kernel = bytes(8) + struct.pack("<QQQ", 0, 8192, 10) + bytes(24) + b"ARMd" + bytes(4100)
     archive = b"cpio!"
     witness = b"070701.../sd/garden-qualif\0"
     loc = (100, 42, 888, b"i" * 16, b"p" * 32)
@@ -37,13 +52,14 @@ def main():
             assert len(code) == 65536 and code.startswith(loader)
             plan = code[32768:32768 + 1192]
             assert hashlib.sha256(plan).digest() == code[33960:33992]
-            assert struct.unpack_from("<6I", plan) == (1, len(payload), 8192, *loc[:3])
+            offset = struct.unpack_from("<I", plan, 8)[0]
+            assert struct.unpack_from("<6I", plan) == (2, len(payload), offset, *loc[:3])
             assert plan[72:104] == hashlib.sha256(payload).digest()
             assert plan[104:168] == identity.encode()
             assert plan[168:].rstrip(b"\0") == cmd.rstrip(b"\n")
             assert cmd.startswith(line[:-1]) and cmd.endswith(b" rdinit=/witness\n")
             assert (b"watchdog.open_timeout=15" in cmd) == bool(debug)
-            assert payload == kernel.ljust(8192, b"\0") + archive + bytes(3) + witness
+            check_payload(payload, offset, kernel, archive, witness)
             for k, a, c in ((kernel + b"x", archive, line), (kernel, archive + b"x", line),
                             (kernel, archive, b"extra " + line), (kernel[:60], archive, line)):
                 try:
@@ -60,7 +76,7 @@ def main():
                                 witness, loc)
         assert updated[:32768] == code[:32768]
         assert updated[32872:32936] == next_id.encode()
-        assert data.startswith(newer) and data[12288:].startswith(archive)
+        check_payload(data, struct.unpack_from("<I", updated, 32768 + 8)[0], newer, archive, witness)
     print("Pi 5 loader envelope passed")
 
 
