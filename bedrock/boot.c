@@ -21,6 +21,7 @@
 #include "bedrock/linux.h"
 #include "bedrock/host.h"
 #include "bedrock/port.h"
+#include "bedrock/input.h"
 #include "bedrock/print.h"
 #include "bedrock/sha256.h"
 #include "bedrock/store.h"
@@ -162,7 +163,7 @@ void boot_words_check(int binaries) {
 
 int boot_again(void) {
     const char* w = word("restart=");
-    return w != NULL && w[0] == '1' && w[1] == 0;
+    return exact(w, "1") || exact(w, "menu");
 }
 
 /* 64 lowercase hex digits and a NUL. */
@@ -942,6 +943,18 @@ static uint32_t choose_current(uint32_t space) {
     uint8_t     good[SHA256_SIZE];
     int         have_good = good_root(space, good);
     const char* why = slot_load(space, SYS_BOOT_SLOT_CURRENT);
+    bool        confirmed = !why && have_good && !memcmp(slot_build(), good, SHA256_SIZE);
+    /* Only the initial installed panel can request a menu. With no
+     * confirmed match we must offer it before counting a trial or
+     * refusing the slot. No workers exist yet, so slot_buf stays put. */
+    bool menu = exact(word("restart="), "menu");
+    if (port_review && (!boot_again() || menu)) {
+        bedrock_unlock();
+        bool previous = input_boot_previous(confirmed, menu);
+        bedrock_lock();
+        if (previous)
+            return choose_system(space, "previous");
+    }
     if (why == slot_incompatible && have_good && !slot_load(space, SYS_BOOT_SLOT_GOOD)) {
         print_str(BEDROCK_STDERR, "bedrock: boot: booting the compatible root in good\n");
         return SYS_BOOT_SLOT_GOOD;
@@ -949,7 +962,7 @@ static uint32_t choose_current(uint32_t space) {
     if (why)
         power_off("no root in current to boot");
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
-    root_on_trial = !have_good || memcmp(slot_build(), good, SHA256_SIZE) != 0;
+    root_on_trial = !confirmed;
     root_fallback = root_on_trial && have_good;
     if (!root_on_trial) {
         return SYS_BOOT_SLOT_CURRENT;
@@ -1000,7 +1013,7 @@ static uint32_t choose_again(uint32_t space, const char* w) {
     return k;
 }
 
-static _Noreturn void execute(const char* path, int64_t slot);
+static _Noreturn void execute(const char* path, int64_t slot, bool menu);
 
 /* The slot's Bedrock to the root file system, /bedrock-<hash>, a name no running Bedrock
  * has unless its hash is that, and executed with the slot named. */
@@ -1016,7 +1029,7 @@ static _Noreturn void execute_slot_bedrock(uint32_t k) {
     {
         power_off("cannot write the slot's Bedrock to the root file system");
     }
-    execute(path, k);
+    execute(path, k, false);
 }
 
 void boot_self(uint64_t hwcap) {
@@ -1079,10 +1092,10 @@ static void say_root(void) {
     print_str(BEDROCK_STDERR, "\n");
 }
 
-void boot_root_choose(int previous) {
+void boot_root_choose(void) {
     uint32_t    space = boot_space_index();
     const char* again = word("slot=");
-    const char* system = previous ? "previous" : word("system=");
+    const char* system = word("system=");
     uint32_t    k =
         again != NULL ? choose_again(space, again)
         : system != NULL
@@ -1090,7 +1103,7 @@ void boot_root_choose(int previous) {
             : choose_current(space);
     root_slot = k;
     memcpy(&selected, slot_buf, sizeof selected);
-    root_by_system = system != NULL;
+    root_by_system = system != NULL || root_previous;
     say_root();
     const struct sys_boot_slot* s = (const struct sys_boot_slot*)slot_buf;
     if (memcmp(s->bedrock_hash, self_hash, SHA256_SIZE) == 0) {
@@ -1205,9 +1218,9 @@ static void put_word(char* out, const char* key, uint64_t v) {
 
 /* The environment of the next life into out: this one's, less slot= and
  * restart=, and with restart (slot < 0) less the words of a test run;
- * then restart=1; and slot=<k> for an execve of a slot's Bedrock. The wall
- * clock is the kernel's and goes on through the execve. */
-static void next_env(const char** out, int64_t slot) {
+ * then restart=1 (menu for a panel gesture); and slot=<k> for an execve of a slot's Bedrock. The
+ * wall clock is the kernel's and goes on through the execve. */
+static void next_env(const char** out, int64_t slot, bool menu) {
     static char slot_word[8];
     uint64_t    n = 0;
     uint64_t    i = 0;
@@ -1225,7 +1238,7 @@ static void next_env(const char** out, int64_t slot) {
     if (i == ENV_MAX && env[i] != NULL) {
         power_off("more than 64 words in the environment to carry");
     }
-    out[n++] = "restart=1";
+    out[n++] = menu ? "restart=menu" : "restart=1";
     if (slot >= 0) {
         put_word(slot_word, "slot=", (uint64_t)slot);
         out[n++] = slot_word;
@@ -1235,10 +1248,10 @@ static void next_env(const char** out, int64_t slot) {
 
 /* The execve, on the default policy: a thread's policy survives it, and
  * the Display's holder's thread is SCHED_FIFO. */
-static _Noreturn void execute(const char* path, int64_t slot) {
+static _Noreturn void execute(const char* path, int64_t slot, bool menu) {
     static const char* envp[ENV_MAX + 4];
     const char*        argv[2] = { path, NULL };
-    next_env(envp, slot);
+    next_env(envp, slot, menu);
     struct linux_sched_param param = { .priority = 0 };
     if (linux_sched_setscheduler(0, LINUX_SCHED_OTHER, &param) < 0) {
         power_off("cannot put the thread that executes on the default policy");
@@ -1253,6 +1266,6 @@ static _Noreturn void execute(const char* path, int64_t slot) {
     power_off("cannot execute the next Bedrock");
 }
 
-_Noreturn void boot_restart(void) {
-    execute(self, -1);
+_Noreturn void boot_restart(bool menu) {
+    execute(self, -1, menu);
 }

@@ -8,7 +8,9 @@
 -- run: cell 17 1
 -- run: early 16 60
 -- run: exits 4 42 62
--- run: main:16 spawn: a link in an argument lands on no value of its type
+-- run: kept a title longer than fifteen bytes and a body 1000 900
+-- run: bytes 424242 1000 900
+-- run: main:20 spawn: a link in an argument lands on no value of its type
 -- A program takes an optional channel end, or a record with links to its own
 -- parts, as its argument. The entry can also start itself.
 type Ends = rec name str, reply opt wchan int
@@ -16,7 +18,14 @@ type Note = rec name str, next opt link Note, n int
 type Item = rec key int, next opt link Item
 type Shelf = rec title str, list buffer 3 Item, head opt link Item
 type Pairs = rec list buffer 3 Item, head opt link Item
+type Text = rec title str, body str
 global base int = 5
+-- Its buffer is gone before the program reads its argument.
+global early int = {
+  var b = buffer int
+  for i in 0..1000 { push b (0 - i) }
+  b.len
+}
 
 fn maybe out opt wchan int = {
   if let tx = out then {
@@ -30,6 +39,17 @@ fn shelf s Shelf = {
   print "shelf " s.title " " s.list.len " " s.list[1].key "\n"
 }
 fn pairs p Pairs = { exit (p.list[0].key + p.list[1].key) }
+
+fn later -> int = {
+  var b = buffer int
+  for i in 0..900 { push b (100 + i) }
+  b.len
+}
+fn kept t Text = { print "kept " t.title " and " t.body " " early " " (later ()) "\n" }
+fn bytes data arr byte = {
+  let n = later ()
+  print "bytes " (try decode int data) " " early " " n "\n"
+}
 
 fn each n int, body (fn int) = { for i in 0..n { body i } }
 fn code n int -> int = if n < 0 then panic "negative" else n
@@ -85,6 +105,10 @@ fn main = {
   let d = try spawn prog pairs p
   let e = try spawn prog again 1
   print "exits " (try await b) " " (try await d) " " (try await e) "\n"
+  let f = try spawn prog kept Text { "a title longer than fifteen bytes", "a body" }
+  assert try await f == 0
+  let g = try spawn prog bytes (encode (int 424242))
+  assert try await g == 0
   -- The link points into a list that is no longer in the record.
   var s = make 7
   s.list = buffer 3 Item

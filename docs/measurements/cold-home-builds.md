@@ -1,4 +1,4 @@
-# Cold Home builds, 2026-12-12
+# 2026-12-12, cold Home builds
 
 M5 Max (Mac17,7, macOS 27.2) and M1 Max (macOS 27.0), both with
 16 KiB host pages. Virtualization.framework ran Garden Linux 7.3.3

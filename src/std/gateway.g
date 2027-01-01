@@ -1,4 +1,5 @@
--- Home's scene, gateway, account, vault, llm, clipboard and peer channels.
+-- Home's scene, gateway, clipboard, account, vault, llm, service, peer and
+-- pairs channels.
 -- A request sends one record. Its ordered reply ends in MsgDone or MsgError
 -- (ping replies with MsgPong). Read both channels in the same select.
 -- Before consuming an answer, handle incoming thread requests (asked) and
@@ -12,6 +13,7 @@ type Home = rec
   account opt Gateway,
   vault opt Gateway,
   llm opt wchan llm.Open,
+  service opt wchan service.Open,
   clipboard opt clipboard.Link,
   peer opt Peer,
   pairs opt Peer
@@ -34,7 +36,7 @@ type Boot = rec
   path arr 232 byte,
   control opt rchan scene.host.Boot,
   ready opt wchan scene.host.Boot,
-  memory opt cap Memory,
+  service opt wchan service.Open,
   send opt wchan scene.Msg,
   recv opt rchan scene.Msg,
   gpusend opt wchan arr byte,
@@ -58,15 +60,16 @@ fn remote boot rchan Boot, first ref Boot -> opt Home = {
   if optionalgrants boot home then Some home else None
 }
 
--- Init queues the optional account, vault, llm, clipboard and peer grants
--- before launching a packaged Home or sending Input to a source Home.
+-- Init queues the optional clipboard, account, vault, llm, service, peer and
+-- pairs grants before launching a packaged Home or sending Input to a source Home.
 -- Both can then poll without waiting. The vault's is its control Channel,
 -- whose packets are encoded std.vault records (SYS_BOOT_CLIENT_VAULT).
 -- The llm cell's is the Channel to open conversations on (SYS_BOOT_CLIENT_LLM).
+-- The access point's opens them with the hosting service (SYS_BOOT_CLIENT_SERVICE).
 -- The peer port's bytes are a link's (SYS_BOOT_CLIENT_PEER, sys.home.link), and
 -- the last is the compartment of the vault for its secrets (SYS_BOOT_CLIENT_PAIRS).
 fn optionalgrants boot rchan Boot, home ref Home -> bool = {
-  for _ in 0..6 {
+  for _ in 0..7 {
     select {
       recv boot message => if let next = message then {
         var grant = next
@@ -85,6 +88,7 @@ fn optionalgrants boot rchan Boot, home ref Home -> bool = {
             if let tx = grant.send then if let rx = grant.recv then home.vault = Some Gateway { out = tx, inbox = rx }
           }
           0x10000000 => { if let tx = grant.models then home.llm = Some tx }
+          0x20000000 => { if let tx = grant.service then home.service = Some tx }
           _ => if let tx = grant.send then if let rx = grant.recv then home.account = Some Gateway { out = tx, inbox = rx }
         }
       } else break

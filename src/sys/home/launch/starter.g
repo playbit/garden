@@ -16,6 +16,7 @@ type Request = rec
   path buffer 255 byte,
   slot int,
   begin text_editor.document.Version,
+  models opt wchan std.llm.Open,
   reply wchan Started
 
 type Started = rec
@@ -45,9 +46,7 @@ fn main supplied Request = {
     let watch = try observer
     let ask, asks = channel text_editor.Ask 1
     let begin = ref request.begin
-    if !std.fs.same begin.revision (std.fs.any ()) then {
-      let _ = send ask text_editor.Ask { false, text_editor.document.Version { begin.revision, begin.size, begin.text } }
-    }
+    let _ = send ask text_editor.Ask { false, text_editor.document.Version { begin.revision, begin.size, begin.text }, request.models }
     let file = text_editor.Open { grant, watch, request.target, request.name, output, inbox, asks, request.check, request.path }
     if let child = editor request.slot file then {
       let _ = send request.reply Started { child = Some child, down = Some down, up = Some up, asks = Some ask }

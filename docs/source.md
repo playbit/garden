@@ -341,8 +341,26 @@ review reports both again. A decision for one side of a conflict or a
 whole file stands once the candidate has that side's text, unless both
 sides have the same text. Compiling or running a candidate settles
 nothing. A candidate with errors, or text that is not G, stays editable.
-[sys.review](../src/sys/review.g) compares files that Source does not
-read by their whole bytes.
+Its error is a question of its own, which a person can answer for exactly
+the files that the candidate has. That is how a project can be reviewed whose
+build makes some of its G, as [Garden's own](home.md#several-versions-of-one-project) does.
+
+Source gets the G files and `bindings` of the folder that has `bindings`,
+`src` or the whole project, and the names of the other files there that a
+constant uses. [sys.review](../src/sys/review.g) compares everything else by
+the SHA-256 of its bytes. The four revisions of one review are mostly the same
+files. The filesystem says so by file and revision, so a text that several
+have is read and held once. Source gets the base's texts, and of the others
+what differs from the base.
+
+```mermaid
+flowchart LR
+  B["Base<br/>3,715 files"] -->|"G under src"| R["Texts read"]
+  T["Target"] -->|"only files with another revision"| R
+  C["Source and candidate"] -->|"only files with another revision"| R
+  B & T & C -->|"SHA-256 of each other file"| W["Compared whole"]
+  R -->|"base in full, then what differs"| S["Source"]
+```
 
 **What follows from an edit** is told apart from the edit. Ben changes
 `ACCENT`. Nobody edits `HIGHLIGHT`, and it changes color too. Anna writes
@@ -452,11 +470,10 @@ flowchart LR
   input or file, and `sys.review.branch.stopped_in` the side to settle the
   file on. Nothing joins the candidate then.
 - **Merging the same revision again** finds that the target has it.
-- **The result can run first.** `branch.whole` is the candidate as it was
-  read for judging, artwork included. Home
-  [starts a preview](m6.md#running-files-that-home-sends) from those bytes,
-  so a later save changes neither what is judged nor what runs, until the
-  next `look`. Running settles nothing and leaves Main alone. Source names
+- **The result can run first.** Home
+  [starts a preview](m6.md#running-files-that-home-sends) from one exact
+  revision of the candidate, as of any other branch, so a later save does not
+  change what runs. Running settles nothing and leaves Main alone. Source names
   the candidate's programs that a window can run in `sys.review.programs`.
 
 Two computers that are apart when each starts the project's first review
@@ -726,8 +743,10 @@ store from boot to boot and the same tree in every Garden.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits.** A tree is read whole into the compiler (below), so the
-  compiler's limits for a source tree are the graph's:
+- **Limits.** Today's editable graph reads a tree whole into the
+  compiler. The following limits apply to that representation. The
+  [directory reader design](source-build.md#load-namespaces-on-demand)
+  lets a project exceed the parser's working set.
 
   | limit | value | why |
   |---|---|---|
@@ -1184,7 +1203,9 @@ roleless cells directly. With roles or a peer, `first=<cell>` selects
 init in the last slot. It receives the other binaries as Memory and
 starts them in line order to preserve test indices. Keep `fork=`,
 `snapshot=` and `discard=` on bare runs. Development loads use gateway
-discard. Init wires the roles and peer ports. Frames, input and port
+discard. Init wires the roles and peer ports. It queues the grants of the
+vault, llm cell, QUIC provider and AP client before starting each, since
+the run goes on when one of them exits. Frames, input and port
 wakes follow the actual holders. The replicator still needs an explicit
 flag for [writer exclusion](kvr.md).
 
@@ -1383,7 +1404,10 @@ and exit processing.
 2. Stop that slot and incarnation. Drop temporary heap and store grants
    before waiting for exit. Reopen committed data after the writer closes.
    Even the same hash gets a new incarnation and the requested wiring.
-3. Only after successful wiring, pin the requested hash as `app/<label>`.
+3. Only after successful wiring, pin `app/<label>` to the
+   [saved program](store.md#saved-programs). A start by the hash of a binary
+   that this label did not save pins those bytes alone. A program that could not be saved whole is
+   pinned by the requested hash, and the reply says so.
    If final allocation or wiring fails after retirement, the label stays
    idle and the previous pin stands. Exit and orderly reboot preserve the
    pin. Explicit unpin releases it.

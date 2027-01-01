@@ -215,7 +215,9 @@ _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
  * and holds nothing afterwards. The text is this header, each set's
  * source_file frames as DERIVE takes them and the picks, 32-byte keys of
  * the conflicts that take the source's side. A selected file other than
- * G names its path alone: its bytes are the caller's to compare.
+ * G names its path alone: its bytes are the caller's to compare. After the
+ * base's set, a file with the bytes that the base has by that path can leave
+ * them out. Its len is then SOURCE_ABSENT.
  *
  * OUT is the items, about the candidate supplied or the one planned here.
  * A plan's changed files come among them, in path order.

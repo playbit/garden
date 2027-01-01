@@ -15,7 +15,7 @@ struct sys_manifest;
 
 /* At Bedrock's start as PID 1: the environment and the file Bedrock was executed
  * from (AT_EXECFN), kept for the restart. Whether this life is one an
- * earlier life executed (restart=1): the mounts are made already. */
+ * earlier life executed (restart=1 or restart=menu): the mounts are made already. */
 /* A verified installation: cachekey=, which only the runner that checked
  * the image adds, and the image's manifest. The word says where the key
  * comes from. saved is the one the runner or an installed Pi's store keeps,
@@ -64,7 +64,7 @@ void boot_self(uint64_t hwcap);
  * executed when it is not this one; powers off with a message when there
  * is no root to boot. On return the slot is this Bedrock's to boot. */
 /* A physical return uses the same confirmed owner as system=previous. */
-void boot_root_choose(int previous);
+void boot_root_choose(void);
 /* The slot booted, SYS_BOOT_SLOT_*, or -1 for a test run. */
 int64_t boot_root_slot(void);
 int     boot_root_source(void);
@@ -86,6 +86,6 @@ int boot_root_role(const char* word, uint32_t len);
  * binary and the environment less the words of a test run, on the default
  * scheduling policy, and the next life boots the boot space. Powers off
  * with a message when the execve fails. */
-_Noreturn void boot_restart(void);
+_Noreturn void boot_restart(bool menu);
 
 #endif /* BEDROCK_BOOT_H */

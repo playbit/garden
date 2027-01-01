@@ -96,15 +96,23 @@ fn started g ref std.gateway.Gateway, program str, set str -> Answer = {
   r
 }
 
+-- A set as the frames that RUN takes.
+fn framed out ref buffer byte, side int = {
+  use sys.review
+  trim out
+  for n in review.sets[side].start..review.sets[side].end {
+    let bytes = review.entries[n].bytes
+    review.add out (review.named n) review.revisions[bytes.start..bytes.end]
+  }
+}
+
 -- Check a candidate as a review does, and take the bytes it answered for.
 fn checked g ref std.gateway.Gateway, out ref buffer byte = {
   use sys.review
   ask g (review.request (source_review.none ()))
   if review.outcome != review.Compared then print review.said[0..review.said.len]
   assert review.outcome == review.Compared && review.same review.programs[0..review.programs.len] "app.main\npair.main\n"
-  let set = review.sets[review.CANDIDATE]
-  trim out
-  review.put out review.revisions[set.start..set.end]
+  framed out review.CANDIDATE
 }
 
 fn revisions bindings str = {
@@ -255,9 +263,8 @@ fn main startup rchan std.gateway.Boot = {
   weather review.CANDIDATE bindings "true" "5" LARGE
   ask g (review.request (source_review.none ()))
   assert review.outcome == review.Unchecked && review.said.len > 0
-  let broken = review.sets[review.CANDIDATE]
   var bad = buffer byte
-  review.put (ref bad) review.revisions[broken.start..broken.end]
+  framed (ref bad) review.CANDIDATE
   let r = run g "app.main" bad false
   assert r.status < 0 && r.incarnation == 0 && lines review.said == 1
   weather review.CANDIDATE bindings "10\n\nfn odd a Lost = {}" "5" LARGE

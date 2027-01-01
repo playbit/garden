@@ -8,6 +8,7 @@ type Action = enum#u32 Share#0 | Run#1 | Add#2 | Keep#3 | Pin#4 | Try#5 | Inspec
 global phase Phase = Closed
 global hasaccount bool
 global action Action = Add
+global holds bool
 global generation int
 global draftspace int
 global statusowed bool
@@ -57,6 +58,7 @@ fn cancel = {
 fn start choice Action = {
   close ()
   action = choice
+  holds = false
   draftspace = 0
   let _ = std.ui.set (ref field) hashtext ""
   trim root
@@ -105,6 +107,7 @@ fn hashbuttons = std.ui.box { row = true, gap = 6, across = std.ui.Center } {
 
 fn keep hash arr 32 byte = {
   start Keep
+  holds = true
   files.busy = true
   files.status = std.fs.Ok
   data.add (ref root) (fs.shared.hex hash)
@@ -112,9 +115,11 @@ fn keep hash arr 32 byte = {
 }
 
 -- Install only the exact program whose status the person saw.
--- No file grant or launch follows this request.
-fn pin hash arr 32 byte = {
+-- No file grant or launch follows this request. With opener, asked from a
+-- drawing or its versions, the program is also held ready to run.
+fn pin hash arr 32 byte, opener bool = {
   start Pin
+  holds = opener
   data.add (ref root) (fs.shared.hex hash)
   submit ()
 }
@@ -203,15 +208,17 @@ fn validate = {
 -- A file opener needs the launcher's scoped OpenFile argument. Resume
 -- the original Open instead of running the pin as a desktop client.
 fn build = {
+  if holds then {
+    phase = Building
+    programs.refresh ()
+    if !devices.ask prepare.Hold generation (look.unhex root) then held generation (-8)
+    std.ui.again ()
+    return
+  }
   if action == Pin then {
     programs.refresh ()
     devices.refresh ()
     close ()
-    return
-  }
-  if action == Keep then {
-    close ()
-    files.dispatch files.Open
     return
   }
   if action == Read then {
@@ -228,6 +235,20 @@ fn build = {
   if !ask (if action == Try then real.AskEntry else real.AskRun) then return
   std.ui.again ()
 }
+
+-- Closing the dialog leaves a hold that init has begun to finish. A file
+-- waiting for its program opens even when the program could not be held.
+fn held request int, status int = {
+  if request != generation || phase != Building then return
+  if action == Keep then {
+    close ()
+    return files.dispatch files.Open
+  }
+  if status == 0 then return close ()
+  fail (if status == FULL then "The program is stored here, but there is no room left to keep it ready offline." else if status == prepare.NOCOMPILER then "The program is stored here, but this Garden has no compiler to prepare it for offline use." else if status == prepare.BUSY then "The program is stored here. Home was too busy to prepare it for offline use. Retry." else "The program is stored here, but it could not be prepared for offline use.")
+}
+
+const FULL int = -5
 
 fn watching -> bool = phase == Fetching || phase == Connecting || phase == Shared
 
@@ -470,7 +491,7 @@ fn view = {
         if phase == Copying then ui.text "Published. Copying the hash..." look.colors.text
         if phase == Shared then ui.para "Hash copied. Keep Garden online to serve this version." look.colors.text
         if phase == Preparing then ui.text (if action == Run then "Preparing to run..." else "Installing for offline use...") look.colors.text
-        if phase == Building then ui.text "Building and opening the program..." look.colors.text
+        if phase == Building then ui.text (if holds then "Preparing for offline use..." else "Building and opening the program...") look.colors.text
         if message.len > 0 then ui.para message look.colors.text
         if action == Keep && (phase == Preparing || phase == Fetching) then ui.para "Cancel stops opening the file. The download may still finish." look.colors.quiet
         ui.box { row = true, w = ui.FILL, gap = 8, along = ui.End } {

@@ -9,5 +9,25 @@ E022 lib.holds:2 Shrunk kept under v, by forget
 $ check lib.starts
 = 1
 E022 lib.starts:2 Shrunk kept in a block, which the function it is given to does not see
+$ check lib.apart
+= 0
+fn lib.apart none
+suspends fn lib.apart
+$ check lib.refill
+= 0
+fn lib.refill none
+fn lib.stepper none
+fn lib.fresh 1 tmp=0
+fn lib.step none
+suspends fn lib.refill
+suspends fn lib.stepper
+suspends fn lib.fresh
+coro fn lib.step
+$ check lib.stowed
+= 1
+E021 lib.stowed:1 RootEscapes kept -> the result of span
+$ check lib.handed
+= 1
+E021 lib.handed:1 RootEscapes kept -> the coroutine's result
 $ fmt
 = 0

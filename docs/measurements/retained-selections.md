@@ -8,7 +8,7 @@ loses an app's children or refuses. It needs a stored-data change first:
 an existing pin that names only P does not say what to keep.
 
 This is the second [G4 study](../source_plan.md#making-build-results-disposable).
-[The prototype](../../tools/retention-study/README.md) changes no production
+[The prototype](https://github.com/playbit/garden/blob/6275e9e5fc24e395488936c56197b5d38edfc551/tools/retention-study/README.md) changes no production
 code. Approval and the cost of a restart belong to the other two.
 
 ## What holds what
