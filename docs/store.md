@@ -1323,9 +1323,11 @@ that closing a branch on a full disk gives back. A save rewrites up to
 three of the store's 2 MiB blocks and is refused before that many are
 free, so without it a full project could refuse the close that would empty
 it. The next record makes it again, and any but a close is refused with
-`Full` while it can't. Its bytes mean nothing. A refused save or copy
-removes the bodies it brought. A crash between a body's record and the
-save's can leave that body without a save, which no sweep finds.
+`Full` while it can't. Its bytes mean nothing.
+
+In a filesystem without accounts, a refused save or copy removes the bodies it
+brought. A crash between a body's record and the save's can leave
+that body without a save, which no sweep finds.
 
 ```mermaid
 flowchart LR

@@ -170,7 +170,9 @@ fn receive owner int, scope int, q ref std.fs.Request, gate ref membership.journ
   if f.mode != fs.COPY_PREPARE || f.reservation.request.client != q.request.client || f.reservation.request.number != q.request.number then return fs.Reply { status = fs.Invalid }
   trim copies.rows
   let result = imported owner scope q gate i
-  if result.status != fs.Ok && collection.active then retention.forget ()
+  if result.status != fs.Ok then for j in 0..copies.rows.len {
+    if copies.rows[j].fresh then retention.remove (ref copies.rows[j].info)
+  }
   if slot owner q.file == i then files[i].owner = 0
   result
 }

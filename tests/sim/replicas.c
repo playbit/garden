@@ -3404,8 +3404,7 @@ static void perform(struct replica* r, const struct op* o) {
     }
     check_same(r);
     keep_late(r);
-    /* Without branches, a change that the store refuses does leave some (issue 1108). */
-    if (alive && !sends(o->kind) && !(plain && refused && status != 0 && changes(o->kind)))
+    if (alive && !sends(o->kind))
         check_named(r, since, status != 0, what);
     free(before);
 }
