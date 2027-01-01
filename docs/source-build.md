@@ -574,6 +574,83 @@ Run [`tests/compiler/prepare.py`](../tests/compiler/prepare.py) after a
 change to the frontend. It compares every definition of `src/` and of the
 compiler's tree, small trees and each compiler test text with the C graph.
 
+### Load namespaces on demand
+
+**M14 design, after the whole-directory reader above.** I add a million
+lines of games to my project. Running `tests.hello.main` should still
+read about as much source as before. I can even leave a syntax error
+in a game while working on Hello. A project can exceed the memory of
+the machine running one of its programs.
+
+**Parse a file when consulted. Bind a definition when reached. Compile
+the resulting immutable program.** Keep the ordinary parser and the
+[source records](source-pack.md) that a fresh compiler cell already
+reads. The [measured difference](measurements/namespace-inputs.md)
+between reached definitions and their containing files makes this a
+useful granularity to try first.
+
+```mermaid
+flowchart TD
+    R["Run games.pong.main at revision R"] --> P["Parse games/pong.g"]
+    P --> B["Bind main"]
+    B --> Q["Resolve physics.speed in its scope"]
+    Q -->|Consult enclosing names at R| N["Read declarations as needed"]
+    N -->|Found games.physics| F["Parse games/physics.g"]
+    F --> D["Bind speed and follow further references"]
+    D --> S["Canonical definitions and recursive groups"]
+    S --> C["Existing compiler cell"]
+```
+
+1. Pin one [directory revision](file_system_plan.md#what-a-revision-selects),
+   its source root, language and external bindings. Resolve every file,
+   directory entry, absent name and symbolic asset in that view. A save
+   during preparation affects the next revision. A missing required
+   object, denied read or conflict cannot mean “try an outer name”.
+2. Use the [namespace rules](source.md#2-the-language-namespaces-and-files).
+   Check locals and applicable `use` aliases. Search outward for the
+   first component, then follow the chosen path. Honor `@` from the root.
+   A namespace can have a file, a directory or both. Consult child names
+   even when there is no file. Include the prelude, enum constructors,
+   declaration collisions and implicit dependencies. A call may need a
+   signature and its type aliases to interpret an omitted constructor.
+3. Parse each consulted file in full and make its declarations available
+   before following bodies. Retain syntax for cross-file queries during
+   preparation. Follow actual source edges, including `sourceof` and
+   named children. Preserve comment ownership, canonical full names,
+   unresolved spellings, recursive groups, ordering and asset identities.
+   Only reached definitions enter a function's records. Selecting a
+   namespace for publication still includes its members.
+4. Share parsed files, lookups and completed groups among roots at the
+   same revision. A failed root cannot poison an independent one. Bound
+   live work by the supplied resources. Split large batches and release
+   temporary state between groups if necessary. Report a limit on the
+   work that failed. Existing object, transfer and language limits still
+   apply where those representations are used.
+
+**A lookup can depend on absence.** If `physics.speed` in `games.pong`
+finds `games.physics.speed`, adding `games/pong/physics.g` can change
+the answer without changing the caller. If the new namespace lacks
+`speed`, report the missing member. Start resolution afresh on a new
+revision. A file hash alone cannot key a bound result. Keep reusable
+immutable programs under their existing identities. Start without a
+persistent declaration index, invalidation graph or serialized syntax.
+
+**Failure scope for a requested root**
+
+| Condition | Result |
+|---|---|
+| Syntax error in an unconsulted file | Does not block this root |
+| Syntax or declaration error in a consulted file | Report it even if the offending definition is unused |
+| Type error confined to an unused body in a consulted file | Does not block this root |
+| Invalid reached definition or missing required asset | Fail this root with its diagnostic |
+
+This changes which errors block a named run. Keep whole-project checks,
+reference searches and structural review explicit. They may visit every
+file. A successful run makes no claim about unvisited files. Preparation
+alone still cannot authorize execution. Keep graph import, stored binding
+verification and the program's type and ownership checks intact. See the
+[three comparisons](source_plan.md#measuring-namespace-loading).
+
 ## From Clicker to an executable
 
 In a disposable instance, `garden src hash main tests.clicker.main`
