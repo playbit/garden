@@ -76,6 +76,14 @@ identical input. The [host driver](../lang/main.c) and the
 
 ## 3) Remaining work
 
+### Native waits and resource lifetime
+
+**A6/A6b.** Follow the [cell plan](cells_plan.md#capacity-inside-one-cell)
+for iterative cleanup, stable records and resource-specific waits. Keep
+the existing Channel and task types, [selection rules](lang.md#channels)
+and ordinary failure model. A service budgets for incoming work before
+accepting it. No new fallible spawn or Channel constructors are needed.
+
 ### Data stacks for live values
 
 Keep machine stack sizing separate from data stack ownership.
@@ -202,13 +210,14 @@ ownership, error reporting, batching and backpressure when comparing.
 
 ### Completion dispatch
 
-Finding a Channel by the handle in a CQ event is separate from finding
-aliases. Measure [dispatch](../lang/crtbedrock/events.c) with the target
-early and late in the table. Compare the bounded scan with a small local
-index that checks the full handle. Only if the cost warrants it, try an
-opaque request context echoed on the completion. Check stale events
-after slot reuse, batching, cancellation, close and moves. Count lookup
-work, bytes per cell and doorbells. Keep the scan if it wins overall.
+Use the [native dispatch](../lang/native/coro.c) as the control. A
+Channel completion can name a handle or sequence. Find its owner among the
+relevant registrations, including accepted sends and deliveries still
+owed after withdrawal. Validate the full identity before reusing a slot.
+Finding aliases remains a [separate question](cells_plan.md#independent-readers).
+Compare an early and a late target with many unrelated records. Count
+lookup work, bytes per cell and doorbells. Exercise batching, close,
+moves and stale events after reuse. Keep the Bedrock interface unchanged.
 
 ### A9 Developing Garden in Garden
 
