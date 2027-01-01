@@ -45,7 +45,7 @@ fn edit = {
   use sys.compiler.snapshot
   for b in request 3 { push edited b }
   let end = 40 + int (load u32 edited 36)
-  var s = snapshot.create ()
+  var s = snapshot.create snapshot.SPACES 0
   assert (snapshot.read s edited[40..end] edited[4..36] "").len == 0
   let d = s.definitions[s.root]
   let text = s.objects[d.text]

@@ -3,10 +3,11 @@
 python3 tools/native-build.py --tree src --inputs _build/native --out DIR ROOT...
 
 Boot the image that `gmake native-seed` builds and give it the tree's files
-and the names of the roots. One cell there reads the tree and prepares the
-source of each root, which compiles in a cell of its own. A root leaves
-ROOT.bin or, if it or the tree is refused, its compiler cell dies or the job
-passes its deadline, ROOT.err with the reason. Exit 0 if all were built, 1 if
+and the names of the roots. One cell there reads the files that each root
+consults and prepares its source, which compiles in a cell of its own. A root
+leaves ROOT.bin or, if it or a file it consults is refused, its compiler cell
+dies or the job passes its deadline, ROOT.err with the reason. A file that no
+root consults is not checked. Exit 0 if all were built, 1 if
 any has an .err and 2 if the VM or this driver failed. A root that had not
 finished by then has neither file.
 

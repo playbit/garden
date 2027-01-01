@@ -414,42 +414,13 @@ written again in C. The prototype's copy still missed two kinds of record.
 Keep whole-tree reads for named builds until the G
 frontend can resolve names in a stored tree, then delete them with it.
 
-#### G preparation, measured
-
-[The prototype](measurements/demand-preparation.md) built the same binaries
-as the whole-tree reader for all 381 programs of `src/`. Extend **one
-selected unit**. A file is parsed once into it, and its numbers stay.
-
-```mermaid
-flowchart LR
-    W["Walk a definition of sketch.main"] -->|"std.ui.windowon: std not listed"| Q["Queue the directory and go on"]
-    Q -->|"end of the walk"| S["List and parse all that was queued"]
-    S -->|"walk it again"| W
-    W -->|"nothing queued"| R["Write its record"]
-```
-
-What a walk finds after its first unknown name is a guess. It may queue a
-file, and binds and refuses nothing. A chain of types is followed to its end
-before the next walk, so that a long body is not walked once for each file.
-
-A lookup asks for a directory's names or one file's bytes, and nothing else.
-It asks before it can take a name for absent, so it never reaches an outer
-name past a namespace that is unread or refused. A caller that reads one
-pinned revision can answer the same two questions. It lists a directory as
-a namespace only when somewhere below it is a `.g` file whose path spells a
-[name](lang.md#namespaces-and-files). A folder of only notes or artwork would
-otherwise hide an outer name. Such a reader has to look below each folder to
-know. The prototype cannot ask that about one folder when a lookup reaches
-it, which would be cheaper.
-
-| To land it | |
-|---|---|
-| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, how the compiler cell holds the records in `guest.g`, and the fresh unit in `tools/compiler/batch.g`. The format of the records stays |
-| Remove | The pass that parses, declares and types the whole tree before the first root. Its tables with an entry for each token stay, now as large as the limits |
-| Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
-| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
-| Fix first | An empty program needs 184 MiB and not 104, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
-| Leave | The framed capture and its 40 MiB, until project reads replace it |
+**G preparation, done.** [The preparer](source-build.md#preparing-source-in-g)
+reads the files that a program consults into one unit that grows. File-local
+syntax is [possible](measurements/demand-preparation.md#one-unit-or-syntax-of-each-file),
+and would save time only in a cell that outlives a request. A lookup asks for
+a directory's names or one file's bytes, and nothing else. The framed capture
+of the whole tree and its 40 MiB stay until project reads answer those two
+questions.
 
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
@@ -466,7 +437,8 @@ it, renaming a function and asking who calls it keep working on a 2 GiB
 machine. The tree is never too large because of the code in its functions.
 
 [Loading on demand](source-build.md#load-namespaces-on-demand) lets one
-program run from a tree of any size, and [a prototype does it](#g-preparation-measured).
+program run from a tree of any size. [The G preparer](source-build.md#preparing-source-in-g)
+does it for builds outside Garden, up to the 40 MiB of the framed capture.
 Some operations must still visit every file: an import, an edit,
 `find --refs`, a merge, a whole check. Today each of them [holds the whole tree at once](source.md#a-write-is-an-import) as
 tokens and syntax, which is what the [tree limits](source.md#4-the-graph)
@@ -564,11 +536,11 @@ each step, with their peak memory, on `src/` and on the four copies. An
 import parses every file twice. Accept that cost if the time an edit takes
 goes down.
 
-Share the first pass with [loading on demand](#g-preparation-measured) where
-it fits. That prototype keeps each file it reads whole, bodies included, which
-is 603,949 tokens for Home and all 1.7 million for a batch. The
-[G reader](source-build.md#preparing-source-in-g) holds the whole tree too,
-so the build outside Garden needs step 1 as well.
+Share the first pass with [loading on demand](source-build.md#load-namespaces-on-demand)
+where it fits. The [G preparer](source-build.md#preparing-source-in-g) keeps each
+file it reads whole, bodies included, which is 603,949 tokens for Home. Its
+limits hold for what one program consults, since a batch starts a fresh unit
+when one is full. The framed capture of the tree still has to fit.
 
 **To decide before step 1.** Source reads with the C front end and the
 build with the G one. Building step 1 in both keeps one behavior and costs

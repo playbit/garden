@@ -79,7 +79,9 @@ fn check text str -> Result = {
   var u = lex.Unit { }
   let issue = lex.scan u text
   if issue.len != 0 then return failure 1 issue
-  var input = parse.Input { text, u.tokens[0..u.tokens.len] }
+  var source = buffer byte
+  parse.put source text
+  var input = parse.Input { source[0..source.len], u.tokens[0..u.tokens.len] }
   var p = parse.Parser { }
   parse.file p input "" None
   if p.fault != parse.OK then {
@@ -87,7 +89,7 @@ fn check text str -> Result = {
     return failure (row text (int input.tokens[p.pos].offset)) message
   }
   if p.first == 0 then return Result { }
-  var s = snapshot.create ()
+  var s = snapshot.create snapshot.SPACES 0
   s.standalone = true
   var id = p.first
   while id != 0 {

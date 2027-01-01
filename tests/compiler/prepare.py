@@ -14,6 +14,7 @@ import difflib
 import importlib.util
 import os
 from pathlib import Path
+import random
 import re
 import struct
 import subprocess
@@ -41,7 +42,11 @@ def control(tree, roots):
 
 
 def prepared(peer, tree, roots, hashes=False):
-    body = bytes([hashes]) + lex.unit(bytes(tree) + b"/", driver.frames(tree), *(root.encode() for root in roots))
+    return ask(peer, bytes(tree) + b"/", driver.frames(tree), roots, hashes)
+
+
+def ask(peer, base, frames, roots, hashes=False):
+    body = bytes([hashes]) + lex.unit(base, frames, *(root.encode() for root in roots))
     peer.sendall(struct.pack("<I", len(body)) + body)
     result = []
     while len(result) < len(roots):
@@ -88,14 +93,14 @@ def explain(root, want, got):
                 print(f"  {label} group:", r[:600])
 
 
-def session(image, action):
-    """Boot the image and return what the action does with its cell."""
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="gprep-") as tmp, tempfile.TemporaryFile() as log:
+def session(image, action, log=False):
+    """Boot the image and return what the action does with its cell, or the console."""
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="gprep-") as tmp, tempfile.TemporaryFile() as output:
         disk, path = Path(tmp) / "store", tmp + "/peer"
         with disk.open("wb") as f:
             f.truncate(driver.STORE_BYTES)
         vm = subprocess.Popen([driver.SEED / "vzrun", driver.KERNEL, image, driver.LINE, "2048", "2",
-                               f"disk={disk}", f"peer={path}", "timeout=3600"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                               f"disk={disk}", f"peer={path}", "timeout=3600"], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                               env=os.environ | {"GARDEN_BOOT_PARENT": str(os.getpid())})
         try:
             with driver.connect(path, vm) as peer:
@@ -108,12 +113,12 @@ def session(image, action):
             if vm.poll() is None:
                 vm.kill()
                 vm.wait()
-            log.seek(0)
-            console = log.read().decode(errors="replace")
+            output.seek(0)
+            console = output.read().decode(errors="replace")
             if "compiler: done" not in console:
                 print(console[-6000:])
         assert "compiler: done" in console
-        return result
+        return console if log else result
 
 
 def compare(peer, tree, roots):
@@ -127,7 +132,13 @@ def compare(peer, tree, roots):
         print(f"{tree}: C refuses the tree, G", [status for status, _ in got], wrong)
         return [status for status, _ in got] == [1, 0, 1, 0] and got[0][1] == want[0][1] and not wrong
     refused = [status for status, _ in want] == [2]
-    if refused != (tree.name in BROKEN):
+    if refused and tree.name in BROKEN:
+        # Each root in the file has the graph's report. The others are as
+        # they are in the tree without it.
+        whole = [(status, data == want[0][1]) for status, data in got]
+        print(f"{tree}: C refuses the tree, G", whole)
+        return whole == ([(1, False)] * 3 + [(1, True)] if tree.name == "namespace" else [(1, True)] * 3 + [(0, False)])
+    if refused:
         print(f"{tree}: C", "refuses" if refused else "takes", "the tree", want[0][1][:600])
         return False
     bad = [(root, a, b) for root, a, b in zip(roots, want, got) if a != b]
@@ -149,6 +160,30 @@ def identities(peer, tree):
     bad = [(name, digest, data) for (digest, name), (status, data) in zip(want, got) if status or data.hex() != digest]
     print(f"{tree}: {len(want)} definitions, {len(bad)} differ", bad[:8], flush=True)
     return bool(want) and not bad and len(want) == len(got)
+
+
+def orders(peer, tree, count=24):
+    """A few roots at random, each time in a fresh tree, have the same hashes."""
+    output = subprocess.check_output([test.BUILD / "snapshot", tree, "--identities"], text=True)
+    want = {name: digest for digest, name in map(str.split, output.splitlines())}
+    frames, bad = driver.frames(tree), []
+    for seed in range(count):
+        roots = random.Random(seed).sample(sorted(want), 1 + seed % 8)
+        got = ask(peer, b"", frames, roots, hashes=True)
+        bad += [(seed, root) for root, (status, data) in zip(roots, got) if status or data.hex() != want[root]]
+    print(f"{tree}: {count} samples of roots, {len(bad)} differ", bad[:8], flush=True)
+    return not bad
+
+
+def room(peer, tree):
+    """Source that no root consults is not under the limits of a unit."""
+    frames, roots = driver.frames(tree), ["tests.hello.main"]
+    want = ask(peer, b"", frames, roots)
+    lines = "".join(f"fn f{i} a int -> int = {'+'.join('a' * 20)}\n" for i in range(4000))
+    more = framed({f"zoo/a{i}.g": lines for i in range(24)})
+    got = ask(peer, b"", frames + more, [*roots, "zoo.a1.f2"])
+    print(f"{tree}: {len(frames)} bytes and {len(more)} that no root consults", [data[:200] if status else "records" for status, data in got], flush=True)
+    return got[0] == want[0] and not got[0][0] and not got[1][0]
 
 
 # Each tree is app.g and other.g beside the real prelude.
@@ -298,7 +333,8 @@ fn fine = { let a = print.f () + monotime.f () }
 }
 BINDINGS["too_long"] = "fn main = {\n  use NAME\n" + "  z.value ()\n" * 36000 + "}\nfn fine = {}\n"
 LONG = "/".join(letter * 60 for letter in "abcdefg") + "/z"
-# Both refuse all of such a tree with the same report.
+# The graph refuses all of such a tree, the preparer what consults the file
+# and with the same report.
 BROKEN = {
     "syntax": "fn main = {}\nfn fine = (\n",
     "syntax_twice": "fn bad = (\nfn main = {}\nfn fine = [ 1\n",
@@ -312,6 +348,111 @@ BROKEN = {
 # The graph refuses all of such a tree, the preparer what reaches app.main.
 REFUSED = ("too_long", "used_twice", "use_missing", "used_after", "used_inside", "used_for", "used_if", "used_arm",
            "used_parameter", "used_it", "used_as_it", "unit_named_app")
+# Revisions of one tree beside the real prelude. None removes a file. A root
+# has the C graph's records, or is refused with the report. The graph reads
+# the tree with the last set of files blank.
+BAD = "fn bad = (\n"
+E001 = b"E001 %s.bad:1 Unexpected expected an expression, got end of file\n"
+VALUE = "fn value -> int = %d\n"
+MAIN = "fn main = print (other.value ())\n"
+DEMAND = {
+    "places": [
+        ({"app.g": MAIN, "other.g": VALUE % 1}, {"app.main": None, "other.value": None}, ()),
+        ({"app.g": "fn main = print (other.deep.value ())\n", "other.g": None, "other/deep.g": VALUE % 2},
+         {"app.main": None, "other.value": b"other.value: no such definition\n", "other.deep.value": None, "other": b"other: no such definition\n"}, ()),
+        ({"app.g": "fn main = print (other.value ()) (other.deep.value ())\n", "other.g": VALUE % 1}, {"app.main": None, "other.deep.value": None}, ()),
+        # A name both in a file and a directory is refused by what consults it.
+        ({"app/main.g": VALUE % 1}, {"app.main": b"E028 app.main:0 Namespace main is a namespace and a definition\n", "other.value": None}, ("app.g",)),
+    ],
+    "prelude": [
+        ({"app.g": "fn main = { print 1 1ms; let t = monotime () }\n"}, {"app.main": None, "printbytes": None}, ()),
+        ({"prelude.g": BAD}, {"app.main": b"E001 bad:1 Unexpected expected an expression, got end of file\n"}, None),
+        ({"prelude.g": None}, {"app.main": None}, ()),
+    ],
+    # A nearer namespace takes the name from a caller that nobody edited.
+    "shadow": [
+        ({"app.g": "fn main = print (app.inner.call ())\n", "app/inner.g": "fn call -> int = other.value ()\n", "other.g": VALUE % 1}, {"app.main": None}, ()),
+        ({"app/other.g": VALUE % 2}, {"app.main": None}, ()),
+        ({"app/inner/other.g": VALUE % 3}, {"app.main": None}, ()),
+        ({"app/inner/other.g": BAD}, {"app.main": E001 % b"app.inner.other", "other.value": None, "app.other.value": None}, ("app/inner/other.g",)),
+        ({"app/inner/other.g": None, "app/other.g": BAD}, {"app.main": E001 % b"app.other", "other.value": None}, ("app/other.g",)),
+        ({"app/other.g": None}, {"app.main": None}, ()),
+        # The nearer namespace has no such name. The lookup still ends there.
+        ({"app/other.g": "fn another = {}\n"}, {"app.main": None}, ()),
+        # It is only a directory.
+        ({"app/other.g": None, "app/other/more.g": VALUE % 4}, {"app.main": None}, ()),
+        ({"app/other/more.g": BAD}, {"app.main": None}, ("app/other/more.g",)),
+    ],
+    # app.a blocks a.B. What a walk took a.B for before it had read app.g is
+    # no answer, whichever definition names it and whoever asks first.
+    "guesses": [
+        ({"a.g": "type B = int\nfn x = {}\n", "app.g": "fn a = {}\n", "app/inner.g": "fn f v a.B = print v\nfn g = f 7\nfn main = {\n  @a.x ()\n  g ()\n}\ntype R = rec v a.B\nfn r v R = {}\n"},
+         {"app.inner.main": None, "a.x": None, "app.inner.r": None, "app.inner.f": None}, ()),
+    ],
+    # A kind, a parameter and a name in a file that is known look nowhere else.
+    "literals": [
+        ({"app.g": BAD, "app/deep.g": "fn hold v cap Memory = {}\ntype Pair A B = rec a A, b B\ntype Maybe Z = opt Z\nfn both p Pair int int = {}\n"},
+         {"app.deep.hold": None, "app.deep.Pair": None, "app.deep.Maybe": None, "app.deep.both": None}, ("app.g",)),
+    ],
+    # The later of two definitions is the duplicate, a constructor's too.
+    "twice": [
+        ({"app.g": "type A = enum Red | Blue\ntype Red = int\nfn main = {}\n"}, {"app.main": b"E006 app.Red:0 Duplicate Red is defined twice\n"}, None),
+        ({"app.g": "type Red = int\ntype A = enum Red | Blue\nfn main = {}\n"}, {"app.main": b"E006 app.A:0 Duplicate Red is defined twice\n"}, None),
+    ],
+    # Errors that no root consults, in a file beside, above and below.
+    "unread": [
+        ({"app.g": MAIN + "fn fine = {}\n", "other.g": VALUE % 1, "bad.g": BAD, "other/bad.g": BAD, "zoo/a/b.g": "print 1\n"},
+         {"app.main": None, "bad.bad": E001 % b"bad", "app.fine": None, "other.bad.bad": E001 % b"other.bad", "app.nothing": b"app.nothing: no such definition\n", "other.value": None},
+         ("bad.g", "other/bad.g", "zoo/a/b.g")),
+    ],
+    # The type that a brace builds is known through aliases in other files.
+    "aliases": [
+        ({"app.g": "fn main = { let a = d.take { a = 2 }; let b = d.both { a = 1 } { b = { a = 3 } }; print a b }\n", "a.g": "type W = b.V\n", "b.g": "type V = c.U\n",
+          "c.g": "type U = rec a int\n", "d.g": "type Pair = rec b a.W\nfn take w a.W -> int = w.a\nfn both w a.W, p Pair -> int = w.a + p.b.a\n"}, {"app.main": None}, ()),
+        ({"b.g": "type V = c.T\n", "c.g": "type U = rec a int\ntype T = rec a int, z int\n"}, {"app.main": None}, ()),
+        ({"c.g": BAD}, {"app.main": E001 % b"c", "d.take": E001 % b"c"}, None),
+    ],
+    "variants": [
+        ({"app.g": "fn main = { let c = other.Red; match c { other.Red => print 1; other.Blue n => print n } }\n", "other.g": "type Colour = enum Red | Blue size deep.T\n",
+          "other/deep.g": "type T = int\n"}, {"app.main": None}, ()),
+        ({"app/other.g": "type Colour = enum Blue size int | Red\n"}, {"app.main": None}, ()),
+    ],
+    "use": [
+        ({"app.g": "fn main = { use other other.deep; print (value ()) (deep.value ()) (@other.value ()) }\n", "far.g": "fn main = { let other = 1; print other (@other.deep.value ()) }\n",
+          "other.g": VALUE % 1, "other/deep.g": VALUE % 2}, {"app.main": None, "far.main": None}, ()),
+        ({"app/other.g": VALUE % 3}, {"app.main": b"E007 app.main:1 Unresolved @app.other.deep (pending)\n", "far.main": None}, ("app.g",)),
+        ({"app/other/deep.g": VALUE % 4}, {"app.main": None, "far.main": None}, ()),
+        ({"app/other.g": None, "app/other/deep.g": None, "other.g": None}, {"far.main": None}, ()),
+    ],
+    # One group in three files, whichever member is asked for first.
+    "groups": [
+        ({"app.g": "fn even n int -> bool = if n == 0 then true else b.odd (n - 1)\nfn main = print (even 4)\n", "b.g": "fn odd n int -> bool = if n == 0 then false else c.again n\n",
+          "c.g": "fn again n int -> bool = app.even (n - 1)\ntype Tree = rec next opt ref d.Leaf\n", "d.g": "type Leaf = rec back opt ref c.Tree\n"},
+         {"c.again": None, "app.main": None, "b.odd": None, "app.even": None, "d.Leaf": None, "c.Tree": None}, ()),
+        ({"d.g": BAD}, {"c.Tree": E001 % b"d", "app.main": None, "c.again": None}, ("d.g",)),
+    ],
+    # Comments at the two ends of files that are read after one another.
+    "comments": [
+        ({"app.g": "-- A head.\n\n-- About main.\nfn main = print (other.value ()) (b.value ()) -- beside\n-- under\n", "other.g": "-- Of value.\nfn value -> int = 1\n-- tail of other\n",
+          "b.g": "-- first line of b\nfn value -> int = 2 -- end of b"}, {"app.main": None, "b.value": None, "other.value": None}, ()),
+    ],
+    "sourceof": [
+        ({"app.g": "fn main = { let a = sourceof other.draft; let b = prog other.child; print a.len; if let c = spawn prog other.child () then { let _ = await c } }\n",
+          "other.g": "fn draft x = missing (deep.value ())\nfn child = print (deep.value ())\n", "other/deep.g": VALUE % 2}, {"app.main": None}, ()),
+        ({"other/deep.g": BAD}, {"app.main": E001 % b"other.deep"}, None),
+    ],
+    "children": [
+        ({"app.g": "fn child n int = print n other.unit\nfn main = { if let c = spawn cell child 1 then { let _ = await c }; let t = spawn coro child 2; await t }\n", "other.g": "const unit int = 3\n"}, {"app.main": None}, ()),
+    ],
+    "empty": [
+        ({"app.g": MAIN, "other.g": VALUE % 1, "app/other.g": "", "zoo.g": "-- no definition\n"}, {"app.main": None}, ()),
+        ({"app/other.g": None, "app/other/deep/er.g": ""}, {"app.main": None}, ()),
+    ],
+    # No name can spell these paths, so none consults them.
+    "unnamed": [
+        ({"app.g": MAIN, "other.g": VALUE % 1, "Other.g": BAD, "app/9.g": BAD, "app/a-b.g": BAD, "prelude/deep.g": VALUE % 2, "x" * 70 + ".g": BAD}, {"app.main": None, "prelude.deep.value": b"prelude.deep.value: no such definition\n"}, ("prelude/deep.g", "Other.g", "app/9.g", "app/a-b.g", "x" * 70 + ".g")),
+    ],
+}
 OTHER = """fn value -> int = 1
 const unit int = 5
 type Item = rec size int
@@ -391,6 +532,85 @@ def fixtures(out):
         yield tree, ["app.main", "app.fine", "app.nothing", "other.value"]
 
 
+def framed(files):
+    """Like native-build's frames, for a tree in memory. The order is the dict's."""
+    data = bytearray()
+    for path, text in files.items():
+        path, text = path.encode(), text.encode()
+        data += struct.pack("<II", len(path), len(text)) + path + text
+        data += bytes(-len(data) % 8)
+    return bytes(data)
+
+
+def demand(peer, tmp):
+    """What each root of each revision consults, in several orders of its roots and files."""
+    bad = []
+    for name, revisions in DEMAND.items():
+        files, seen = {"prelude.g": Path("src/prelude.g").read_text()}, []
+        for step, (edit, roots, refused) in enumerate(revisions):
+            files = {path: text for path, text in {**files, **edit}.items() if text is not None}
+            names = [root for root, report in roots.items() if report is None]
+            want = {}
+            if names:
+                tree = tmp / f"demand-{name}-{step}"
+                for path, text in files.items():
+                    if name == "unnamed" and path in refused:
+                        continue
+                    (tree / path).parent.mkdir(parents=True, exist_ok=True)
+                    (tree / path).write_text("" if path in refused else text)
+                want = dict(zip(names, control(tree, names)))
+            turns = [list(roots), list(roots)[::-1], *([root] for root in roots)]
+            answers = {}
+            for turn in turns:
+                for data in (framed(files), framed(dict(reversed(files.items())))):
+                    for root, got in zip(turn, ask(peer, b"", data, turn)):
+                        report = roots[root]
+                        ok = got == want.get(root) and not got[0] if report is None else got[0] and (got[1] == report or not report)
+                        if not ok:
+                            bad.append((name, step, turn, root))
+                        answers[root] = got
+            seen.append(answers)
+        if name == "shadow":
+            hashes = [answers["app.main"][1][:32] for answers in seen]
+            if hashes[0] != hashes[5] or len({hashes[i] for i in (0, 1, 2, 6)}) != 4:
+                bad.append((name, "a caller kept its records"))
+        if bad and bad[-1][0] == name:
+            _, step, _, root = bad[-1]
+            print(name, step, root, "want", str(want.get(root, roots.get(root)))[:200], "got", str(answers.get(root))[:200])
+    print(f"demand: {sum(map(len, DEMAND.values()))} revisions, {len(bad)} wrong", bad[:4], flush=True)
+    return not bad
+
+
+def wide(peer, tmp):
+    """A long definition is not walked once for each file that it leads to. These took 16, 6 and 31 s."""
+    prelude = Path("src/prelude.g").read_text()
+    trees = {
+        # It names 1,000 files.
+        "names": {"app.g": "fn main = {\n" + "".join(f"  print (z.f{i}.v ())\n" for i in range(1000)) + "}\n",
+                  **{f"z/f{i}.g": f"fn v -> int = {i}\n" for i in range(1000)}},
+        # A type that it uses is an alias of an alias, in 200 files.
+        "aliases": {"app.g": "fn take a z.f0.T = {}\nfn main = {\n" + "  take 1\n" * 8000 + "}\n",
+                    **{f"z/f{i}.g": f"type T = z.f{i + 1}.T\n" for i in range(199)}, "z/f199.g": "type T = int\n"},
+        # Each call leads to 1,000 types and then to ten files.
+        "types": {"app.g": "fn main = {\n" + "  h.k 1\n" * 4000 + "}\n", "h.g": "fn k v ref t.T0 -> int = 1\n",
+                  "t.g": "".join(f"type T{i} = rec n opt ref T{i + 1}\n" for i in range(1000)) + "type T1000 = rec n opt ref c0.T\n",
+                  **{f"c{i}.g": f"type T = rec n opt ref c{i + 1}.T\n" for i in range(10)}, "c10.g": "type T = int\n"},
+    }
+    ok = True
+    for name, files in trees.items():
+        tree = tmp / f"wide-{name}"
+        for path, text in {"prelude.g": prelude, **files}.items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_text(text)
+        start = time.monotonic()
+        got = prepared(peer, tree, ["app.main"])
+        took = time.monotonic() - start
+        same = got == control(tree, ["app.main"])
+        print(f"wide {name}: {took:.2f} s", "" if same else "DIFFERS", str(got)[:120] if not same else "", flush=True)
+        ok &= same and took < 3
+    return ok
+
+
 def small(peer, tmp):
     ok = []
     for tree, roots in fixtures(tmp):
@@ -421,7 +641,8 @@ def main():
                            if not path.name.endswith(".binary.g"))
             checks = [lambda peer: compare(peer, args.tree, ["tests.hello.main", "sys.home.main", "nothing.main"]),
                       lambda peer: identities(peer, args.tree), lambda peer: identities(peer, batch.SEED / "src"),
-                      lambda peer: small(peer, tmp),
+                      lambda peer: small(peer, tmp), lambda peer: demand(peer, tmp), lambda peer: orders(peer, args.tree),
+                      lambda peer: room(peer, args.tree), lambda peer: wide(peer, tmp),
                       *(lambda peer, i=i: texts(peer, tmp, files[i::3]) for i in range(3))]
         results = [pool.submit(session, image, check) for check in checks]
         return 0 if all([result.result() for result in results]) else 1

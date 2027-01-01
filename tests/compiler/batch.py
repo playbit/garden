@@ -31,8 +31,8 @@ PLANT = '''  let input = map slice byte job.input
     }
   }
 '''
-READER = '''      var why = buffer byte
-      if compiler.lex.same name.bytes[0..name.size] "cases.reader" then assert false
+READER = '''        var why = buffer byte
+        if compiler.lex.same held.bytes[0..held.size] "cases.reader" then assert false
 '''
 CASES = '''fn good = print "good\\n"
 fn last = print "last\\n"
@@ -332,15 +332,52 @@ exec {SEED.resolve()}/vzrun "$@"
 
 
 def broken(tmp):
-    """A tree that does not parse refuses every root with the whole report."""
+    """A file that does not parse refuses the roots that consult it, each
+    with the file's whole report. The others build."""
     tree = tmp / "broken"
     shutil.copytree(SEED / "src", tree)
-    (tree / "cases.g").write_text(CASES + "fn unfinished = (\n")
-    for i in range(200):
-        (tree / f"broken{i}.g").write_text("fn unfinished = (\n")
-    roots = ["cases.good", "cases.last"]
+    (tree / "cases.g").write_text(CASES)
+    (tree / "torn.g").write_text(CASES + "".join(f"fn torn{i} = )\n" for i in range(50)))
+    (tree / "uses.g").write_text("fn torn_first = torn.good ()\nfn well = cases.good ()\n")
+    roots = ["torn.good", "cases.good", "uses.torn_first", "uses.well"]
     out = build(stale(tmp / "refused", roots), roots, status=1, tree=tree)
-    assert sorted(out) == [root + ".err" for root in roots] and all(text.count(b"\nE0") == 200 for text in out.values()), out
+    assert sorted(out) == ["cases.good.bin", "torn.good.err", "uses.torn_first.err", "uses.well.bin"], sorted(out)
+    assert out["torn.good.err"] == out["uses.torn_first.err"] and out["torn.good.err"].count(b"E001 torn.torn") == 50, out["torn.good.err"][:2000]
+
+
+def room(tmp):
+    """Each program reads files of its own. Together they have more tokens
+    than a unit holds, and one alone has too."""
+    tree = tmp / "room"
+    shutil.copytree(SEED / "src", tree)
+    (tree / "big").mkdir()
+    body = "+".join("a" * 70)
+    for i in range(24):
+        (tree / f"big/f{i}.g").write_text(f"fn main = print {i} (f1 2)\n" + "".join(f"fn f{j} a int -> int = {body}\n" for j in range(2000)))
+    (tree / "all.g").write_text("fn main = print " + " ".join(f"(big.f{i}.f1 2)" for i in range(24)) + "\n")
+    roots = [f"big.f{i}.main" for i in range(12)] + ["all.main"] + [f"big.f{i}.main" for i in range(12, 24)]
+    out = build(tmp / "roomy", roots, status=1, tree=tree)
+    assert sorted(out) == sorted([root + ".bin" for root in roots if root != "all.main"] + ["all.main.err"]), sorted(out)
+    assert b"tokens" in out["all.main.err"], out["all.main.err"]
+    # No answer is another program's, before or after a fresh unit.
+    assert len(set(out.values())) == len(out)
+    for root in roots[0], roots[11], roots[13], roots[-1]:
+        assert build(tmp / f"alone-{root}", [root], tree=tree)[root + ".bin"] == out[root + ".bin"], root
+
+
+def guessed(tmp):
+    """deep.value is far.deep.value. Before far is known it could be that of
+    deep.g, which is too large to read."""
+    tree = tmp / "guessed"
+    shutil.copytree(SEED / "src", tree)
+    (tree / "far").mkdir()
+    (tree / "app.g").write_text("fn main = { use far.deep; print (deep.value ()) }\n")
+    (tree / "far/deep.g").write_text("fn value -> int = 1\n")
+    (tree / "other.g").write_text("fn main = print 2\n")
+    (tree / "deep.g").write_text("fn value -> int = 1" + "+1" * 3300000 + "\n")
+    out = build(tmp / "guess", ["deep.value", "app.main", "other.main"], status=1, tree=tree)
+    assert sorted(out) == sorted(["deep.value.err", "app.main.bin", "other.main.bin"]), {k: v[:200] for k, v in out.items()}
+    assert b"tokens" in out["deep.value.err"], out["deep.value.err"]
 
 
 def main():
@@ -352,7 +389,7 @@ def main():
         many = pool.submit(build, tmp / "many", [COMPILER, HOME, HELLO], "--jobs", "8")
         web = pool.submit(build, tmp / "web", [HELLO, HOME], "--inputs", WEB)
         native = pool.submit(rebuild, tmp)
-        checks = [pool.submit(f, tmp) for f in (planted, broken, failures, stalls)]
+        checks = [pool.submit(f, tmp) for f in (planted, broken, room, guessed, failures, stalls)]
         programs = one.result()
         assert sorted(programs) == sorted(root + ".bin" for root in (HELLO, HOME, COMPILER))
         assert programs == many.result() == native.result()

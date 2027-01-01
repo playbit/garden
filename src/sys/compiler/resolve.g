@@ -38,8 +38,8 @@ type Origin = rec
   last u32
 
 type Scope = rec
-  memory cap Memory,
-  refs view u32 in memory,
+  refs view u32,
+  half int,
   locals arr POSITIONS u32,
   values arr POSITIONS u32,
   count int,
@@ -63,10 +63,14 @@ type Scope = rec
   last u32,
   origins buffer Origin
 
-fn create tokens int -> Scope = {
+-- What each name of a unit refers to, by its token, and in the second
+-- half what its walk found out about it.
+type Refs = rec memory cap Memory, words view u32 in memory, half int
+
+fn create tokens int -> Refs = {
   let memory = try memcreate ((tokens * 8 + 4095) / 4096 * 4096)
-  let refs = try map u32 memory
-  Scope { memory = memory, refs = refs }
+  let words = try map u32 memory
+  Refs { memory = memory, words = words, half = tokens }
 }
 
 fn push_task w ref Work, op Op, id u32 = {
@@ -225,11 +229,11 @@ fn component r ref Scope, p ref parse.Parser, input ref parse.Input, selector u3
   let name = p.nodes[int selector]
   if name.kind != parse.Name then {
     if selector == 0 then return -1
-    let position = r.refs[input.tokens.len + int name.token]
+    let position = r.refs[r.half + int name.token]
     if position == 0 || position > 32 then return -1
     return int position - 1
   }
-  let binding_id = r.refs[input.tokens.len + int name.token]
+  let binding_id = r.refs[r.half + int name.token]
   if binding_id >= 0x80000000 then return -1
   let parent = p.nodes[int binding_id]
   if parent.kind != parse.Let then return -1
@@ -289,7 +293,7 @@ fn projection r ref Scope, p ref parse.Parser, input ref parse.Input, body parse
   let token = int p.nodes[int selector].token
   if body.kind == parse.Record then return named p.nodes[0..p.nodes.len] input body.a (parse.spelling input token)
   if p.nodes[int selector].kind != parse.Name then return 0
-  let binder = r.refs[input.tokens.len + token]
+  let binder = r.refs[r.half + token]
   if binder >= 0x80000000 then return 0
   let arm = p.nodes[int binder]
   if arm.kind != parse.Arm then return 0
@@ -423,7 +427,7 @@ fn infer_result r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref
       let optional = ty.kind == parse.Constructor && lex.same (parse.spelling input (int ty.token)) "opt"
       let retry = if optional then position else u32 0
       if p.nodes[int out].next == 0 then return source, top, retry
-      r.refs[input.tokens.len + int p.nodes[int item].token] = position
+      r.refs[r.half + int p.nodes[int item].token] = position
       return source, instance.save selectors top item, retry
     }
     item = p.nodes[int item].next
@@ -472,7 +476,7 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   var site = invocation p.nodes[0..p.nodes.len] p.nodes[int caller]
   if site.kind == parse.Block then {
     stop = caller
-    let tag = r.refs[input.tokens.len + int site.token]
+    let tag = r.refs[r.half + int site.token]
     site = p.nodes[int r.origins[int (tag & 0x7fffffff)].site]
   }
   let head = if site.kind == parse.Call then p.nodes[int site.a] else site
@@ -493,13 +497,13 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
   }
   let fields = if decl.kind == parse.Function then decl.a else initializers p input decl site
   var init = if decl.kind == parse.Function then site.b else site.a
-  let expected = if stop == 0 && p.nodes[int caller].kind == parse.Call && decl.kind == parse.Function && decl.b != 0 && p.nodes[int decl.b].next == 0 then r.refs[input.tokens.len + int head.token] else u32 0
+  let expected = if stop == 0 && p.nodes[int caller].kind == parse.Call && decl.kind == parse.Function && decl.b != 0 && p.nodes[int decl.b].next == 0 then r.refs[r.half + int head.token] else u32 0
   var field = fields
   let resuming = resume_at.position != 0
   var blocks = resuming
   var ready = resume_at.node == 0 || resume_at.node == caller
   if site.kind == parse.Construct && resume_at.node == 0 then {
-    let want = r.refs[input.tokens.len + int site.token]
+    let want = r.refs[r.half + int site.token]
     if want != 0 then {
       let param = named p.nodes[0..p.nodes.len] input decl.b word
       if param != 0 then {
@@ -544,7 +548,7 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
     while init != 0 && init != stop && field != 0 {
       let arg = p.nodes[int init]
       if arg.kind == parse.Block then {
-        let tag = r.refs[input.tokens.len + int arg.token]
+        let tag = r.refs[r.half + int arg.token]
         if tag >= 0x80000000 then {
           let block = r.origins[int (tag & 0x7fffffff)]
           var exit_id = if init == resume_at.node then resume_at.exit_id else block.first
@@ -557,7 +561,7 @@ fn actual_type r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref 
             }
             if exit_id == 0 then break
             skip = 0
-            exit_id = r.refs[input.tokens.len + int p.nodes[int exit_id].token]
+            exit_id = r.refs[r.half + int p.nodes[int exit_id].token]
           }
         }
       }
@@ -844,7 +848,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
       parse.Integer | parse.Decimal => {
         if n.a == 0 then {
           if n.kind == parse.Decimal then return types.Float
-          id = r.refs[input.tokens.len + token]
+          id = r.refs[r.half + token]
           if id == 0 then return types.Int
         } else id = n.a
       }
@@ -967,13 +971,13 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
           if next.node != 0 then pending = instance.save alternatives pending (alternative r paths selectors[0..depth] remaining id next)
           id = arg
           depth = top
-        } else if target >= 0x80000000 && seen.len < LOCALS && pending != 0 && r.refs[input.tokens.len + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[input.tokens.len + token] then {
+        } else if target >= 0x80000000 && seen.len < LOCALS && pending != 0 && r.refs[r.half + token] != 0 && visited r p input seen paths selectors[0..depth] remaining r.refs[r.half + token] then {
           retry = true
         } else if target >= 0x80000000 || slot != 0 then {
-          id = if slot == 0 then r.refs[input.tokens.len + token] else 0
+          id = if slot == 0 then r.refs[r.half + token] else 0
           let origin = p.nodes[int id]
           if origin.kind == parse.Block || origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
-            let source = r.refs[input.tokens.len + int origin.token]
+            let source = r.refs[r.half + int origin.token]
             if source >= 0x80000000 then {
               let block = r.origins[int (source & 0x7fffffff)]
               id = callback_input p block id
@@ -986,7 +990,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             }
           }
           if origin.kind == parse.Name && r.refs[int origin.token] == 0 then {
-            let arm = p.nodes[int r.refs[input.tokens.len + int origin.token]]
+            let arm = p.nodes[int r.refs[r.half + int origin.token]]
             if arm.kind == parse.Let then {
               depth = instance.save selectors depth id
               id = arm.b
@@ -996,7 +1000,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
             if !lex.same (parse.spelling input (int arm.token)) "Some" || p.nodes[int arm.c].a != 0 then {
               depth = instance.save selectors depth id
             }
-            id = r.refs[input.tokens.len + int arm.token]
+            id = r.refs[r.half + int arm.token]
             continue
           }
           if origin.kind == parse.Case then {
@@ -1012,7 +1016,7 @@ fn value_kind r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref p
               id = origin.a
               continue
             }
-            if origin.a == 0 || fn_type.kind == parse.FunctionType || mentions p input origin.a "" false then slot = r.refs[input.tokens.len + int origin.token]
+            if origin.a == 0 || fn_type.kind == parse.FunctionType || mentions p input origin.a "" false then slot = r.refs[r.half + int origin.token]
           }
           if slot != 0 then {
             if remaining != 0 then {
@@ -1362,7 +1366,7 @@ fn visible r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pars
       if decl.kind != parse.Constant || lex.upper word[0] || lex.same word "sourceof" || !intrinsic word then return sym.token + 1
     }
     if field then {
-      for child in s.spaces {
+      for child in s.spaces[0..s.space_count] {
         if child.end - child.start == end + word.len + 1 && lex.same input.source[child.start..child.end - 1] name[0..end + word.len] then return 0xffffffff
       }
     }
@@ -1416,7 +1420,7 @@ fn reference r ref Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref pa
   let target = if n.kind == parse.NamedType || !lex.upper word[0] then local r p input word else u32 0
   r.refs[int n.token] = target
   if target != 0 then {
-    r.refs[input.tokens.len + int n.token] = r.values[int (target & 0x7fffffff) - 1]
+    r.refs[r.half + int n.token] = r.values[int (target & 0x7fffffff) - 1]
     return ""
   }
   if visible r b s p input word field != 0 then return "expected an absolute source reference"
@@ -1587,7 +1591,7 @@ fn arguments w ref Work, r ref Scope, b ref bind.Bindings, s ref snapshot.Snapsh
     if count then return type_run w r b s p input first true
     if typed name p.nodes[int first].next then {
       let rest = type_run w r b s p input first false
-      r.refs[input.tokens.len + tok] = rest
+      r.refs[r.half + tok] = rest
       return rest
     }
   }
@@ -1600,7 +1604,7 @@ fn arguments w ref Work, r ref Scope, b ref bind.Bindings, s ref snapshot.Snapsh
     let name = input.source[d.name..d.end]
     if typed_device name then {
       let rest = type_run w r b s p input first false
-      r.refs[input.tokens.len + tok] = rest
+      r.refs[r.half + tok] = rest
       return rest
     }
   }
@@ -1617,7 +1621,7 @@ fn origin r ref Scope, p ref parse.Parser, input ref parse.Input, start u32 -> u
     while p.nodes[int id].next != 0 { id = p.nodes[int id].next }
   }
   let n = p.nodes[int id]
-  if n.kind == parse.Name && r.refs[int n.token] >= 0x80000000 then return r.refs[input.tokens.len + int n.token]
+  if n.kind == parse.Name && r.refs[int n.token] >= 0x80000000 then return r.refs[r.half + int n.token]
   id
 }
 
@@ -1663,7 +1667,7 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
     while top != end { top = instance.save contexts top current }
     let n = p.nodes[int leaf]
     if n.kind == parse.Integer && n.a == 0 && current.kind == types.IntOperand && current.selector == 0 then {
-      r.refs[input.tokens.len + int n.token] = ty
+      r.refs[r.half + int n.token] = ty
     } else if n.kind == parse.Multi then {
       let project = current.selector != 0 || p.nodes[int ty].next == 0
       if current.selector != 0 then {
@@ -1688,7 +1692,7 @@ fn expect r ref Scope, p ref parse.Parser, input ref parse.Input, value u32, con
     } else if n.kind == parse.Call || n.kind == parse.Construct then {
       let head = if n.kind == parse.Call then p.nodes[int n.a] else n
       if head.kind == parse.Name || head.kind == parse.Field || head.kind == parse.Construct then {
-        let slot = input.tokens.len + int head.token
+        let slot = r.half + int head.token
         let previous = r.refs[slot]
         let hint = previous >= 0x80000000 && r.origins[int (previous & 0x7fffffff)].kind == types.IntOperand
         if previous == 0 || hint then {
@@ -1793,7 +1797,7 @@ fn call_arguments w ref Work, t ref types.Table, r ref Scope, b ref bind.Binding
       var ty = if local_decl.kind == parse.Parameter then local_decl.a else u32 0
       var context = Expected { }
       if local_decl.kind == parse.Block || local_decl.kind == parse.Name then {
-        let tag = r.refs[input.tokens.len + int local_decl.token]
+        let tag = r.refs[r.half + int local_decl.token]
         if tag >= 0x80000000 then {
           let block = r.origins[int (tag & 0x7fffffff)]
           ty = callback_input p block binding_id
@@ -1822,10 +1826,10 @@ fn call_arguments w ref Work, t ref types.Table, r ref Scope, b ref bind.Binding
         expect r p input arg { ty = output, site = id, stop = arg }
         let tag = u32 r.origins.len | 0x80000000
         push r.origins Origin { site = id, literal = arg, inputs = fn_type.a, output = output }
-        r.refs[input.tokens.len + int block.token] = tag
+        r.refs[r.half + int block.token] = tag
         var name = block.a
         while name != 0 {
-          r.refs[input.tokens.len + int p.nodes[int name].token] = tag
+          r.refs[r.half + int p.nodes[int name].token] = tag
           name = p.nodes[int name].next
         }
       } else {
@@ -1937,7 +1941,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         if task.op == Arguments && n.kind == parse.Block then continue
         if task.op == Values && n.kind == parse.Block then {
           let outer = local r p input "it"
-          if outer != 0 then r.refs[input.tokens.len + int n.token] = r.values[int (outer & 0x7fffffff) - 1]
+          if outer != 0 then r.refs[r.half + int n.token] = r.values[int (outer & 0x7fffffff) - 1]
           push_task w Callback id
           continue
         }
@@ -2020,7 +2024,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
             r.values[r.count] = origin r p input item
             item = p.nodes[int item].next
           } else r.values[r.count] = if split then name else n.b
-          if split then r.refs[input.tokens.len + int p.nodes[int name].token] = id
+          if split then r.refs[r.half + int p.nodes[int name].token] = id
           r.count = r.count + 1
           name = p.nodes[int name].next
         }
@@ -2032,10 +2036,10 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         r.locals[r.count] = id
         var source = u32 0
         if n.kind == parse.For || n.kind == parse.Parameter then source = id
-        if n.kind == parse.Parameter then r.refs[input.tokens.len + int n.token] = u32 (r.count + 1)
+        if n.kind == parse.Parameter then r.refs[r.half + int n.token] = u32 (r.count + 1)
         if n.kind == parse.IfLet then source = n.a
         if n.kind == parse.Block then {
-          source = r.refs[input.tokens.len + int n.token]
+          source = r.refs[r.half + int n.token]
           if source >= 0x80000000 then {
             let params = r.origins[int (source & 0x7fffffff)].inputs
             if params != 0 && p.nodes[int params].next == 0 then {
@@ -2048,7 +2052,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           }
         }
         if n.kind == parse.Name then {
-          source = r.refs[input.tokens.len + int n.token]
+          source = r.refs[r.half + int n.token]
           if source >= 0x80000000 || p.nodes[int source].kind == parse.Arm then source = id
         }
         r.values[r.count] = source
@@ -2126,7 +2130,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         }
       }
       parse.Block => {
-        let tag = r.refs[input.tokens.len + int n.token]
+        let tag = r.refs[r.half + int n.token]
         if task.op == Callback && tag >= 0x80000000 then {
           push_task w RestoreBlock active
           active = tag
@@ -2160,10 +2164,10 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           let item = p.nodes[int arm]
           if prior != 0 then expect r p input item.b { ty = prior }
           if prior == 0 && (!literals_last || !literal p.nodes[0..p.nodes.len] input item.b) && supplies p item.b then prior = item.b
-          if item.a != 0 then r.refs[input.tokens.len + int item.token] = n.a
+          if item.a != 0 then r.refs[r.half + int item.token] = n.a
           var name = item.a
           while name != 0 {
-            r.refs[input.tokens.len + int p.nodes[int name].token] = arm
+            r.refs[r.half + int p.nodes[int name].token] = arm
             name = p.nodes[int name].next
           }
           arm = item.next
@@ -2180,7 +2184,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
       parse.Case => {
         if n.d == 0 && n.a != 0 then expect r p input n.a { ty = id, kind = types.Int }
         if n.b != 0 then expect r p input n.b { ty = n.a, selector = id }
-        if n.d != 0 then r.refs[input.tokens.len + int p.nodes[int n.d].token] = id
+        if n.d != 0 then r.refs[r.half + int p.nodes[int n.d].token] = id
         push_task w Restore mark
         push_task w Visit n.c
         push_task w Locals n.d
@@ -2219,7 +2223,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
           let place = p.nodes[int n.a]
           if place.kind == parse.Name then {
             let slot = local r p input (parse.spelling input (int place.token))
-            if slot != 0 then r.refs[input.tokens.len + int n.token] = r.locals[int (slot & 0x7fffffff) - 1]
+            if slot != 0 then r.refs[r.half + int n.token] = r.locals[int (slot & 0x7fffffff) - 1]
           }
         }
         if n.kind == parse.Binary then {
@@ -2253,7 +2257,7 @@ fn walk w ref Work, t ref types.Table, r ref Scope, b ref bind.Bindings, args re
         if (active == 0 || n.b != 0) && current_decl.kind == parse.Function then expect r p input n.a { ty = current_decl.b }
         if active != 0 && n.b == 0 && n.a != 0 then {
           let block = ref r.origins[int (active & 0x7fffffff)]
-          if block.first == 0 then block.first = id else r.refs[input.tokens.len + int p.nodes[int block.last].token] = id
+          if block.first == 0 then block.first = id else r.refs[r.half + int p.nodes[int block.last].token] = id
           block.last = id
           if block.prior == 0 && supplies p n.a then block.prior = n.a
           let prior = block.prior

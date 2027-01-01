@@ -25,7 +25,7 @@ fn descriptor data str -> input.Target = input.Target { int (load u32 data 0), i
 
 -- Read the original records in place. Each enum variant also needs
 -- a slot in the name table.
-fn read s ref snapshot.Snapshot, data str, root str, additional str, u ref lex.Unit, parser ref parse.Parser, errors ref buffer byte -> int = {
+fn read s ref snapshot.Snapshot, data view byte, root str, additional str, u ref lex.Unit, parser ref parse.Parser, errors ref buffer byte -> int = {
   var why = snapshot.read s data root additional
   if why.len == 0 then why = snapshot.syntax s data u parser
   if parser.fault != parse.OK then {
@@ -95,18 +95,23 @@ fn fail errors ref buffer byte, why str -> Image = {
   Image { }
 }
 
--- What was inferred for each node is mapped and not a buffer. Its size is
--- known, and a check that nests deep uses all other data stacks.
+-- The records and what was inferred for each node are mapped and not
+-- buffers. Their sizes are known, and a check that nests deep uses all
+-- other data stacks.
 fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
-  var s = snapshot.create ()
+  var s = snapshot.create snapshot.SPACES 0
   var u = lex.Unit { }
   var parser = parse.Parser { }
   let started_at = monotime ()
-  let count = read s request.records request.root request.additional u parser errors
+  let text = try memcreate ((request.records.len + 4095) / 4096 * 4096)
+  let data = (try map byte text)[0..request.records.len]
+  std.blit data request.records
+  let count = read s data request.root request.additional u parser errors
   if count == 0 then return Image { }
   let parsed = monotime ()
-  var scope = resolve.create u.tokens.len
-  var tree = types.Source { input = parse.Input { request.records, u.tokens[0..u.tokens.len] }, nodes = parser.nodes[0..parser.nodes.len], refs = scope.refs[0..2 * u.tokens.len] }
+  let refs = resolve.create u.tokens.len
+  var scope = resolve.Scope { refs = refs.words, half = refs.half }
+  var tree = types.Source { input = parse.Input { data, u.tokens[0..u.tokens.len] }, nodes = parser.nodes[0..parser.nodes.len], refs = scope.refs[0..2 * u.tokens.len] }
   var bindings = bind.create count
   var issue = bind.read bindings s tree.input parser
   var args = buffer bind.Argument
