@@ -64,8 +64,8 @@ cell address spaces.
 Nothing in the service is arranged to save data stacks any more. With ten
 sessions and a linked peer a project [holds 53 of 64](measurements/fs-missing-contents.md).
 
-Ten [sessions](../src/sys/fs.g) use 78 of 96 channel records, which leaves
-room for six more. Raise the number when a workload needs it.
+Ten [sessions](../src/sys/fs.g) use 78 of 144 channel records, so data stacks
+bound them first. Raise the number when a workload needs it.
 
 Rows and heads kept for a branch view and for an archive being staged are
 globals, so the service holds a stack for each from the start. Keep rows,

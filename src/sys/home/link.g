@@ -1180,9 +1180,8 @@ fn start -> bool = {
     let tx, asks = channel Order 16
     let said, rx = channel News 1
     let give, link = channel Start 1
-    let _, none = channel projects.Start 1
     let _ = send give Start { p, safeout, safein, asks, said }
-    if let child = spawn prog projects.main projects.Job { none, link } then {
+    if let child = spawn prog projects.main projects.Job { link = Some link } then {
       cell = Some child
       linked = true
       orders = Some tx

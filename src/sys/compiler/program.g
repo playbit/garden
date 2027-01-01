@@ -1,6 +1,6 @@
 -- Runtime calls run on their caller's stack. The build checks that the
 -- deepest one fits (tools/native-stack.py).
-const RUNTIME_STACK int = 48 * 1024
+const RUNTIME_STACK int = 56 * 1024
 
 -- The runtime links a coroutine's free stack above the stack itself.
 const STACK_LINK int = 16
