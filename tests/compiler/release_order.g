@@ -9,8 +9,10 @@
 -- order, and each writes its number.
 type Node = rec before opt wchan int, next opt rchan Node, job opt task rchan Node, after opt wchan int
 
--- What the witnesses write, and their tasks: a dropped one would be canceled.
-type Log = rec out wchan int, tasks wchan task int
+-- A dropped task would be canceled, so a witness keeps its own.
+type Witness = rec job task int
+
+type Log = rec out wchan int, tasks wchan Witness
 
 fn reader rx rchan int, n int, out wchan int -> int = {
   if let _ = recv rx then panic "unexpected value"
@@ -28,7 +30,7 @@ fn writer tx wchan Node, n int, out wchan int -> int = {
 -- SYS_CHANNEL_DEPTH keeps a channel in the cell, so it closes at once.
 fn mark n int, l ref Log -> wchan int = {
   let tx, rx = channel int 17
-  try send l.tasks (spawn coro reader rx n (clone l.out))
+  try send l.tasks Witness { job = spawn coro reader rx n (clone l.out) }
   tx
 }
 
@@ -51,7 +53,7 @@ fn full n int, first Node, second Node, l ref Log -> rchan Node = {
   try send tx first
   try send tx second
   for _ in 2..17 { try send tx Node { } }
-  try send l.tasks (spawn coro writer tx n (clone l.out))
+  try send l.tasks Witness { job = spawn coro writer tx n (clone l.out) }
   rx
 }
 
@@ -76,7 +78,7 @@ fn numbers rx rchan int -> arr 10 int = {
 -- Rounds reuse the records many times. Each must repeat the first.
 fn order = {
   let out, seen = channel int 20
-  let tasks, kept = channel task int 20
+  let tasks, kept = channel Witness 20
   var log = Log { out, tasks }
   for round in 0..200 {
     tree (ref log)
@@ -91,7 +93,7 @@ fn order = {
     assert digits == 238439197225
     for _ in 0..xs.len {
       let witness = try recv kept
-      let _ = try await witness
+      let _ = try await witness.job
     }
   }
 }
@@ -99,7 +101,7 @@ fn order = {
 -- A queued coroutine that has not ended keeps what it holds until it ends.
 fn canceled = {
   let out, seen = channel int 20
-  let tasks, _ = channel task int 20
+  let tasks, _ = channel Witness 20
   var log = Log { out, tasks }
   let open, gate = channel int
   let tx, rx = channel Node 17
