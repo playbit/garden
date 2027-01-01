@@ -16,24 +16,15 @@ store for the Home desktop.
 | Host compiler and model tests | Apple's `xcrun clang` with trapping UBSan for `_build/lang` and both ASan and UBSan for native C unit tests. The compiler reads the runtime's source under `lang/crtbedrock/` with C23 `#embed`, which needs Apple clang 17 or LLVM 19 at the least. Homebrew LLVM cross-compiles the guest. `gmake fuzz` uses Homebrew LLVM's libFuzzer, and no build needs it. |
 | Mac runner and CLI | Swift, Apple clang/clang++, codesign, curl and shasum. The Makefile fetches the pinned [Dawn package](../deps/dawn/package) once. Xcode 26 or later supplies `actool` for the app icon. |
 | Standalone Garden.app and notarization | Packaging needs the icon, tar, ditto, codesign and a working VM. Notarization adds a Developer ID Application certificate and provisioning profile for Garden, a notarytool keychain profile, spctl, notarytool, stapler and network access. [Distribution](vzrun.md#9-gardenapp-by-itself) |
-| Native guest compiler | The image carries the [G compiler](../src/sys/compiler/guest.g) as [a program](source-build.md#selecting-the-compiler). No Linux toolchain or guest LLVM is involved. |
-| Release SDK | `host/macos/package.sh` runs `gmake release-sdk`. It verifies the pinned Mac LLVM package and unpacks it under `_build/deps`. |
+| Native guest compiler | The image carries the [G compiler](../src/sys/compiler/guest.g) as [a program](source-build.md#selecting-the-compiler), and the same compiler builds every G program of the image in a [VM of its own](#g-programs), which needs a Mac that can run one. No Linux toolchain or guest LLVM is involved. |
 | A new Dawn package | Only when its pin or patches change, run [deps/dawn/build.sh](../deps/dawn/build.sh) with cmake, ninja, git, python3 and network access. |
 
 On self-hosted GitHub Actions runners, Garden caches blobs in `$HOME/ci/blobs`.
-Builds using that directory share the Linux, Dawn and release LLVM archives
+Builds using that directory share the Linux, Dawn and compiler seed archives
 from `blob.playbit.app` and `blob.garden` across checkouts on the same machine. Each archive
 is locked and verified by SHA-256. On APFS, each workspace gets a
 copy-on-write clone. Set `GARDEN_BLOB_CACHE` to choose a directory on a
 runner or opt in locally. The normal host-test targets do not fetch these packages.
-
-To update the release compiler, change its version, upstream source SHA-256,
-patch, helper or cell flags, then run `gmake llvm-package` on arm64 macOS
-with CMake, Ninja and Python 3. The archive contains the stripped helper,
-the builder’s reference tools, builtin headers, cell flags and licenses.
-Set `url=file:///absolute/path/to/archive` and its printed `sha256` in
-`deps/llvm/package` to test it with `gmake` and `host/macos/package.sh`.
-Publish the tested archive and replace the local URL with its download URL.
 
 To update the Linux package, run `linux/build.sh` on Apple silicon. It writes
 the binary and corresponding source archives under `_build/linux-build/`.
@@ -134,6 +125,28 @@ Each subsequent line names a direct requirement as `prog <code hash> <name>` or
 `binary <content hash> <name>`. These are build outputs for host
 preparation. The executable and its trailer stay unchanged.
 
+### G programs
+
+Every G program is compiled by the [G compiler](../src/sys/compiler/guest.g)
+in a Garden VM, for the image and for one app. C, Clang and LLD are used only
+for C cells, the cell runtime and the seed of the compiler. A diagram shows
+[how a program is checked, built and shared](source-build.md#programs-shared-between-worktrees).
+
+[tools/programs.py](../tools/programs.py) takes a tree and `ROOT=PATH` pairs.
+The Makefile runs it once per tree: `src/`, the QUIC vectors, the store
+fixtures, the blob worker with its fixed clock and, for the web, the gradient
+fixture. It takes a program that
+[another worktree built](source-build.md#programs-shared-between-worktrees)
+from the same source. A changed comment builds the programs that reach it
+again, and one whose bytes stay the same keeps its time. A program the
+compiler refuses fails the build with the compiler's reason after the others
+are published, and the files it had before stay as they were. Nothing falls
+back to C. The compiler in the VM is the one the last make built. After a
+change in `src/sys/compiler`, `gmake native-seed` makes it again.
+
+`gmake runtime-app APP=<program> RUNTIME_SRC=<file>` links a program with
+another cell runtime by the same path.
+
 ### Bare starts
 
 Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. On a line without
@@ -158,8 +171,13 @@ bytes with the runner's words and terminating NUL. Hosts send one
 a colon and the exact SHA-256 of its binary. A child appends a colon and
 its guest path. Roots use the binary already named at position N.
 For selections without an edge back to their root, row zero supplies a
-scope only. Init can bind that root’s blobs as usual. A callable worker
-with blobs still needs managed preparation.
+scope only. Init can bind that root’s blobs as usual. Bedrock refuses a
+selection with a callable worker that has blobs. For such a root the
+launcher prints a note, leaves its selection out and has init start it.
+The root then finds only the programs that `prog0=`, `prog1=` and so on
+name, each with its `/garden/` path, as on a line with roles.
+`tests.home_source` starts this way, because Home's code can start the
+text editor.
 Legacy init lines can use `progN=/garden/PATH` for their resource and
 service fixtures. Installed boots reject both forms of test input.
 
@@ -172,10 +190,10 @@ Garden writes under its profile's `source/` directory. An optional final
 argument selects the graph revision (default `main`). Run
 `python3 tests/source-build.py` after `gmake` to exercise backend errors,
 retry and boot without the port. Run `gmake test-compiler-parity` on Apple silicon to
-compare Hello and Home with the Mac helper. Check the ISA, runtime,
-assets and program metadata across compilers and the exact native
-bytes on a cache hit, including after a reboot.
-Run `python3 tests/build-cache.py` for init's hash-start path, including a
+build Hello and Home in a running Garden and compare every byte with
+make's. It also checks the cached bytes, including after a reboot, and
+that a cache hit starts no compiler.
+After `gmake full`, run `python3 tests/build-cache.py` for init's hash-start path, including a
 persistent hit, a program whose binary is 1.8 MiB and damaged entry
 recovery on a disposable profile. Add
 `--measure` to compare Hello and Clicker with the one-app SDK.
@@ -184,7 +202,7 @@ directory and graph binaries and check cache reuse and shared closure
 replay on a disposable profile. The host cases run with `gmake full`.
 Run `python3 tests/stop.py` to check the CLI and MCP against scripted
 STOP replies, slot reuse and incomplete inspection.
-Run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
+After `gmake full`, run `python3 tests/label-replacement.py` for the 100-edit MCP loop,
 full-name G and C starts, label pins and collection across a reboot.
 Run `python3 tests/start/early.py` to feed the MCP client both fault
 phases after DONE and during first-frame inspection over a local socket.
@@ -997,7 +1015,7 @@ Use a private link since the datagrams are plaintext and may be lost.
 
 ## Running a draft in Home
 
-After `gmake`, run the offscreen walkthrough from the repository root.
+After `gmake full`, run the offscreen walkthrough from the repository root.
 
 ```sh
 python3 tests/home-editor.py --preview /tmp/home-run
@@ -1167,7 +1185,7 @@ their boot channel. [Init and the roles](source.md#8-init-and-the-root-function)
 | A window or screenshots | `display=800x600` (points) needs `gpu=<cell>`. With `frames=<n>` and the offscreen compositor, the first frames go in `_build/frames/` and their hashes on the console. `input=tests/clicker.input` replays timestamped events. [Display and input](vzrun.md#2-the-window-and-the-runner) |
 | Persistence and recovery | `fork=<cell>` forks the selected heap and store for the lifetime of the run. `snapshot=<cell>` writes and later verifies a RAM snapshot. `discard=<cell>` allows a development start to reset incompatible persistent roots. These options require a run without role words. [Persistence](m2.md) |
 | Home's model, the llm cell | `llm=<cell>` with `fs=` and `gpu=` starts the [llm cell](llm_plan.md): init gives it a Channel to the gpu cell as its client, and grants it its model, a blob constant, from the store, which the cell maps at its first read. A store without the model starts no llm cell, and the outside agent answers Home's threads. With `home=` it gives Home the right to open conversations with it. |
-| Run the packaged app | After `gmake`, `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
+| Run the packaged app | `host/macos/package.sh` builds `_build/release/Garden.app`. Set `GARDEN_PROFILE` to a test directory to try its bundled disk. [Standalone app, version changes and signing](vzrun.md#9-gardenapp-by-itself) |
 
 This offscreen run replays clicks and captures the resulting frames.
 
@@ -1238,17 +1256,9 @@ For Home, use its [sample and live runs](home.md#8-trying-it) and the
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
 
-To check Home’s Show Source action with an older source graph, load the
-test into an instance with a gateway and Source, since its program has both
-children and assets:
-
-```sh
-_build/garden boot -n home offscreen=1 incognito=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
-_build/garden load -n home _build/tests/home_source.g.bin
-_build/garden halt -n home
-```
-
-The console names each part it passed and `exit 0`. The test exercises a
+To check Home’s Show Source action with an older source graph, run
+`./run.sh incognito=1 _build/tests/home_source.g.bin`. The console names
+each part it passed and `exit 0`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
@@ -2334,7 +2344,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Persistent G slices | After `gmake full`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake full`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
 | Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `poolroom` with 2,048 MiB for block 0, pins and edits beside a full pool. It tested that only if the report at halt says there was no room for a unit of the block pool. Boot it eight times, since one boot can find room for block 0 by chance. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
-| KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
+| KV compaction and disk space | After `gmake full` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
 | A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
 | Source and binary cache under disk pressure | `python3 tests/store-services.py` runs a named disposable 256 MiB instance. It fills one disk before the first cache listing and checks that init survives the refusal. On a second disk it unpins two names of the same binary after all write capacity is consumed and verifies collection after the last unpin. On a fresh disk it forces two write preparations to fail, reads the previous graph, unpins an absent name and tries to stage a missing boot binary. It checks another writer can prepare a block before any extra space is freed, collects 45 of 48 cached binaries, retries the edit in the same source cell and checks the pins and source after reboot. |
@@ -2406,7 +2416,8 @@ After `gmake native-seed` and `gmake TARGET=web native-seed`, run
 [minimal compiler VM](source-build.md#building-outside-garden), rebuilds
 the VM's own cell with itself and compares every byte. Then it plants a
 fault, a hang and a cell that uses up the VM's memory, kills a VM and checks
-that no batch leaves a stale result.
+that no batch leaves a stale result. It does the same to a VM that is
+[kept between builds](source-build.md#keeping-the-vm-between-builds).
 Run `python3 tests/compiler/prepare.py` to compare the
 [source records](source-build.md#preparing-source-in-g) that this VM makes
 with the C graph's. Give `--tree DIR ROOT` for the first differences of one
@@ -2463,7 +2474,7 @@ python3 -Bu tests/source-runtime.py
 4. Link the same inputs for Mac and web in G. Compare each image with
    host LLD, check its header and run the Mac scenarios on disposable
    stores. This includes all four C/native caller and worker pairings
-   for both ordinary identities and borrowed Program handles.
+   for ordinary identities, and native ones for borrowed Program handles.
    The [browser test](web.md#compiling-in-the-browser) exercises
    the web compiler in Chromium.
 5. Compare the host and native probe on direct requirements, including
@@ -2580,7 +2591,7 @@ tables again. [Results](measurements/build-reuse.md)
 
 #### Offline compiler recovery
 
-After `gmake`, run `python3 -Bu tests/compiler/foundation.py`. This
+After `gmake full`, run `python3 -Bu tests/compiler/foundation.py`. This
 [N8.8](native_compiler_plan.md#n88-prove-foundation-recovery)
 test boots five kernels against one disposable disk on the Mac. It repeats
 the sequence on a second disk by replacing PID 1 within one kernel.
@@ -2678,13 +2689,13 @@ disposable store after the exercise.
 
 #### Compiler preparation and bootstrap
 
-After `gmake full`, run `python3 -Bu tests/compiler/preparation.py` to exercise
-all four C and source-compiled [typed starts](../tests/start/typed.g)
-and [explicit preparation](system.md#preparing-and-starting-software) by
-C, checked-stream and frozen-source launchers of editors from the
-checked-stream and frozen-source compilers. Source builds each editor
-and its worker together. Each pairing gets a fresh store and checks cold builds,
-warm reuse, collection and a change of profile key.
+After `gmake full`, run `python3 -Bu tests/compiler/preparation.py`. The
+frozen-source compiler has to build the bytes that make did for the
+[typed starts](../tests/start/typed.g) and the launcher of
+[explicit preparation](system.md#preparing-and-starting-software). That
+launcher and one by the checked-stream compiler, whose code may differ, each
+prepare editors from both compilers. Source builds each editor and its worker
+together. Each pairing gets a fresh store and checks cold builds, warm reuse, collection and a change of profile key.
 
 Run `python3 -Bu tests/compiler/bootstrap.py` after `gmake full` for N8.0.
 The host checks the standalone compiler and workloads once. Each boot
@@ -2947,10 +2958,8 @@ compare the installed G compiler with Clang, which the image carried
 until then.
 
 After the program suite, `python3 -Bu tests/compiler/execution.py`
-compares Hello, Home startup and opening Sketch. After the source
-corpus, use `python3 -Bu tests/compiler/execution.py --source` to
-compare its prebuilt images with the ones from `gmake`. The execution
-test alternates the order and prints ten pairs after warm-up. Use
+compares Hello, Home startup and opening Sketch with their C controls. It
+alternates the order and prints ten pairs after warm-up. Use
 `python3 tests/compiler/cycles.py` for individual passes on Apple silicon.
 It reports the change in median cycles per byte from the C control to
 pass 4 for each operation and size, and lists any cases above the
@@ -2973,7 +2982,7 @@ pen lift and when the page fills. A stop before a save can lose the
 current gesture. At 65,536 segments the sheet is read-only, even after
 reopening. Erasing adds white segments.
 
-After `gmake`, run `python3 tests/sketch-home.py --out /tmp/sheet` to
+After `gmake full`, run `python3 tests/sketch-home.py --out /tmp/sheet` to
 exercise Home, restart, a drag interrupted by shutdown and replacement
 with an edited program. `python3 tests/sketch-history.py` reopens a
 private disk at increasing history sizes, checks recovery after a power
@@ -3409,7 +3418,9 @@ alone](../tests/fixtures/home_agents.g).
 [second permission](home.md#agents-in-a-projects-branch). It takes about
 eight minutes, since Garden starts anew for each press of a person's. Editing
 alone must run nothing. Then small programs pass, print something else,
-crash, print too much and do not build. A save during a run must leave its
+crash, print too much and do not build. Files in another layout than `lang
+fmt` writes must be named without changing a result, until they are saved in
+it. A save during a run must leave its
 result with the revision that was run. The agent, the owner, the clock and
 the end of the permission each stop a program that never ends. A run
 whose Home ended must be lost, and a new branch of the same name must have no
@@ -3426,6 +3437,8 @@ the same source and document in different ways, and one also an asset. Garden
 is powered off and starts with no network. Each branch is exported and
 compared with the Mac's files byte for byte. A revision from before a later
 save must still come back exactly, and one of another branch must be refused.
+A test of the imported tree must name no file as one that `lang fmt` would
+change, and must name the one that is then saved in another layout.
 The test prints [how long each step took](measurements/project-import.md).
 
 [A review](home.md#several-versions-of-one-project) then puts each branch into
@@ -3480,10 +3493,10 @@ git show fix
 git push origin fix
 ```
 
-`message.txt` has the request's message. Home [cannot finish a
-review](home.md#agents-in-a-projects-branch) of a project as large as Garden
-yet. Until it can, a person reviews `fix` before the push. The tool has these
-rules:
+`message.txt` has the request's message. Home can now [finish review of
+Garden's tree](measurements/project-review-tree.md). These commands export
+the proposed branch. If review produces different bytes, check and test
+the actual candidate before publishing. Inspect `fix` before pushing.
 
 - A directory holds each path's exact Git bytes as an ordinary file, and a
   symlink as a file with its target. No filter converts them. The tool
@@ -4520,7 +4533,7 @@ in the discarded thread's draft.
 ### A project as large as Garden
 
 ```sh
-gmake _build/storeverify _build/tests/fs_pack.g.bin
+gmake _build/storeverify _build/store.programs
 python3 -B tests/fs-pack.py
 ```
 

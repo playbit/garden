@@ -52,8 +52,7 @@ def prepare():
     tmp = OUT / 'backend'
     tmp.mkdir(exist_ok=True)
     with (tmp / 'compiler.g.c').open('w') as out:
-        subprocess.run(['_build/lang', 'build', compiler, 'tests.compiler.main', tmp / 'app.deps'],
-                       stdout=out, check=True)
+        subprocess.run(['_build/lang', 'build', compiler, 'tests.compiler.main'], stdout=out, check=True)
     subprocess.run(['_build/app-backend', '--direct', '_build/app.env', tmp / 'compiler.g.c', tmp], check=True)
     (build / 'tests').mkdir(exist_ok=True)
     shutil.copy(tmp / 'app.bin', build / 'tests/compiler.g.bin')
