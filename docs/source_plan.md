@@ -399,7 +399,10 @@ flowchart LR
 A lookup asks for a directory's names or one file's bytes, and nothing else.
 It asks before it can take a name for absent, so it never reaches an outer
 name past a namespace that is unread or refused. A caller that reads one
-pinned revision can answer the same two questions.
+pinned revision can answer the same two questions. It lists a directory as
+a namespace only when a `.g` file is somewhere below it, as the
+[language](lang.md#namespaces-and-files) says. A folder of only notes or
+artwork would otherwise hide an outer name.
 
 | To land it | |
 |---|---|
