@@ -723,24 +723,38 @@ fn view v int = {
   let left = if i < 0 then 0 else granted[i].left
   ui.box { w = ui.FILL, padx = 20, pady = 8, gap = 8 } {
     ui.para (text (i >= 0) left) look.colors.quiet
-    ui.box { row = true, gap = 8 } {
-      if i < 0 then {
-        if person 61 "Let Agents Run Tests" then {
-          allow v
-          ui.again ()
-        }
-      } else {
-        if look.button 62 "Stop Tests" false then {
-          stop v
-          ui.again ()
-        }
-        if left == 0 && person 63 "Allow 20 More" then {
-          allow v
-          ui.again ()
-        }
-      }
-    }
+    ui.box { row = true, gap = 8 } { buttons v }
   }
+}
+
+fn buttons v int = {
+  let i = grantof v
+  if i < 0 then {
+    if person 61 "Let Agents Run Tests" then {
+      allow v
+      std.ui.again ()
+    }
+    return
+  }
+  if look.button 62 "Stop Tests" false then {
+    stop v
+    std.ui.again ()
+  } else if granted[i].left == 0 && person 63 "Allow 20 More" then {
+    allow v
+    std.ui.again ()
+  }
+}
+
+-- The second permission in a few words, after what the first one allows.
+fn left v int -> buffer 128 byte = {
+  let i = grantof v
+  var out = buffer 128 byte
+  if i < 0 then data.add128 (ref out) ". They cannot run anything. A test run would get one minute, and no window, files or network." else {
+    data.add128 (ref out) " and run tests. "
+    if granted[i].left == 0 then data.add128 (ref out) "No" else data.add128 (ref out) (look.num "" granted[i].left)
+    data.add128 (ref out) (if granted[i].left == 1 then " run is left." else " runs are left.")
+  }
+  out
 }
 
 -- What an agent asked a person to look at.
@@ -783,6 +797,19 @@ fn list pane ref files.Browser, v int = {
     whole = !whole
     std.ui.again ()
   }
+}
+
+-- In the conversation the newest run stands for all of them. A request for a
+-- review says itself how its run ended.
+fn latest pane ref files.Browser, v int = {
+  var newest = -1
+  for i in 0..results.len {
+    let r = ref results[i]
+    if of v r.filesystem r.branch r.revision && (newest < 0 || r.number > results[newest].number) then newest = i
+  }
+  if newest < 0 || asked (ref results[newest]) then return
+  std.ui.key 100
+  row pane v (ref results[newest])
 }
 
 fn branchof v int -> str = views.all[views.all[v].source].name

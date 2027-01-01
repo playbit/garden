@@ -349,6 +349,9 @@ def scenario(shot):
     tree = garden("tree")
     assert '"Review..."' not in tree and "have the latest saves" not in tree
     shot("crowded-main")
+    click("Conversation")
+    wait('"More saves were made apart in Main than a review can join[^"]*"[\\s\\S]*"Write about this branch...')
+    assert '"Review..."' not in garden("tree")
     from_top("Review of Anna")
     wait('"More saves were made apart in Main than a review can join[^"]*"[\\s\\S]*"Questions"')
     tree = garden("tree")
