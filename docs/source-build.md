@@ -3,10 +3,10 @@
 The [native G compiler](../src/sys/compiler/guest.g) builds applications
 and selectable runtimes in a fresh Garden cell on each miss. Source
 independently checks the graph, prepares the input and verifies the
-result. Init owns the executable cache and decides what runs. The host
-still builds the image's G programs through C. The [image build plan](native_compiler_plan.md#building-the-image-in-garden)
-moves them to the same G compiler in a [minimal Garden VM](#building-outside-garden). A running
-installation already supplies its own execution environment.
+result. Init owns the executable cache and decides what runs. The Makefile
+builds the [image's G programs](running.md#g-programs) with the same compiler
+in a [minimal Garden VM](#building-outside-garden). A running installation
+already supplies its own execution environment.
 
 ## Verified installations
 
@@ -350,9 +350,9 @@ image along with faults, hangs, refusals and a killed VM.
 
 ### Programs shared between worktrees
 
-[`tools/programs.py`](../tools/programs.py) builds the programs of the tests.
-A second worktree at the same source boots no compiler. It takes what the
-first one built from `~/Library/Caches/garden-programs`.
+[`tools/programs.py`](../tools/programs.py) builds Garden's own programs
+and the tests. A second worktree at the same source boots no compiler. It
+takes what the first one built from `~/Library/Caches/garden-programs`.
 
 ```mermaid
 flowchart TD
@@ -392,11 +392,12 @@ flowchart TD
 - **Trust** stays within one person's account. The directory is closed to others
   and is refused if it is not. A receipt is a development build's. It gives an
   installed Garden no reason to run a program, which init still
-  [checks and publishes](#compiling-without-a-linux-service) by itself.
+  [checks and publishes](#verified-installations) by itself.
 
 Set `GARDEN_PROGRAM_CACHE` to a directory to use that one, or to nothing for a
-build from this tree alone. Programs that came from the cache are then built
-again. CI does this. [Measurements](measurements/program-cache.md)
+build from this tree alone. CI does this. `tools/programs.py` then builds the
+programs that came from the cache again. Make asks it only after a change, so
+remove `_build/*.programs` first in a tree that is built already. [Measurements](measurements/program-cache.md)
 
 ### The retained seed
 

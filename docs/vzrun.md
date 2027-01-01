@@ -722,7 +722,7 @@ none, whatever the Finder shows for it.
 | `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line |
-| `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
+| `licenses/` | the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
 
 - **The disk** is a store whose boot space holds a root, current and
   good (docs/store.md, "The boot space"): this build's Bedrock and init,
@@ -746,9 +746,9 @@ none, whatever the Finder shows for it.
   compiler, and Source its link inputs. `garden run HASH client` can fetch the pinned source
   on demand before building it. The Mac provisions a cache key to verified boots.
   Before signing, packaging builds the gateway, replicator, Home and
-  counter on two fresh guest disks. It checks the target, runtime identity,
-  asset slots and program trailer against the independent release builds
-  and requires identical bytes across guest builds.
+  counter on two fresh guest disks. Each time it requires the bytes of the
+  binaries that make built, the ones it ships. Both compilers come from one
+  source, so this shows no fault that they share.
   [Build and cache protocol](source-build.md)
 - **The loader.** With no binary on the line, Bedrock boots the selected disk
   root and executes its Bedrock when the digest differs. The loader

@@ -615,8 +615,7 @@ and [supply the argument in G](system.md#what-a-program-needs).
 Shipped. [Build protocol](source-build.md) · [Cache test and measurement mode](../tests/build-cache.py)
 · [Workspace](measurements/g2-build-workspace.md) · [Cold and warm starts](measurements/g2-init-cache.md)
 
-Use the installed compiler for [image programs](native_compiler_plan.md#building-the-image-in-garden)
-as well. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
+[Image programs](running.md#g-programs) come from the same compiler. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
 for checking, sharing, review and asset discovery. Preserve the program
 and argument identities that Source checks independently.
 

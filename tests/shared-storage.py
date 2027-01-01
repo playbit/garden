@@ -22,6 +22,7 @@ import secrets
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -159,7 +160,7 @@ def generate(path, size):
 
 def reader(tree, tmp, name, ident, payload, passes=2):
     # The digest of the chunks' digests is the v2 manifest's, whichever ID names the bytes.
-    return paging.compile_reader(tree, tmp, name, f'''const B str = blob "{ident}"
+    (tree / (name + ".g")).write_text(f'''const B str = blob "{ident}"
 fn main = {{
     assert B.len == {payload.size}
     for pass in 0..{passes} {{
@@ -177,6 +178,9 @@ fn main = {{
     }}
 }}
 ''')
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", tmp, "--inputs", BUILD / "native",
+                    "--tree", tree, f"{name}.main={name}.bin"], cwd=ROOT, check=True)
+    return tmp / (name + ".bin")
 
 
 class Server:
