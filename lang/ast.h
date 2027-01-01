@@ -148,7 +148,7 @@ struct node {
  * which include the qualifiers a directory's short forms can omit.
  * Size the arena for the limits here (lang/run.c). The source cell backs
  * it on first use (apps/source.c). */
-#define SRC_MAX        (12u << 20)
+#define SRC_MAX        (24u << 20)
 #define EDIT_BYTES_MAX (SRC_MAX + 2u * LEX_TOKENS_MAX) /* two backticks per quoted identifier */
 #define AST_NODES_MAX  LEX_TOKENS_MAX
 /* The rendering holds one file or one definition at a time, or a listing
@@ -166,14 +166,14 @@ struct node {
 /* The tree's limits (docs/source.md 4): a name of 64 bytes, a namespace
  * depth of 8 and 4,096 entries a namespace, the definitions and the free
  * comments of its file.
- * NS_MAX keeps a namespace's index in a few bits; NS_SLOTS, twice it,
+ * NS_MAX keeps a namespace's index in 16 bits; NS_SLOTS, twice it,
  * keeps the table that finds a namespace by name at most half full; a
  * namespace has one file and the text is one more; PATHS_MAX holds every
  * file's path and every namespace's name. */
 #define NAME_MAX_BYTES 64u
 #define NS_DEPTH_MAX   8u
 #define NS_ENTRIES_MAX 4096u
-#define NS_MAX         1024u
+#define NS_MAX         2048u
 #define NS_SLOTS       (2u * NS_MAX)
 #define FILES_MAX      (NS_MAX + 1u)
 #define PATHS_MAX      (1u << 21)

@@ -2515,7 +2515,7 @@ and otherwise the whole project. **Run** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
-1,025 G files, 60 such other files and 20 MiB in one build. A review gives
+2,049 G files, 60 such other files and 40 MiB in one build. A review gives
 Source the same choice of files, and compares the others itself.
 
 ```mermaid
@@ -2545,7 +2545,7 @@ directory from Git keeps those.
 Three limits show at that size. **Run** without a program's name checks every
 program, and Garden's first one needs the [generated](source.md#c-content-leaves)
 `sys.platform`, which is no tracked file. **Review...** reads the whole project
-and stops at 1,085 files. It can be finished in a project with its `bindings`
+and stops at 2,109 files. It can be finished in a project with its `bindings`
 at the top, or in one with no G at all. Source cannot check a result with its
 G in `src/`, and Home asks about that without a way to answer. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
