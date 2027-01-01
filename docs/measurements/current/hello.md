@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, [Jan 1, native tasks and Channels in tables that grow](../native-record-tables.md#exchanges).
+Twelve alternating pairs measured 1,162 → 1,157.5 ns synchronous
+and 6 → 6 ns batched, medians.
+
 M5 Max, [Dec 31, the output of a program whose slot was reused](../kept-logs.md#testshello).
 Twelve alternating pairs on a busy Mac measured 1,215 → 1,210.5 ns
 synchronous and 6 → 6 ns batched, medians.
