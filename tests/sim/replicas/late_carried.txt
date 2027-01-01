@@ -1,0 +1,21 @@
+# Device 2 publishes Cleo on Anna, with its save there that device 0 can't open
+# and the one of device 1 that it follows. Device 0 closed both branches without
+# having seen that. It can't offer the save of device 1 by itself. The devices
+# that have the file offer both.
+0 look Main r0
+0 fork Anna r0
+0 fork Cleo r0
+1 sync 0 0
+0 save Cleo a 1
+2 sync 0 0
+1 save Cleo b 2
+2 sync 1 0
+2 save Cleo c 4
+2 look Cleo r1
+2 publish Anna r0 r1
+0 close Anna
+0 close Cleo
+0 collect
+0 sync 2 0
+0 late r2
+0 fork Dee r2

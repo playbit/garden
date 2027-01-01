@@ -8,9 +8,12 @@
 -- Of a thread's notes, what an agent does shimmers and so does the
 -- note that it waits while an agent is named in a live Home; no other.
 -- A single wrapped literal must leave room for the browsers in front.
+-- The mixed cases need the color font, whose range a filesystem with
+-- an origin serves (docs/running.md).
 fn main = {
-  use sys.home.data sys.home std.ui sys.home.editor sys.home.panel sys.home.sharing std.ui.latin
-  use sys.home.sign_in sys.home.source std.scene
+  use sys.home.data sys.home std.ui sys.home.editor sys.home.panel std.ui.latin sys.home.sharing
+  use sys.home.sign_in sys.home.source std.scene std.text
+  if (latin.shaperun "⌚" (latin.medium ())).glyphs[0].font != text.ColorEmoji then panic "no color font: boot with the offline font origin (docs/running.md)"
   ui.start { kind = scene.MsgInfo, w = 1280, h = 800 }
   data.management = true
   data.begin ()
@@ -198,7 +201,7 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let a = u32 (std.text.shape "a" (latin.medium ())).glyphs[0].id
+  let a = u32 (text.shape "a" (latin.medium ())).glyphs[0].id
   var packets = 0
   var glyphs = 0
   for i in 0..ui.nout {
@@ -240,7 +243,7 @@ fn main = {
     }
   }
   ui.changes { _ _ _ _ => }
-  let x = u32 (std.text.shape "x" (latin.medium ())).glyphs[0].id
+  let x = u32 (text.shape "x" (latin.medium ())).glyphs[0].id
   var lines = 0
   for i in 0..ui.nout {
     let out = ref ui.outs[i]

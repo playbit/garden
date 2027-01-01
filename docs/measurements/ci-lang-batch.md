@@ -1,4 +1,4 @@
-# Host test time with a lighter G compiler and batched fixtures
+# 2026-12-02, host test time with a lighter G compiler and batched fixtures
 
 On December 2, 2026, GitHub Actions ran all variants on `pbmini2-garden-1`,
 an M4 Pro Mac mini with 14 logical CPUs. Times are wall seconds for

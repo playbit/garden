@@ -17,6 +17,7 @@ type Page = rec
   code arr 65536 byte,
   input arr 128 byte,
   focus bool,
+  keyed bool,
   note buffer 512 byte,
   summary buffer 1024 byte,
   changed bool
@@ -417,12 +418,13 @@ fn form p ref Page, h int -> bool = {
       ui.grab ()
       p.focus = false
     }
-    let focused = p.field.id != 0 && p.field.id == ui.focus && frame.front () == p.window
+    let focused = p.keyed && frame.front () == p.window
     let value = if editing then p.code[0..p.code.len] else p.input[0..p.input.len]
     let submit = ui.latin.field 3 (ref p.field) value { w = ui.FILL, h = (if editing then look.max 124 (h - 252) else 38), pad = 10, color = look.colors.well, radius = 4, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline) } look.colors.text (if editing then "Definition" else if p.step == Naming then "Branch name" else "Describe the change") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE then clip.sourcepaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
+    look.keepkeyed (ref p.keyed)
     return submit && !editing
   }
   false
