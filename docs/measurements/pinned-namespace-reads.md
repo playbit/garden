@@ -14,7 +14,10 @@ folder, [a listing or a file at a time](../source-build.md#reading-a-pinned-fold
 The control is the capture that Home's Run makes today,
 `sys.review.project.inputs`, followed by the same preparer on its frames.
 Each tree has one disk and two boots after the import. The commit is
-`3155f2955`, before a merge of main that left the measured code alone.
+`3155f2955`, with the on-demand preparer of `fa1de21b0`. Two later changes
+were counted again on Garden: a merge of main, which added one file to
+`src/tests` and so two trips, and listing a file's own folder before its
+definitions are declared. Listings, files and bytes stayed the same.
 
 | Tree | Files | G files | G source | Tokens |
 |---|---:|---:|---:|---:|
