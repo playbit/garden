@@ -5,4 +5,8 @@
 Capturing Garden first took 541 ms, and the larger tree cannot be captured.
 With 3,000 files of artwork beside the source, Hello took 122 ms.
 
+The reviewed preparer has the same reads and trips. Home took 205 files and
+1,960 trips. Its time was not measured on a quiet machine.
+
+- [Jan 1, the reviewed preparer, trips and calls](../pinned-namespace-reads-guesses.md)
 - [Dec 31, a listing or a file at a time](../pinned-namespace-reads.md)

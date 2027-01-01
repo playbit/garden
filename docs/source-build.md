@@ -642,8 +642,9 @@ persistent declaration index, invalidation graph or serialized syntax.
 #### Reading from a pinned folder
 
 **Design, tried in a [prototype](measurements/pinned-namespace-reads.md).**
-The preparer asks for one listing or one file at a time. Its caller has a
-read-only session on the source folder of one revision and answers from it.
+The preparer returns with an ordered list of folders to list and files to
+read. Its caller has a read-only session on the source folder of one
+revision, supplies what is on the list and calls again.
 The compiler makes no filesystem call, and the filesystem knows no G.
 
 | In the folder | What the caller says |
@@ -655,9 +656,17 @@ The compiler makes no filesystem call, and the filesystem knows no G.
 | A name that two branches made | A file or a namespace under the plain name. Asking for it answers `Conflict` |
 | An asset that a constant names | List every folder on the way first. Each listing shows the contested names in it |
 
-Only an entry that no listing has is absent. Once the preparer asks for a
-file or a folder, every status but `Ok` stops that root, `Missing`
-included. List a file's own folder before declaring its definitions, as a
+Only an entry that no listing has is absent. **Only the first on the list is
+certain.** For that one every status but `Ok` stops the root, `Missing`
+included. The others are guesses, made after a first unknown name, and the
+program may consult none of them. Leave out a guess that fails, for whatever
+reason, and say nothing of it. The preparer puts it first on a later list if the
+program does need it. A file whose asset fails is such a guess too. Treating
+a failed guess as an error refuses valid programs, and treating it as an
+empty file hides the failure from one that needs it. A guess can also fill the unit, so prepare a
+program that finds no room once more without reading guesses.
+
+List a file's own folder before declaring its definitions, as a
 definition cannot have the name of a namespace (`E028`).
 
 Whoever holds the project's root lists the folders above the source folder

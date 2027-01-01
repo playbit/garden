@@ -14,7 +14,8 @@ the on-demand preparer of [the same experiment](https://github.com/playbit/garde
 at `e905cfca7`. Its resolver is superseded by `3981338c2` of
 `claude/garden-pr-1073-experiment-a-61f272`, which fixes a type bound on a
 guess that stayed after a retry and could build a program that C refuses.
-These figures were not taken again with it. After `gmake`, `gmake native-seed` and
+Reads and trips are [the same with it](pinned-namespace-reads-guesses.md),
+and the times were not taken again on a quiet machine. After `gmake`, `gmake native-seed` and
 `gmake _build/storeverify` there:
 
 ```sh
