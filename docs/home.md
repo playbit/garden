@@ -2447,8 +2447,9 @@ requests and the reviews that it keeps anyway, so a restart changes nothing.
 | Asks you to review its changes | An agent asked, and Main does not have that version |
 | Your review is not finished | A review of the branch was begun |
 | Your message waits. Agents cannot open this branch | Nobody let agents edit it |
-| What the agent does now, or "Waiting for an agent" | Agents may edit it and a message has no answer |
-| The last message | Otherwise |
+| What the agent does now | Agents may edit it and one says what it does |
+| Waiting for an agent | Agents may edit it and a message has no answer |
+| The last message, or "No messages yet" | Otherwise |
 
 They stand in this order, and within one line the branch that was written in
 last comes first. Main has a row only while it has a conversation, or when its

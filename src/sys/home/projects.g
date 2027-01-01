@@ -1174,5 +1174,4 @@ fn lates pane ref files.Browser, v int = {
       }
     }
   }
-  if all[i].late.len > 0 then launch.refusal pane.window
 }
