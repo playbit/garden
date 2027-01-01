@@ -85,8 +85,8 @@ B := _build
 CELL_MARCH := armv8.2-a+fp16+dotprod+rcpc+crypto
 CELL_ISA := 0x1097fb
 else ifeq ($(TARGET),web)
-ifneq ($(filter test-compiler-parity release-sdk,$(MAKECMDGOALS)),)
-$(error Makefile: test-compiler-parity and release-sdk require TARGET=macos)
+ifneq ($(filter test-compiler-parity,$(MAKECMDGOALS)),)
+$(error Makefile: test-compiler-parity requires TARGET=macos)
 endif
 B := _build/web
 CELL_MARCH := armv8-a+crypto+crc+lse
@@ -400,9 +400,7 @@ $(CELL_C_OBJS): $(B)/obj/cell/%.o: cell/%.c Makefile
 	$(call compile,$(CELL_FLAGS) -mgeneral-regs-only)
 $(CELL_S_OBJS): $(B)/obj/cell/%.o: cell/%.S Makefile
 	$(call compile,$(CELL_FLAGS) -mgeneral-regs-only)
-# The binary's ISA word (cell/start.S). On start.o alone, and not in
-# CELL_FLAGS, which the release compiler's package is pinned to
-# (host/macos/package.mk, check-release-compiler).
+# The binary's ISA word (cell/start.S), for start.o alone.
 CELL_ISA_FLAG := -DCELL_ISA=$(CELL_ISA)
 
 # The same target image supplies the addresses in every start.o and the
@@ -479,12 +477,12 @@ SRC_TREE := $(sort $(SRC_TREE) src/sys/platform.g)
 $(REPLICA_STAMPS): $(filter-out src/sys/platform.g,$(filter src/prelude.g src/std% src/sys%,$(SRC_TREE)))
 # Publish the graph before parallel host tests snapshot src/. Keep the
 # standalone app.env repair independent of all application binaries.
-ifneq ($(filter build pi5-display pi5-kms test test-host test-programs $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo release-sdk web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler %.g.bin %.g.elf %.g.o %.g.c %.g.c.stamp,$(MAKECMDGOALS)),)
+ifneq ($(filter build pi5-display pi5-kms test test-host test-programs $(B)/src.ok $(B)/roundtrip.ok $(B)/build-grants test-compiler-parity quic-vectors quic-conformance quic-echo web-compiler guest-compiler guest-frozen guest-reordered $(B)/initramfs.cpio $(B)/offline-network.cpio $(B)/garden.cpio $(B)/garden-compiler.cpio $(B)/resource-programs $(B)/resource-programs-compiler $(B)/src.programs $(B)/tests.programs %.g.bin,$(MAKECMDGOALS)),)
 include $(B)/programs.mk
 endif
 $(B)/programs.mk: _build/lang tools/build-app.sh $(SRC_TREE) | $(B)/c-entries.ok
 	@tools/build-app.sh --list _build/lang src > $@.list
-	@awk '{ sub(/\.bin$$/, "", $$2); print "SRC_G_APPS += " $$2; print "$(B)/obj/" $$2 ".c.stamp: private G_MAIN := " $$1 }' $@.list > $@.tmp
+	@awk '{ print ($$2 ~ /^tests\// ? "TEST" : "SRC") "_PROGRAMS += " $$1 "=" $$2 }' $@.list > $@.tmp
 	@mv $@.tmp $@
 
 include tests/quic/native.mk
@@ -497,21 +495,28 @@ STORE_FIXTURE_APPS := $(addprefix tests/,$(notdir $(STORE_FIXTURES))) tests/fs_c
 STORE_FIXTURE_TREE := $(B)/store-fixture-src
 $(STORE_FIXTURE_TREE)/.ready: Makefile tests/fixtures/ap-store tests/fixtures/fs-store $(STORE_FIXTURES) $(STORE_FIXTURE_INPUTS)
 	@rm -rf $(@D)/tests && mkdir -p $(@D)/tests
-	@for path in prelude.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
+	@for path in prelude.g sketch sketch.g std std.g sys sys.g; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@for path in $(STORE_FIXTURES) $(STORE_FIXTURE_HELPERS); do ln -sfn "$(CURDIR)/$$path" $(@D)/tests/; done
 	@touch $@
-$(STORE_FIXTURE_APPS:%=$(B)/obj/%.c.stamp): private APP_SRC := $(STORE_FIXTURE_TREE)
-$(STORE_FIXTURE_APPS:%=$(B)/obj/%.c.stamp): $(STORE_FIXTURE_TREE)/.ready $(SRC_TREE)
+STORE_PROGRAMS := $(foreach a,$(filter-out tests/blob_worker,$(STORE_FIXTURE_APPS:.g=)),$(subst /,.,$a).main=$a.g.bin)
+CLOCK_PROGRAMS := tests.blob_worker.main=tests/blob_worker.g.bin
 
-G_APPS := $(SRC_G_APPS) $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
 ifeq ($(TARGET),web)
 GRADIENT_FIXTURE := tests/fixtures/source-resource
-G_APPS += tests/gpu_gradient.g
+GRADIENT_PROGRAMS := gradient.main=tests/gpu_gradient.g.bin
 endif
-APPS := $(C_APPS) $(G_APPS)
-APP_BINS := $(APPS:%=$(B)/%.bin)
+# Each program is <root>=<its binary under $(B)>.
+G_BINS = $(foreach p,$1,$(B)/$(lastword $(subst =, ,$p)))
+SRC_BINS := $(call G_BINS,$(SRC_PROGRAMS))
+TEST_BINS := $(call G_BINS,$(TEST_PROGRAMS))
+QUIC_BINS := $(call G_BINS,$(QUIC_PROGRAMS))
+STORE_BINS := $(call G_BINS,$(STORE_PROGRAMS))
+CLOCK_BINS := $(call G_BINS,$(CLOCK_PROGRAMS))
+GRADIENT_BINS := $(call G_BINS,$(GRADIENT_PROGRAMS))
+APP_BINS := $(C_APPS:%=$(B)/%.bin) $(SRC_BINS) $(TEST_BINS) $(QUIC_BINS) $(STORE_BINS) $(CLOCK_BINS) $(GRADIENT_BINS)
+APPS := $(patsubst $(B)/%.bin,%,$(APP_BINS))
 
-# What a binary is made with, each a variable that the rules below use and
+# What a C cell is made with, each a variable that the rules below use and
 # that tools/build-app.sh reads from the record further down, so that the
 # two build one binary: the compiler of the app language and the root of the
 # source tree it is given; the C compiler with an app's flags, which is
@@ -528,8 +533,14 @@ APP_OBJS := $(CELL_OBJS)
 # paths and build manifest unchanged. Use the ordinary cell targets
 # and flags, substituting only the entry object at the final app link.
 RUNTIME_SRC ?= cell/runtime/mem.c
+# What builds every G program. The compiler runs in a VM of its own. Its
+# binary dates the programs. The rest of the VM is made again whenever the
+# app bundle is signed and only has to be there.
+BUILD_G := python3 -B tools/programs.py
+G_VM := _build/native/seed/seed.ok
+G_TOOLS := tools/programs.py tools/program_cache.py tools/native-build.py $(APP_LANG) _build/native/seed/batch.bin $(B)/native/guest/sdk.o
 .PHONY: runtime-app
-runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(APP_LANG)
+runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(G_TOOLS) | $(G_VM)
 	@set -eu; test -n "$(APP)" || { echo "set APP to a G main or C source" >&2; exit 1; }; \
 	d=$$(mktemp -d $(B)/runtime-app.XXXXXX); \
 	$(CC) $(CELL_FLAGS) -mgeneral-regs-only -c "$(RUNTIME_SRC)" -o $$d/runtime.o; \
@@ -538,13 +549,15 @@ runtime-app: $(RUNTIME).ld $(filter-out $(B)/obj/cell/start.o,$(APP_OBJS)) $(APP
 	python3 tools/cell-runtime.py $(NM) $(CELL_ISA) $$d/runtime.elf $$d/code $$d/runtime.bin > $$d/cell-runtime.h; \
 	$(CC) $(CELL_FLAGS) -mgeneral-regs-only $(CELL_ISA_FLAG) -I$$d -c cell/start.S -o $$d/start.o; \
 	case "$(APP)" in \
-	  *.main) $(APP_LANG) build $(APP_SRC) "$(APP)" > $$d/app.c; src=$$d/app.c;; \
-	  *.c) src="$(APP)";; \
+	  *.main) mkdir -p $$d/native/guest $$d/native/linker; \
+	    cp $(B)/native/target.bin $$d/native/; cp $(GUEST)/sdk $$d/native/guest/; \
+	    cp $$d/runtime.bin $$d/native/linker/; \
+	    $(BUILD_G) --build $$d --inputs $$d/native --tree $(APP_SRC) "$(APP)=app.bin" >&2;; \
+	  *.c) $(APP_CC) -c "$(APP)" -o $$d/app.o; \
+	    $(APP_LD) $(subst $(B)/obj/cell/start.o,$$d/start.o,$(APP_OBJS)) $$d/app.o -o $$d/app.elf; \
+	    $(OBJCOPY) -O binary $$d/app.elf $$d/app.bin;; \
 	  *) echo "APP must name a G main or C source" >&2; exit 1;; \
 	esac; \
-	$(APP_CC) -c "$$src" -o $$d/app.o; \
-	$(APP_LD) $(subst $(B)/obj/cell/start.o,$$d/start.o,$(APP_OBJS)) $$d/app.o -o $$d/app.elf; \
-	$(OBJCOPY) -O binary $$d/app.elf $$d/app.bin; \
 	echo $$d
 
 APP_NM := $(NM)
@@ -569,16 +582,54 @@ $(C_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: %.c Makefile
 
 # A program is its root and what the root reaches, and what a name reaches
 # depends on every namespace from its own out to the root: a file added
-# anywhere on the way can change it. So every program waits for the whole
-# tree, every file and every directory, and lang reads it whole. The C is
-# replaced only when it changed, behind a stamp: an edit in one app runs
-# lang for every app, 13 ms each, and the C compiler and the
-# linker for the apps whose C changed. What make cannot take as a
-# prerequisite is left out: a path with a space, which it reads as two, or
-# a "%", which the rule's pattern replaces, and a link to nothing, an
-# editor's lock file. No namespace's file is any of them (the compiler
-# refuses the first two by name), and the directory, which is listed,
-# changes with each.
+# anywhere on the way can change it. So the programs of a tree wait for the
+# whole tree, every file and every directory. tools/programs.py asks lang
+# what each program now is and compiles the ones that changed in one VM. A
+# binary that did not change keeps its time, so only what it is in is made
+# again. What make cannot take as a prerequisite is left out: a path with a
+# space, which it reads as two, or a "%", which a pattern replaces, and a
+# link to nothing, an editor's lock file. No namespace's file is any of
+# them (the compiler refuses the first two by name), and the directory,
+# which is listed, changes with each.
+# A file missing from a pair runs the step again. The stamp takes the time
+# the step began: a source saved while the VM compiles is newer than it.
+MISSING = $(if $(filter-out $(wildcard $1 $(1:.bin=.deps)),$1 $(1:.bin=.deps)),missing-programs)
+.PHONY: missing-programs
+$(B)/%.programs: | $(G_VM) $(FORMAT_G)
+	@rm -f $@ && touch $@.began
+	@$(BUILD_G) --build $(B) --tree $(G_TREE) $(G_FLAGS) $(G_PROGRAMS)
+	@mv $@.began $@
+
+# The tests are a group of their own: the default build makes none of them.
+$(B)/src.programs $(B)/tests.programs: private G_TREE := src
+$(B)/src.programs: private G_PROGRAMS := $(SRC_PROGRAMS)
+$(B)/tests.programs: private G_PROGRAMS := $(TEST_PROGRAMS)
+$(B)/src.programs: $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(SRC_BINS))
+$(B)/tests.programs: $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(TEST_BINS))
+$(SRC_BINS): $(B)/src.programs ;
+$(TEST_BINS): $(B)/tests.programs ;
+
+$(B)/quic.programs: private G_TREE := $(QUIC_VECTOR_TREE)
+$(B)/quic.programs: private G_PROGRAMS := $(QUIC_PROGRAMS)
+$(B)/quic.programs: $(QUIC_VECTOR_TREE)/.ready $(wildcard tests/quic/vectors/*.g) $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(QUIC_BINS))
+$(QUIC_BINS): $(B)/quic.programs ;
+
+$(B)/store.programs: private G_TREE := $(STORE_FIXTURE_TREE)
+$(B)/store.programs: private G_PROGRAMS := $(STORE_PROGRAMS)
+$(B)/store.programs: $(STORE_FIXTURE_TREE)/.ready $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(STORE_BINS))
+$(STORE_BINS): $(B)/store.programs ;
+
+# The same runtime with a clock that stands still in front of its hcall.
+CLOCK := $(B)/native/clock
+$(CLOCK)/guest/sdk: tests/blob/clock.c $(B)/native/guest/sdk.o tools/native-sdk.py Makefile | $(B)/app.env
+	@mkdir -p $(CLOCK)
+	@$(APP_CC) -c $< -o $(CLOCK)/clock.o
+	@python3 -B tools/native-sdk.py --wrap hcall $(B)/native $(CLOCK) $(CLOCK)/clock.o
+$(B)/clock.programs: private G_TREE := $(STORE_FIXTURE_TREE)
+$(B)/clock.programs: private G_FLAGS := --inputs $(CLOCK)
+$(B)/clock.programs: private G_PROGRAMS := $(CLOCK_PROGRAMS)
+$(B)/clock.programs: $(STORE_FIXTURE_TREE)/.ready $(CLOCK)/guest/sdk $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(CLOCK_BINS))
+$(CLOCK_BINS): $(B)/clock.programs ;
 
 ifeq ($(TARGET),web)
 # Compile the same entry as the SDK fixture, whose blob is this shader. The
@@ -587,25 +638,15 @@ GRADIENT_TREE := $(B)/gradient-src
 GRADIENT_SHADER := $(GRADIENT_FIXTURE)/shaders/day.wgsl
 $(GRADIENT_TREE)/gradient.g: $(GRADIENT_FIXTURE)/gradient.g $(GRADIENT_SHADER) $(GRADIENT_FIXTURE)/slots.txt Makefile _build/lang
 	@mkdir -p $(@D)
-	@for path in src/prelude.g src/std src/std.g src/sys src/sys.g src/tests; do ln -sfn "$(CURDIR)/$$path" $(@D)/; done
+	@for path in prelude.g sketch sketch.g std std.g sys sys.g tests; do ln -sfn "$(CURDIR)/src/$$path" $(@D)/; done
 	@cp $< $@
 	@printf '0 %s\n' "$$(_build/lang blob $(GRADIENT_SHADER))" | cmp - $(GRADIENT_FIXTURE)/slots.txt
 	@_build/lang assets $(@D) gradient.main | cmp - $(GRADIENT_FIXTURE)/slots.txt
-$(B)/obj/tests/gpu_gradient.g.c.stamp: $(GRADIENT_TREE)/gradient.g $(SRC_TREE)
-$(B)/obj/tests/gpu_gradient.g.c.stamp: private G_MAIN := gradient.main
-$(B)/obj/tests/gpu_gradient.g.c.stamp: private APP_SRC := $(GRADIENT_TREE)
+$(B)/gradient.programs: private G_TREE := $(GRADIENT_TREE)
+$(B)/gradient.programs: private G_PROGRAMS := $(GRADIENT_PROGRAMS)
+$(B)/gradient.programs: $(GRADIENT_TREE)/gradient.g $(SRC_TREE) $(G_TOOLS) $(call MISSING,$(GRADIENT_BINS))
+$(GRADIENT_BINS): $(B)/gradient.programs ;
 endif
-
-G_MAIN = $(subst /,.,$*).main
-$(SRC_G_APPS:%=$(B)/obj/%.c.stamp): $(SRC_TREE)
-$(G_APPS:%=$(B)/obj/%.c.stamp): $(B)/obj/%.g.c.stamp: $(APP_LANG) | $(FORMAT_G)
-	@echo "lang $(G_MAIN)"
-	@mkdir -p $(@D)
-	@$(APP_LANG) build $(APP_SRC) $(G_MAIN) $@.tmp > $(@:.stamp=.tmp)
-	@if cmp -s $(@:.stamp=.tmp) $(@:.stamp=); then rm $(@:.stamp=.tmp); else mv $(@:.stamp=.tmp) $(@:.stamp=); fi
-	@mv $@.tmp $@
-
-$(G_APPS:%=$(B)/obj/%.c): %: %.stamp ;
 
 # Qualify the whole source tree for release, including definitions no
 # program reaches. Build the binaries first for program-specific diagnostics.
@@ -622,10 +663,7 @@ $(B)/roundtrip.ok: $(B)/c-entries.ok $(SRC_TREE) $(APP_LANG) lang/roundtrip.sh |
 	@lang/roundtrip.sh $(APP_SRC)
 	@touch $@
 
-$(G_APPS:%=$(B)/obj/%.o): $(B)/obj/%.o: $(B)/obj/%.c Makefile
-	$(call compile,$(CELL_FLAGS))
-
-$(APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/cell.ld
+$(C_APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/cell.ld
 	@echo "link $@"
 	@mkdir -p $(@D)
 	@$(APP_LD) $(APP_OBJS) $< $(APP_MORE) -o $@
@@ -634,11 +672,6 @@ $(APPS:%=$(B)/elf_app/%.elf): $(B)/elf_app/%.elf: $(B)/obj/%.o $(APP_OBJS) cell/
 	  echo "Makefile: $@: _start is at 0x$$start, not 0x$(APP_START)" >&2; \
 	  exit 1; \
 	fi
-
-$(B)/obj/tests/blob/clock.o: tests/blob/clock.c Makefile
-	$(call compile,$(CELL_FLAGS))
-$(B)/elf_app/tests/blob_worker.g.elf: $(B)/obj/tests/blob/clock.o
-$(B)/elf_app/tests/blob_worker.g.elf: private APP_MORE := -Wl,--wrap=hcall $(B)/obj/tests/blob/clock.o
 
 include tests/quic/echo.mk
 
@@ -663,14 +696,7 @@ include lang/native/native.mk
 $(B)/elf_app/apps/source.elf: $(SOURCE_OBJS) $(GUEST)/sdk.o
 $(B)/elf_app/apps/source.elf: APP_MORE := $(SOURCE_OBJS) $(GUEST)/sdk.o
 
-# The stamp contains the checked requirements. Publish only after a
-# successful link. Repair a missing sibling without relinking unchanged C.
-$(G_APPS:%=$(B)/%.bin): $(B)/%.bin: | $(B)/%.deps
-$(G_APPS:%=$(B)/%.deps): $(B)/%.deps: $(B)/obj/%.c.stamp $(B)/elf_app/%.elf
-	@mkdir -p $(@D)
-	@cp $< $@.tmp && mv $@.tmp $@
-
-$(APP_BINS): $(B)/%.bin: $(B)/elf_app/%.elf
+$(C_APPS:%=$(B)/%.bin): $(B)/%.bin: $(B)/elf_app/%.elf
 	@echo "objcopy $@"
 	@mkdir -p $(@D)
 	@$(APP_OBJCOPY) -O binary $< $@
@@ -724,7 +750,7 @@ $(B)/app-backend: tools/app-backend.c Makefile
 	@$(HOST_CC) -std=c11 -O2 -Wall -Wextra -Werror $(if $(MACOS),-mmacosx-version-min=$(MACOS_MIN)) -I. $< -o $@
 
 .PHONY: $(B)/app.env
-$(B)/app.env: $(B)/app-backend $(APP_LANG) $(APP_OBJS)
+$(B)/app.env: $(B)/app-backend $(G_TOOLS) $(G_VM) $(APP_OBJS)
 	@{ \
 	  echo "# $@: what tools/build-app.sh builds an app with. Written by make: the Makefile is the source."; \
 	  $(foreach v,$(APP_RECORD),echo "$(v)='$($(v))'";) \
@@ -932,7 +958,7 @@ $(B)/garden-git.ok: tests/garden-git.py tools/garden-git.py
 FIXTURE_APPS := $(QUIC_VECTOR_APPS) $(STORE_FIXTURE_APPS)
 $(FIXTURE_APPS:%=$(B)/check/%.ok): $(B)/check/%.g.ok: $(APP_LANG) $(SRC_TREE) | $(FORMAT_G)
 	@mkdir -p $(@D)
-	@$(APP_LANG) check $(FIXTURE_TREE) $(G_MAIN) > /dev/null
+	@$(APP_LANG) check $(FIXTURE_TREE) $(subst /,.,$*).main > /dev/null
 	@touch $@
 $(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): private FIXTURE_TREE := $(QUIC_VECTOR_TREE)
 $(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): $(QUIC_VECTOR_TREE)/.ready $(wildcard tests/quic/vectors/*.g)
@@ -1353,9 +1379,11 @@ $(B)/store.img:
 	@dd if=/dev/zero of=$@ bs=2097152 count=0 seek=524288 2>/dev/null
 endif
 
-ifneq ($(MACOS),)
-include deps/llvm/build.mk
-include host/macos/package.mk
+ifeq ($(TARGET),macos)
+.PHONY: test-compiler-parity
+test-compiler-parity: build
+	tools/build-app.sh tests.hello.main
+	python3 tests/compiler-parity.py
 endif
 include tools/compiler/seed.mk
 
@@ -1375,16 +1403,15 @@ NOTO := $(B)/noto
 .PHONY: noto
 noto: $(NOTO)/reference $(NOTO)/app.bin $(NOTO)/origin
 
-$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py tools/programs.py tools/program_cache.py tools/native-build.py _build/native/seed/batch.bin $(B)/native/guest/sdk.o $(SRC_TREE) $(B)/app.env $(B)/system-assets | _build/native/seed/seed.ok
+$(NOTO)/origin: $(NOTO)/Noto-COLRv1.ttf tests/installed-blobs/build.py tests/installed-blobs/origin.g tests/installed-blobs/objects.c tools/native-sdk.py $(SRC_TREE) $(G_TOOLS) $(B)/native/guest/sdk.o $(B)/app.env $(B)/system-assets | $(G_VM)
 	@python3 tests/installed-blobs/build.py $@ $<
 
-$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(B)/app.env _build/lang $(B)/app-backend
+$(NOTO)/app.bin: tests/noto/cell.g tests/noto/panels.wgsl $(SRC_TREE) $(G_TOOLS) | $(G_VM)
 	@mkdir -p $(@D)/src/tests/noto
-	@for f in prelude.g std std.g sys sys.g; do ln -sfn "$(abspath src)/$$f" $(@D)/src/$$f; done
+	@for f in prelude.g sketch sketch.g std std.g sys sys.g; do ln -sfn "$(abspath src)/$$f" $(@D)/src/$$f; done
 	@ln -sfn $(abspath $<) $(@D)/src/tests/noto.g
 	@python3 -c 'import json,sys; print("const PANELS str =",json.dumps(sys.stdin.read()))' < tests/noto/panels.wgsl > $(@D)/src/tests/noto/panels.g
-	@_build/lang build $(@D)/src tests.noto.main > $(@D)/cell.c
-	@$(B)/app-backend --direct $(B)/app.env $(@D)/cell.c $(@D)
+	@$(BUILD_G) --build $(@D) --inputs $(B)/native --tree $(@D)/src tests.noto.main=app.bin
 
 $(NOTO)/reference: tests/noto/reference.cc
 	@mkdir -p $(@D)

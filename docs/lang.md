@@ -18,7 +18,8 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 - The unit of definition is a function, type, constant, global, persistent
   root. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
-- G compiles to C11 against the cell runtime. The compiler specializes generic
+- The [native compiler](native_compiler_plan.md) turns G into machine code
+  against the cell runtime. The compiler specializes generic
   functions and types and checks the whole program. Function calls cannot recurse.
   Trailing blocks are statically bound. G has no closures or function pointers.
 - Storage consists of static data, a native call stack, data stacks for

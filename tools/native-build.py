@@ -17,11 +17,21 @@ finished by then has neither file.
 --connect takes the peer socket of a VM that somebody else booted with the
 compiler image, such as host/firecracker/run.py. They judge its end, and its
 console tells a cell that ran out of memory from one with a fault.
+
+--keep leaves the VM up for the next build that names the same FILE, which
+records it. A VM made of anything else than this build's image, kernel, runner
+and options is replaced, and one that another build is using is left alone.
+Where FILE cannot be written, this build has a VM of its own.
+One with a job refused or failed ends with its batch, and any other after ten
+minutes without one.
 """
 import argparse
+from fcntl import LOCK_EX, LOCK_NB, flock
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -44,6 +54,8 @@ SHORTAGE = "a cell ran out of memory: use fewer --jobs or more --memory"
 STALLED = 3  # vzrun ended a guest that stalled before Bedrock was up
 STARTS = 3  # of the VM. A build that stalls this often has another fault.
 STORE_BYTES = 1 << 40  # sparse, as _build/store.img: Bedrock opens a store before any cell
+IN_USE = "-" * 64  # in the record of a kept VM, where its digest goes
+LOCAL_PEERPID = 2  # sys/un.h, at level 0
 
 
 class Failure(Exception):
@@ -98,6 +110,23 @@ def connect(path, vm):
             time.sleep(.02)
 
 
+def retire(home):
+    """End a kept VM, if it has not ended by itself, and remove its files.
+    The process is the one that serves its socket, so never another that got
+    its number since."""
+    if not re.fullmatch(r"/tmp/gbuild-\w+", home):
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+        try:
+            peer.connect(f"{home}/peer")
+            pid = peer.getsockopt(0, LOCAL_PEERPID)
+            if pid > 1:
+                os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    shutil.rmtree(home, ignore_errors=True)
+
+
 class Batch:
     def __init__(self, args):
         self.args, self.roots = args, args.root
@@ -117,6 +146,7 @@ class Batch:
         self.refused = []
         self.error = None
         self.vm = None
+        self.guard = None
 
     def finish(self, index, suffix, data):
         """Publish a whole file. A reader never sees part of one."""
@@ -158,19 +188,37 @@ class Batch:
         if receive(peer, 1) != b"S":
             raise Failure("the compiler image speaks another protocol than this driver")
 
-    def start(self, tmp, disk, log):
+    def watch(self, pid):
+        """End a VM that was to be kept if this driver ends first, however it
+        does. Only a word from release() spares it."""
+        self.guard = subprocess.Popen(["/bin/sh", "-c", 'read -r word || kill -9 "$0"', str(pid)], stdin=subprocess.PIPE,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def release(self, word=b"keep\n"):
+        if self.guard:
+            self.guard.communicate(word)
+            self.guard = None
+
+    def start(self, tmp, log, keep=False):
         """Start the VM and return its connection, once the batch cell has
         said that it is there. macOS can refuse a guest's first console
         bytes, and that guest never gets further (docs/vzrun.md 8). It has
         done nothing yet, so start another."""
         args = self.args
+        path, disk = f"{tmp}/peer", f"{tmp}/store"
+        with open(disk, "wb") as f:
+            f.truncate(STORE_BYTES)
+        environ = {name: value for name, value in os.environ.items() if name != "GARDEN_BOOT_PARENT"}
+        if not keep:
+            environ["GARDEN_BOOT_PARENT"] = str(os.getpid())  # it ends with this driver
         for left in reversed(range(STARTS)):
-            path = f"{tmp}/peer{left}"
             self.vm = subprocess.Popen(
-                [SEED / "vzrun", KERNEL, args.image, LINE, str(args.memory), str(min(args.jobs, os.cpu_count())),
+                [SEED / "vzrun", KERNEL, args.image, LINE, str(self.memory()), str(min(args.jobs, os.cpu_count())),
                  f"disk={disk}", f"peer={path}", "timeout=86400"],
-                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                env=os.environ | {"GARDEN_BOOT_PARENT": str(os.getpid())})  # it ends with this driver
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=environ, start_new_session=keep)
+            if keep:
+                self.release()  # of one that stalled, and has ended
+                self.watch(self.vm.pid)
             peer = None
             try:
                 peer = connect(path, self.vm)
@@ -183,6 +231,10 @@ class Batch:
                 if not left or not self.stalled():
                     raise
                 print("native-build: the VM stalled before Bedrock was up, starting another", file=sys.stderr)
+
+    def memory(self):
+        """Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing."""
+        return self.args.memory or 2048 * self.args.jobs
 
     def stalled(self):
         try:
@@ -207,7 +259,6 @@ class Batch:
             sender.join()
             if self.error or self.pending:
                 raise Failure("the VM ended the batch early")
-            peer.sendall(b"E")
         except (Failure, OSError) as error:
             raise self.error or error
 
@@ -221,49 +272,134 @@ class Batch:
                 path.unlink()
         return True
 
-    def run(self):
-        args = self.args
-        if args.connect:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-                peer.settimeout(60)
-                peer.connect(str(args.connect))
-                self.greet(peer)
-                self.exchange(peer)
-                # The VM ends now. A service in between takes a client that
-                # hung up for one that is gone, and drops its last byte.
-                try:
-                    peer.settimeout(60)
-                    while peer.recv(1):
-                        pass
-                except ConnectionResetError:
-                    pass
-            return
+    def end(self, peer):
+        """Tell the VM that this was its last batch, and wait until it is gone."""
+        peer.sendall(b"E")
+        # A service in between takes a client that hung up for one that is
+        # gone, and drops its last byte.
+        peer.settimeout(60)
+        try:
+            while peer.recv(1):
+                pass
+        except ConnectionResetError:
+            pass
+
+    def judge(self, peer, log):
+        """End the VM. Its console then says whether the answers count."""
+        self.end(peer)
+        if self.vm and self.vm.wait(timeout=60) != 0:
+            raise Failure(f"the VM ended with status {self.vm.returncode}")
+        log.seek(0)
+        if b"batch: done" not in log.read():
+            raise Failure("the batch cell did not finish")
+        if self.shortage(log):
+            raise Failure(SHORTAGE)
+
+    def explain(self, error, log):
+        """The failure to report, after what the VM said."""
+        short = self.shortage(log)
+        log.seek(0)
+        sys.stderr.write(log.read().decode(errors="replace")[-8000:])
+        return Failure(SHORTAGE if short else error)
+
+    def once(self):
+        """A VM for this batch alone."""
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="gbuild-") as tmp, tempfile.TemporaryFile() as log:
-            disk = Path(tmp) / "store"
-            with disk.open("wb") as f:
-                f.truncate(STORE_BYTES)
             try:
-                with self.start(tmp, disk, log) as peer:
+                with self.start(tmp, log) as peer:
                     self.exchange(peer)
-                    if self.vm.wait(timeout=60) != 0:
-                        raise Failure(f"the VM ended with status {self.vm.returncode}")
-                log.seek(0)
-                if b"batch: done" not in log.read():
-                    raise Failure("the batch cell did not finish")
-                if self.shortage(log):
-                    raise Failure(SHORTAGE)
+                    self.judge(peer, log)
             except (Failure, OSError, subprocess.TimeoutExpired) as error:
-                short = self.shortage(log)
-                log.seek(0)
-                sys.stderr.write(log.read().decode(errors="replace")[-8000:])
-                raise Failure(SHORTAGE if short else error) from None
+                raise self.explain(error, log) from None
             finally:
                 if self.vm and self.vm.poll() is None:
                     self.vm.kill()
                     self.vm.wait()
-                if args.log:
+                if self.args.log:
                     log.seek(0)
-                    args.log.write_bytes(log.read())
+                    self.args.log.write_bytes(log.read())
+
+    def made_of(self):
+        """All that decides what a VM of this build answers."""
+        digest = sha256(repr((LINE, self.memory(), self.args.jobs)).encode())
+        for path in (Path(__file__), SEED / "vzrun", KERNEL, self.args.image):
+            digest.update(sha256(path.read_bytes()).digest())
+        return digest.hexdigest()
+
+    def resume(self, home):
+        """A connection to the kept VM, or None if it has ended."""
+        peer = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            peer.settimeout(10)
+            peer.connect(f"{home}/peer")
+            self.watch(peer.getsockopt(0, LOCAL_PEERPID))
+            peer.sendall(b"K")
+            self.greet(peer)
+            return peer
+        except (Failure, OSError):
+            peer.close()
+            self.release(b"")
+            return None
+
+    def keep(self):
+        """The VM that a build before this one left, or one to leave. The lock
+        on the record is held for as long as the VM is in use. The record then
+        fits no build, so one that dies leaves nothing to take over."""
+        record, home, peer, kept = None, "", None, False
+        try:
+            try:
+                record = os.open(self.args.keep, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                flock(record, LOCK_EX | LOCK_NB)
+            except OSError:  # in use, or there is no place for a record
+                self.args.jobs = min(self.args.jobs, len(self.roots))
+                return self.once()
+            want = self.made_of()
+            made, _, home = os.pread(record, 256, 0).decode(errors="replace").partition(" ")
+            if made == want:
+                os.pwrite(record, IN_USE.encode(), 0)
+                peer = self.resume(home)
+            if not peer:
+                retire(home)
+                home = tempfile.mkdtemp(dir="/tmp", prefix="gbuild-")
+                os.ftruncate(record, 0)
+                os.pwrite(record, f"{IN_USE} {home}".encode(), 0)
+            with open(f"{home}/log", "a+b") as log:
+                try:
+                    if not peer:
+                        peer = self.start(home, log, keep=True)
+                        # It read the files meanwhile. Keep it only for what they still are.
+                        want = want if self.made_of() == want else None
+                    self.exchange(peer)
+                    if want and not self.refused:
+                        self.release()
+                        os.pwrite(record, want.encode(), 0)
+                        kept = True
+                    else:
+                        self.judge(peer, log)
+                        self.release()  # it has ended
+                except (Failure, OSError, subprocess.TimeoutExpired) as error:
+                    raise self.explain(error, log) from None
+        finally:
+            if peer:
+                peer.close()
+            if not kept:
+                self.release(b"")  # ends the VM
+                retire(home)
+            if record is not None:
+                os.close(record)
+
+    def run(self):
+        if self.args.connect:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.settimeout(60)
+                peer.connect(str(self.args.connect))
+                self.greet(peer)
+                self.exchange(peer)
+                self.end(peer)
+        elif self.args.keep:
+            self.keep()
+        else:
+            self.once()
 
 
 def main(arguments=None):
@@ -276,6 +412,7 @@ def main(arguments=None):
     parser.add_argument("--deadline", type=int, default=120, help="seconds for one root")
     parser.add_argument("--image", type=Path, help="a compiler image other than the one gmake native-seed builds")
     parser.add_argument("--connect", type=Path, help="the peer socket of a VM that is already running")
+    parser.add_argument("--keep", type=Path, metavar="FILE", help="use the VM that FILE records, and leave one there")
     parser.add_argument("--log", type=Path, help="keep the VM's console here")
     parser.add_argument("root", nargs="+", help="a qualified function, such as tests.hello.main")
     args = parser.parse_args(arguments)
@@ -294,13 +431,13 @@ def main(arguments=None):
             raise Failure("a root is named twice")
         if not 1 <= args.jobs <= 16 or not 1 <= args.deadline <= 3600:
             raise Failure("--jobs is 1 to 16 and --deadline 1 to 3600")
-        if args.connect and (args.image or args.memory or args.log):
-            raise Failure("--connect takes a VM as it is, without --image, --memory or --log")
+        if args.connect and (args.image or args.memory or args.log or args.keep):
+            raise Failure("--connect takes a VM as it is, without --image, --memory, --log or --keep")
+        if args.keep and args.log:
+            raise Failure("--keep has one console for all its batches, so no --log")
         if not args.connect and not args.image and not (SEED / "seed.ok").exists():
             raise Failure("no compiler image: run gmake native-seed")
         args.image = args.image or SEED / "image.cpio"
-        # Home alone needs over 384. Memory the guest leaves alone costs the Mac nothing.
-        args.memory = args.memory or 2048 * args.jobs
         batch = Batch(args)
         batch.run()
     except (Failure, OSError) as error:
