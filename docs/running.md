@@ -816,6 +816,10 @@ a backup. Keep `garden/pi-os.txt` and the original images intact.
 
 #### Keep a fallback across power loss
 
+The [independent loader experiment](../host/pi5/loader/README.md)
+runs one Linux kernel on a disposable pair. The installed path below
+continues to use the Linux selector.
+
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
 one-shot boot, leaving the current ordinary boot in place.
