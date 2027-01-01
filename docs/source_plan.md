@@ -390,6 +390,110 @@ editing, remove the retained browse tree and its reparse and invalidation
 paths once browsing and review no longer use them. Preserve the stored
 data contract, whole-project operations and explicit transfer formats.
 
+### Reading a whole tree file by file
+
+**D0 and M14 design.** I add games to Garden's tree for years. Importing
+it, renaming a function and asking who calls it keep working on a 2 GiB
+machine. The tree is never too large because of the code in its functions.
+
+[Loading on demand](source-build.md#load-namespaces-on-demand) lets one
+program run from a tree of any size. Some operations must still visit every
+file: an import, an edit, `find --refs`, a merge, a whole check. Today each
+of them [holds the whole tree at once](source.md#a-write-is-an-import) as
+tokens and syntax, which is what the [tree limits](source.md#4-the-graph)
+bound.
+
+**Hold what every file declares and the body of one.** In `src/`
+[declarations are 12 % of the tokens](measurements/source-declarations.md).
+With the largest file beside them the most in memory is 442,000 tokens,
+against 2,452,458 for the whole tree.
+
+```mermaid
+flowchart TD
+    F["Files of the tree"] -->|"1. one at a time, bodies dropped"| T["Declarations<br/>names, kinds, constructors, signatures"]
+    F -->|"2. one at a time, in full"| B["Bind this file's definitions"]
+    T --> B
+    B --> W["Text, its hash, direct references"]
+    W -->|"text written, file dropped"| R["Reference table of the whole tree"]
+    R -->|"3. hash groups, callees first"| O["Objects and namespaces that are new"]
+```
+
+For example, `games/pong.g` calls `physics.speed ball`. Pass 1 leaves
+`fn speed b Ball -> f32` in memory. Pass 2 reads Pong again, binds the call
+to `games.physics.speed` and writes the definition. Pong is dropped before
+the next file is read. `speed` may itself call something in Pong. Pass 3
+needs only the table for that.
+
+1. **Use the resolver as it is.** It asks the other files for a name's
+   kind, its owner, its constructors and a callee's parameter types, and
+   never for a body. Parse a declaration into the ordinary nodes without
+   its body. After each file go back to the mark where declarations end.
+2. **Keep the stored bytes.** Definitions, groups, namespaces and their
+   hashes must equal today's for every tree that fits. Report diagnostics
+   in the same order. Move the session only after pass 3 has succeeded.
+3. **Keep the import stream's text, not its syntax.** Both passes read the
+   staged pieces. Refuse a file that changes between them.
+
+**An edit starts from the records.** A [stored definition](source.md#4-the-graph)
+has its text's hash and the name and hash of everything it refers to. Its
+text names definitions from the root, so adding a nearer one cannot change
+what it means. Nor can a changed parameter, since a stored text spells every
+constructor. Read the records of the working root into the reference
+table, without their text. Then parse the edited text with the heads of what
+it refers to, and only the stored texts whose references can have changed:
+
+| The edit | Stored texts to read again |
+|---|---|
+| Changes a body, a signature or a value | None |
+| Deletes a definition | None. Its callers keep their text and lose the reference |
+| Adds a name | Those with an unresolved word spelled like it, or a builtin it now hides |
+| Changes an enum's constructors | The direct referrers of that enum, and unresolved words as above |
+| Moves a name or a namespace | The direct referrers of what moved |
+
+Then run pass 3 over the whole table. It hashes the 5 MB of records that
+`src/` has, so there is no second rule for which hashes an edit reaches.
+Finding the unresolved words scans the stored text a definition at a time.
+Add no index until that scan is measured and too slow. The table is made
+from the store on each operation and can be dropped at any time.
+
+**Other whole-tree operations.** `find --refs` reads the table, then the
+text of each match. A merge compares two sides and a base by name and
+hash, and parses only what it changes. A whole check takes one program at
+a time through the verified closure, then each definition no program
+reaches. Keep [what it verifies](source.md#structural-commits).
+
+**What still bounds a tree.** The names it declares and their signatures
+stay in memory. On 2026-12-31 `src/` had 19,162 of the 65,536 names a unit
+can hold and 738 namespaces, and gained about 560 definitions a day. At
+that rate names run out about the beginning of March 2027. Raise both limits in
+step 1, as far as the memory of a 2 GiB machine allows. A name costs an entry
+in a few tables and no syntax. A file still has to fit beside the
+declarations.
+
+| Step | Done when |
+|---|---|
+| 1. Import in passes | The same root hash and objects as today for `src/`, its earlier revisions and the language fixtures, and the same refusals. Four copies of `src/` under separate names, 77,000 names, import on a 2 GiB VM. Cut an import at each stage and find the old session. |
+| 2. Read from records | `list`, `show`, `find` and `hash` print the same bytes. Remove the kept tree. |
+| 3. Edit from records | Random puts, deletes, moves and places give the root that importing their export gives. Plant a mistake in each row of the table above and see the test fail. |
+| 4. Merge and check by program | The same conflicts, merges and diagnostics. |
+| 5. Remove the whole-tree unit | No operation makes one. Lower the source cell's buffers to one program and give the memory back. |
+
+Measure import, one put, a rename with many callers and `find --refs` at
+each step, with their peak memory, on `src/` and on the four copies. An
+import parses every file twice. Accept that cost if the time an edit takes
+goes down.
+
+Share the first pass with [loading on demand](#measuring-namespace-loading).
+Both need a file's declarations without its bodies. The
+[G reader](source-build.md#preparing-source-in-g) holds the whole tree too,
+so the build outside Garden needs step 1 as well.
+
+**To decide before step 1.** Source reads with the C front end and the
+build with the G one. Building step 1 in both keeps one behavior and costs
+the work twice. Building it in G alone first needs Source to import
+through the G reader. Start in C, where the limit is met first, unless
+Source moves to the G reader before then.
+
 ## Run a draft locally
 
 **G4 acceptance.** Boot Home with `service=0` and the guest compiler.

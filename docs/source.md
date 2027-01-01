@@ -729,7 +729,8 @@ store from boot to boot and the same tree in every Garden.
 - **Limits.** Today's editable graph reads a tree whole into the
   compiler. The following limits apply to that representation. The
   [directory reader design](source-build.md#load-namespaces-on-demand)
-  lets a project exceed the parser's working set.
+  lets a project exceed the parser's working set. Operations that visit
+  every file are to [read one at a time](source_plan.md#reading-a-whole-tree-file-by-file).
 
   | limit | value | why |
   |---|---|---|
