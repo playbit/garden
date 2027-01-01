@@ -169,7 +169,10 @@ struct pushed {
 };
 static struct pushed pushed[CO_CHANNELS_MAX];
 static uint32_t      pushed_count;
-static const char*   child_name;
+static struct {
+    const char* name;
+    uint64_t    entry, args[8];
+} child;
 
 static void write_text(const char* s) {
     size_t len = 0;
@@ -286,7 +289,7 @@ static _Noreturn void deadlock(void) {
             && t->state != SELECT)
             continue;
         write_text("  ");
-        write_text(i == 1 ? (child_name ? child_name : "main") : "coro");
+        write_text(i == 1 ? (child.name ? child.name : "main") : "coro");
         if (t->state == AWAITING)
             write_text(": await of coro\n");
         else if (t->state == SELECT) {
@@ -349,18 +352,20 @@ static void cell_end(uint64_t h, bool ended) {
 
 /* An offered Memory or Display stays with its lender. A handle can
  * have one accepted loan. Include RETURNED events still in the CQ. */
-static uint64_t loans[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
-static uint32_t loan_count;
+static struct {
+    uint64_t item[SYS_LOANS_MAX + SYS_CQ_ENTRIES];
+    uint32_t count;
+} loans;
 
 int64_t app_offer(int64_t h) {
     return h > 0 ? -h : h;
 }
 
 static void loan_end(uint64_t h) {
-    for (uint32_t k = 0; k < loan_count; ++k) {
-        if (loans[k] != h)
+    for (uint32_t k = 0; k < loans.count; ++k) {
+        if (loans.item[k] != h)
             continue;
-        loans[k] = loans[--loan_count];
+        loans.item[k] = loans.item[--loans.count];
         for (uint32_t i = 1; i <= tasks.high; ++i)
             if (task_at(i)->state == WAIT_LOAN && task_at(i)->child == h)
                 ready(task_at(i));
@@ -2288,11 +2293,8 @@ void app_wait_until(int64_t deadline) {
 const uint32_t cell_starts_itself = 1;
 void           app_call_child(uint64_t entry, const uint64_t args[8]);
 
-static uint64_t child_args[8];
-static uint64_t child_entry;
-
 int64_t app_is_root(const struct sys_boot_info* boot) {
-    if (boot->entry && !child_entry)
+    if (boot->entry && !child.entry)
         fail("spawn: no such entry\n");
     return !boot->entry;
 }
@@ -2306,7 +2308,7 @@ void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
     if (runnable.first)
         app_yield();
     if (!root) {
-        app_call_child(child_entry, child_args);
+        app_call_child(child.entry, child.args);
         cell_exit(0);
     }
 }
@@ -2558,7 +2560,7 @@ int64_t app_child(
     uint64_t                    objects) {
     if (boot->entry != tag)
         return 0;
-    uint64_t*               args = child_args;
+    uint64_t*               args = child.args;
     const struct sys_event* e = cell_event_next();
     if (!e || e->kind != SYS_EVENT_MESSAGE || e->endpoint)
         fail("spawn: the cell has no first message\n");
@@ -2611,8 +2613,8 @@ int64_t app_child(
             memcpy(&args[i], payload + m.at[i], 8);
     }
     cell_event_done();
-    child_entry = entry;
-    child_name = name;
+    child.entry = entry;
+    child.name = name;
     return 1;
 }
 
@@ -2941,8 +2943,8 @@ struct optional_cell app_program(
 
 /* Cancellation cannot let the lender resume before RETURNED. */
 void app_wait_loan(uint64_t h) {
-    for (uint32_t i = 0; i < loan_count; ++i) {
-        if (loans[i] != h)
+    for (uint32_t i = 0; i < loans.count; ++i) {
+        if (loans.item[i] != h)
             continue;
         current->state = WAIT_LOAN;
         current->child = h;
@@ -3123,8 +3125,8 @@ static void transferred(const struct outgoing* out, bool accepted) {
             }
             cell_assert(app_local_drop(end));
         } else if (out->caps[i].disposition == SYS_CAP_LEND) {
-            cell_assert(loan_count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
-            loans[loan_count++] = (uint64_t)h;
+            cell_assert(loans.count < SYS_LOANS_MAX + SYS_CQ_ENTRIES);
+            loans.item[loans.count++] = (uint64_t)h;
         } else
             app_forget_cell((uint64_t)h);
     }
