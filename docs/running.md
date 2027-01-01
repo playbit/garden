@@ -3972,6 +3972,17 @@ a synchronous close, boots stored roots with and without the service, boots a pa
 checks births on disconnected writable copies. A separate 256 MiB disk
 fills during replacement and reboots to check the last complete revision. A damaged copy verifies that the archive can refuse admission while init remains available. Replacing the service retries slot pressure for five seconds. If no slot becomes available, init closes the filesystem root and continues serving the other roles.
 
+### Reading one pinned folder
+
+After `gmake native-seed` run `python3 -B tests/pinned-reads.py` to
+[prepare a program from one retained revision](source-build.md#reading-a-pinned-folder).
+It saves, branches, deletes, cancels and restarts while a reader holds the
+revision. Run `python3 -B tests/pinned-scale.py --tree small` for the
+time, trips and bytes of the same preparation and of a whole capture.
+`garden` imports this checkout, and `large` and `full` add generated
+files to it. Add `--out DIR` to keep every sample, and `--built` to use
+the programs of the last run. The largest trees take several minutes.
+
 Run `./run.sh incognito=1 _build/tests/fs_session.g.bin` after a change to
 a request in `std.fs`. A [stand-in for the service](../src/tests/fs_session.g)
 answers when told to, in the same cell and then in another. The test holds

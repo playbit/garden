@@ -595,6 +595,41 @@ revision. A file hash alone cannot key a bound result. Keep reusable
 immutable programs under their existing identities. Start without a
 persistent declaration index, invalidation graph or serialized syntax.
 
+#### Reading a pinned folder
+
+`sys.compiler.prepare.unread` starts with nothing of the directory. When
+`closure` needs more, it returns 0 with `wanted`: a namespace to list, or
+one whose file to give. The caller answers and calls `closure` again. The
+compiler does no filesystem call, and the caller decides no name.
+
+```mermaid
+sequenceDiagram
+    participant P as Preparer
+    participant C as Caller
+    participant F as std.fs, one revision and folder
+    P->>C: wanted: list tests
+    C->>F: LIST tests
+    F-->>C: hello.g, clicker.g, ...
+    C->>P: enter each, listed
+    P->>C: wanted: the file of tests.hello
+    C->>F: OPEN and GET tests/hello.g
+    F-->>C: bytes
+    C->>P: give
+    P-->>C: records of tests.hello.main
+```
+
+| The filesystem answers | The caller |
+|---|---|
+| `Ok` | Gives the entry or the bytes |
+| `Missing` | Says that the name is absent. An outer name can apply |
+| Anything else | Stops this preparation and reports the path |
+
+An entry that two branches made is listed twice, once with a
+[conflict name](file_system.md#sibling-name-collisions). Opening the plain name alone answers
+`Ok`. List a folder before reading from it, and treat such a name as
+`Conflict`. [The fixture](../tests/fixtures/pinned/pinned_reads.g) does.
+No program in Home uses this yet.
+
 **Failure scope for a requested root**
 
 | Condition | Result |
