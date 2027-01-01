@@ -530,6 +530,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->returned_head = 0;
     c->note_head = 0;
     c->note_count = 0;
+    c->notes_made = 0;
+    c->owed_first = 0;
+    c->owed_last = 0;
     c->assets = 0;
     c->page_reply = 0;
     c->client = 0;
@@ -1716,8 +1719,8 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
     if (s->b > (uint64_t)UINT32_MAX + 1 || (s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    /* A handle retired earlier in this doorbell can have freed a wait
-     * without a completion to trigger delivery (waiter_forget). */
+    /* A withdrawal earlier in this doorbell can have freed a pending send
+     * without a completion to trigger delivery (op_msg_withdraw). */
     if (c->needs_send_slot && c->pending < SYS_SENDS_PENDING_MAX)
         mailbox_deliver(c);
     uint32_t tail = c->ring->cq_tail;

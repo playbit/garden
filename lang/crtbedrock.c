@@ -36,7 +36,7 @@
  *    retry its cases and commit one. A message whose
  *    handles Bedrock will not carry on that channel is false, and so is a send
  *    Bedrock has no room for and tells nothing more of, toward the clipboard
- *    or network, or from a cell at SYS_SENDS_PENDING_MAX. The
+ *    or network. The
  *    coroutine keeps which it was, and a failed try says so. A message is
  *    at most SYS_MSG_MAX bytes; a canceled ordinary send uses SYS_MSG_NOW
  *    and never waits. Dropping an ordinary sender withdraws its pending

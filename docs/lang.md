@@ -1949,10 +1949,11 @@ discards the queued values and releases their attachments too.
   and the cell’s parked senders send in the order they parked. A sender
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to prepare a channel or its capability,
-  a disallowed handle transfer, an empty payload to a port, a full
-  clipboard or network device, or a send that needs a new pending slot when the cell has used
-  all 128. A full byte-stream port supports the same wait for room.
-  A pending `sendraw` counts even after it returns. A request for a
+  a disallowed handle transfer, an empty payload to a port, or a full
+  clipboard or network device. A full byte-stream port supports the same wait for room.
+  Bedrock holds at most 128 sends of a cell that no one has taken, a
+  `sendraw` among them even after it returns. Past that a `send` waits for
+  room too, and goes when its own reader is ready. A request for a
   room notification can outlive a canceled coroutine. It holds no value.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send
@@ -1961,7 +1962,7 @@ discards the queued values and releases their attachments too.
 - **Select.** A send case succeeds when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
-  A free pending slot alone cannot satisfy either case. An inadmissible
+  An inadmissible
   offer on any transferable Channel wins with `false`. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
@@ -1970,10 +1971,7 @@ discards the queued values and releases their attachments too.
   wins, even a late wake cannot send the losing value. As for a local
   `select`, canceling the task leaves the choice pending.
   A losing case can leave a wake request on a handle the cell keeps.
-  When all 128 pending slots are in use, blocking send cases that
-  need a new request share a wake for the next free slot. They retry
-  their choices then, even if another Channel freed the slot. Until
-  then the other cases and deadline still apply. Even with `default`, a send
+  Even with `default`, a send
   asks for ROOM to distinguish temporary pressure from a terminal
   refusal. A receive before another case or in a choice with `default`
   checks the completion queue and asks Bedrock once if it needs a message. An empty poll leaves earlier

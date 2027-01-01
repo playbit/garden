@@ -43,12 +43,13 @@ enum cell_state {
                    /* or Bedrock does once init's queue holds its EXITED (exit_owed below) */
 };
 
-/* A TAKEN, CLOSED or ROOM event a cell is owed for a send of its
+/* A TAKEN or CLOSED event a cell is owed for a send of its
  * (docs/mailbox.md 3), waiting for room on its CQ. */
 struct cell_note {
-    uint32_t kind;   /* SYS_EVENT_TAKEN, SYS_EVENT_CLOSED or SYS_EVENT_ROOM */
+    uint32_t kind;   /* SYS_EVENT_TAKEN or SYS_EVENT_CLOSED */
+    uint32_t at;     /* when it came among the cell's notes and ROOMs (notes_made) */
     uint64_t handle; /* the handle the send named, 0 once it left the table */
-    uint64_t seq;    /* the message's; 0 for a ROOM, whose send queued none */
+    uint64_t seq;    /* the message's */
 };
 
 /* A cell's transactions without SYNC and the flush that tells it of them
@@ -222,9 +223,8 @@ struct cell {
     bool                 log_read; /* read whole since the cell ended */
     struct sys_log_chunk log[SYS_LOG_CHUNKS];
 
-    /* Pending sends, active per-handle waits and unposted TAKEN, CLOSED
-     * and per-handle ROOM notes (docs/mailbox.md 3). The cell-wide retry
-     * uses needs_send_slot alone. */
+    /* Pending sends and unposted TAKEN and CLOSED notes (docs/mailbox.md
+     * 3). A wait for room is its handle's and counts for nothing here. */
     uint32_t pending;
     uint32_t pull_refused;   /* a MSG_RECV of this doorbell was refused: a WAIT after it */
                              /* does not park (docs/mailbox.md 4) */
@@ -237,7 +237,8 @@ struct cell {
                              /* thread finishes that drain once the cell is runnable */
                              /* again, the one drain no doorbell starts (cell_turn) */
 
-    bool needs_send_slot; /* NOW with ROOM at the limit: one ROOM for the cell */
+    bool needs_send_slot; /* an ordinary send with ROOM met the limit of pending sends: */
+                          /* one ROOM for the cell when one ends */
 
     uint64_t wait_until; /* the deadline of the WAIT the cell is parked at, 0 for */
                          /* none: written at every park (op_wait), so it says */
@@ -249,6 +250,14 @@ struct cell {
     struct cell_note notes[SYS_SENDS_PENDING_MAX];
     uint32_t         note_head;
     uint32_t         note_count;
+    /* The slots that are owed a ROOM, in the order they were told, a list
+     * through them (struct cap, room) from the first to the last, 0 for
+     * none. One per live handle, as the REVISIONs below. notes_made counts
+     * the notes and these together, so that they reach the CQ in the order
+     * they arose. It wraps: what is owed at once is far fewer. */
+    uint32_t notes_made;
+    uint32_t owed_first;
+    uint32_t owed_last;
     /* REVISION events waiting (docs/kvr.md 2): one per snapshot handle,
      * the newest generation, in the order they first came, a list through
      * the handles' slots (struct cap, revision and revision_next) from the
