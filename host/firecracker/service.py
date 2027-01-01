@@ -671,7 +671,7 @@ def check(config):
     for account, limits in config["accounts"].items():
         for name in ("workers", "daily", "seconds"):
             if not isinstance(limits.get(name), int):
-                raise ValueError(f"account {account} needs a number as {name}")
+                raise ValueError(f"account {account} needs a whole number as {name}")
 
 
 async def main(home, config, path):

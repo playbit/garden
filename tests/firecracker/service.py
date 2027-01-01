@@ -394,7 +394,7 @@ def daily(bench):
     bench.kill()
     del bench.config["accounts"][BOB.hex()]["daily"]
     said = bench.refused()
-    check("a service without the limit of an account does not start", f"{BOB.hex()} needs a number as daily" in said, said)
+    check("a service without the limit of an account does not start", f"{BOB.hex()} needs a whole number as daily" in said, said)
     for account in bench.config["accounts"].values():
         account["daily"] = 3
     bench.start()

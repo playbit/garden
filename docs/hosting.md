@@ -118,7 +118,7 @@ An ended worker leaves less than 1 MB, for `retain` seconds and up to an hour
 more. So those of one account take at most `daily` MB for each day or part of
 one in `retain` + `seconds` + 1 hour: with 100 a day, one day of `retain` and
 ten minutes of `seconds`, 200 MB. Running ones come on top. The ledger keeps
-less than 1 KB for each allocation for good.
+less than 2 KB for each allocation for good.
 
 **Usage** is the reservation from ready to the end of service: vCPU-milliseconds
 and memory byte-seconds. The time a worker takes to start and to stop is not
