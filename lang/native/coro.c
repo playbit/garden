@@ -83,7 +83,7 @@ struct task {
     bool                 retry;
     struct sys_event*    packet;
     int64_t              selected;
-    struct source        from; /* of selected */
+    struct source        from;   /* of selected */
     struct offer*        offers; /* the count cases of the operation, until it ends */
     uint32_t             count, filled, chosen, timer;
     bool                 fallback;
