@@ -231,6 +231,8 @@ def results(d, agent, thread):
     assert fault["state"] != "refused" and not fault["passed"] and fault["text"], fault
     cut = test(agent, thread, "tests.wordy.main")
     assert cut["cut"] and not cut["passed"] and not cut["checked"] and "line 99" in cut["text"], cut
+    # The reason is in the data too, which is all that some agents see.
+    assert "not a pass, what it printed could not be checked" in cut["verdict"] and "passed" in good["verdict"], (cut, good)
     long = test(agent, thread, "tests.long.main")
     assert long["passed"] and long["checked"] and long["cut"] and long["text"].startswith("line ") and long["text"].endswith("line 19" + "." * 150 + "\n"), long
     longer = test(agent, thread, "tests.longer.main")
@@ -384,6 +386,36 @@ def review(d):
     print("The person opened the review of the tested revision, with its result beside it", flush=True)
 
 
+def chosen(d, agent, thread):
+    """A request has the last run at its revision or the one that the agent
+    names, and the person sees what else did not pass there."""
+    earlier = agent("thread_tests", thread=thread)["runs"][-1]
+    save(agent, thread, "tests/wrong.g", WRONG)
+    save(agent, thread, "tests/faulty.g", FAULT)
+    one = test(agent, thread, "other.main")
+    asked = agent("thread_review", thread=thread, revision=one["revision"], message="The change.")
+    assert asked["run"] == one["run"], asked
+    page(d, "Morning")
+    d.see('"An agent asks you to review this version[\\s\\S]*other.main at that version: ')
+    assert "did not pass" not in d("tree")
+    test(agent, thread, "tests.wrong.main")
+    # It shows also when it ran after the request.
+    d.see('"Another run at that version did not pass: tests.wrong.main, Printed"[^"]*"something else"')
+    last = test(agent, thread, "tests.faulty.main")
+    asked = agent("thread_review", thread=thread, revision=one["revision"], message="The change.")
+    assert asked["run"] == last["run"], asked
+    d.see('"tests.faulty.main at that version: [^"]*"[^"]*"Another run at that version did not pass: tests.wrong.main, Printed"')
+    d.shot("last")
+    asked = agent("thread_review", thread=thread, revision=one["revision"], run=one["run"], message="The change.")
+    assert asked["run"] == one["run"] == agent("thread_tests", thread=thread)["review"]["run"], asked
+    d.see('"other.main at that version: [^"]*"[^"]*"2 other runs at that version did not pass. The last was"[^"]*"tests.faulty.main, Crashed"')
+    d.shot("chosen")
+    for run in earlier["run"], 1, last["run"] + 1:
+        agent.refused("not the run you named", "thread_review", thread=thread, revision=one["revision"], run=run, message="no")
+    assert agent("thread_tests", thread=thread)["review"]["run"] == one["run"]
+    print("An agent chose the run for its request, and the page named the others that did not pass", flush=True)
+
+
 def moved(d, agent, thread):
     """Main takes one branch, so the review of another has a result that nobody tested."""
     d.click("Finish Review")
@@ -404,6 +436,7 @@ def moved(d, agent, thread):
     r = test(agent, thread, "other.main")
     assert r["passed"], r
     agent("thread_review", thread=thread, revision=r["revision"], message="Another one.")
+    chosen(d, agent, thread)
     agent.end()
     page(d, "Morning")
     d.click("Review This...")

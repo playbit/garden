@@ -41,16 +41,16 @@ fn newest -> buffer MOST Row = {
   for v in views.PERSONAL + 1..views.all.len {
     if !listed v then continue
     let r = read v
-    var at_ = out.len
-    while at_ > 0 && before r out[at_ - 1] { at_ = at_ - 1 }
-    if at_ == MOST then continue
+    var place = out.len
+    while place > 0 && before r out[place - 1] { place = place - 1 }
+    if place == MOST then continue
     if out.len < MOST then push out r
     var i = out.len - 1
-    while i > at_ {
+    while i > place {
       out[i] = out[i - 1]
       i = i - 1
     }
-    out[at_] = r
+    out[place] = r
   }
   out
 }
@@ -85,10 +85,10 @@ fn says r ref Row -> buffer 128 byte = {
     Nothing => if r.thread < 0 then data.add128 (ref out) "No messages yet" else if data.activity[r.thread].len > 0 then data.add128 (ref out) data.activity[r.thread] else if data.waiting r.thread > 0 then data.add128 (ref out) "Waiting for an agent" else if r.last >= 0 then {
       data.add128 (ref out) (if data.messages[r.last].who == data.Person then "You" else data.messages[r.last].author)
       data.add128 (ref out) ": "
-      for b in data.text r.last {
-        if b == 10 then break
-        if out.len < 128 then push out b
-      }
+      let text = data.text r.last
+      var end = 0
+      while end < text.len && text[end] != 10 { end = end + 1 }
+      data.add128 (ref out) text[0..look.fit text (min end (128 - out.len))]
     }
   }
   out

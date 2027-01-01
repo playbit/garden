@@ -2520,8 +2520,8 @@ The conversation has the rest of the work within reach. **Run**, **Files** and
 **Review...** are above it. After the last message come what an agent asked
 a person to review, the newest test result, and the branch's reviews that
 are not finished. All of it is the state that the branch's page shows, and
-survives a restart. An agent names itself, so that name stands beside
-the permission's buttons and never in what Home says. What an agent writes scrolls
+survives a restart. An agent names itself, so that name has a line
+of its own there and is never in what Home says. What an agent writes scrolls
 above the message box, so it cannot move **Stop Agents** or **Stop Tests**.
 
 The work runs in the project's own cell. Each path starts at the branch's
@@ -2655,10 +2655,15 @@ program's minute is over. While init itself waits for a build that somebody
 asked for on the agent port, the minute waits too.
 
 An agent can ask for a review of a revision that was tested on the branch.
-The request has that revision, the one it shares with Main, the run and a
-message, and never changes. A later request for the branch replaces it.
-The page shows the message with the result, and says when there are newer
-saves. **Review This...** opens a [review](#several-versions-of-one-project)
+The request has that revision, the one it shares with Main, one run and a
+message, and never changes. A later request for the branch replaces it. The
+run is the last at that revision unless the agent names another. The page shows
+the message with the run's result, and says when there are newer saves. It also
+says how many other runs at that revision did not pass and names the last of
+them, among the results that Home still has. Say `tests.edit.main` passed as
+run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
+page shows that one and **Another run at that version did not pass:
+tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds
