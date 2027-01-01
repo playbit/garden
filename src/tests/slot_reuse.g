@@ -101,7 +101,8 @@ fn queues = {
   try await f
 }
 
--- Cancel tasks in the middle and start others in their places.
+-- Cancel tasks in the middle. Another in the place of one still waits for
+-- its own channel and has its own result.
 fn tasks = {
   let gate, rx = channel int
   let first = spawn coro hold (clone rx) 1
@@ -110,10 +111,12 @@ fn tasks = {
     let b = spawn coro hold (clone rx) (i + 1)
     yield ()
     drop a
-    let c = spawn coro hold (clone rx) (i + 2)
+    let begin, turn = channel int
+    let c = spawn coro hold turn (i + 2)
     yield ()
     drop b
-    drop c
+    assert send begin 0
+    assert try await c == i + 2
   }
   drop rx
   drop gate

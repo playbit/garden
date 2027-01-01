@@ -297,6 +297,7 @@ def invalid(peer, target, files, page, source, link=link):
     large = link(peer, target, source, exact, page, **metadata)
     assert len(large) == last and large.endswith(assets + program)
     assert struct.unpack_from("<Q", large, 8)[0] >= 3
+    assert link(peer, target, source, exact, page, capacity=len(large), **metadata) == large
     reject("invalid image size", exact, capacity=len(large) - 1, **metadata)
     larger, table = sized(last + 8)
     reject("invalid image size", larger, spaces=table, assets=assets, program=program)

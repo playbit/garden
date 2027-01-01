@@ -53,7 +53,9 @@ touched is the part that has ever held a record.
 | 10,000 idle Channels | 1,562 KiB | 2,552 KiB | 1,560 KiB |
 | after they closed | 0 | 2,552 KiB | 1,560 KiB |
 
-Each block is as long as all before it and the newest may be part empty.
+Live includes the few records that are part of the program. Retained and
+touched count whole pages from the cell's memory without them. Each block
+is as long as all before it and the newest may be part empty.
 The machine stacks of the 1,000 tasks are 52 KiB each, 51 MiB in all, and
 stay with the cell as before.
 
