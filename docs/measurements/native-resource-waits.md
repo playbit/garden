@@ -62,8 +62,8 @@ control.
 
 | Bytes | Older | Before | Waits |
 |---|---:|---:|---:|
-| Zero-filled data of the scheduler (`coro.o`) | 429,229 | 235,301 | 240,709 |
-| Code of the scheduler | 52,745 | 55,850 | 55,233 |
+| Zero-filled data of the scheduler (`coro.o`) | 429,229 | 235,749 | 241,161 |
+| Code of the scheduler | 52,745 | 55,858 | 54,149 |
 | A task record | | 1,536 | 2,032 |
 | A Channel record | | 160 | 192 |
 
