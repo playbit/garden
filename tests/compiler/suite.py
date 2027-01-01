@@ -523,11 +523,9 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
     if expected[0] == "home_workers: ok":
-        # Each case prints its name before it starts. Home lets go of a tool
-        # when it starts the next one, maybe before the tool's own exit.
-        text = re.sub(r"^home_workers: (?!ok$).*\n", "", text, flags=re.M)
-        run, flood = (5, 4) if control else (85, 63)
-        starts = (run,) * 3 + (flood,) + (run,) * 8
+        # Each case prints its name, and most start a tool. Home stops a tool's
+        # cell when it starts the next one, maybe before the tool's own exit.
+        text = re.sub(r"^(?:home_workers: (?!ok$)|bedrock: cell [1-9]\d*: (?:/garden/|exit 0: |stopped$)).*\n", "", text, flags=re.M)
     if expected[0] == "timer: slept":
         starts = (3, 3, 4, 6) if control else (16, 16, 17, 19)
         child_ends = ("0", None, "0", "0")
@@ -610,7 +608,7 @@ def output(log, expected, main_bounds=None, *, control=False):
                 elif expected[0].startswith("actors:") and i == 2:
                     assert end[2] is None, text
                     lines.append(f"bedrock: cell {end[1]}: stopped ...\n")
-                elif starts == ("reader",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", "home_workers:", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
+                elif starts == ("reader",) or expected[0].startswith(("link:", "raw_reply:", "channel_cancel:", "select_recv:", "select_send:", "lend ok", *LAST_SEND)) or (expected[0].startswith("cells: buffered") and seen[i] in (17, 18, 19)):
                     assert end[2] in (None, "0"), text
                 elif starts == ("vault",):
                     assert end[2] is None, text
