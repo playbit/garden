@@ -288,7 +288,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review. It takes projects of up to 1,085 files and 20 MiB. With a smaller one, closing a window of this project can help."
+    fs.Full => "There is no room for this review. It takes projects with up to 20 MiB of G. With a smaller one, closing a window of this project can help."
     fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
@@ -449,7 +449,7 @@ fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   } else if k == u32 review.FromSource then {
     data.add128 (ref out) "Changed in "
     data.add128 (ref out) theirs
-  } else data.add128 (ref out) (if k == u32 review.OnBoth then "The same change in both" else if k == u32 review.Conflict || k == u32 review.Whole then "Changed differently in both" else if k == u32 review.Competing then "Both added this name" else if k == u32 review.Rebound then "Now means something else" else if k == u32 review.Unread then "The result has an error" else "Moved")
+  } else data.add128 (ref out) (if k == u32 review.OnBoth then "The same change in both" else if k == u32 review.Conflict || k == u32 review.Whole then "Changed differently in both" else if k == u32 review.Competing then "Both added this name" else if k == u32 review.Rebound then "Now means something else" else if k == u32 review.Unread then (if row[0].whole then "Not all of this could be checked" else "The result has an error") else "Moved")
   out
 }
 
@@ -481,11 +481,6 @@ fn item i int, into str, branch str, w int = {
     if !open then return
     let mine = if row.first then into else "Before"
     let theirs = whose row.theirs into branch
-    if row.kind == u32 review.Unread then {
-      ui.para (part row.pieces[review.CANDIDATE]) look.colors.text
-      ui.para "Open the file below and correct it." look.colors.quiet
-      return
-    }
     let answers = row.asks && !row.settled && current job.view
     if answers then ui.box { row = true, w = ui.FILL, gap = 8 } {
       if row.first && (row.kind == u32 review.Conflict || row.kind == u32 review.Whole) then {
@@ -493,6 +488,12 @@ fn item i int, into str, branch str, w int = {
         choice 6 "Use " branch worker.Theirs i
       }
       choice 4 "Keep Result" "" worker.Accept i
+    }
+    if row.kind == u32 review.Unread then {
+      if row.whole then ui.para "Some version is not complete as G, so each file was compared as a whole. This is what is missing or wrong:" look.colors.text
+      ui.para (part row.pieces[review.CANDIDATE]) look.colors.text
+      if answers then ui.para (if row.whole then "Keep the result if that is as it should be, as when a build makes a file. Or correct it in its file below." else "Correct it in its file below, or keep the result with this error.") look.colors.quiet
+      return
     }
     ui.box { row = true, w = ui.FILL, gap = 8 } {
       let third = (w - 32) / 3

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Garden's own tracked tree becomes a project in an installed Garden. Two
 branches change it apart, across an offline restart, and each comes back as a
-directory with the right bytes."""
+directory with the right bytes. Both are reviewed into Main."""
 from importlib import import_module
 import argparse
 import hashlib
@@ -94,6 +94,47 @@ def small(d, scratch):
         d.click("Run")
         d.see('"' + re.escape(quiet) + '"')
     print("Files that no program names did not stop a build", flush=True)
+    shaped(d)
+
+
+def opened(d, project, branch, *names):
+    """Open a file of a branch in the text editor."""
+    d.outline("File Systems", project, branch)
+    for name in names:
+        d.click(name)
+    d.click("Open")
+
+
+def shaped(d):
+    """G in src is compared by definition, and everything else as files."""
+    d.outline("File Systems", "Shape", "Main")
+    d.click("New Branch...")
+    d.see('"New branch from what is saved here"')
+    d.keys("Draft\n")
+    d.see('"Shape   /   Draft"[\\s\\S]*"docs"')
+    opened(d, "Shape", "Draft", "src", "std", "greeting.g")
+    d.replace('fn hello -> str = "hello"', '"hello"', "howdy")
+    opened(d, "Shape", "Draft", "src", "tests", "greeting.txt")
+    d.click("from the first revision")
+    d.keys("new ")
+    d.save()
+    opened(d, "Shape", "Draft", "docs", "notes.md")
+    d.click("No program reads this file.")
+    d.keys("really ")
+    d.save()
+    d.outline("Draft")
+    d.click("Review...")
+    d.see('"Shape   /   Review of Draft"[\\s\\S]*"Nothing here needs an answer[^"]*"', 60)
+    d.shot("shape")
+    tree = d("tree")
+    for name in "std.greeting.hello", "src/tests/greeting.txt", "docs/notes.md":
+        assert f'"{name}"' in tree, name
+    assert tree.count('"Changed in Draft"') == 3, tree
+    d.click("Finish Review")
+    d.see('"Main has this result[^"]*"', 60)
+    opened(d, "Shape", "Main", "src", "std", "greeting.g")
+    d.see('"howdy"|howdy')
+    print("A project with its G in src was reviewed by definition", flush=True)
 
 
 def notes(d, scratch):
@@ -237,6 +278,35 @@ def apart(d, source, scratch, base):
     print("Two branches kept their own bytes across a restart, and older revisions came back exactly", flush=True)
 
 
+def reviewed(d, source, scratch):
+    """Both branches go into Main, one after the other. A build makes
+    sys.platform, which Git does not track, so Source can check no version of
+    this tree. Files are compared whole, and a person keeps the result."""
+    def begin(branch, questions):
+        agents.page(d, branch)
+        d.click("Review...")
+        timed("Compared", lambda: d.see(f'"Weather   /   Review of {branch}"[\\s\\S]*"{questions}"', 120))
+        d.shot("review-" + branch)
+
+    def finish():
+        d.see('"[^"]*platform')
+        timed("Answered", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
+        timed("Finished", lambda: (d.click("Finish Review"), d.see('"Main has this result[^"]*"', 60)))
+
+    begin("Evening", "One question is open.")
+    tree = d("tree")
+    assert tree.count('"Changed in Evening"') == 3 and all(f'"{path}"' in tree for path in (SOURCE, ASSET, DOC)), tree
+    finish()
+    begin("Night", "3 questions are open.")
+    timed("Gave a file to Night", lambda: (d.click("Use Night"), d.see('"2 questions are open."', 60)))
+    timed("Gave a file to Main", lambda: (d.click("Use Main"), d.see('"One question is open."', 60)))
+    finish()
+    out = scratch / "out"
+    export(d, branch(d, "Morning"), out)
+    expect(source, out, {SOURCE: lambda t: t + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: "Two.\n" + t})
+    print("Main has what two reviews decided, byte for byte", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path)
@@ -252,6 +322,7 @@ def main():
             timed("Installed", lambda: d.install(None))
             base = first(d, source, t)
             apart(d, source, t, base)
+            reviewed(d, source, t)
             small(d, t)
             notes(d, t)
             together(d, t)

@@ -23,9 +23,6 @@ global checked buffer 80 byte
 
 global main buffer 80 byte
 
--- The candidate's files with their icons, as a build takes them.
-global whole buffer byte
-
 -- The comparison in sys.review, and which of them checked has settled.
 global loaded int
 
@@ -205,17 +202,13 @@ fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine
     let status, grant = fs.exact root (sha256 bytes)
     if status != fs.Ok then return stop what status
     var s = try grant
-    var set = buffer byte
     stopped_in = side
-    let read = project.read s false (ref set)
+    if i == BASE && !joins then {
+      for b in project.root s { push top b }
+      if top.len > 0 then push top 47
+    }
+    let read = project.read s i
     if read != fs.Ok then return read
-    give i set
-    if i < CANDIDATE then continue
-    var bodies = buffer byte
-    let all = project.read s true (ref bodies)
-    if all != fs.Ok then return all
-    trim whole
-    put (ref whole) bodies
   }
   fs.Ok
 }
@@ -400,12 +393,11 @@ fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   let read = view c root main (record.bytes record.current.source) false (planning == Merge)
   if read != fs.Ok then return read
   if planning == Merge then {
-    var mine = buffer byte
-    put (ref mine) revisions[sets[CANDIDATE].start..sets[CANDIDATE].end]
-    reset ()
     give BASE plans[0..half]
-    give TARGET mine
     give SOURCE plans[half..plans.len]
+    drop TARGET
+    sets[TARGET] = sets[CANDIDATE]
+    sets[CANDIDATE] = Span { }
   }
   planning = if planning == Other then This else if planning == This then Merge else Over
   fs.Ok
@@ -438,17 +430,10 @@ fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   if kept != fs.Ok then return stop "candidate" kept
   let all, untouched = fs.exact root (sha256 both_sides)
   if all != fs.Ok then return stop "candidate" all
-  let one, ours = fs.exact root (sha256 had)
-  if one != fs.Ok then return stop "target" one
-  let two, theirs = fs.exact root (sha256 took)
-  if two != fs.Ok then return stop "source" two
   var work = try mine
   var both = try untouched
-  var target = try ours
-  var source = try theirs
-  var plan = buffer byte
-  put (ref plan) planned
-  let written = project.write work plan both target source
+  give CANDIDATE planned
+  let written = project.write work both root
   stopped_in = CANDIDATE
   unchecked ()
   forget ()

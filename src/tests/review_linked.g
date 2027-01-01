@@ -120,7 +120,11 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
       assert status == fs.Ok
       var v = try grant
       if act == On || act == Edit then review_restart.save (ref v) "weather.g" (if act == On then review_restart.anna "6" else review_restart.settled ())
-      if last then assert review.project.read (ref v) true (ref set) == fs.Ok else {
+      if last then {
+        review.reset ()
+        assert review.project.read (ref v) review.BASE == fs.Ok
+        review.put (ref set) (review.contents review.BASE)
+      } else {
         let read, now = fs.revision (ref v)
         assert read == fs.Ok
         if act != Edit then assert review_restart.advance c root files[0] now

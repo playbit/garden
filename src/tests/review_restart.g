@@ -187,8 +187,7 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
         opened = opened + review.open ()
         allready = branch.judged ()
       }
-      let theirs = try review.find branch.whole "todo.txt"
-      assert theirs.next > 0 && opened == (if step == Answer then 0 else action.count) && allready == (opened == 0)
+      assert review.seek review.CANDIDATE "todo.txt" >= 0 && opened == (if step == Answer then 0 else action.count) && allready == (opened == 0)
       good (branch.keep c)
       print "review: " opened " open questions in " (branch.count ()) " comparisons\n"
     } else if step == Moved || step == Publish then {
@@ -196,7 +195,10 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       expect (branch.publish c root) (if step == Moved then fs.Conflict else fs.Ok)
     } else if step == Install then {
       var files = buffer byte
-      review.put (ref files) branch.whole
+      let status, grant = fs.exact root (sha256 branch.checked)
+      good status
+      var v = try grant
+      good (project.inputs v true (ref files))
       save c "installed" (derive state files)
     } else if step == Parents then {
       let there, main = branch.showing root (entry c "Main").file
