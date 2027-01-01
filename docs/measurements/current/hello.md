@@ -1,8 +1,20 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Dec 31, the output of a program whose slot was reused](../kept-logs.md#testshello).
+Twelve alternating pairs on a busy Mac measured 1,215 → 1,210.5 ns
+synchronous and 6 → 6 ns batched, medians.
+
+M5 Max, [Dec 30, saving all that a named program can start](../saved-programs.md#what-it-costs).
+Five alternating pairs on a busy Mac measured 1,141 → 1,145 ns synchronous
+and 5 → 6 ns batched, medians.
+
 Graviton4 `m8g.xlarge`, a Nitro Sandbox in direct mode,
 [Dec 29, the first hosted run](../hosted-graviton.md#start-ram-and-idle).
 Five boots measured 1,754 ns synchronous and 12 ns batched, medians.
+
+M5 Max, [Dec 31, pool frames given back for store records](../store-record-reclaim.md#doorbell-control).
+Six alternating pairs on a busy Mac measured 1,221 → 1,232.5 ns synchronous
+and 6.5 → 6.5 ns batched, medians.
 
 M4 Pro, [Dec 29, an installation's key without a Linux service](../installation-grant.md#hello).
 Ten alternating pairs on a busy Mac measured 1,315 → 1,294.5 ns synchronous

@@ -147,7 +147,7 @@ fn available -> bool = if requests then data.live else opening && data.live
 -- Prepare the exact opener before publishing a blank or a copy.
 -- Each request owns its task and receiver so a late reply cannot
 -- reach another drawing or trial.
-type Prepared = rec program opt cap prog std.open_file.OpenFile
+type Prepared = rec status int, program opt cap prog std.open_file.OpenFile
 
 global creating arr 32 byte
 global preparation opt task bool
@@ -160,7 +160,10 @@ fn takeprogram value ref Prepared -> opt cap prog std.open_file.OpenFile = {
   program
 }
 
-fn prepare entry arr 32 byte, reply wchan Prepared -> bool = send reply Prepared { drawings.prepare entry }
+fn prepare entry arr 32 byte, reply wchan Prepared -> bool = {
+  let status, program = drawings.prepare entry
+  send reply Prepared { status, program }
+}
 
 fn built result opt Prepared = {
   preparation = None
@@ -171,6 +174,7 @@ fn built result opt Prepared = {
       prepared.program = Some program
       return dispatch pending
     }
+    if r.status == sys.prepare.BUSY then return done (Some std.fs.Busy)
   }
   done (Some std.fs.Unavailable)
 }

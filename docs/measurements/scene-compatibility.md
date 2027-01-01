@@ -1,4 +1,4 @@
-# M4 scene compatibility and retained drawings, 18 December 2026
+# 2026-12-18, M4 scene compatibility and retained drawings
 
 **Keep every existing operation. Ask for the minimum additional
 capability once, in INFO.** Use zero for the current scene, including

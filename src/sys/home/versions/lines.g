@@ -19,7 +19,11 @@ fn expected files str, program str, out ref buffer byte -> bool = {
   for c in program[0..last] { push path (if c == 46 then byte 47 else c) }
   for c in ".g" { push path c }
   let f = if let found = sys.review.find files path then found else return true
-  let text = files[f.bytes.start..f.bytes.end]
+  said files[f.bytes.start..f.bytes.end] out
+}
+
+-- The same of one source file.
+fn said text str, out ref buffer byte -> bool = {
   var pos = 0
   while pos < text.len {
     var end = pos
@@ -27,10 +31,10 @@ fn expected files str, program str, out ref buffer byte -> bool = {
     let line = text[pos..end]
     pos = end + 1
     if line.len < MARK.len || !std.ap.equal line[0..MARK.len] MARK then continue
-    let said = line[MARK.len..line.len]
-    if said.len >= BEDROCK.len && std.ap.equal said[0..BEDROCK.len] BEDROCK then continue
-    if out.len + said.len + 1 > MAX then return false
-    for c in said { push out c }
+    let words = line[MARK.len..line.len]
+    if words.len >= BEDROCK.len && std.ap.equal words[0..BEDROCK.len] BEDROCK then continue
+    if out.len + words.len + 1 > MAX then return false
+    for c in words { push out c }
     push out 10
   }
   true
@@ -49,6 +53,11 @@ fn slot text str -> int, int = {
   }
   0, 0
 }
+
+-- The line feed that ends either one does not count.
+fn same want str, got str -> bool = matches (unended want) (unended got)
+
+fn unended text str -> str = if text.len > 0 && text[text.len - 1] == 10 then text[0..text.len - 1] else text
 
 fn matches want str, got str -> bool = {
   var i = 0

@@ -160,7 +160,7 @@ fn view pane ref files.Browser, w int = {
       ui.cutat (std.base58.encode plan.target.hash) look.colors.quiet ui.Start (ui.latin.medium ()) (11 * 64)
     }
     if plan.phase == Reading then ui.text "Checking saved drawings..." look.colors.quiet else if plan.phase == Finished then {
-      if plan.problem != std.fs.Ok then ui.para (if plan.attempted > 0 then "Refresh Personal to check the saved versions." else if plan.problem == std.fs.Unavailable then "Could not prepare this version. No drawings changed." else "Could not check Personal. No drawings changed.") look.colors.text
+      if plan.problem != std.fs.Ok then ui.para (if plan.attempted > 0 then "Refresh Personal to check the saved versions." else if plan.problem == std.fs.Unavailable then "Could not prepare this version. No drawings changed." else if plan.problem == std.fs.Busy then "Home is busy. Try again. No drawings changed." else "Could not check Personal. No drawings changed.") look.colors.text
       if plan.attempted > 0 || plan.stopped then {
         var summary = look.num "Updated " plan.updated
         data.add (ref summary) (look.num " of " (count plan))
