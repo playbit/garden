@@ -16,9 +16,9 @@ let THREAD_AUTHOR_MAX = 31 // the author's field of 32 bytes, NUL-terminated
 let THREAD_NAME: UInt32 = 1, THREAD_SUMMARY: UInt32 = 2, THREAD_AGENT: UInt32 = 3, THREAD_ACTIVITY: UInt32 = 4
 let THREAD_AGENT_MAX = 31 // the agent's name, as Home holds it
 let THREAD_ACTIVITY_MAX = 127 // a thread's activity, a line, as Home holds it
-let WHO_AGENT: UInt32 = 2, WHO_NOTE: UInt32 = 3
+let WHO_PERSON: UInt32 = 1, WHO_AGENT: UInt32 = 2, WHO_NOTE: UInt32 = 3, WHO_STOP: UInt32 = 5
 let threadStates = ["?", "branch", "open", "landed", "discarded"] // AGENT_THREAD_*
-let threadAuthors = ["?", "person", "agent", "note", "card"] // AGENT_WHO_*
+let threadAuthors = ["?", "person", "agent", "note", "card", "stop"] // AGENT_WHO_*
 
 struct ThreadInfo { // struct agent_thread
     let number: UInt32
@@ -368,7 +368,7 @@ func threadTestEnded(_ c: Connection, thread: UInt32, run: Int) throws -> TestRe
     for _ in 0..<600 {
         guard let r = try threadTestsRequest(c, thread, TESTS_RESULTS, run: run).records.first else { break }
         if r.ended { return r }
-        usleep(500_000)
+        try turnSleep(500_000)
     }
     throw Failure("run \(run) has not ended. garden_thread_tests says how it goes on. Do not start it again before it has a result")
 }

@@ -88,6 +88,7 @@ fn who w data.MessageAuthor -> std.gateway.Author = match w {
   data.Agent => std.gateway.AuthorAgent
   data.Note => std.gateway.AuthorNote
   data.Card => std.gateway.AuthorCard
+  data.Stop => std.gateway.AuthorStop
 }
 
 -- The thread's messages from q.first, q.max at most, each its number in
@@ -123,7 +124,7 @@ fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
 fn say g ref std.gateway.Gateway, q std.gateway.ThreadSay, text str = {
   use std.gateway std.ui
   let t = int q.thread
-  if t >= data.threads.len || data.threads[t].state == data.Branch || !views.open t || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote then {
+  if t >= data.threads.len || data.threads[t].state == data.Branch || !views.open t || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote || q.who == u32 gateway.AuthorAgent && data.stopped t then {
     done g gateway.MsgThreadSay (-1)
     return
   }

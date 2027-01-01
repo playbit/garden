@@ -337,7 +337,7 @@ type Shown = rec
 -- person's message waits until an agent's follows it in its thread, which
 -- the conversation says under it (sys.home.panel). The numbers are kept
 -- in the store of threads; 1 is none of them.
-type MessageAuthor = enum#u32 Person#0 | Agent#2 | Note#3 | Card#4
+type MessageAuthor = enum#u32 Person#0 | Agent#2 | Note#3 | Card#4 | Stop#5
 
 -- A message: its thread, who wrote it, the cell of a card, the author's
 -- name and its text, texts[offset..offset + len].
@@ -462,7 +462,7 @@ fn count t int -> int = {
 -- message still settles the turn when Home restores the conversation.
 fn answers m int -> bool = {
   let who = messages[m].who
-  if who != Note then return who == Agent || who == Card
+  if who != Note then return who == Agent || who == Card || who == Stop
   if !same messages[m].author "G model" then return false
   let s = text m
   real.starts s "The G model did not answer: " || same s "The G model was not asked: the llm cell's Channel refused the request, full or closed."
@@ -476,6 +476,26 @@ fn waiting t int -> int = {
     }
   }
   n
+}
+
+-- The person stops the agent's turn in thread t. The message settles the
+-- turn, so no agent takes it up again, and stays in the history.
+fn stopagent t int -> bool = {
+  if !post t Stop 0 "Home" "You stopped the agent here." then return false
+  save ()
+  true
+}
+
+-- Whether the person stopped the last turn and has asked for nothing since.
+-- What that agent still says or saves comes too late.
+fn stopped t int -> bool = {
+  var is = false
+  for m in 0..messages.len {
+    if messages[m].thread == t then {
+      if messages[m].who == Stop then is = true else if messages[m].who == Person then is = false
+    }
+  }
+  is
 }
 
 -- The ref thread t's changes are committed to: main and stable by their

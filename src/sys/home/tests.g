@@ -358,6 +358,9 @@ fn cancel = {
   std.ui.again ()
 }
 
+-- The person stopped the agent in thread t, which may wait for a run.
+fn leave t int = if job.number != 0 && here job.filesystem job.branch t then cancel ()
+
 fn take event opt versions.worker.Report = {
   reports = None
   child = None

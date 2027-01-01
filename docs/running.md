@@ -3429,6 +3429,27 @@ the end of the permission each stop a program that never ends. A run
 whose Home ended must be lost, and a new branch of the same name must have no
 permission.
 
+### Two agents at once
+
+`python3 tests/home-pair.py --out /tmp/pair` runs the
+[agent service](m6.md#concurrent-project-conversations) with two turns at once,
+with a stand-in for Claude Code that the test tells what to do. No model runs.
+It installs Garden and gives the permissions for three branches, and then runs
+three parts side by side, each on its own copy of that disk, in about four
+minutes:
+
+- `pair`: each agent must be refused at every tool with the other's
+  conversation, though both branches are open to agents. One then stays
+  silent while the other tests, asks the person something and goes on. Tests
+  of the same name keep their own results and budgets.
+- `stops`: **Stop** during a test, with one more request on its way, and
+  **Stop Agents** on the other branch. What comes late must be refused.
+- `ends`: the service is killed, the stand-in crashes and Garden halts in the
+  middle of a turn. Only a turn that had changed nothing may run again.
+
+`--granted <dir>`, outside the repository, keeps the disk with the permissions
+for the next run. `--part` runs one part.
+
 ### Garden's own tree as a project
 
 After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes

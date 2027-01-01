@@ -106,8 +106,8 @@ def scenario(shot):
     outline("Anna")
     wait('"Stop Agents"')
     shot("agents")
-    agent = agents.Agent(SimpleNamespace(name=home.NAME, profile=os.environ["GARDEN_PROFILE"]))
-    thread = next(t["number"] for t in agent("threads")["threads"] if t["origin"] == "Anna")
+    thread = agents.newest(garden)
+    agent = agents.Agent(SimpleNamespace(name=home.NAME, profile=os.environ["GARDEN_PROFILE"]), thread)
     agent.refused("the file's page in Home shows every version", "thread_file", thread=thread, path="notes.txt")
     assert agent("thread_file", thread=thread, path="same.txt")["text"] == "agreed\n"
     print("An agent was told that a person has to settle the file", flush=True)

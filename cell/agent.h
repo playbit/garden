@@ -348,6 +348,7 @@ struct agent_thread {
 #define AGENT_WHO_AGENT  2 /* an agent, through THREAD_SAY */
 #define AGENT_WHO_NOTE   3 /* a note of Home's, or one an agent adds through THREAD_SAY */
 #define AGENT_WHO_CARD   4 /* an action card: an action an agent asks the person to allow */
+#define AGENT_WHO_STOP   5 /* the person stopped the agent's turn here: nobody takes it up again */
 
 struct agent_thread_read {
     uint32_t thread;

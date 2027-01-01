@@ -476,7 +476,7 @@ fn cellname c Cell -> arr byte = {
 -- A thread's states, a message's authors, and what a Set changes.
 type ThreadState = enum#u32 ThreadBranch#1 | ThreadOpen#2 | ThreadLanded#3 | ThreadDiscarded#4
 
-type Author = enum#u32 AuthorPerson#1 | AuthorAgent#2 | AuthorNote#3 | AuthorCard#4
+type Author = enum#u32 AuthorPerson#1 | AuthorAgent#2 | AuthorNote#3 | AuthorCard#4 | AuthorStop#5
 type ThreadField = enum#u32 ThreadName#1 | ThreadSummary#2 | ThreadAgent#3 | ThreadActivity#4
 
 -- A text of a thread at most, either way: what one message holds beside

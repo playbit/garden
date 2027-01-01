@@ -65,7 +65,7 @@ fn conversation room int = {
         ui.key m
         if m == opening then {
           if over then note (data.text m) room else if started then note (whence m) room else waiting room
-        } else if who == data.Note then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
+        } else if who == data.Note || who == data.Stop then note (data.text m) room else if who == data.Card then card m wide else look.bubble (data.text m) (who == data.Person) wide
       }
     }
     if working then doing t room else if waits && !over && (started || opening < first) then waiting room
