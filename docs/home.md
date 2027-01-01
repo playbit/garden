@@ -2568,7 +2568,7 @@ folders, which is four of this tree today and three once it has more than
 review says that there is no room, and goes on with **Try Again** once one is
 closed.
 [How long a review takes](measurements/project-review-tree.md). In a Garden with
-2 GiB, memory ends a review before the 40 MiB do. This tree fits, and one with
+2 GiB, memory usually ends a review before the limits of Source do. This tree fits, and one with
 30 % more G would not, by [estimate](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree).
 
 **New Project...** on File Systems' page takes a name and opens the

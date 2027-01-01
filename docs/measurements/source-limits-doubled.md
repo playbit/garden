@@ -64,8 +64,9 @@ where before it took 60 % more. Source itself holds another 84 MiB for the
 quarter more fills it. At 277,000 bytes a day, 2.9 %, that is about nine days.
 The old limit of tokens would have ended such reviews at about the same time.
 
-In 2,048 MiB memory ends a review of any project well before the new limits
-do, and with 122 MiB less for it, sooner than before. Builds and imports have
+In 2,048 MiB memory ends a review of projects like these two before the new
+limits do, and with 122 MiB less for it, sooner than before. One with very
+many small files reaches the limit of namespaces first. Builds and imports have
 the room that the limits give.
 
 These ran on 2027-01-01. *Before* is `92a3d4600` and *after* is `232001bca`. Both have
