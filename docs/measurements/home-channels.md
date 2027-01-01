@@ -110,12 +110,12 @@ project's cell runs.
 - **All of it at one moment.** A model turn during a run, an agents' test, the
   account, a hosted test and the page of a saved theme make 121 into 142. Two
   brief uses can fall on the same moment, by reading the source. Starting a
-  program from its hash holds 2 and trying closed drawings with another Sketch
-  holds 3. That is 147.
+  program from its hash holds 2, preparing another Sketch to try holds 2 and
+  trying closed drawings with it holds 3. That is 149.
 - **Keep Offline.** No drawing in these boots had its program kept. By reading
   the source Home holds 1 from the first time it asks init about one
   (`sys.home.devices`), and 1 more for each answer that it waits for, a check
-  and a Keep Offline. That makes 150 in all, or 144 without the peer port, as
+  and a Keep Offline. That makes 152 in all, or 146 without the peer port, as
   init has it today. Other brief uses may have been missed.
 
 ## Why both changes
@@ -136,7 +136,9 @@ to spare for changes to the runtime. With 96 records 48 KiB left about 3.8 KB.
 | The same in the fullest Home, 28 coroutines | 336 KiB |
 
 The reserve counts toward a cell's share. A page of it is resident only once
-touched.
+touched. A coroutine whose stack is erased when it ends erases the reserve too,
+which was not measured. Garden's own programs are built natively since January 1
+(playbit/garden#1084), so this holds for each of them.
 
 Holding fewer alone would mean two or three fewer for each drawing as well.
 Those are the two ends of its window, its two request channels and the relay
