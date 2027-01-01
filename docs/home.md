@@ -2456,17 +2456,20 @@ project has no other branch.
 **New Conversation...** asks what to change. Home starts a branch from what Main
 has saved, names it after the first words, and puts the message into its
 conversation. A number tells two branches with the same words apart, and
-**Rename...** on the branch's page gives another name. It lets no agent in. The
+**Rename...** on the branch's page gives another name. Everyone who has a
+shared project sees the name, and the prompt says so. The message stays on this
+computer. If the prompt is canceled while the project makes the branch, the
+message waits unsent in its conversation. It lets no agent in. The
 button is in **Work**, where it means the project of the first row and says
 which, on a project's page and on Main's.
 
 ```mermaid
 flowchart LR
-  B["Ben: draw a cloud."] --> N["New Conversation... in Weather"]
-  N -->|"Main at M7, name: draw a cloud"| P["the project's cell"]
+  B["Ben: draw a cloud"] --> N["New Conversation... in Weather"]
+  N -->|"Main at M7, name: Draw a cloud"| P["the project's cell"]
   P -->|branch 4| H["Home"]
-  H -->|"draw a cloud."| T["the conversation of branch 4"]
-  T --> W["Work: Weather / draw a cloud"]
+  H -->|"draw a cloud"| T["the conversation of branch 4"]
+  T --> W["Work: Weather / Draw a cloud"]
 ```
 
 ##### Agents in a project's branch

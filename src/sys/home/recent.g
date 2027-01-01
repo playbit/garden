@@ -60,13 +60,16 @@ fn before a Row, b Row -> bool = if a.need != b.need then u32 a.need > u32 b.nee
 -- Main is where work ends, so it has a row only while somebody speaks there
 -- or the project has no branch yet.
 fn listed v int -> bool = {
-  if views.all[v].source != views.PERSONAL || views.exact v || views.all[v].closed || !views.granted v then return false
+  if !branch v then return false
   if views.all[v].selector.branch != std.fs.MAIN || views.spoken v > 0 then return true
   for i in views.PERSONAL + 1..views.all.len {
-    if i != v && !views.all[i].closed && std.ap.equal (views.filesystem i) (views.filesystem v) then return false
+    if i != v && branch i && std.ap.equal (views.filesystem i) (views.filesystem v) then return false
   }
   true
 }
+
+-- A branch that somebody can still save in, and no revision or review.
+fn branch v int -> bool = views.all[v].source == views.PERSONAL && !views.exact v && !views.all[v].closed && views.granted v
 
 fn read v int -> Row = {
   let t = views.thread v
@@ -88,7 +91,7 @@ fn says r ref Row -> buffer 128 byte = {
       let text = data.text r.last
       var end = 0
       while end < text.len && text[end] != 10 { end = end + 1 }
-      data.add128 (ref out) text[0..look.fit text (min end (128 - out.len))]
+      data.add128 (ref out) text[0..look.fit text[0..end] (128 - out.len)]
     }
   }
   out

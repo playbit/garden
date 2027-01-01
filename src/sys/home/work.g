@@ -61,7 +61,7 @@ const DRAFTS int = data.THREADS_MAX + files.BROWSERS + views.LIMIT
 global drafts arr DRAFTS Draft
 
 fn composer pane ref files.Browser -> ref Draft = {
-  if views.talk pane.place.id then return ref drafts[data.THREADS_MAX + files.BROWSERS + (views.node pane.place.id).view]
+  if views.talk pane.place.id then return draft (views.node pane.place.id).view
   let t = thread pane.place.id
   ref drafts[if t == data.MAIN then data.THREADS_MAX + frame.FILES - pane.window else t]
 }
@@ -106,13 +106,18 @@ fn submit pane ref files.Browser = {
   ui.again ()
 }
 
--- A new branch's conversation with the words that it was made for. What
--- cannot be kept stays in the box, with the reason.
-fn open pane ref files.Browser, v int, text str = {
-  files.reveal pane (views.conversation v)
-  let d = composer pane
+fn draft v int -> ref Draft = ref drafts[data.THREADS_MAX + files.BROWSERS + v]
+
+-- A new branch's conversation begins with the words that it was made for.
+-- Words that are not sent, or that cannot be kept, wait in the message box.
+fn begin v int, text str, send bool = {
+  let d = draft v
+  trim d.note
+  if send then {
+    if views.say v text then return
+    d.note = data.refusal
+  }
   let _ = std.ui.set (ref d.field) d.text text
-  submit pane
 }
 
 fn reply pane ref files.Browser = {

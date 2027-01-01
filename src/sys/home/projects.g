@@ -292,7 +292,8 @@ fn result s ref std.fs.Session, events wchan Event, project int, folder std.fs.T
 -- prompt with ticket waits, and editing that one of an agent's is. stale
 -- says that the last look failed, and partial that Home had no room for
 -- every branch. more collects that during a look. bare says that a new
--- project's first files could not be saved.
+-- project's first files could not be saved. words is the message that the
+-- branch under way is made for, and empty for any other order.
 type Project = rec
   name buffer 64 byte,
   filesystem arr 16 byte,
@@ -310,6 +311,7 @@ type Project = rec
   heard bool,
   window int,
   ticket int,
+  words buffer 255 byte,
   more bool,
   stale bool,
   partial bool,
@@ -748,6 +750,7 @@ fn order i int, o Order, window int, ticket int -> bool = {
     p.acting = true
     p.window = window
     p.ticket = ticket
+    trim p.words
   }
   p.looked = monotime ()
   true
@@ -927,7 +930,7 @@ fn busy v int -> bool = {
 }
 
 fn warning action files.Action, v int -> str = match action {
-  files.NewTalk => if unsaved v then "It gets a branch of its own, from the last save here. Text not saved yet stays in its window." else "It gets a branch of its own, so what is here stays as it is until a review puts the change in."
+  files.NewTalk => if !local v then "It gets a branch of its own, named after your first words. Everyone who has this project sees that name." else if unsaved v then "It gets a branch of its own, from the last save here. Text not saved yet stays in its window." else "It gets a branch of its own, so what is here stays as it is until a review puts the change in."
   files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
   files.KeepVersion => if local v then "It becomes this file's text. The other versions stay in the project's history." else "It becomes this file for everyone who has this project. The other versions stay in the project's history."
   files.ShareProject => "That Garden can then have this whole project with its history, and change everything in it."
@@ -993,6 +996,7 @@ fn brief filesystem arr 16 byte, text str -> buffer 64 byte = {
     if words.len > 0 || b != 32 then push words (if b == 47 || b < 32 then 45 else b)
   }
   if words.len == 0 then return words
+  if words[0] >= 97 && words[0] <= 122 then words[0] = words[0] - 32
   var name = words
   for n in 2..views.LIMIT + 2 {
     if !taken filesystem name then break
@@ -1041,6 +1045,7 @@ fn submit pane ref files.Browser, action files.Action = {
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
   if action != files.NewTalk then data.add (ref o.name) text
   asks pane i o
+  if action == files.NewTalk && waits pane i then for b in text { push all[i].words b }
 }
 
 fn refusal status std.fs.Status -> str = {
@@ -1060,12 +1065,19 @@ fn refusal status std.fs.Status -> str = {
 
 -- Home stays where it is while a prompt is open. A refused choice between
 -- versions was between others than the page shows now, so its prompt ends.
+-- The branch is there even if the person took the prompt away. Then the
+-- words wait in its message box.
 fn answered i int, status std.fs.Status, made int = {
   use std.fs std.ui
   let p = ref all[i]
   let pane = files.bywindow p.window
   ui.again ()
-  if pane.ticket != p.ticket || pane.editing == files.Browse then return
+  let waited = pane.ticket == p.ticket && pane.editing != files.Browse
+  let words = p.words
+  let v = if made == 0 then -1 else views.find { filesystem = p.filesystem, branch = made }
+  if words.len > 0 && status == fs.Ok && v > 0 then home.work.begin v words waited
+  if !waited then return
+  if words.len > 0 && status == fs.Occupied then return tell pane "Another branch got this name first. Press Start again."
   if status == fs.Full && made != 0 && (pane.editing == files.NewBranch || pane.editing == files.NewTalk) then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
   if status == fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
   let chose = pane.editing == files.KeepVersion
@@ -1075,12 +1087,11 @@ fn answered i int, status std.fs.Status, made int = {
   }
   if status != fs.Ok then return tell pane (refusal status)
   if chose then launch.note pane.window ""
-  let talks = pane.editing == files.NewTalk
-  let v = if pane.editing != files.NewBranch && !talks then 0 else views.find { filesystem = p.filesystem, branch = made }
-  if v < 0 then return tell pane "The branch was made. Home will show it when it can."
+  let forks = pane.editing == files.NewBranch || pane.editing == files.NewTalk
+  if forks && v < 0 then return tell pane "The branch was made. Home will show it when it can."
   pane.editing = files.Browse
   if frame.front () == p.window then ui.letgo ()
-  if v > 0 && talks then home.work.open pane v pane.input[0..pane.field.len] else if v > 0 then files.reveal pane (views.top v)
+  if forks then files.reveal pane (if words.len > 0 then views.conversation v else views.top v)
 }
 
 const NOTHING str = "This link leads to nothing you can open. The branch may be closed, or you may not have access."
