@@ -52,7 +52,6 @@ type Counts = rec
   listed int,
   files int,
   bytes int,
-  defined int,
   tries int,
   retries int
 
