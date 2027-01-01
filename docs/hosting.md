@@ -81,7 +81,7 @@ request had no effect.
 | 2 | no such allocation or launch of this account | 8 | the worker is over |
 | 3 | the request ID was used with other values | 9 | the worker had its one launch |
 | 4 | the parent is full, or the peer stream has its one client | 10 | the worker is not ready |
-| 5 | the account has all the workers it may have at once, or had all it may in 24 hours. Or the allocation has all its launches. A named instance gives it also while 16 launches are running, and takes more when one ends | | |
+| 5 | the account has all the workers it may have at once, or had all it may in 24 hours. Or the allocation has all its launches, or has answered all the requests it may. A named instance gives it also while 16 launches are running, and takes more when one ends | | |
 
 Another account's allocation gets 2, like one that never was.
 
@@ -121,8 +121,9 @@ An ended worker leaves less than 1 MB, for `retain` seconds and up to an hour
 more. So those of one account take at most `daily` MB for each day or part of
 one in `retain` + `seconds` + 1 hour: with 100 a day, one day of `retain` and
 ten minutes of `seconds`, 200 MB. Running ones come on top. The ledger keeps
-less than 2 KB for each allocation for good. Each launch in a
-named instance adds 10 KB for that time, of which 1.2 KB stay for good.
+less than 2 KB for each allocation for good. An allocation of a named instance
+adds 10 KB for each launch for that time. Of a launch 1.2 KB stay for good, and
+0.2 KB of each request that it answered. At the most that is 11 MB and 1.5 MB.
 
 **Usage** is the reservation from ready to the end of service: vCPU-milliseconds
 and memory byte-seconds. The time a worker takes to start and to stop is not
@@ -151,7 +152,8 @@ nobody needs it. An allocation is one stretch of it being up.
   waits for that and then starts a new one. The account's limits hold for every
   wake. So an account whose instance wakes often needs a `daily` to match, or its
   owner waits for what is stored there. One that is left to stop by
-  itself after 30 seconds can wake at most 2,880 times a day.
+  itself after 30 seconds can wake at most 2,880 times a day. One
+  allocation answers 1,024 requests. `LIST` names it too, and leaves no record.
 - **Stop** is `RELEASE`, its deadline, or the end of its last work. It halts in
   order, which flushes its store. Nothing wakes it but an `ACQUIRE`.
 - **Stopped** it has no allocation that is held, so there is no VM and no use to

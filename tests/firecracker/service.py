@@ -1247,6 +1247,13 @@ def joins(bench):
     c, b = wake(bench, one := request())
     check("and the next wake is the last of the day", b.id != a.id, b)
     check("which others can still join", c.acquire(request(), system=b"mine")[1].id == b.id, "")
+    with contextlib.closing(sqlite3.connect(bench.home / "ledger", timeout=10)) as db, db:
+        db.executemany("INSERT INTO requests VALUES (?, ?, 'small', 'mine', 120, ?)",
+                       [(ALICE, request(), b.id) for _ in range(1021)])
+    got = together(*[lambda: Client(bench).acquire(request(), system=b"mine") for _ in range(4)])
+    check("up to 1,024", sorted(r for r, _ in got) == [OK, E_LIMIT, E_LIMIT, E_LIMIT], got)
+    check("one of them can ask again", c.acquire(one, system=b"mine")[1].id == b.id, "")
+    check("and the list names it", b.id in [d.id for d in c.ask(LIST)[1]], "")
     c.release(b)
     check("one that stopped does not wake again that day", c.acquire(request(), system=b"mine") == (E_LIMIT, None), "")
     bench.age(a, 24 * 3600_000)
