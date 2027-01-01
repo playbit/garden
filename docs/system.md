@@ -165,6 +165,12 @@ arbitrary capabilities between revisions.
 ### D0. One change through Garden alone
 
 **First daily use, toward [M14](project.md#6-milestones-after-m0).**
+Start in [Home's project window](home.md#daily-work-in-a-project) on the
+[installed Garden](source_plan.md#the-installed-development-garden).
+Keep the conversation, change, run and decision together. The Mac may
+still host the VM and an agent process. A person should be able to finish
+this work without a separate chat app.
+
 I give an agent a branch of Garden and ask it to fix a bug in `std.fs`.
 It reads the design, writes a failing regression test, fixes the bug,
 runs the affected tests and submits the change for review. I can open
@@ -188,7 +194,8 @@ flowchart LR
   C -->|Output and exact completion| T
   B -->|Base and proposed revision| R[Review]
   T -->|Results for that revision| R
-  R -->|Approved changes| X[Git export]
+  R -->|Person accepts exact result| M[Project Main]
+  R -.->|While GitHub holds upstream| X[Integration checkout]
 ```
 
 Preparing Hello should still fit after I add a game too large to
@@ -749,8 +756,9 @@ Each entry with owners caches its reachable bits, computed at first
 acquisition. At last release, combine the remaining sets and drop images
 outside that union. Retain the immutable B values and direct indexes
 until all entries are idle. A new root owner can restore missing images
-after an exact table match. An image owns frozen bytes and any asset
-table, shared across selections. Two non-owning indexes find candidates
+after an exact table match. An image owns frozen bytes, any asset table
+and the runtime artifact of a program that is not linked against
+Bedrock's own, shared across selections. Two non-owning indexes find candidates
 by digest. Neither can resolve a code hash for a caller.
 
 **Start.** Keep `prog T` as the 32-byte code identity and preserve

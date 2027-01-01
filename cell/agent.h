@@ -45,8 +45,10 @@ struct agent_header {
                       /* SYS_E_INVALID for a piece out of order, INIT_E_TOOBIG, SYS_E_FULL */
 /* A struct agent_start, optionally with zero hash and a source_request
  * (BUILD, LINK, optionally BUILD_PINNED) appended. The gateway links and starts in one turn.
- * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR
- * on failure, then DONE with the cell's index or the negative start error. */
+ * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR,
+ * then DONE with the cell's index or the negative start error. SOURCE_ERR
+ * after STARTED says that the program could not be saved whole, and without
+ * STARTED why the start failed. */
 #define AGENT_START       11
 #define AGENT_START_WATCH 64 /* reserve one COMPLETED after STARTED and DONE */
 #define AGENT_FORGET      39 /* runner only: agent_target, relinquish a wait without stopping */
@@ -191,7 +193,7 @@ struct agent_target {
 #define AGENT_THREAD_MESSAGE 120 /* a struct agent_thread_message, then its text */
 /* A struct agent_thread_file, then a LIST's name or a READ's bytes. */
 #define AGENT_THREAD_FILE 130
-/* A struct agent_thread_test, the program's name and its text. */
+/* A struct agent_thread_test, the program's name, paths and its text. */
 #define AGENT_THREAD_TEST 131
 
 /* What the gateway tells the home unasked, between the answers to its
@@ -487,9 +489,11 @@ struct agent_thread_test {
     uint8_t  input[32];    /* SHA-256 of the files that were built, zeros before that */
     uint8_t  base[32];     /* the revision that it and Main share, zeros before that */
     uint32_t flags;        /* AGENT_TEST_PASSED and the rest */
-    uint32_t name_size;    /* of the program's name, which the text follows: what the */
-                           /* program printed, what is wrong with the source, or why */
-                           /* there is no result */
+    uint32_t name_size;    /* of the program's name. The paths follow it, and then the text: */
+                           /* what the program printed, what is wrong with the source, or */
+                           /* why there is no result */
+    uint32_t unformatted;  /* how many G files `lang fmt` would change. No verdict depends on it */
+    uint32_t paths_size;   /* of their paths in the project, a line each, as many as fit */
 };
 #define AGENT_TEST_BUILDING 1
 #define AGENT_TEST_RUNNING  2
@@ -513,6 +517,7 @@ struct agent_thread_test {
 #define AGENT_TEST_MESSAGE_MAX   1024
 #define AGENT_TEST_MESSAGE_LINES 12 /* and no other character that breaks a line or turns it */
 #define AGENT_TEST_OUTPUT_MAX    2048
+#define AGENT_TEST_PATHS_MAX     512
 
 #define AGENT_TESTS_DENIED   (-321) /* the person does not let agents run tests here */
 #define AGENT_TESTS_STALE    (-322) /* the branch is no longer at that revision */
@@ -553,7 +558,7 @@ _Static_assert(
         <= SYS_MSG_MAX,
     "a THREAD_FILES is one message of the home's Channel");
 _Static_assert(sizeof(struct agent_thread_tests) == 48, "a THREAD_TESTS is 48 bytes and its texts");
-_Static_assert(sizeof(struct agent_thread_test) == 120, "a THREAD_TEST is 120 bytes and its texts");
+_Static_assert(sizeof(struct agent_thread_test) == 128, "a THREAD_TEST is 128 bytes and its texts");
 _Static_assert(sizeof(struct agent_source_changed) == 72, "a SOURCE_CHANGED is 72 bytes");
 _Static_assert(
     sizeof(struct agent_thread_say) <= sizeof(struct agent_thread_message)

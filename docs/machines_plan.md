@@ -411,12 +411,32 @@ The guest NIC uses NAT and today's QUIC cell only connects out.
 
 ### 2.6 Playbit's cloud
 
-[Home runs one test](home.md#hosted-workers) on a disposable worker. It
+[Home runs one test](home.md#hosted-workers) on a disposable worker in the
+[integration test](../tests/hosted-ap.py). It
 shows the acting account, size and maximum duration. The worker appears
 in Instances and in another authorized Home. The result stays in my
 project after the worker goes away, with the usage that was recorded.
-Record it now. Collect no payment. Named instances, other programs and
-a local owner of the same grant are still design.
+Record it now. Collect no payment. The provider also supports a
+[configured named instance](hosting.md#a-named-instance). The production
+service and a choice of arbitrary branch tests in Home remain open.
+
+**First useful hosted run.** Today [Home's keeper](../src/sys/home/workers.g)
+builds `tests.hello.main` locally at the graph's main root and uploads it.
+Qualify that path from an installed Home through an admitted AP stream
+to one internal Nitro parent. The [Graviton runs](measurements/hosted-graviton.md)
+and the local AP fixture exercise different parts of this path. Verify the
+AP-to-provider connection, account isolation, quotas, recorded usage,
+lost replies, independent expiry and teardown before offering it to others.
+
+Then let a person run the same [project test](home.md#agents-in-a-projects-branch)
+locally or on a Playbit worker. Show the destination, inputs leaving the
+instance, acting account and budget before sending. Local stays usable
+offline. Editing or running locally grants no hosted use. Pin the same
+program, assets, expected output and revision. Keep the verdict and
+usage beside that revision in the existing review, even after another
+save. Compare time and local CPU from edit to result. Move compilation
+to the worker for batches and measure cold, unchanged and one-edit runs.
+Avoid a separate cloud-only test command, project or result format.
 
 Computing is a resource a program can be given. The provider supplies
 a machine, the account authorizes its use and the program runs by the
@@ -528,7 +548,9 @@ worker let the supervisor that admits work track the lifetime of
 workloads and their descendants. Its own management loop and gateway must not
 keep an empty machine running. Use existing completion and cleanup
 events. Avoid scanning all cells, guessing from labels or adding a
-Bedrock timer. An arbitrary root without a reliable empty signal needs
+Bedrock timer. The [first provider](hosting.md#a-named-instance) asks for the
+live cells when its last launch ends and once more before it stops, and every
+second while a program lives that it does not watch. An arbitrary root without a reliable empty signal needs
 explicit shutdown or expiry.
 
 ```mermaid
@@ -695,10 +717,9 @@ parallel, using fixtures at the boundaries.
    from G. Prove account attribution, revocation and isolated failure
    while discovery, Source, replication and upload remain usable.
 2. **Provider.** Exercise [allocation and accounting](#recording-usage)
-   on one parent. [Disposable workers with a hard deadline](hosting.md) are there.
-   Test [automatic stop and wake](#stopping-an-empty-instance) on one
-   named fixture, including simultaneous starts, a held store, failed
-   boot, an idle live cell and zero compute use while stopped.
+   on one parent. [Disposable workers with a hard deadline](hosting.md) and
+   [automatic stop and wake](hosting.md#a-named-instance) of one named
+   fixture are there. A parent with Nitro has not run either.
 3. **Garden.** From Home request, inspect and release a small worker.
    A second client can see it. Switching account cannot retarget an
    action. Grant a test tool just the work it needs. Show recorded

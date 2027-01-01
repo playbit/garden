@@ -92,8 +92,18 @@ enum source_ap_op {
 #define SOURCE_DERIVE       35 /* name, base: SHA256 of the selected file frames, text (CHUNK) */
 #define SOURCE_REVIEW       36 /* base: SHA256 of the text, text (CHUNK): a source_review */
 #define SOURCE_KINDS        36
-/* DERIVE with LINK installs nothing. OUT is the linked binary's hash, as BUILD
- * with LINK returns, which the START of the same gateway turn runs. */
+/* DERIVE with LINK installs nothing. Its last PART or DONE has one OUT, the
+ * linked binary's hash, as BUILD with LINK returns, which the START of the
+ * same gateway turn runs. Once the files are checked, a PART of its own has an
+ * OUT before that: a struct source_unformatted, then size bytes of paths, a
+ * line each. They are G files whose bytes are not what `lang fmt` writes. */
+struct source_unformatted {
+    uint32_t count; /* every such file, also those that size has no room for */
+    uint32_t size;
+};
+/* A test's result keeps them beside the program's name and output, and Home
+ * gets that from another cell in one message (SYS_MSG_MAX). */
+#define SOURCE_UNFORMATTED_MAX 512
 
 /* The other messages, outside the kinds: the gateway's answer to a PART,
  * a struct source_request with every other field zero; the source cell's
@@ -200,7 +210,9 @@ _Static_assert(sizeof(struct source_import_chunk) == 40, "import chunk header");
  * and holds nothing afterwards. The text is this header, each set's
  * source_file frames as DERIVE takes them and the picks, 32-byte keys of
  * the conflicts that take the source's side. A selected file other than
- * G names its path alone: its bytes are the caller's to compare.
+ * G names its path alone: its bytes are the caller's to compare. After the
+ * base's set, a file with the bytes that the base has by that path can leave
+ * them out. Its len is then SOURCE_ABSENT.
  *
  * OUT is the items, about the candidate supplied or the one planned here.
  * A plan's changed files come among them, in path order.

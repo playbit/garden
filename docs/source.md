@@ -165,7 +165,7 @@ flowchart LR
   of them; `put` takes several at once, an import takes a file of
   `src/` whole (section 7), and the compiler's tests stay single files.
 - **A program** is a function used as a root, named by its full name,
-  and everything that function reaches: `lang build src
+  and everything that function reaches: `tools/build-app.sh
   tests.hello.main`. The compiler stays whole-program (docs/lang.md 1);
   the whole is what the root reaches in the tree.
 - A program check rejects [raw code](lang.md#raw-code) in every package.
@@ -285,7 +285,7 @@ The CLI captures ordinary files under DIR twice, refusing links, hidden
 components, duplicate paths or changes. The revision digest covers the
 selected relative paths and exact bytes including bindings, in bytewise
 path order. Hash the concatenated [source_file](../cell/source.h) records
-with SHA-256, including zero padding to eight bytes. The 20 MiB limit
+with SHA-256, including zero padding to eight bytes. The 40 MiB limit
 includes framing. Source verifies the digest before interpreting the
 records. A caller can require a known digest with `--revision`. The
 two reads can detect races but cannot make a live filesystem snapshot.
@@ -341,8 +341,26 @@ review reports both again. A decision for one side of a conflict or a
 whole file stands once the candidate has that side's text, unless both
 sides have the same text. Compiling or running a candidate settles
 nothing. A candidate with errors, or text that is not G, stays editable.
-[sys.review](../src/sys/review.g) compares files that Source does not
-read by their whole bytes.
+Its error is a question of its own, which a person can answer for exactly
+the files that the candidate has. That is how a project can be reviewed whose
+build makes some of its G, as [Garden's own](home.md#several-versions-of-one-project) does.
+
+Source gets the G files and `bindings` of the folder that has `bindings`,
+`src` or the whole project, and the names of the other files there that a
+constant uses. [sys.review](../src/sys/review.g) compares everything else by
+the SHA-256 of its bytes. The four revisions of one review are mostly the same
+files. The filesystem says so by file and revision, so a text that several
+have is read and held once. Source gets the base's texts, and of the others
+what differs from the base.
+
+```mermaid
+flowchart LR
+  B["Base<br/>3,715 files"] -->|"G under src"| R["Texts read"]
+  T["Target"] -->|"only files with another revision"| R
+  C["Source and candidate"] -->|"only files with another revision"| R
+  B & T & C -->|"SHA-256 of each other file"| W["Compared whole"]
+  R -->|"base in full, then what differs"| S["Source"]
+```
 
 **What follows from an edit** is told apart from the edit. Ben changes
 `ACCENT`. Nobody edits `HIGHLIGHT`, and it changes color too. Anna writes
@@ -452,11 +470,10 @@ flowchart LR
   input or file, and `sys.review.branch.stopped_in` the side to settle the
   file on. Nothing joins the candidate then.
 - **Merging the same revision again** finds that the target has it.
-- **The result can run first.** `branch.whole` is the candidate as it was
-  read for judging, artwork included. Home
-  [starts a preview](m6.md#running-files-that-home-sends) from those bytes,
-  so a later save changes neither what is judged nor what runs, until the
-  next `look`. Running settles nothing and leaves Main alone. Source names
+- **The result can run first.** Home
+  [starts a preview](m6.md#running-files-that-home-sends) from one exact
+  revision of the candidate, as of any other branch, so a later save does not
+  change what runs. Running settles nothing and leaves Main alone. Source names
   the candidate's programs that a window can run in `sys.review.programs`.
 
 Two computers that are apart when each starts the project's first review
@@ -737,9 +754,9 @@ store from boot to boot and the same tree in every Garden.
   | a name | 64 bytes | `NAME_MAX_BYTES`; one length byte in a namespace object |
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
-  | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 12 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 12 MiB |
-  | a tree's tokens | 3,145,728 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
+  | namespaces a tree | 2,047 | `NS_MAX` less an entry that is not used. The root is one of them. A lookup scans them |
+  | a tree's text, as full forms | 24 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 24 MiB |
+  | a tree's tokens | 6,291,456 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -968,7 +985,7 @@ SHA-256 of the complete stream. Source holds one partial transfer in
 private Memory. Each nonfinal piece returns `SOURCE_CONTINUE` and leaves
 the graph untouched. Verify the final digest before import.
 A new transfer can replace an abandoned one. A writer whose offset or
-digest no longer matches must restart its transfer. The 20 MiB framed limit
+digest no longer matches must restart its transfer. The 40 MiB framed limit
 covers the canonical tree, namespace paths, binary digests and framing.
 For bound definitions the compiler budgets two extra bytes per token.
 That covers backticks on an identifier or a space after `--` in an old
@@ -1388,7 +1405,10 @@ and exit processing.
 2. Stop that slot and incarnation. Drop temporary heap and store grants
    before waiting for exit. Reopen committed data after the writer closes.
    Even the same hash gets a new incarnation and the requested wiring.
-3. Only after successful wiring, pin the requested hash as `app/<label>`.
+3. Only after successful wiring, pin `app/<label>` to the
+   [saved program](store.md#saved-programs). A start by the hash of a binary
+   that this label did not save pins those bytes alone. A program that could not be saved whole is
+   pinned by the requested hash, and the reply says so.
    If final allocation or wiring fails after retirement, the label stays
    idle and the previous pin stands. Exit and orderly reboot preserve the
    pin. Explicit unpin releases it.

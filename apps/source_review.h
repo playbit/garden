@@ -15,6 +15,7 @@ const uint32_t cell_stack_count = REVIEW_STACKS;
 static struct {
     char*              slots;
     struct edit_group* group;
+    uint8_t*           whole; /* the sets after the base's */
     uint8_t*           frames;
 } review_work;
 static struct unit      review_units[3];
@@ -41,11 +42,83 @@ static void review_room(void) {
     size_t group = (sizeof(struct edit_group) + 15) & ~(size_t)15;
     char*  at = cell_stack_base(REVIEW_WORK);
     cell_assert(
-        3 * review_slot_bytes() + group + SOURCE_IMPORT_MAX + REVIEW_BOUND_MAX
+        3 * review_slot_bytes() + group + 4 * (size_t)SOURCE_IMPORT_MAX + REVIEW_BOUND_MAX
         <= SYS_DATA_STACK_SIZE);
     review_work.slots = at;
     review_work.group = (void*)(at + 3 * review_slot_bytes());
-    review_work.frames = (uint8_t*)review_work.group + group;
+    review_work.whole = (uint8_t*)review_work.group + group;
+    review_work.frames = review_work.whole + 3 * (size_t)SOURCE_IMPORT_MAX;
+}
+
+/* ---- what the base has too ------------------------------------------------ */
+
+/* A frame whose bytes are the base's, at the start of f. */
+static bool review_shared(struct files f, struct source_file* h) {
+    if (f.len < sizeof *h)
+        return false;
+    memcpy(h, f.at, sizeof *h);
+    return h->len == SOURCE_ABSENT && h->path_len && h->path_len <= SOURCE_PATH_MAX
+        && h->path_len <= f.len - sizeof *h && !memchr(f.at + sizeof *h, 0, h->path_len);
+}
+
+static uint32_t review_shared_bytes(const struct source_file* h) {
+    return ((uint32_t)sizeof *h + h->path_len + 7) & ~7u;
+}
+
+/* The base's next frame if it has this path. Both sets are in path order,
+ * which directory_read checks later, so what was passed is never needed. */
+static bool review_base_frame(
+    struct files* base, const uint8_t* path, uint32_t path_len, struct files* frame) {
+    while (base->len) {
+        struct files       f = *base;
+        struct source_file h;
+        char               name[SOURCE_PATH_MAX + 1];
+        const char*        bytes;
+        if (!next_file(&f, &h, name, &bytes))
+            return false;
+        uint32_t n = h.path_len < path_len ? h.path_len : path_len;
+        int      r = memcmp(name, path, n);
+        if (!r)
+            r = (h.path_len > path_len) - (h.path_len < path_len);
+        if (r > 0)
+            return false;
+        *frame = (struct files){ base->at, base->len - f.len };
+        *base = f;
+        if (!r)
+            return true;
+    }
+    return false;
+}
+
+/* A set with the base's bytes put back, in memory of its own. The caller
+ * checks the frames. SYS_E_INVALID when the base has no such file, and
+ * SYS_E_FULL when the whole would exceed the import limit. */
+static int64_t review_whole(struct files base, struct files* set, uint8_t* out) {
+    uint32_t     used = 0;
+    struct files f = *set;
+    while (f.len) { /* Bound: each turn takes a frame */
+        struct source_file h;
+        struct files       frame = f;
+        if (review_shared(f, &h)) {
+            uint32_t size = review_shared_bytes(&h);
+            if (size > f.len || !review_base_frame(&base, f.at + sizeof h, h.path_len, &frame))
+                return SYS_E_INVALID;
+            f.at += size;
+            f.len -= size;
+        } else {
+            char        path[SOURCE_PATH_MAX + 1];
+            const char* bytes;
+            if (!next_file(&f, &h, path, &bytes))
+                return SYS_E_INVALID;
+            frame.len -= f.len;
+        }
+        if (frame.len > SOURCE_IMPORT_MAX - used)
+            return SYS_E_FULL;
+        memcpy(out + used, frame.at, frame.len);
+        used += frame.len;
+    }
+    *set = (struct files){ out, used };
+    return 0;
 }
 
 /* ---- readings ------------------------------------------------------------ */
@@ -414,6 +487,14 @@ static int review(struct graph* g, const struct source_request* q, struct files 
     if (h.reserved || f.len != 32 * h.picks || (h.sets[SOURCE_REVIEW_CANDIDATE] && h.picks))
         return SYS_E_INVALID;
     review_room();
+    for (uint32_t i = 1; i < 4; i++) {
+        int64_t status = review_whole(
+            p.sets[0], &p.sets[i], review_work.whole + (i - 1) * (size_t)SOURCE_IMPORT_MAX);
+        if (status == SYS_E_FULL)
+            out_put(g->err, "source: a revision exceeds the import limit\n");
+        if (status)
+            return (int)status;
+    }
     if (!graph_begin(g))
         return graph_end(g, 2);
     static const char* const sides[] = { "base", "target", "source", "candidate" };
@@ -541,7 +622,15 @@ static uint32_t review_reach(
     const char*        bytes;
     closure.entries = NULL;
     closure.count = 0;
-    while (f.len && next_file(&f, &h, path, &bytes)) {
+    while (f.len) {
+        /* The base's own bindings reach what a set that shares them does. */
+        if (review_shared(f, &h) && review_shared_bytes(&h) <= f.len) {
+            f.at += review_shared_bytes(&h);
+            f.len -= review_shared_bytes(&h);
+            continue;
+        }
+        if (!next_file(&f, &h, path, &bytes))
+            break;
         if (strcmp(path, "bindings"))
             continue;
         graph_model_clear(g->m);

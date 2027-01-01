@@ -26,8 +26,10 @@ EXPORT = hello.BUILD / "export"
 # so keep_slices loses what it borrowed. The exporter refuses a coroutine that
 # returns a buffer, as in await_bench and await_results, or any number but an
 # int, as in await_numbers. build_early_results has such a coroutine too.
-# entry.py runs all but await_bench.
-SOURCE_ONLY = {"lang.build_early_results", "src.tests.keep_slices.main", "src.tests.await_bench.main",
+# It also refuses the buffers of build_init_values and build_slice_elements
+# and the channels of build_task_message. entry.py runs all but await_bench.
+SOURCE_ONLY = {"lang.build_early_results", "lang.build_init_values", "lang.build_slice_elements",
+               "lang.build_task_message", "src.tests.keep_slices.main", "src.tests.await_bench.main",
                "src.tests.await_numbers.main", "src.tests.await_results.main"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
@@ -520,6 +522,10 @@ def output(log, expected, main_bounds=None, *, control=False):
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
+    if expected[0] == "home_workers: ok":
+        # Each case prints its name, and most start a tool. Home stops a tool's
+        # cell when it starts the next one, maybe before the tool's own exit.
+        text = re.sub(r"^(?:home_workers: (?!ok$)|bedrock: cell [1-9]\d*: (?:/garden/|exit 0: |stopped$)).*\n", "", text, flags=re.M)
     if expected[0] == "timer: slept":
         starts = (3, 3, 4, 6) if control else (16, 16, 17, 19)
         child_ends = ("0", None, "0", "0")

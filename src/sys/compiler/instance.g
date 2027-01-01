@@ -2618,7 +2618,7 @@ fn bind_results t ref types.Table, tree ref types.Source, locals view Local, sta
   count
 }
 
-type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Reached#12 | Grants#13
+type Property = enum#byte Handles#0 | Objects#1 | VariableSize#2 | DirectLinks#3 | AnyLinks#4 | Mapping#5 | HeldLinks#6 | Roots#7 | StackResult#8 | InlineSlice#9 | Resizable#10 | TupleRoots#11 | Reached#12 | Grants#13 | Tasks#14
 
 -- A view declared in a sibling handle borrows no outside
 -- storage. It still contributes to layout and other properties.
@@ -2653,11 +2653,16 @@ fn grant kind types.Kind -> bool = kind == types.Cap || kind == types.Cell || ki
 -- link even when the type it reaches is a variable.
 -- Reached finds a handle behind references, views and links too,
 -- and takes a type deeper than 64 to have one. Grants finds the
--- handles whose rights only Bedrock can check.
+-- handles whose rights only Bedrock can check. A channel end counts
+-- as holding what its messages do for Tasks alone.
 fn contains t ref types.Table, tree ref types.Source, root u32, part Property -> bool = {
   let links = part == DirectLinks || part == AnyLinks || part == HeldLinks
   match (outer t root).kind {
-    types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
+    types.Task => return part == Handles || part == Reached || part == Tasks
+    types.Send | types.Receive => {
+      if part != Tasks then return part == Handles || part == Reached
+    }
+    types.Cap | types.Program | types.Opened | types.Cell => {
       if part != Mapping then return part == Handles || part == Reached || part == Grants && grant (outer t root).kind
     }
     types.Object => return part == Objects
@@ -2689,7 +2694,12 @@ fn contains t ref types.Table, tree ref types.Source, root u32, part Property ->
     seen[id / 64] = seen[id / 64] | mask
     let x = outer t (u32 id)
     match x.kind {
-      types.Cap | types.Send | types.Receive | types.Program | types.Task | types.Opened | types.Cell => {
+      types.Task => { if part == Handles || part == Reached || part == Tasks then return true }
+      types.Send | types.Receive => {
+        if part == Handles || part == Reached then return true
+        if part == Tasks then types.append_field t work lex.MAX x.a
+      }
+      types.Cap | types.Program | types.Opened | types.Cell => {
         if part == Handles || part == Reached || part == Grants && grant x.kind then return true
         if part == Mapping then {
           if x.kind == types.Opened then return true
@@ -3684,11 +3694,53 @@ fn matched_place tree ref types.Source, node u32 -> parse.Node = {
   subject
 }
 
--- Whether a node is a name or a part of one, which holds the value already.
+-- A block supplies the value of its last expression.
+fn sequence_tail tree ref types.Source, node u32 -> u32 = {
+  var id = node
+  while id != 0 && tree.nodes[int id].kind == parse.Block {
+    id = tree.nodes[int id].b
+    while id != 0 && tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
+  }
+  id
+}
+
+-- Save the values that a choice gives, one for each arm. A node that is not
+-- a choice saves none.
+fn save_arms tree ref types.Source, rest ref buffer u32, top int, node u32 -> int = {
+  let n = tree.nodes[int node]
+  var next = top
+  if n.kind == parse.If || n.kind == parse.IfLet then {
+    next = save rest next n.b
+    next = save rest next n.c
+  } else if n.kind == parse.Match || n.kind == parse.Select then {
+    var arm = if n.kind == parse.Match then n.b else n.a
+    while arm != 0 {
+      let a = tree.nodes[int arm]
+      next = save rest next (if n.kind == parse.Match then a.b else a.c)
+      arm = a.next
+    }
+  }
+  next
+}
+
+-- Whether a node can give a name or a part of one, which holds the value
+-- already. In a choice one such arm is enough: an arm that gives a new value
+-- beside it is refused (unbound temporary handle).
 fn named_part tree ref types.Source, node u32 -> bool = {
-  var n = matched_place tree node
-  while n.kind == parse.Field || n.kind == parse.Index { n = matched_place tree n.a }
-  n.kind == parse.Name
+  var rest = buffer u32
+  var waiting = save rest 0 node
+  while waiting > 0 {
+    waiting = waiting - 1
+    let id = sequence_tail tree rest[waiting]
+    let next = save_arms tree rest waiting id
+    if next == waiting then {
+      let n = types.operand tree id
+      if n.kind == parse.Name then return true
+      let inside = n.kind == parse.Field || n.kind == parse.Index || n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try
+      if inside then waiting = save rest waiting n.a
+    } else waiting = next
+  }
+  false
 }
 
 -- Check the heads in source order, even when a leading literal

@@ -8,6 +8,6 @@ both, 2.00 s when one on an M4 Pro does. Paired by round the two workers were 1.
 
 With a compiler VM that stays up between builds instead, one of nine edited took 3.64 s
 against 4.88 s with a VM a build and 3.74 s with the supervisor here, eight rounds at load
-115 to 179.
+115 to 179. On a less busy Mac [that VM saves less](kept-compiler-vm.md).
 
 - [Dec 30, tests built and run by one Garden](../combined-test-batch.md)

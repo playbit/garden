@@ -24,6 +24,9 @@ global held arr 2 std.fs.Session
 -- The file that a person has open for writing in each.
 global edits arr 2 std.fs.Token
 
+-- The place that a copy from another project has been promised in each.
+global places arr 2 std.fs.Token
+
 fn reserved tag byte -> arr 32 byte = {
   var key = arr 32 byte
   for i in 0..32 { key[i] = tag }
@@ -215,6 +218,49 @@ fn bring c ref Command = {
   done (fs.copybetween (ref left) source (ref right) top (path c.b) 0 (id c))
 }
 
+-- std.fs.copybetween in its three steps, since the other project is in another
+-- process. Other things happen here while a copy is on its way.
+fn place c ref Command = {
+  use std.fs
+  let s = ref held[c.a]
+  if !fs.same places[c.a] (fs.any ()) then { let _ = fs.close s places[c.a] fs.DISCARD ({ }) }
+  places[c.a] = fs.any ()
+  let top = fs.lookup s 1
+  if top.status != fs.Ok then return failed top.status
+  let r = fs.call s { op = fs.COPY_PREPARE, destination = top.file, filesystem = top.info.filesystem, request = id c, path = path c.b }
+  let _ = fs.close s top.file 0 { }
+  if r.status == fs.Ok then places[c.a] = r.file
+  print (int (u32 r.status)) " " r.info.file " "
+  revision (encode r.file)
+  print "\n"
+}
+
+fn packet c ref Command = {
+  use std.fs
+  let shown, a = view 0
+  if shown != fs.Ok then return failed shown
+  var s = try a
+  let source = fs.open (ref s) (path c.b) fs.READ (fs.any ())
+  if source.status != fs.Ok then return failed source.status
+  var r = fs.call (ref s) { op = fs.COPY_EXPORT, file = source.file, filesystem = source.info.filesystem, expected = try decode fs.Token c.data[0..24] }
+  print (int (u32 r.status)) " 0 "
+  if let m = r.memory then if let bytes = map m then revision bytes[0..r.count]
+  print "\n"
+}
+
+fn arrived c ref Command = {
+  use std.fs
+  let bytes = far c.b
+  let gift = try memcreate 65536
+  {
+    let there = try map gift
+    std.blit there[0..bytes.len] bytes
+  }
+  let r = fs.call (ref held[c.a]) { op = fs.COPY_IMPORT, file = places[c.a], request = id c, memory = Some gift, count = bytes.len }
+  places[c.a] = fs.any ()
+  print (int (u32 r.status)) " " r.info.file "\n"
+}
+
 fn catalogued c ref Command = {
   use std.fs
   let status, port = catalogue ()
@@ -355,6 +401,7 @@ fn offer c ref Command = {
 fn hold c ref Command = {
   held[c.a] = std.fs.Session { }
   edits[c.a] = std.fs.any ()
+  places[c.a] = std.fs.any ()
   let status, s = if c.op == 11 then view c.b else std.fs.exact (ref root) (sha256 c.data[0..c.len])
   if let opened = s then held[c.a] = opened
   failed status
@@ -523,9 +570,13 @@ fn run c ref Command, taking ref sys.fs.peer.Stage = {
     26 | 27 => edit c
     28 => finished c
     29 => bring c
+    30 => place c
+    31 => packet c
+    32 => arrived c
     15 => {
       held[c.a] = std.fs.Session { }
       edits[c.a] = std.fs.any ()
+      places[c.a] = std.fs.any ()
       failed std.fs.Ok
     }
     16 => {
@@ -580,7 +631,8 @@ fn main = {
   use sys.fs
   let boot = next ()
   let tx, rx = channel std.fs.Attach 1
-  var m = fs.Mount { root = rx, filesystem = try decode arr 16 byte "replica explorer", error = boot.c, first = boot.b, last = boot.b + 99 }
+  let project = if boot.a == 3 then "another project." else "replica explorer"
+  var m = fs.Mount { root = rx, filesystem = try decode arr 16 byte project, error = boot.c, first = boot.b, last = boot.b + 99 }
   m.epoch[0] = u64 (boot.a + 1)
   m.epoch[1] = u64 boot.number
   m.copydomain = sha256 "replicas"

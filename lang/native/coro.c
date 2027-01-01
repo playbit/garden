@@ -2677,7 +2677,18 @@ struct optional_cell app_cell_spawn(
     }
     struct child_field fields[SYS_MSG_CAPS];
     uint32_t           count = child_fields(fields, shape, &m, lo, hi, objects, bytes, false);
-    return start_result(fork_child(tag, mask, bytes, m.size, fields, count, word), name);
+    int64_t            h = fork_child(tag, mask, bytes, m.size, fields, count, word);
+    if (h == SYS_E_INVALID) {
+        write_text("spawn cell ");
+        write_text(name);
+        if (word) {
+            write_text(" \"");
+            write_text((const char*)word);
+            write_text("\"");
+        }
+        fail(": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)\n");
+    }
+    return start_result(h, name);
 }
 
 struct layout;

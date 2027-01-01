@@ -461,6 +461,115 @@ six characters and an ellipsis. Copying a hash gives its full spelling.
 
 ## 3) Threads
 
+### Daily work in a project
+
+**Design for M14, D0.** I open Garden in the morning. Yesterday's project
+opens where I left it. Two changes are in progress. One needs my answer.
+I can read the question, see the proposed change and try it in a window
+before I decide. I can also open a file and edit it myself.
+
+Start with the project window. Keep **New conversation**, recent work,
+files and changes together. Give the work itself most of the window.
+Show a short title, what changed and the next decision, with questions
+and reviews first. A person can open the whole exchange, activity,
+test output or history when needed. Keep Source, running Cells and
+worker management out of the ordinary path. Reuse Home's existing views
+and browser navigation. Try this with a person before splitting Home into
+more programs or adding another dashboard.
+
+Suppose I point at a wrapped line and ask “Why does this word move down
+when I add a space?” We can discuss it without starting a build. When I
+ask for a fix, Home offers to work on a branch of the project I have open.
+
+```mermaid
+flowchart LR
+    Q["Conversation and selected detail"] -->|start a change| B["Working branch"]
+    B -->|save| R["Revision with the wrapping fix"]
+    R -->|run| T["Test result for this revision"]
+    R -->|try| W["Separate preview window"]
+    R -->|compare with Main| V["Review in Garden"]
+    T --> V
+    V -->|person accepts the reviewed result| M["Project Main"]
+```
+
+- **New conversation** can create and name the branch for me. Let me
+  choose an existing branch or work without an agent. Resume by stable
+  project, branch and conversation identities across rename and restart.
+  A new title or a reused branch name grants nothing.
+- **Work on this** shows who will receive what, the branch and the
+  [edit and test permissions](#agents-in-a-projects-branch). Keep them
+  distinct and revocable. A message alone grants neither permission.
+  Use the current Claude Code path first. Let me stop work or answer a
+  question without losing my draft or another agent's progress.
+- **Try it** runs the named revision in a disposable preview. Start with
+  a window program, then extend [Home in a window](#trying-home-in-a-window)
+  to a changed project revision. Today's inner desktop uses sample windows.
+  A failed preview leaves the working desktop, personal data and boot
+  choice alone.
+- **Review changes** opens the [project review](source_plan.md#develop-garden-as-a-project)
+  with the exact tested revision, changes and results. Show newer saves
+  and any untested merge result. **Apply changes** finishes that review
+  into Main. Updating a running program or choosing a system for an
+  instance takes a separate action. Closing a conversation keeps the work.
+  Offer to discard a branch separately, showing what would be lost.
+
+**First use.** In a [personal installation](source_plan.md#the-installed-development-garden),
+start a real change without opening a terminal or another chat app.
+Interrupt it, reopen the project, try it, review it and finish or decline.
+Record each place the person gets lost, waits without feedback, or has
+to leave Garden. Fix those first. Repeat with two independent changes
+and a question waiting in one. The first change must work locally before
+hosted compute, a second agent provider or delegation is available.
+
+### People and agents
+
+**Design.** Use three roles in a conversation. A role describes what the
+person expects. Only explicit grants let an agent read, edit, run or share.
+
+| Role | What the person sees |
+| --- | --- |
+| Collaborator | A long-lived named assistant I can return to across projects. Start with one in my Garden. Keep the identity and conversations when the process stops or I change providers. |
+| Coordinator | Leads a piece of work, divides it, reconciles results and brings back decisions, blockers and a summary with links. |
+| Builder | Works on a bounded change, reports what it tried and returns the revision and evidence for review. |
+
+One person and one Builder can work directly. Add a Coordinator when
+several changes need coordination. Show one summary in the parent
+conversation and let me open any child. Keep the original author and
+links to evidence. A stopped or missing child stays visible. Delegation
+can narrow a grant, never enlarge it. Stopping a grant stops new work
+under it. Preserve completed saves and report any uncertain outcome.
+
+Use a shared **label** to give a group a message board. For example, the
+Builders working on text layout can post a reproduction and a test result
+to the same board while their Coordinator reports one decision to me.
+Use an ordinary shared conversation with explicit membership. The label
+names that group within its scope. Typing the same text elsewhere cannot
+join it. Members can post and read there without seeing each other's
+private threads. A link to a file, screen or result still requires access.
+Recheck membership on read and send. Keep board chatter out of my inbox.
+Build this first for two Builders that actually need a handoff.
+
+### Pointing together
+
+**Design.** Point to a word, draw a rectangle, or choose a window. Show me
+the exact image and mark that will accompany my message, with the recipient,
+before sending it. Start with a single still. An agent can point back on
+the same image. Keep the point or region relative to the captured pixels
+and bind it to that capture. After a scroll, resize or restart show the
+original with its mark. Never guess where to click on a changed display.
+
+Use the existing capture and conversation paths. Share only the approved
+pixels, excluding other windows and hidden content. When that cannot be
+guaranteed, decline the capture. Keep the image within its conversation's
+audience and retention rules. Show a clear limitation for a text-only
+provider. A point conveys intent and confers no input authority.
+Keep [project agents](m6.md#developing-through-garden) away from general
+screen capture and input. Consider live viewing only after testing the
+still, with a visible scope, preview of what the agent sees and **Stop**
+always available to the person.
+
+### Working on branches
+
 **Target for [versioned projects](source_plan.md#branches-and-checkpoints).**
 Anna can open Main, her forecast and Ben's sensor fix in separate windows,
 compare and run each without switching the others. **Follow branch**
@@ -1684,6 +1793,8 @@ Trying the same revision again raises its window. A changed
 revision opens separately. **Show Branch** returns to the editable copy,
 while **Show Source** always shows the revision running in that window.
 **Keep Offline** saves that exact revision even if the draft has moved on.
+For a window program, and from a page of source, it keeps the source and
+assets, not the binaries.
 
 ### Share a function and play a pin
 
@@ -1852,7 +1963,7 @@ sequenceDiagram
     participant T as Tool cell
     participant S as Hosting service
     P->>K: Run Test
-    K->>K: Build the test at main's root
+    K->>K: Read the test's source and build it at main's root
     K->>K: Commit the job with its request IDs
     K->>T: Start with one compute grant
     T->>K: Acquire
@@ -1875,10 +1986,13 @@ allocation, boot, the root it was built at and the binary's hash. After a
 lost answer the keeper asks for the outcome with the same IDs under the
 same account. It never sends a launch twice. An outcome that nobody knows
 reads differently from a refusal, which says that nothing was started.
-Home reports how the test exited. It does not check what the test wrote,
-so an exit with 0 reads **Ended with code 0** and not that the test passed.
-When the service could not keep the output, the result says so and does
-not call it empty. Another account sees neither the job nor its worker,
+A job also keeps what the `-- run:` lines in the test's source say, read at
+the root that was built. **Passed** means an exit with 0 and just that
+output, without Bedrock's own lines. An exit with 0 after other output reads
+**Printed something else**. It reads **Ended with code 0** when the source
+has no such lines, or when not all of the output is known: a result holds
+the last 2 KiB, and the service can lose it. The result then says so and
+does not call it empty. Another account sees neither the job nor its worker,
 and the first one picks its job up again when it signs in.
 
 The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded
@@ -2194,6 +2308,11 @@ computer that has the project. Home keeps only what is on screen.
   text into the result. **Keep Result** answers with exactly the text
   shown. An edit since then asks again.
 - **Changes that need no answer** are already in the result.
+- **What Source could not check** is a question too. It has the compiler's
+  message, which is not always all: a missing name stops the check before it
+  finds other errors. **Keep Result** takes exactly the files that the result
+  has then, and a later save asks again. When a version cannot even be read as G, no
+  definitions can be compared. The review then goes file by file and says so.
 - **The result** is a branch. Its files open, run and save like those of
   any other version. A save there is judged again by itself.
 - **Compare Again** takes in what somebody saved in Main meanwhile. The
@@ -2450,6 +2569,32 @@ later save changes none of them, and the page says **an earlier save**. It
 shows the newest four until **Show All Tests**. **Its Files** opens the
 revision that was run.
 
+A result also names the G files that its build read and that are not in G's
+standard layout, the one that `lang fmt` writes. That is a note. It changes no verdict,
+and nothing formats a file by itself, neither a save nor a review. Say an agent
+saves `src/tests/a.g` with an extra empty line and tests it. The test passes,
+and the result says `src/tests/a.g`. A build of Git's tree formats its G files,
+so a commit made from that version would change with the first `gmake`. The
+agent saves the file in the standard layout and tests that version before it
+asks for a review, since a reviewed version stays exactly what was tested.
+
+Source compares the files once they have all been read and checked, before it
+builds the program. A set that does not get that far has no note. The note has
+at most 512 bytes of paths, and the count of all such files. It covers
+only the files that the build read, below the folder with the `bindings`, and
+is no report on the whole project. The
+[generated](source.md#c-content-leaves) `sys.platform` is not among them. That
+can only keep a name in it that is longer than it needs to be from being noticed.
+
+```mermaid
+flowchart LR
+  F["The version's files<br/>src/tests/a.g"] --> S["Source"]
+  S -->|"1 file: tests/a.g"| W["the run's cell"]
+  S -->|"the program's hash"| P["the program"]
+  W -->|"1 file: src/tests/a.g"| R["the result"]
+  P -->|"passed"| R
+```
+
 **Stop Tests** takes the permission back and stops a running program. So do
 **Stop Agents** and closing the branch. A permission that was taken back
 does not come back with the other one. **Stop This Test** ends only the
@@ -2517,8 +2662,9 @@ and otherwise the whole project. **Run** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
-1,025 G files, 60 such other files and 20 MiB in one build. A review gives
-Source the same choice of files, and compares the others itself.
+2,047 G files, 60 such other files and 40 MiB in one build. A review gives
+Source the same choice of files, and compares the others itself, by their
+hashes. It reads a G file that several versions share once.
 
 ```mermaid
 flowchart LR
@@ -2544,13 +2690,21 @@ that anybody has. File modes and the commit are not kept. Whoever made the
 directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
-Three limits show at that size. **Run** without a program's name checks every
-program, and Garden's first one needs the [generated](source.md#c-content-leaves)
-`sys.platform`, which is no tracked file. **Review...** reads the whole project
-and stops at 1,085 files. It can be finished in a project with its `bindings`
-at the top, or in one with no G at all. Source cannot check a result with its
-G in `src/`, and Home asks about that without a way to answer. The Text Editor holds
+Three limits show at that size. Garden's source names the
+[generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
+file. **Run** without a program's name checks every program, and the first one
+needs it. Each review of this tree says so too, and the person keeps the
+result with that error. Until Source can check the rest of such a tree, an
+error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
+The versions that a project shows at once share room for 16,384 files and
+folders, which is four of this tree today and three once it has more than
+4,095. A review needs two of them. When other windows leave too little, the
+review says that there is no room, and goes on with **Try Again** once one is
+closed.
+[How long a review takes](measurements/project-review-tree.md). In a Garden with
+2 GiB, memory usually ends a review before the limits of Source do. This tree fits, and one with
+30 % more G would not, by [estimate](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree).
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
@@ -2832,28 +2986,58 @@ available from the **+** menu even when offscreen.
 
 **Devices and offline access.** In the Drawings workspace, choose
 **Caption → Devices → Offline Drawings**. The list counts each local drawing
-once. Aliases follow the target. **Keep Offline** on an on-demand drawing
-asks Source to install the saved revision and its assets. This applies to
-every drawing using that hash. It gives the program no file grant and
-opens no window. **Open** still checks the selected file and revision.
+once. Aliases follow the target.
+
+Two things have to be on this computer before a drawing opens without a
+compiler or a network. Source keeps the *installed revision*, which is the
+program's source and assets. Init keeps a [*hold*](store.md#saved-programs),
+which is the exact binaries that revision starts, the editor and every
+program it can start in turn.
+**Keep Offline** on an on-demand drawing asks for the first and then the
+second. It gives the program no file grant and opens no window.
 
 ```mermaid
 flowchart LR
   F["Personal · Cypress Cove"] -->|Saved program hash| S[Source status]
   S -->|On demand| K[Keep Offline]
-  K -->|Install exact revision| S
+  K -->|"First, install the exact revision"| S
+  K -->|"Then hold its binaries"| H
   S -->|Installed| D[Verify OpenFile declaration]
-  D -->|Matches and file usable| O[Available offline]
-  D -->|Different declaration| I[Incompatible program]
-  A[Account presence] --> I[Instances]
+  D -->|Different declaration| X[Incompatible program]
+  D -->|Matches| H[Init's hold]
+  H -->|Complete| O[Available offline]
+  H -->|None, or a part is missing| N[Not ready offline]
+  N --> K
 ```
 
-Availability describes the last saved file on this local volume. Home
-checks that the installed program accepts the exact OpenFile declaration.
-An on-demand program may still need data on first use. A cached executable
-alone is insufficient. A failed check, unreadable file or unresolved
-conflict does not count as available. Source changes invalidate the check
-even when a reply is in flight. **Check Again** rereads program status.
+A hold belongs to the installed revision on this computer. It names no
+drawing and gives no permission, and nothing about it is written to the
+drawing's file. So:
+
+- Drawings and aliases that use one revision share its hold. **Keep Offline**
+  on one makes all of them available.
+- A program that reaches over 16 programs and blob catalogs, or has a blob
+  that cannot be packed, cannot be held. It stays **Not ready offline**.
+- A drawing updated to another revision needs that revision held. The earlier
+  hold stays for the drawings that still use it.
+- Renaming, removing or updating a drawing releases nothing.
+  `garden src drop <hash>` ends the installed revision, and then its hold.
+  The next collection deletes the bytes. The same drop again ends a hold
+  that a restart, a busy Garden or a boot with `buildport=0` left behind.
+
+**Open** checks the selected file, its revision, its grant and the program's
+declaration again each time, held or not. A held revision starts only the
+binaries in its hold. If no good copy of one is left, the drawing stays closed
+and its file unchanged. It then reads **Not ready offline**, and **Keep
+Offline** builds the hold again if this Garden has its compiler.
+
+Availability describes the last saved file on this local volume. An
+on-demand program may still need data or a build on its next use. A failed
+check, unreadable file or unresolved conflict does not count as available.
+Source changes invalidate the check even when a reply is in flight.
+**Check Again** rereads program status. The
+[offline test](running.md#reopen-kept-drawings-offline) runs these cases on
+an installed desktop.
 
 The local workspace has no device enrollment service. [Account presence](../src/std/instances.g)
 describes boots and can change without changing Personal. It supplies

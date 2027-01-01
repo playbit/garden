@@ -10,6 +10,7 @@ import test
 DIR = test.BUILD / "bedrock"
 LEAVES = [
     ("cap_drop.g", "cap_drop x 1 1 0"),
+    ("cap_stream.g", "cap_stream x 0"),
     ("clone.g", "clone_rights 3 17 64"),
     ("clone_admit.g", "clone_admit 3 1 1 0"),
     ("clone_install.g", "clone_install x 1 1"),
@@ -31,7 +32,7 @@ def checked(source, call):
     # The existing checked-program exporter needs a root. Only function 2
     # reaches the object writer. The root is never emitted or linked.
     path = DIR / "input.g"
-    records = {"clone_install": "Install", "cap_drop": "Drop",
+    records = {"clone_install": "Install", "cap_drop": "Drop", "cap_stream": "Stream",
                "object_release": "Release", "mailbox_discard": "Discard",
                "mailbox_reach": "Reach", "mailbox_handoff": "Handoff",
                "mailbox_unbind": "Unbind", "endpoint_teardown": "Teardown"}
@@ -62,6 +63,9 @@ def compile_leaves(peer):
     wrong = checked("type Drop = rec generation u64\n"
                     "fn cap_drop x ref Drop, i u32, r u32, q u32 = { x.generation = 0 }",
                     "cap_drop x 1 1 0")
+    test.request(peer, target, wrong, "wrong leaf signature", mode=14)
+    wrong = checked("type Stream = rec a u64, b u64, c u32, d u32, e u32, f i32\n"
+                    "fn cap_stream x ref Stream, i u32 = { x.c = i }", "cap_stream x 0")
     test.request(peer, target, wrong, "wrong leaf signature", mode=14)
     wrong = checked("type Release = rec a u64, b u64, c u64, d int, e u32, f u32, g u32, h u32, "
                     "i u32, j u32, k u32, l u32, m u32, n u32, o u32, p u32\n"
@@ -126,6 +130,8 @@ def inspect_record(ops, name, start, restore):
     size = 80 if name in ("g_object_release", "g_mailbox_reach") else 64
     if name == "g_endpoint_teardown":
         size = 72
+    if name == "g_cap_stream":
+        size = 32
     stores = []
     for i, op in enumerate(ops[start + 1:], start + 1):
         assert not re.match(r"\w+ [wx]8\b", op), op
@@ -148,10 +154,12 @@ def inspect_record(ops, name, start, restore):
                     assert jump and int(jump[1], 16) % 4 == 0, ops[end]
                     end = int(jump[1], 16) // 4
                 assert ops[end:end + len(restore)] == restore, op
-    # Kind is read-only. The completion word is always at offset eight.
+    # The completion word is always at offset eight.
     expected = [0, 8, 16, 20, 32, 36, 40, 44, 48, 52, 56, 60]
     if name == "g_cap_drop":
         expected.insert(4, 24)
+    if name == "g_cap_stream":
+        expected = [8, 8, 8, 20]
     if name == "g_object_release":
         expected = [0, 8, 16, 44, 48, 60, 64, 72]
     if name == "g_mailbox_discard":
@@ -188,7 +196,7 @@ def inspect(elf, name):
         size = 16
         save = ["sub sp, sp, #16", "str x29, [sp]", "str x30, [sp, #8]", "mov x29, sp"]
         restore = ["ldr x29, [sp]", "ldr x30, [sp, #8]", "add sp, sp, #16", "ret"]
-    if name in ("g_clone_install", "g_cap_drop", "g_object_release", "g_mailbox_discard",
+    if name in ("g_clone_install", "g_cap_drop", "g_cap_stream", "g_object_release", "g_mailbox_discard",
                 "g_mailbox_reach", "g_mailbox_handoff", "g_mailbox_unbind", "g_endpoint_teardown"):
         inspect_record(ops, name, len(save), restore)
         frame = [op for op in frame if "[x8" not in op]
@@ -246,9 +254,10 @@ def inspect_install(elf):
         inspect_frame(elf, "shell_clone", 176,
                       leaves + ["g_clone_admit", "share_chain_left", "g_clone_admit"]
                       + helpers * 2 + ["g_clone_reserve", "g_clone_install"] + enter + ["chain_add"])
-        for prefix in ("c_", "shell_"):
-            inspect_frame(elf, prefix + "sequence", 32,
-                          [prefix + "clone", prefix + "close"], tail=prefix + "close")
+        inspect_frame(elf, "c_stream", 96, ["c_clone", "c_close"])
+        inspect_frame(elf, "shell_stream", 128,
+                      ["g_cap_stream", "g_cap_stream", "shell_clone", "shell_close"])
+        inspect(elf, "g_cap_stream")
         return
 
     # The two growth paths share the same helpers, called in sequence.
@@ -366,7 +375,8 @@ def compare(name):
         labels = ["space ", "pair ", "both ", "held "]
     if name == "discard":
         labels = ["buffered ", "cascade ", "orphan ", "kept ", "retire ", "retain ",
-                  "sweep ", "mixed ", "drop_chain ", "drop_mixed ", "clone_chain ", "clone_mixed "]
+                  "sweep ", "mixed ", "drop_chain ", "drop_mixed ", "clone_chain ", "clone_mixed ",
+                  "stream_channel ", "stream_space "]
     if name == "reach":
         labels = ["cycle ", "rooted "]
     if name == "unbind":
@@ -375,6 +385,8 @@ def compare(name):
     for label, hz, count, lines in groups:
         pairs = re.findall(r"ticks C G (\d+) (\d+)", lines)
         assert len(pairs) == 10
+        if label.startswith("stream_"):
+            assert count == "64"
         for side, times in zip("CG", zip(*pairs)):
             ns = [int(t) * 1e9 / int(hz) / int(count) for t in times]
             print(f"{label}{side} ns/decision: {statistics.median(ns):.3f} ({min(ns):.3f}–{max(ns):.3f})")

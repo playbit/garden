@@ -203,8 +203,8 @@ let tools: [Tool] = [
              : "Build one app and the programs it can start: tools/build-app.sh, which writes _build/apps/<name>.bin from "
              + "apps/<name>.c, or _build/programs/rsms/pong.g.bin from the program rsms.pong.main in the app language, which is the function "
              + "main of src/rsms/pong.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
-             + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
-             + "to a third of a second, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
+             + "or tests.<name>.main the same way, with the whole build's flags and link, in about a "
+             + "second, a G program in a VM of its own, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
              + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
              + "the Mac: no reboot. It builds neither the compiler nor the cell runtime. When the "
@@ -259,7 +259,9 @@ let tools: [Tool] = [
     Tool(name: "garden_start",
          description: "Start a program by the checked code hash from garden_src hash, its full name at main, or a binary's byte hash. "
              + "Init verifies the cached build or builds it on a miss. A C binary must already be in the cache. "
-             + "The start replaces the cell at the label, retains its heap and default store, and pins the requested hash as app/<label>. "
+             + "The start replaces the cell at the label, retains its heap and default store, and saves the program under the pin app/<label>, with every "
+             + "program it can start later. The result says when that was not possible. Starting the pin's listed hash under the same label starts that saved program again. "
+             + "Under another label a binary's hash starts and keeps only those bytes, without the programs they start. "
              + "Use client true for a compositor client. System labels and labels containing # are reserved.",
          properties: ["hash": prop("string", "a program or binary hash (64 hexadecimal digits), or a full program name at main"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
@@ -447,7 +449,9 @@ let tools: [Tool] = [
              + "network, so choose one that needs none and ends by itself. The result is of exactly that revision. Each call uses one of "
              + "the runs that the person allowed, also when the source does not build. Home runs one test at a time. In 'words:18 assert failed', "
              + "words is the function and 18 its 18th statement. Count only the outermost ones: no use line, and a loop, an if or a block "
-             + "with all that is in it as one.",
+             + "with all that is in it as one. A result can also name G files that are not in the standard layout, under unformatted. That "
+             + "is a note and no failure. Nothing formats them for you, and a reviewed version stays as it is, so save those that you changed "
+             + "in the standard layout and test again before you ask for a review.",
          properties: ["thread": prop("integer", "the thread's number"), "program": prop("string", "the program's full name, as tests.greeting.main"),
                       "revision": prop("string", "the branch's revision")],
          required: ["thread", "program", "revision"], readOnly: false),
@@ -1180,7 +1184,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let at = try a.string("where") ?? "main"
         let r = try runAt(c, program: program, at: at, client: client, watch: wait > 0)
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait,
-                               lines: [r.line],
+                               lines: r.lines,
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "hash": r.hash])
     case "garden_load":
         let c = try connection(try a.instance)
@@ -1201,7 +1205,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let wait = try a.double("wait") ?? 0
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a), watch: wait > 0)
-        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: [r.line],
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: r.lines,
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
@@ -1604,7 +1608,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 let graphStartInstructions = "Use garden_src find main main to browse defaults, or select another function by name. Check it with hash main <function>. Use garden_start with the second (code) hash, a stable label, "
     + "and client true for a compositor client. You can also start a full program name at main or a cached C binary by hash. "
     + "Edit with garden_src, commit to main, select again and start the new hash under the same label. "
-    + "Init replaces the previous cell, keeps its state and pins the new hash as app/<label>. "
+    + "Init replaces the previous cell, keeps its state and saves the new program under the pin app/<label>. "
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","
@@ -1622,7 +1626,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "line a definition, its signature and the first sentence of its comment, _build/lang show src rsms.pong.<definition> "
     + "a definition and the comment and signature of everything it refers to, and _build/lang find src <name> the "
     + "definitions of that name. Add --refs to include references. Then garden_build that program ("
-    + "tools/build-app.sh for that one binary, a tenth to a third of a second, safe while instances run and beside "
+    + "tools/build-app.sh for that one binary, about a second, safe while instances run and beside "
     + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/, apps/ and tests/, and never for "
     + "one app), garden_load its binary, _build/programs/rsms/pong.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
