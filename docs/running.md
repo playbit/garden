@@ -3344,6 +3344,106 @@ beside its program. A project of notes alone goes through a review. At the end
 two imports into one project start together, and Main must show the files of
 one of them alone.
 
+### Send a Garden revision to Git
+
+The integration owner does this in one checkout of the upstream repository,
+with ordinary Git and `gh`. An agent needs neither. [Plan](source_plan.md#develop-garden-as-a-project)
+
+```mermaid
+flowchart LR
+  C["Commit 4b275fb"] -->|seed| D["Directory"]
+  D -->|import once| R0["Garden revision R0"]
+  R0 -->|edit, run, review| R1["Garden revision R1"]
+  R0 -->|export| B["before/"]
+  R1 -->|export| A["after/"]
+  B --> P["propose"]
+  A --> P
+  C --> P
+  P --> F["Branch fix, one commit on 4b275fb"]
+```
+
+Seed the base and import it once. The import prints Main's revision, `$R0`:
+
+```sh
+tools/garden-git.py seed 4b275fb /tmp/garden-4b275fb
+garden project import Garden /tmp/garden-4b275fb
+```
+
+When an agent has [asked for a review](home.md#agents-in-a-projects-branch),
+read the request with the `garden_thread_tests` tool of `garden mcp`. **Stop
+Agents** and a finished review both end it, so read it before either. Its
+`review` has the `revision` that was tested, `$R1`, the `base`, which must be
+`$R0`, and the `message`. With the branch's thread, here 2:
+
+```sh
+garden thread export 2 before $R0
+garden thread export 2 after $R1
+tools/garden-git.py propose --base 4b275fb --revision $R1 \
+  --message message.txt --branch fix before after
+git show fix
+git push origin fix
+```
+
+`message.txt` has the request's message. Home [cannot finish a
+review](home.md#agents-in-a-projects-branch) of a project as large as Garden
+yet. Until it can, a person reviews `fix` before the push. The tool has these
+rules:
+
+- A directory holds each path's exact Git bytes as an ordinary file, and a
+  symlink as a file with its target. No filter converts them. The tool
+  follows no link.
+- `after` is committed as it is. Nothing in a directory says which revision
+  it came from or that it is whole, so take it from an export that finished,
+  and read the `A`, `M` and `D` lines before you push.
+- G files are not put in the standard layout. When a reviewed one is not in
+  it, the next `gmake` in a checkout of the commit rewrites that file. Put it
+  in the layout in Garden, then review and run that revision. A change made
+  after the review is not what was reviewed.
+- `before` must be the base commit byte for byte. A revision that started
+  from another commit is refused, since its difference would take back what
+  upstream did in between.
+- A path keeps its mode from the base. A new one is `100644`. State another
+  with `--mode 100755:PATH`. This is required for new paths when an
+  executable or symlink is gone, as after a rename, and for a new file that
+  starts with `#!`.
+- Links, pipes, empty folders, `.git`, names that are not UTF-8 and
+  submodules are refused by name. So is a seed that the disk cannot hold,
+  such as two names that differ in case on a Mac.
+- A new symlink target is the plain relative path of a file or folder in
+  the tree, such as `../src/a.g`. A target that is itself a symlink is
+  refused.
+- The new branch appears last, with the whole commit. After an interruption
+  run the same command again. It returns the commit it already made and
+  never replaces another. The checkout, its index and other branches stay
+  as they are. Nothing is pushed.
+
+`git format-patch -1 --binary fix` gives the change as a patch.
+
+If upstream moved, the proposal keeps its commit. Merge it for review:
+
+```sh
+tools/garden-git.py merge fix origin/main candidate
+```
+
+When the merged tree is the one that was reviewed, it says so. Otherwise it
+writes the merged files to `candidate` and commits nothing. Then:
+
+1. Note the commit that `merge` prints as `base`. Use it below, since
+   `origin/main` moves with the next fetch and a candidate proposed on a
+   later commit would take back what came between.
+2. Seed that commit and bring it into the project as the new base.
+3. Import `candidate` on a Garden branch. Review and run that revision.
+4. `propose` it on that commit, with the new base as `before`, a new
+   `--branch` and the `--mode` options that `merge` printed.
+
+Git does this merge, with the merge attributes and settings of the checkout.
+When it finds a conflict the tool names the files. Seed the newer commit and
+[settle them in Garden](#reviewing-a-branch-in-home).
+
+`python3 tests/garden-git.py` takes 20 seconds. It checks each rule in
+temporary repositories, kills the tool before and after every call to Git,
+and takes this checkout's own tree through a round trip to the same tree ID.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
