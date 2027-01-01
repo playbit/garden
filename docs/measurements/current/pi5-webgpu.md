@@ -6,6 +6,11 @@ and responded to Alt-Space at 9.119 s. From the G supervisor to
 first flip the warm median fell from 923 to 785 ms, three runs each.
 [Jan 1, first paint](../pi5-first-paint.md)
 
+On two warm boots the experimental early panel kernel showed Home
+at 9.257–9.284 s and the shortcut response at 9.446–9.501 s. The
+control responses took 9.642–9.733 s on the same firmware clock.
+[Jan 1, early panel](../pi5-early-panel.md)
+
 The independent loader with kernel compression presented Home at
 9.320 s and the first shortcut response at 9.537 s on one cold boot.
 Home and Skyview pixels matched the uncompressed controls.

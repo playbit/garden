@@ -8,6 +8,11 @@ warm median from opening the shared desktop to first flip fell from
 Home at 8.906 s and the shortcut response at 9.119 s.
 [Jan 1, first paint](../pi5-first-paint.md)
 
+On the independent loader, starting the RP1 display while Linux
+discovered the SD card reduced Linux to the shared desktop from
+1,165–1,187 ms to 950–969 ms. Two warm boots each, isolated store.
+[Jan 1, early panel](../pi5-early-panel.md)
+
 With a compressed kernel in the independent loader, one physical
 cold boot reached Garden Linux at 6.859 s and responded to Alt-Space
 at 9.537 s. Two alternating warm pairs saved 153–154 ms in firmware
