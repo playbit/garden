@@ -1452,10 +1452,8 @@ static void* select_buffer(uint32_t size) {
     return *slot;
 }
 
-static struct {
-    struct sys_event* pages;
-    uint32_t          mask; /* of the events in use */
-} batches;
+static struct sys_event* batch_pages;
+static uint32_t          batch_mask;
 
 static uint32_t reservation(const struct channel* ch) {
     return ((1u << ch->room) - 1) << ch->base;
@@ -1463,7 +1461,7 @@ static uint32_t reservation(const struct channel* ch) {
 
 static struct sys_event* queued(const struct channel* ch, uint32_t offset) {
     cell_assert(offset < ch->room && ch->base + ch->room <= SYS_CQ_ENTRIES);
-    return &batches.pages[ch->base + (ch->first + offset) % ch->room];
+    return &batch_pages[ch->base + (ch->first + offset) % ch->room];
 }
 
 static void retire(const struct sys_event* e) {
@@ -1597,7 +1595,7 @@ static void close_end(struct channel* ch, enum kind kind) {
             retire(ch->arrived);
         for (uint32_t i = 0; i < ch->count_in; i++)
             retire(queued(ch, i));
-        batches.mask &= ~reservation(ch);
+        batch_mask &= ~reservation(ch);
         ch->room = ch->count_in = ch->batch = 0;
         if (ch->endpoints) {
             while (ch->count) {
@@ -4111,11 +4109,11 @@ int64_t app_mail_prefetch(int64_t reader, uint64_t n) {
     _Static_assert(
         SYS_CQ_ENTRIES < 32 && sizeof(struct sys_event) == SYS_PAGE_SIZE,
         "the prefetch window has one bit per page");
-    if (!batches.pages)
-        batches.pages = cell_pool_run(SYS_CQ_ENTRIES);
-    if (!batches.pages)
+    if (!batch_pages)
+        batch_pages = cell_pool_run(SYS_CQ_ENTRIES);
+    if (!batch_pages)
         return 0;
-    uint32_t used = batches.mask & ~reservation(ch);
+    uint32_t used = batch_mask & ~reservation(ch);
     uint32_t room = ch->room < n ? (uint32_t)n : ch->room;
     uint32_t mask = (1u << room) - 1, base = 0;
     while (used & (mask << base)) {
@@ -4125,7 +4123,7 @@ int64_t app_mail_prefetch(int64_t reader, uint64_t n) {
     int64_t got = hcall_flags(SYS_OP_MSG_RECV, ch->sole ? 0 : SYS_RECV_NOW, ch->rx, n, 0, 0, 0, 0);
     if (got < 0)
         return 0;
-    batches.mask = used | (mask << base);
+    batch_mask = used | (mask << base);
     ch->base = (uint8_t)base;
     ch->room = (uint8_t)room;
     ch->first = 0;
