@@ -171,8 +171,13 @@ bytes with the runner's words and terminating NUL. Hosts send one
 a colon and the exact SHA-256 of its binary. A child appends a colon and
 its guest path. Roots use the binary already named at position N.
 For selections without an edge back to their root, row zero supplies a
-scope only. Init can bind that root’s blobs as usual. A callable worker
-with blobs still needs managed preparation.
+scope only. Init can bind that root’s blobs as usual. Bedrock refuses a
+selection with a callable worker that has blobs. For such a root the
+launcher prints a note, leaves its selection out and has init start it.
+The root then finds only the programs that `prog0=`, `prog1=` and so on
+name, each with its `/garden/` path, as on a line with roles.
+`tests.home_source` starts this way, because Home's code can start the
+text editor.
 Legacy init lines can use `progN=/garden/PATH` for their resource and
 service fixtures. Installed boots reject both forms of test input.
 
@@ -1251,17 +1256,9 @@ For Home, use its [sample and live runs](home.md#8-trying-it) and the
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
 
-To check Home’s Show Source action with an older source graph, load the
-test into an instance with a gateway and Source, since its program has both
-children and assets:
-
-```sh
-_build/garden boot -n home offscreen=1 incognito=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
-_build/garden load -n home _build/tests/home_source.g.bin
-_build/garden halt -n home
-```
-
-The console names each part it passed and `exit 0`. The test exercises a
+To check Home’s Show Source action with an older source graph, run
+`./run.sh incognito=1 _build/tests/home_source.g.bin`. The console names
+each part it passed and `exit 0`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
