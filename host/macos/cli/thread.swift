@@ -402,8 +402,9 @@ func threadLayout(_ c: Connection, thread: UInt32, path: String, revision: Strin
 }
 
 // The edits that make want out of now, one after the other, where each old is
-// in the file once when its turn comes, as threadEdit has it. nil when they
-// would be no shorter than want itself.
+// in the file once when its turn comes, as threadEdit has it. nil when saving
+// want whole is no more work.
+let EDIT_COST = 300 // Bytes that a call of its own is worth
 func layoutEdits(_ now: [UInt8], _ want: [UInt8]) -> [(old: [UInt8], new: [UInt8])]? {
     func lines(_ b: [UInt8]) -> [ArraySlice<UInt8>] {
         let starts = fileLines(b)
@@ -437,7 +438,7 @@ func layoutEdits(_ now: [UInt8], _ want: [UInt8]) -> [(old: [UInt8], new: [UInt8
             let old = Data(head) + Data(a[i0..<i].joined()) + Data(tail)
             if let at = file.range(of: old), file.range(of: old, in: at.lowerBound + 1..<file.count) == nil {
                 edits.append((Array(old), Array(head) + Array(b[j0..<j].joined()) + Array(tail)))
-                size += old.count + edits.last!.new.count
+                size += EDIT_COST + old.count + edits.last!.new.count
                 break
             }
             if before == j0 && i + after == a.count { return nil } // An empty file

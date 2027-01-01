@@ -455,9 +455,9 @@ let tools: [Tool] = [
          required: ["thread", "program", "revision"], readOnly: false),
     Tool(name: "garden_thread_layout",
          description: "How a G file of a project's branch is written in the standard layout, for one that a test names under unformatted. It saves nothing: "
-             + "you do. edits are for garden_thread_edit, one after the other in this order, each exactly as it is given. A file where that is no shorter comes as text, for "
+             + "you do. edits are for garden_thread_edit, one after the other in this order, each exactly as it is given. Where that is no less work the whole file comes as text, for "
              + "garden_thread_save with the revision beside it. No edits and no text means that the file is in that layout already. The Blob ID is of the standard layout, so the last edit or "
-             + "the save gives the same one. All G files of the branch have to parse, and what is wrong is said otherwise. It uses no run, but waits for no test: ask again when one that runs has ended. "
+             + "the save gives the same one. All G files of the branch have to parse, and what is wrong is said otherwise. It uses no run, and is refused while a test runs: ask again when that has ended. "
              + "Each save makes a new revision, so lay out all files at one revision before you save, or ask for the revision again in between.",
          properties: ["thread": prop("integer", "the thread's number"), "path": prop("string", "the file in the branch, as src/app.g"),
                       "revision": prop("string", "the branch's revision, as garden_thread_tests gives it")],

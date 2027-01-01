@@ -496,8 +496,8 @@ fn unread made ref versions.worker.Report -> buffer 512 byte = {
   data.addtext (ref text) (match made.status {
     std.fs.Conflict => "This file has more than one version."
     std.fs.Missing => "Some of these files are not on this computer yet."
-    std.fs.Full => "There is no room to build this now."
-    _ => "This could not be built now."
+    std.fs.Full => "There is no room to do this now."
+    _ => "This could not be done now."
   })
   text
 }
@@ -584,7 +584,7 @@ fn standard g ref std.gateway.Gateway, t int, revision std.fs.Digest, path str -
   for c in path { push form.path c }
   if start filesystem revision (buffer gateway.TEST_NAME_MAX byte) form.path then return gateway.FILES_WORKING
   form = Form { }
-  gateway.FILES_FULL
+  gateway.FILES_BUSY
 }
 
 -- The bytes, or what is wrong. Another request begins anew.
@@ -601,7 +601,7 @@ fn hand g ref std.gateway.Gateway -> int = {
   if !made.ran then {
     let why = unread made
     let text = if made.status == fs.Ok then made.said[0..made.said.len] else why[0..why.len]
-    return if gateway.threadfile g (fs.any ()) text.len 0 text then gateway.FILES_UNREADABLE else gateway.FILES_BUSY
+    return if gateway.threadfile g (fs.any ()) text.len 0 text && (!made.cut || gateway.threadfile g (fs.any ()) text.len 0 "\nThere is more than is shown.\n") then gateway.FILES_UNREADABLE else gateway.FILES_BUSY
   }
   var part = arr gateway.THREAD_PIECE_MAX byte
   var pos = 0

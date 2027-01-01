@@ -412,11 +412,11 @@ struct agent_thread_set {
  *
  * STANDARD reads a G file as `lang fmt` writes it, and saves nothing. Source
  * says what that is, from all G files of the revision, so it takes the
- * permission for tests and waits for a test that runs, but it uses no run. The
- * gateway keeps Home's requests back while Home owes an answer, so the first
- * STANDARD begins the work and is answered WORKING. The same one again has the
- * form once it is there. An answer of UNREADABLE comes after a THREAD_FILE with
- * what is wrong. */
+ * permission for tests, but no run. It is refused as a test is, with
+ * AGENT_TESTS_DENIED, _STALE and _BUSY. The gateway keeps Home's requests back
+ * while Home owes an answer, so the first STANDARD begins the work and is
+ * answered WORKING. The same one again has the form once it is there. An answer
+ * of UNREADABLE comes after one or more THREAD_FILE with what is wrong. */
 struct agent_thread_files {
     uint32_t thread;
     uint32_t op;          /* AGENT_FILES_* */
