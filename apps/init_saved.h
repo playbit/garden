@@ -468,11 +468,12 @@ static int64_t saved_start(
     uint8_t              id[32];
     struct saved_name    name = label_name(label);
     int64_t              r = saved_named(&name, &h, id);
-    /* A damaged record cannot say whether these bytes are its root's. A
-     * start by code can still replace it. */
+    /* A damaged record cannot say whether this is its root. By code this is
+     * asked only when no build can replace it. Before that, a hash with no
+     * bytes here may be code to build. */
     if (r == INIT_E_INCOMPLETE) {
         struct binary_entry e;
-        if (entry_get(hash, &e) == INIT_E_NOBINARY)
+        if (!by_code && entry_get(hash, &e) == INIT_E_NOBINARY)
             return KV_E_NOTFOUND;
         SAY("init: ");
         put_str(name.at);

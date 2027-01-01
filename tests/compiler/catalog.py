@@ -48,7 +48,7 @@ DIRECT = ("gpu_show", "scene_modes.in_program", "scene_backdrop", "scene_fx", "s
           "scene_pixels.precision", "scene_release", "scene_scopes", "wgpu_bench", "wgpu_limits", "wgpu_test")
 SCENES = ("scene_modes.central", "list_record", "not_home", "frame_tails", "motion_rest", "quiet_pair", "clicker",
           "surface_pointer", "bar_pointer", "image_churn", "readback", "gpu_ask", "scene_modes.worker",
-          "gpu_share", "ui_assets", "ui_demo", "embed", "own_window", *DIRECT)
+          "gpu_share", "ui_assets", "ui_demo", "embed", "own_window", "late_input", *DIRECT)
 OFFER = "lang.build_mailbox"
 ENTRY = ("src.tests.entry.worker", "src.tests.entry_bytes.main",
          "src.tests.entry_note.main", "src.tests.entry_empty.main")
