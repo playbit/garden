@@ -3454,13 +3454,14 @@ alone](../tests/fixtures/home_agents.g).
 `python3 tests/home-tests.py --out /tmp/tests` goes on to the
 [second permission](home.md#agents-in-a-projects-branch). It takes about
 eight minutes, since Garden starts anew for each press of a person's. Editing
-alone must run nothing. Then small programs pass, print something else,
-crash, print too much and do not build. Files in another layout than `lang
-fmt` writes must be named without changing a result, until they are saved in
-it. A save during a run must leave its
-result with the revision that was run. The agent, the owner, the clock and
-the end of the permission each stop a program that never ends. A run
-whose Home ended must be lost, and a new branch of the same name must have no
+alone must run nothing. Then small programs pass, print something else, crash,
+print too much and do not build. Files in another layout than `lang fmt`
+writes must be named without changing a result, until they are saved in it.
+The agent asks for that layout and saves it with its own tools, and the bytes
+must be those of `lang fmt` for the same files. A save during a run must leave
+its result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run whose
+Home ended must be lost, and a new branch of the same name must have no
 permission.
 
 ### Garden's own tree as a project
@@ -3475,8 +3476,9 @@ is powered off and starts with no network. Each branch is exported and
 compared with the Mac's files byte for byte. A revision from before a later
 save must still come back exactly, and one of another branch must be refused.
 A test of the imported tree must name no file as one that `lang fmt` would
-change, and must name the one that is then saved in another layout.
-The test prints [how long each step took](measurements/project-import.md).
+change, and must name the one that is then saved in another layout. The agent
+puts that one and the longest G file in the standard layout again. The test
+prints [how long each step took](measurements/project-import.md).
 
 [A review](home.md#several-versions-of-one-project) then puts each branch into
 Main, [with its times](measurements/project-review-tree.md). The second has to
