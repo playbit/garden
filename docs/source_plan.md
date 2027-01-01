@@ -384,13 +384,13 @@ Count capture and transport separately from parsing.
 
 #### G preparation, measured
 
-[The prototype](measurements/demand-preparation.md) gives the same records
+[The prototype](measurements/demand-preparation.md) built the same binaries
 as the whole-tree reader for all 381 programs of `src/`. Extend **one
 selected unit**. A file is parsed once into it, and its numbers stay.
 
 ```mermaid
 flowchart LR
-    W["Walk a definition of sketch.main"] -->|"std.ui.button: std not listed"| Q["Queue the directory and go on"]
+    W["Walk a definition of sketch.main"] -->|"std.ui.windowon: std not listed"| Q["Queue the directory and go on"]
     Q -->|"end of the walk"| S["List and parse all that was queued"]
     S -->|"walk it again"| W
     W -->|"nothing queued"| R["Write its record"]
@@ -412,11 +412,11 @@ it, which would be cheaper.
 
 | To land it | |
 |---|---|
-| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, and the fresh unit in `tools/compiler/batch.g` |
-| Remove | The pass that parses, declares and types the whole tree before the first root, and its tables with an entry for each token of the project |
-| Size | 663 lines added and 218 removed in the compiler and `/batch`, without tests |
-| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? A reference to it is. The requested name itself does not read `shop.g` |
-| Fix first | An empty program needs 192 MiB and not 144, since the tables are sized for the limits |
+| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, how the compiler cell holds the records in `guest.g`, and the fresh unit in `tools/compiler/batch.g`. The format of the records stays |
+| Remove | The pass that parses, declares and types the whole tree before the first root. Its tables with an entry for each token stay, now as large as the limits |
+| Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
+| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
+| Fix first | An empty program needs 192 MiB and not 144, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
 | Leave | The framed capture and its 20 MiB, until project reads replace it |
 
 **Remove with the last caller.** A local run should need no whole-directory

@@ -5,7 +5,7 @@
 In a prototype, preparing Hello took 2.7 ms and Home 336 ms in the guest,
 against 377 and 780 ms with the whole tree read. From start to binary, Hello
 took 0.40 s and not 0.81, and Home 2.5 s and not 3.0. A batch of all 381
-programs took about as long as before. All results were the same.
+programs took about as long as before. All binaries were the same.
 [Dec 31, preparing a program from the files it consults](../demand-preparation.md)
 
 ## Stored source on an M5 Max
