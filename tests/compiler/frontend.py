@@ -107,7 +107,7 @@ def regressions():
                          "fn main = { let c = a.len == 0; let x = pick (ref a) (ref a) c; x = encode 6 }", "app.main", False),
         ("array_read_out", "type H = rec r ref arr byte, n int\nglobal a arr byte\n"
                            "fn put p ref arr byte = { let h = H { p, 1 }; let x = h.r; x = encode 6 }\nfn main = put (ref a)", "app.main", False),
-        # The source route has no buffer of its own in a global's initializer.
+        # In an initializer too, a type in parentheses among a builtin's arguments is no value.
         ("paren_global", "type Pair A B = rec a A, b B\nglobal empty int = {\n  let xs = buffer (Pair int str)\n  xs.len\n}\n"
                          "fn main = { let _ = empty }", "", False),
         # What a block takes and gives is laid out where it is written, called or not.
