@@ -1,7 +1,7 @@
 -- Home's keeper against the hosting service itself (docs/hosting.md), with
 -- real workers. tests/hosted-service.py carries this cell's port to the
--- service's socket in place of the access point.
--- run: hosted_service: ok
+-- service's socket in place of the access point, and waits for
+-- "hosted_service: ok". Alone, the cell has no service to talk to.
 
 -- A frame on the port: what it is, whose conversation, how long, the bytes.
 const OPEN u32 = 0

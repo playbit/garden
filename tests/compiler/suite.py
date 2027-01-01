@@ -520,6 +520,12 @@ def output(log, expected, main_bounds=None, *, control=False):
         child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
+    if expected[0] == "home_workers: ok":
+        # Each case prints its name before it starts. The last two are stopped.
+        text = re.sub(r"^home_workers: (?!ok$).*\n", "", text, flags=re.M)
+        run, flood = (5, 4) if control else (85, 63)
+        starts = (run,) * 3 + (flood,) + (run,) * 8
+        child_ends = ("0",) * 10 + (None,) * 2
     if expected[0] == "timer: slept":
         starts = (3, 3, 4, 6) if control else (16, 16, 17, 19)
         child_ends = ("0", None, "0", "0")
