@@ -336,6 +336,7 @@ const SOURCE_IF_ROOT u32 = 16
 const SOURCE_RUNTIME u32 = 1024
 const SOURCE_BUILD_PINNED u32 = 512
 const SOURCE_LINK u32 = 2048
+const SOURCE_BINARY u32 = 262144
 const SOURCE_IF_SESSION u32 = 64
 const SOURCE_CONTINUE int = 4
 const SOURCE_CHANGED int = 5
@@ -432,6 +433,10 @@ fn preview program str, files str, digest arr 32 byte, offset int, test bool -> 
   if next offset files.len < files.len then return message MsgSource "" q
   message MsgStart (encode (previewed test))[8..280] q
 }
+
+-- The message that asks for that program's bytes, to run on another machine.
+-- Nothing starts here. What Source says of the files' layout comes first.
+fn binary program str, files str, digest arr 32 byte, offset int -> buffer byte = message MsgSource "" (piece SourceDerive SOURCE_BINARY program files digest offset)
 
 -- A test has no window. The gateway starts one at a time for Home, with
 -- this much memory, and stops it after this long.

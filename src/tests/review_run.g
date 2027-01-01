@@ -122,6 +122,38 @@ fn revisions bindings str = {
   weather sys.review.SOURCE bindings "20" "1" LARGE
 }
 
+-- The bytes of a program for another machine, whole and in two pieces. They
+-- come after what Source says of the layout, and nothing starts. One that
+-- needs artwork or another program has no such bytes.
+fn binaries g ref std.gateway.Gateway, set str, large str = {
+  use std.gateway sys.review
+  var first = arr 32 byte
+  for i in 0..2 {
+    let files = if i == 0 then set else large
+    let digest = sha256 files
+    var sent = 0
+    var a = Answer { status = gateway.SOURCE_CONTINUE }
+    while a.status == gateway.SOURCE_CONTINUE && sent < files.len {
+      a = tell g (gateway.binary "alone.main" files digest sent)
+      sent = gateway.next sent files.len
+    }
+    assert a.status == 0 && a.incarnation == 0 && sent == files.len
+    let start = 8 + int (load u32 review.answer 4)
+    let hash = sha256 review.answer[start..review.answer.len]
+    assert review.answer.len > start + 4096 && (i == 0 || review.same first hash)
+    first = hash
+  }
+  let art = tell g (gateway.binary "app.main" set (sha256 set) 0)
+  assert art.status == 2 && review.same review.said[0..review.said.len] "source: app.main needs artwork or other programs of its project\n"
+  let pair = tell g (gateway.binary "pair.main" set (sha256 set) 0)
+  assert pair.status == 2 && review.same review.said[0..review.said.len] "source: pair.main needs artwork or other programs of its project\n"
+  let both = gateway.piece gateway.SourceDerive (gateway.SOURCE_BINARY | gateway.SOURCE_LINK) "alone.main" set (sha256 set) 0
+  assert (tell g (gateway.message gateway.MsgSource "" both)).status == REFUSED
+  print "review: gave a program's bytes\n"
+}
+
+const ALONE str = "fn main = { print \"alone: here\\n\" }\n"
+
 -- What Home may not ask for, and a selection that is not what it says.
 fn refusals g ref std.gateway.Gateway, set str, large str = {
   use std.gateway sys.review
@@ -254,6 +286,13 @@ fn main startup rchan std.gateway.Boot = {
   review.add (ref large) "zz.txt" filler
   let _ = started g "app.main" large
   refusals g reviewed large
+  var own = buffer byte
+  review.add (ref own) "alone.g" ALONE
+  review.put (ref own) reviewed
+  var more = buffer byte
+  review.add (ref more) "alone.g" ALONE
+  review.put (ref more) large
+  binaries g own more
   alone bindings
   var main = buffer byte
   checked g (ref main)

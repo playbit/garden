@@ -96,7 +96,11 @@ enum source_ap_op {
  * linked binary's hash, as BUILD with LINK returns, which the START of the
  * same gateway turn runs. Once the files are checked, a PART of its own has an
  * OUT before that: a struct source_unformatted, then size bytes of paths, a
- * line each. They are G files whose bytes are not what `lang fmt` writes. */
+ * line each. They are G files whose bytes are not what `lang fmt` writes.
+ * With BINARY it says the same, and then the program's bytes in place of the
+ * hash, as BUILD without LINK does. Nothing is installed, and nothing starts.
+ * A program with artwork or with other programs of its own is refused, since
+ * its bytes alone do not run. */
 struct source_unformatted {
     uint32_t count; /* every such file, also those that size has no room for */
     uint32_t size;
@@ -154,7 +158,8 @@ struct source_unformatted {
  * program may select a runtime digest in other. Empty uses the active SDK. */
 #define SOURCE_RUNTIME     0x400
 #define SOURCE_LINK        0x800
-#define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
+#define SOURCE_BINARY      0x40000 /* DERIVE: the program's bytes, to run on another machine */
+#define SOURCE_EXPORT_TEXT 0x20    /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
  * from a page too narrow to read code on to one wider than a screen. */

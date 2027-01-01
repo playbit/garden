@@ -1556,10 +1556,11 @@ static int request_fields(const struct source_request* q) {
     }
     uint16_t u = uses[q->kind];
     uint32_t flags =
-        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE     ? SOURCE_AFTER
-        : q->kind == SOURCE_FIND                             ? SOURCE_REFS
-        : q->kind == SOURCE_LOG                              ? SOURCE_HEAD
-        : q->kind == SOURCE_DERIVE                           ? SOURCE_CHUNK | SOURCE_LINK
+        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
+        : q->kind == SOURCE_FIND                         ? SOURCE_REFS
+        : q->kind == SOURCE_LOG                          ? SOURCE_HEAD
+        : q->kind == SOURCE_DERIVE
+            ? SOURCE_CHUNK | (q->flags & SOURCE_LINK ? SOURCE_LINK : SOURCE_BINARY)
         : q->kind == SOURCE_REVIEW                           ? SOURCE_CHUNK
         : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
         : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
