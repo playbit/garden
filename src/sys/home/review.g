@@ -248,8 +248,8 @@ fn crowd v int = {
 fn standing pane ref files.Browser, v int = {
   let main = target v
   if views.exact v || !views.granted v || main < 0 || views.all[v].source != views.PERSONAL then return
-  if main == v then return
   if blocked v >= 0 then return crowd (blocked v)
+  if main == v then return
   var text = buffer 512 byte
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
