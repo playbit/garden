@@ -3128,6 +3128,33 @@ newer save must still be outstanding.
 `./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
 on for the cells that review and run. Expect `home_relay: ok`.
 
+### Playbit's workers in Home
+
+`tools/build-app.sh tests.home_workers.main`, then
+`./run.sh incognito=1 _build/tests/home_workers.g.bin` runs
+[Home's keeper](home.md#hosted-workers) against a service in the same
+program. It loses answers, connections and accounts at each step. Expect
+`home_workers: ok`.
+
+`python3 tests/home-restart.py` stops the keeper right after the service
+took an ACQUIRE, and again after a LAUNCH, and boots the same store. The
+worker must be released, and the outcome found without a second launch.
+
+`python3 tests/home-hosted.py` presses through the page in Home against
+the same service, and in a last boot builds the test in the guest.
+`--out DIR` keeps the pictures.
+
+`python3 tests/hosted-service.py` runs the keeper of two Homes against the
+[hosting service](hosting.md) with local VMs. It needs what
+`tests/firecracker/service.py` needs, and `--service` names another
+checkout's.
+
+`GARDEN_AP_FIXTURE=<peer> python3 tests/hosted-ap.py --host "$(ipconfig getifaddr en0)"`
+puts Home, the AP client, garden-ap and that service together. It drops
+the connection right after a launch and then changes the account. The
+peer is garden-ap's [test peer](../ap/guest.md), which needs a route from
+`playbit.host/1` to the socket in `GARDEN_TEST_SERVICES`.
+
 ### Settling saves made apart in Home
 
 After `gmake`, run `python3 tests/home-apart.py --out /tmp/apart` for

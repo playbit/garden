@@ -171,4 +171,6 @@ fn instances pane ref files.Browser = {
       }
     }
   }
+  files.rule ()
+  if workers.offered then files.link pane files.HOSTED "Run tests on Playbit" (hosted.summary ())
 }

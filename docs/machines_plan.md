@@ -411,11 +411,12 @@ The guest NIC uses NAT and today's QUIC cell only connects out.
 
 ### 2.6 Playbit's cloud
 
-**Design.** I choose **Run tests → Playbit** inside Garden. Home shows
-the acting account, size and maximum duration. A worker appears in
-Instances. I can inspect it from another authorized client. Results stay
-in my project after the worker goes away. I can see my account's usage.
-Record it now. Collect no payment.
+[Home runs one test](home.md#hosted-workers) on a disposable worker. It
+shows the acting account, size and maximum duration. The worker appears
+in Instances and in another authorized Home. The result stays in my
+project after the worker goes away, with the usage that was recorded.
+Record it now. Collect no payment. Named instances, other programs and
+a local owner of the same grant are still design.
 
 Computing is a resource a program can be given. The provider supplies
 a machine, the account authorizes its use and the program runs by the
