@@ -12,7 +12,8 @@ Main is `00a4ba1e7`. A temporary counter in `app_fixed_channel`
 (`lang/native/coro.c`) printed each new high of live records, with the calls
 that made them. It is not in the tree. The counted Home was built natively with
 160 records, so that it could show what it needs. The fullest boot counts the
-same with main at `c9e9c4a73` merged, which has the page for hosted tests.
+same with main at `c9e9c4a73` merged, which has the page for hosted tests. It
+also counts the same with main at `38c4d307a`, on January 1.
 
 ## The fullest boot
 
@@ -110,8 +111,12 @@ project's cell runs.
   account, a hosted test and the page of a saved theme make 121 into 142. Two
   brief uses can fall on the same moment, by reading the source. Starting a
   program from its hash holds 2 and trying closed drawings with another Sketch
-  holds 3. That is 147, or 141 without the peer port, as init has it today.
-  Other brief uses may have been missed.
+  holds 3. That is 147.
+- **Keep Offline.** No drawing in these boots had its program kept. By reading
+  the source Home holds 1 from the first time it asks init about one
+  (`sys.home.devices`), and 1 more for each answer that it waits for, a check
+  and a Keep Offline. That makes 150 in all, or 144 without the peer port, as
+  init has it today. Other brief uses may have been missed.
 
 ## Why both changes
 
@@ -119,15 +124,16 @@ Without the two dead ends per project Home would still pass 96, and 114, which
 is the most that the native runtime's stack reserve of 48 KiB allows. Dropping a
 channel drops what is queued in it, so the deepest chain that the build allows
 for grows by 208 bytes a record (`tools/native-stack.py`). At 152 records it
-is 57,008 bytes. `RUNTIME_STACK` is now 56 KiB, enough for 153, with 336 bytes
-to spare. With 96 records 48 KiB left about 3.8 KB for changes to the runtime.
+is 57,008 bytes. `RUNTIME_STACK` is now 60 KiB, enough for 173, with 4,432 bytes
+to spare for changes to the runtime. With 96 records 48 KiB left about 3.8 KB.
+56 KiB would have been enough too, with 336 bytes to spare.
 
 | Cost | |
 |---|---:|
 | Static memory of a native program with channels | 7,168 bytes |
 | Static memory of one built through C | 6,720 bytes |
-| Reserved stack of each native coroutine | 8 KiB |
-| The same in the fullest Home, 28 coroutines | 224 KiB |
+| Reserved stack of each native coroutine | 12 KiB |
+| The same in the fullest Home, 28 coroutines | 336 KiB |
 
 The reserve counts toward a cell's share. A page of it is resident only once
 touched.
@@ -144,7 +150,8 @@ highest record a cell has used. It still looks through the whole table when a
 message arrives from another cell.
 
 Two kits from one tree, one with main's 96 records and 48 KiB and one with 152
-and 56 KiB, in alternating pairs of one boot each. The Mac was under other
+and 56 KiB, in alternating pairs of one boot each. The reserve went to 60 KiB
+afterwards, which a switch does not read. The Mac was under other
 load, 81 to 84. Native builds, medians with the quartiles:
 
 | | Pairs | 96 | 152 |

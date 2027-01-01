@@ -30,13 +30,14 @@
  * its settings saved, 114 in one boot. A review adds 4 and a run 3, which makes
  * 121 (docs/measurements/home-channels.md). A test on a hosted worker adds 11, a
  * model turn 3 and the page of a saved theme 2. By reading the source the
- * account adds 2, an agents' test 3, a program that starts 2 and a check of
- * closed drawings 3, which makes 147 if a boot could hold all of it.
+ * account adds 2, an agents' test 3, a program that starts 2, a check of
+ * closed drawings 3 and Keep Offline 3, which makes 150 if a boot could hold
+ * all of it.
  *
  * The native runtime's stack reserve grows with this (RUNTIME_STACK in
- * src/sys/compiler/program.g). 56 KiB is enough for 153. */
+ * src/sys/compiler/program.g). 60 KiB is enough for 173. */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      152u   /* channels live at once, about 147 in Home */
+#define CO_CHANNELS_MAX      152u   /* channels live at once, about 150 in Home */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
