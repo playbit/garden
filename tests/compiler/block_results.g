@@ -148,15 +148,15 @@ fn takes = {
 }
 -- Nor do the options that a choice or a block under try can name: each keeps
 -- its handle, and its scope closes it.
-fn chosen tx wchan int, n int = {
+fn named_ends tx wchan int, n int = {
   let port = Some (Port { Some (clone tx), "first" })
   let other = Some (Port { Some tx, "second" })
   print (try (if n == 1 then port else other)).text " " (try (if n == 2 then port else other)).text " "
   print (try { assert n == 1; port }).text
 }
-fn chooses = {
+fn names = {
   let tx, rx = channel int 1
-  chosen tx 1
+  named_ends tx 1
   if let _ = recv rx then print " open\n" else print " closed\n"
 }
 fn read_only = {
@@ -192,7 +192,7 @@ fn main = {
   named ()
   read_only ()
   takes ()
-  chooses ()
+  names ()
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }
