@@ -56,7 +56,7 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "5szikx1xwSVom4nXkaNPeSUjZET7KS6LMQtyxUBx198p"
+const SHADER str = blob "CmZec7Wi9mibEQbdM6rWecLTsSsEo82oVn1pbXYSr3Sx"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
