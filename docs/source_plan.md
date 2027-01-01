@@ -382,6 +382,12 @@ retained at peak, peak memory and elapsed time cold, repeated and after
 an edit. Add unrelated files while holding the requested program fixed.
 Count capture and transport separately from parsing.
 
+**Stored names, measured.** A direct lookup gives the same programs and
+[cuts Hello's build after an edit from 1,338 to 23 ms](measurements/stored-names.md).
+Refusing every inconsistent record takes the G frontend's own name lookup,
+written again in C. Keep whole-tree reads for named builds until the G
+frontend can resolve names in a stored tree, then delete them with it.
+
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
 parser tables. Retire whole-tree reconstruction for named builds when
