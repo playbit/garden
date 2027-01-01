@@ -157,7 +157,9 @@ a colon and the exact SHA-256 of its binary. A child appends a colon and
 its guest path. Roots use the binary already named at position N.
 For selections without an edge back to their root, row zero supplies a
 scope only. Init can bind that root’s blobs as usual. A callable worker
-with blobs still needs managed preparation.
+with blobs still needs managed preparation, and `run.sh` refuses the line.
+Name a role instead, such as `fs=`. Init then binds the blobs of each
+worker named with `progN=`.
 Legacy init lines can use `progN=/garden/PATH` for their resource and
 service fixtures. Installed boots reject both forms of test input.
 
@@ -1226,7 +1228,9 @@ set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
 
 To check Home’s Show Source action with an older source graph, run
-`./run.sh incognito=1 _build/tests/home_source.g.bin`. The test exercises a
+`./run.sh incognito=1 fs=1 _build/tests/home_source.g.bin _build/apps/fs.g.bin`.
+The role is for the text editor, [which has blobs](#bare-starts). Expect eight
+lines that begin with `home_source:`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference

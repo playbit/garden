@@ -146,6 +146,15 @@ if [ -z "$roles" ]; then
         deps=${arg%.bin}.deps
         if [ -f "$deps" ] && grep -Eq '^(prog|binary) ' "$deps"; then
           selection=$(python3 tools/selection.py "$index" "$arg")
+          # Bedrock binds the selection before init runs, and only init binds blobs.
+          for row in $(printf '%s\n' "$selection" | grep -oE 'p[0-9a-f]+:[0-9a-f]{64}:/garden/[^,]+'); do
+            child=${row#*:/garden/}
+            needs=$(_build/garden --binary-needs-resources "$child")
+            [ "$needs" = 0 ] || {
+              echo "$0: $arg can start $child, which has blobs. Name a role, such as fs= (docs/running.md, Bare starts)" >&2
+              exit 1
+            }
+          done
           options="$options $selection"
         fi ;;
     esac
