@@ -2,7 +2,8 @@
 -- window is a request so the editor can keep an unsaved draft alive. A file
 -- with several saved versions needs one to begin from, and the same goes
 -- while the editor is open. A draft stays until the person decides.
-type Ask = rec close bool, begin document.Version
+-- Models lets the editor rewrite a passage with a language model.
+type Ask = rec close bool, begin document.Version, models opt wchan std.llm.Open
 
 -- With check this is a G file, whose numbers get controls (controls.g). The
 -- check gets the text and the file's path in its project, since a G file
@@ -55,6 +56,7 @@ fn run request Open, compiler opt P = {
   let _ = spawn coro observe watch requests reply
   let want, wanted = channel bool 1
   let done, finished = channel bool 1
+  let poke, poked = channel bool 1
   let checking = if let program = compiler then Some (spawn coro controls.checker program q.path wanted done) else None
   code = if checking then true else false
   controls.source = code
@@ -62,7 +64,7 @@ fn run request Open, compiler opt P = {
   var sleeping = false
   var w = ui.windowon (clone q.out) (clone q.inbox)
   select {
-    recv q.asks what => asked (try what)
+    recv q.asks what => asked (try what) (clone poke)
     default => { }
   }
   status = document.refresh (ref s)
@@ -111,14 +113,19 @@ fn run request Open, compiler opt P = {
         controls.take ()
         ui.again ()
       }
-      recv q.asks what => asked (try what)
+      recv poked _ => {
+        rewrite.advance ()
+        ui.again ()
+      }
+      recv q.asks what => asked (try what) (clone poke)
     }
   }
 }
 
-fn asked what Ask = {
+fn asked what Ask, poke wchan bool = {
   var ask = what
-  if ask.close then closing = true else {
+  if let models = ask.models then rewrite.given models poke
+  if ask.close then closing = true else if !std.fs.same ask.begin.revision (std.fs.any ()) then {
     status = document.take (ref ask.begin)
     part = 0
   }
@@ -154,6 +161,18 @@ fn message -> str = {
 -- private to this editor, including across a reload.
 global clipboard buffer document.LIMIT byte
 
+fn clip op int, bytes str, f ref std.ui.Field, t view byte -> bool = {
+  use std.ui
+  if op == ui.edit.PASTE then {
+    let e = ref ui.edit.ed
+    if clipboard.len == 0 || !ui.edit.takes (ui.min e.head e.anchor) (ui.max e.head e.anchor) clipboard then return false
+    return ui.paste f t clipboard
+  }
+  trim clipboard
+  for b in bytes { push clipboard b }
+  true
+}
+
 fn edit = {
   use std.ui
   if focus then {
@@ -161,14 +180,7 @@ fn edit = {
     focus = false
   }
   let _ = ui.latin.field 1 (ref document.field) document.text { w = ui.FILL, h = ui.FILL, pad = 14, color = PAPER, radius = 6 } INK "Empty file" DIM (ui.latin.medium ()) { op _ bytes =>
-    if op == ui.edit.PASTE then {
-      let e = ref ui.edit.ed
-      if clipboard.len == 0 || !ui.edit.takes (ui.min e.head e.anchor) (ui.max e.head e.anchor) clipboard then return false
-      return ui.paste (ref document.field) document.text clipboard
-    }
-    trim clipboard
-    for b in bytes { push clipboard b }
-    true
+    clip op bytes (ref document.field) document.text
   }
 }
 
@@ -196,6 +208,7 @@ fn screen = {
         controls.controls ()
         controls.code ()
       } else edit ()
+      rewrite.panel ()
       if shortcut && document.dirty () && !document.changed then write = true
       if before != document.dirty () then ui.again ()
     }
@@ -210,8 +223,11 @@ fn screen = {
         }
         if button 7 "Discard" false then quit = true
       }
-    } else if document.loaded then {
-      ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.joined then "Not saved yet. Saving replaces the versions that Home showed." else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+    } else if document.loaded then ui.box { row = true, w = ui.FILL, minh = (if rewrite.on () then 28 else 0), across = ui.Center } {
+      ui.box { w = ui.FILL } {
+        ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.joined then "Not saved yet. Saving replaces the versions that Home showed." else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+      }
+      if (!code || controls.source) && rewrite.offered () && button 18 "Rewrite..." false then rewrite.open ()
     }
   }
 }

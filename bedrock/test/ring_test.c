@@ -5207,6 +5207,86 @@ static void run_start(const uint8_t* bytes, size_t size, uint32_t seed) {
     world_make();
 }
 
+/* ---- Logs that outlive their slot ---------------------------------------- */
+
+/* A program in slot 2 that prints the letter n and exits with it: its incarnation. */
+static uint64_t log_said(uint32_t n) {
+    struct cell* c = boot_cell(2);
+    cell_wake(c);
+    uint8_t line[] = { (uint8_t)n, '\n' };
+    CHECK(mail_op(2, (struct sys_slot){ .op = SYS_OP_WRITE, .a = put(c, line, 2), .b = 2 }) == 2);
+    (void)mail_op(2, (struct sys_slot){ .op = SYS_OP_EXIT, .a = n });
+    CHECK(c->state == CELL_FREE);
+    return c->incarnation;
+}
+
+/* What cell 0 gets of that program's log in size bytes, at *at. */
+static int64_t log_inspect(uint64_t incarnation, uint64_t size, uint64_t* at) {
+    struct cell* c = bedrock_cell(0);
+    *at = out(size);
+    return mail_op(
+        0,
+        (struct sys_slot){
+            .op = SYS_OP_INSTANCE_INSPECT,
+            .a = instance_of(c),
+            .b = *at,
+            .c = size,
+            .d = SYS_INSPECT_LOG,
+            .e = 2,
+            .f = incarnation });
+}
+
+/* Cell 0 reads that program's log: false when it is gone. */
+static bool log_heard(uint64_t incarnation, uint32_t n) {
+    struct {
+        struct sys_log_header h;
+        struct sys_log_chunk  chunk;
+    } log;
+    uint64_t at;
+    int64_t  r = log_inspect(incarnation, sizeof log, &at);
+    if (r == SYS_E_INVALID)
+        return false;
+    CHECK(r == (int64_t)sizeof log);
+    memcpy(&log, cell_ram_at(bedrock_cell(0), at), sizeof log);
+    CHECK(log.h.past == 1 && log.h.status == (int64_t)n);
+    CHECK(log.chunk.size == 2 && log.chunk.text[0] == n && !log.chunk.diagnostic);
+    return true;
+}
+
+/* One slot runs every program, so that each start takes the last one's. */
+static void kept_logs_trace(void) {
+    enum { KEPT = 32 }; /* bedrock/cell.c, LOGS_KEPT */
+    uint64_t late[KEPT], at;
+    for (uint32_t i = 0; i < KEPT; i++)
+        late[i] = log_said('A' + i);
+    /* However many end and are read meanwhile, those not yet read stay. */
+    for (uint32_t i = 0; i < 2 * KEPT; i++)
+        CHECK(log_heard(log_said('q'), 'q'));
+    for (uint32_t i = 0; i < KEPT; i++)
+        CHECK(log_heard(late[i], 'A' + i) && log_heard(late[i], 'A' + i));
+    /* One that was read goes before an older one that was not. A short
+     * buffer reads nothing, of the slot's or of a kept one. */
+    uint64_t oldest = log_said('o');
+    CHECK(log_inspect(oldest, sizeof(struct sys_log_header), &at) == SYS_E_FULL);
+    for (uint32_t i = 1; i < KEPT; i++)
+        late[i] = log_said('r');
+    CHECK(log_inspect(oldest, sizeof(struct sys_log_header), &at) == SYS_E_FULL);
+    for (uint32_t i = 1; i < KEPT; i++)
+        CHECK(log_heard(late[i], 'r'));
+    for (uint32_t i = 0; i < KEPT; i++)
+        (void)log_said('x');
+    CHECK(log_heard(oldest, 'o'));
+    /* A child's is its parent's business. */
+    uint64_t child = log_said('c');
+    bedrock_cell(2)->unnamed = true;
+    /* Readers that never come leave the last 32 behind them. */
+    uint64_t first = log_said('1'), second = log_said('2');
+    CHECK(!log_heard(child, 'c'));
+    for (uint32_t i = 0; i < KEPT; i++)
+        (void)log_said('x');
+    CHECK(!log_heard(first, '1') && log_heard(second, '2'));
+}
+
 /* ---- Volatile grants (A4) ------------------------------------------------ */
 
 /* The interrupted thread is still inside the host call. Run exactly one
@@ -8090,6 +8170,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
     const struct sys_log_chunk* tail = &c->log[past % SYS_LOG_CHUNKS];
     CHECK(!tail->diagnostic && tail->size == 4 && memcmp(tail->text, "tail", 4) == 0);
     CHECK(c->log[(past + 1) % SYS_LOG_CHUNKS].diagnostic);
+    world_end();
+    run_start(bytes, size, seed);
+    kept_logs_trace();
     world_end();
     run_start(bytes, size, seed);
     if (setjmp(m.halted) == 0) {

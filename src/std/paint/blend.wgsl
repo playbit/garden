@@ -43,24 +43,25 @@ fn lightnessOf(x: vec3f, reference: vec3f) -> vec3f {
     return c;
 }
 
-// The mode numbers are the tags of std.scene.Blend.
+// The mode numbers are the tags of std.scene.Blend, each named beside
+// it, here and in blendOver, as tests.blend_modes checks.
 fn overlap(mode: u32, b: vec3f, s: vec3f) -> vec3f {
     switch mode {
-        case 1u: { return min(b, s); }
-        case 2u: { return b * s; }
-        case 4u: { return vec3f(burn(b.r,s.r), burn(b.g,s.g), burn(b.b,s.b)); }
-        case 5u: { return max(b, s); }
-        case 6u: { return b + s - b * s; }
-        case 8u: { return vec3f(dodge(b.r,s.r), dodge(b.g,s.g), dodge(b.b,s.b)); }
-        case 9u: { return hard(s, b); }
-        case 10u: { return soft(b, s); }
-        case 11u: { return hard(b, s); }
-        case 12u: { return abs(b - s); }
-        case 13u: { return b + s - 2.0 * b * s; }
-        case 14u: { return lightnessOf(saturationOf(s, b), b); }
-        case 15u: { return lightnessOf(saturationOf(b, s), b); }
-        case 16u: { return lightnessOf(s, b); }
-        case 17u: { return lightnessOf(b, s); }
+        case 1u: { return min(b, s); } // Darken
+        case 2u: { return b * s; } // Multiply
+        case 4u: { return vec3f(burn(b.r,s.r), burn(b.g,s.g), burn(b.b,s.b)); } // ColorBurn
+        case 5u: { return max(b, s); } // Lighten
+        case 6u: { return b + s - b * s; } // Screen
+        case 8u: { return vec3f(dodge(b.r,s.r), dodge(b.g,s.g), dodge(b.b,s.b)); } // ColorDodge
+        case 9u: { return hard(s, b); } // Overlay
+        case 10u: { return soft(b, s); } // SoftLight
+        case 11u: { return hard(b, s); } // HardLight
+        case 12u: { return abs(b - s); } // Difference
+        case 13u: { return b + s - 2.0 * b * s; } // Exclusion
+        case 14u: { return lightnessOf(saturationOf(s, b), b); } // Hue
+        case 15u: { return lightnessOf(saturationOf(b, s), b); } // Saturation
+        case 16u: { return lightnessOf(s, b); } // Color
+        case 17u: { return lightnessOf(b, s); } // Luminosity
         default: { return s; }
     }
 }
@@ -98,13 +99,13 @@ fn blendOver(q: Quad, s: vec4f) -> vec4f {
     let mode = q.kind.z;
     let alpha = s.a + (1.0 - s.a) * b.a;
     if (b.a == 0.0) { return s; }
-    if (mode == 7u) {
+    if (mode == 7u) { // PlusLighter
         // Add before SDR clipping. RGBA16Float keeps the headroom.
         return bounded(b.rgb + s.rgb, min(1.0, b.a + s.a));
     }
     let outside = (1.0 - b.a) * s.rgb + (1.0 - s.a) * b.rgb;
     let both = s.a * b.a;
-    if (mode == 3u) {
+    if (mode == 3u) { // PlusDarker
         // Apply opacity to the subtraction before clamping. As source
         // coverage vanishes the backdrop survives, including at edges.
         return bounded(max(vec3f(0), b.rgb + s.rgb - both), alpha);

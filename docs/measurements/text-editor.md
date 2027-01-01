@@ -1,4 +1,4 @@
-# Scoped text editing
+# 2026-12-25, scoped text editing
 
 2026-12-25. Five disposable boots on pbmini1, Apple M4 Pro, macOS
 27.0.1 (26A434), 16 KiB host pages, Linux 7.3.3 in Virtualization.framework,
