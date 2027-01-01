@@ -512,6 +512,8 @@ struct agent_thread_test {
     2 /* the text has only the end of what was printed, or the start of what is wrong */
 #define AGENT_TEST_LATE    4 /* stopped because its time was up */
 #define AGENT_TEST_CHECKED 8 /* all it printed was compared with what its source says */
+#define AGENT_TEST_HOSTED \
+    16 /* a person had it run on a worker of Playbit's, and not on this instance */
 
 #define AGENT_TEST_NAME_MAX      128
 #define AGENT_TEST_MESSAGE_MAX   1024

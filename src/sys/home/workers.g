@@ -29,7 +29,9 @@ type Ran = enum#u32 Unsent#0 | Sent#1 | Never#2 | Finished#3 | Lost#4
 
 -- request and launch are what the service knows these two by, whatever
 -- becomes of the conversation. before ends the person's permission to get
--- a worker, in milliseconds since 1970.
+-- a worker, in milliseconds since 1970. name is the program's. number is of its
+-- row among a branch's tests (sending), and zero for the test that Home has.
+-- lines are what its source says that it prints, all of it when known.
 type Job = rec
   account hosting.Id,
   request hosting.Id,
@@ -45,7 +47,13 @@ type Job = rec
   saving Saving,
   root arr 32 byte,
   hash arr 32 byte,
-  want buffer std.compute.OUTPUT byte
+  want buffer std.compute.OUTPUT byte deprecated,
+  name buffer 128 byte,
+  number int,
+  lines buffer versions.lines.MAX byte,
+  known bool,
+  checked bool,
+  passed bool
 
 -- Whether the project has the result. The job keeps it until then.
 type Saving = enum#u32 Unsaved#0 | Saved#1
@@ -66,6 +74,11 @@ fn current -> int = {
 
 fn find request hosting.Id -> int = {
   for i in 0..jobs.len { if std.ap.equal jobs[i].request request then return i }
+  -1
+}
+
+fn numbered number int -> int = {
+  for i in 0..jobs.len { if jobs[i].number == number then return i }
   -1
 }
 
@@ -370,7 +383,7 @@ fn launch i int -> bool = {
   let j = ref jobs[i]
   j.ran = Sent
   commit jobs
-  match exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch j.hash TEST) {
+  match exchange hosting.LAUNCH (hosting.launch j.worker.id j.worker.boot j.launch j.hash j.name) {
     Silent => return false
     Begun => glance i
     Whole => if reply.result != hosting.OK then unfit i else settle i
@@ -408,8 +421,12 @@ global root arr 32 byte
 global hash arr 32 byte
 global reason buffer 128 byte
 
--- What the source says that the test writes, or nothing.
-global want buffer std.compute.OUTPUT byte
+-- The program's name, and what its source says that it writes. That is all
+-- of it when wholly.
+global name buffer 128 byte
+
+global want buffer versions.lines.MAX byte
+global wholly bool
 
 -- The worker of the current job has the program.
 global stored bool
@@ -418,7 +435,7 @@ global stored bool
 global supplied bool
 
 fn supply bytes str, source str = {
-  begun ()
+  begun TEST
   let _ = says source
   receive bytes
   built 0 ""
@@ -426,19 +443,23 @@ fn supply bytes str, source str = {
 }
 
 -- The next binary comes.
-fn begun = {
+fn begun program_name str = {
+  trim name
+  data.add128 (ref name) program_name
+  wholly = false
   trim program
   trim reason
   trim want
   build = Building
 }
 
--- False when the source says more than a result can hold.
+-- False when the source says more than a log can hold.
 fn says source str -> bool = {
   var lines = buffer byte
-  if !versions.lines.said source (ref lines) || lines.len > std.compute.OUTPUT then return false
+  if !versions.lines.said source (ref lines) then return false
   trim want
   for b in lines { push want b }
+  wholly = true
   true
 }
 
@@ -542,14 +563,19 @@ fn settle i int = {
   match l.state {
     hosting.Waiting | hosting.Pending => return
     hosting.Completed => {
-      use std.compute
+      use std.compute versions.lines
       j.ran = Finished
       j.result.end = if l.code == -1 then compute.Stopped else if l.code == -2 then compute.Faulted else compute.Exited
       j.result.code = l.code
-      j.result.cut = reply.cut
       j.result.lost = hosting.unlogged (ref reply)
-      j.result.output = reply.output
-      j.result.said = if j.result.end != compute.Exited || j.result.cut || j.result.lost || j.want.len == 0 then compute.Unchecked else if versions.lines.same j.want reply.own then compute.Same else compute.Other
+      let checked, passed = lines.judged l.code (!reply.cut && !j.result.lost) j.known j.lines reply.own
+      j.checked = checked
+      j.passed = passed
+      let start = lines.tail reply.output compute.OUTPUT
+      j.result.cut = reply.cut || start > 0
+      trim j.result.output
+      for b in reply.output[start..reply.output.len] { push j.result.output b }
+      j.result.said = if j.result.end != compute.Exited || !checked then compute.Unchecked else if lines.same j.lines reply.own then compute.Same else compute.Other
     }
     hosting.Unknown => j.ran = Lost
     hosting.Refused | hosting.Never => j.ran = Never
@@ -764,11 +790,11 @@ fn hurried step Step -> bool = step == Acquire || step == Launch || step == Push
 -- ---- What a person does ----
 
 -- Permission for one worker of the account that was on screen.
-fn issue seen u64, project arr 16 byte -> opt std.compute.Grant = {
+fn issue seen u64, project arr 16 byte, number int -> opt std.compute.Grant = {
   if seen != generation || serving != generation || !connected || !listed || current () >= 0 || build != Built then return None
   var ids = arr 32 byte
   if !randombytes ids then return None
-  var job = Job { account = who, project = project, before = now () + MINUTES * 60000, root = root, hash = hash, want = want }
+  var job = Job { account = who, project = project, before = now () + MINUTES * 60000, root = root, hash = hash, name = name, number = number, lines = want, known = wholly }
   std.blit job.request[0..16] ids[0..16]
   std.blit job.launch[0..16] ids[16..32]
   let slot = place ()
@@ -792,7 +818,8 @@ type Wish = rec
   waits bool,
   seen u64,
   project arr 16 byte,
-  deadline MonoTime
+  deadline MonoTime,
+  number int
 
 -- A build and a slow line both fit in here.
 const WISH Duration = 300sec
@@ -806,9 +833,17 @@ global failed bool
 global unwritten bool
 
 fn start seen u64, project arr 16 byte = {
-  wish = Wish { true, seen, project, monotime () + WISH }
+  wish = Wish { true, seen, project, monotime () + WISH, 0 }
   failed = false
   if !supplied && build != Building then build = Unbuilt
+  poke ()
+}
+
+-- The same for the program that Home built last (sending), whose result
+-- goes to the row with this number.
+fn send number int = {
+  wish = Wish { waits = true, seen = generation, deadline = monotime () + WISH, number = number }
+  failed = false
   poke ()
 }
 
@@ -824,7 +859,7 @@ fn begin = {
   if wish.seen == generation && build == Built && !listed && monotime () < wish.deadline then return
   let w = wish
   wish = Wish { }
-  if let permission = issue w.seen w.project then shared.tool = spawn cell std.compute.once permission else failed = w.seen == generation
+  if let permission = issue w.seen w.project w.number then shared.tool = spawn cell std.compute.once permission else failed = w.seen == generation
   redraw ()
 }
 

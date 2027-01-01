@@ -40,6 +40,25 @@ fn said text str, out ref buffer byte -> bool = {
   true
 }
 
+-- Whether all that a program printed was compared with its source, and
+-- whether it passed. whole says that nothing it printed is missing, and known
+-- that want has every line that its source says.
+fn judged code int, whole bool, known bool, want str, own str -> bool, bool = {
+  let all = whole && known
+  all && want.len > 0, code == 0 && all && (want.len == 0 || same want own)
+}
+
+-- Where the last most bytes of a text start: with a line, or where no line
+-- does, with a character. What went wrong is at the end.
+fn tail text str, most int -> int = {
+  var start = text.len - most
+  if start <= 0 then return 0
+  while start < text.len && text[start - 1] != 10 { start = start + 1 }
+  if start == text.len then start = text.len - most
+  while start < text.len && text[start] & 0xC0 == 0x80 { start = start + 1 }
+  start
+}
+
 fn digit b byte -> bool = b >= 48 && b <= 57
 
 -- <us>, <ms>, <ns>, <ticks> and <n> stand for digits. <n.n> and <n.nn> have

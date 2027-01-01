@@ -332,13 +332,13 @@ struct TestRecord { // struct agent_thread_test and its texts
         }
     }
     var lines: [String] {
-        ["run \(run): \(oneLine(program)) at revision \(revision): \(verdict)"]
+        ["run \(run): \(oneLine(program)) at revision \(revision)\(flags & 16 != 0 ? ", on a worker of Playbit's" : ""): \(verdict)"]
             + (text.isEmpty ? [] : [text]) + (flags & 2 != 0 ? [state == "rejected" || state == "refused" ? "there is more than is shown" : "more was printed than is shown"] : [])
             + (unformatted > 0 ? ["not in G's standard layout, which does not change the result: "
                 + (paths.map(oneLine) + (unformatted > paths.count ? ["\(unformatted - paths.count) more"] : [])).joined(separator: ", ")] : [])
     }
     var json: [String: Any] {
-        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0,
+        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0, "hosted": flags & 16 != 0,
          "revision": revision, "input": input, "base": base, "text": text]
             .merging(state == "exited" ? ["code": Int(code)] : [:]) { a, _ in a }
             .merging(unformatted > 0 ? ["unformatted": ["count": unformatted, "paths": paths] as [String: Any]] : [:]) { a, _ in a }

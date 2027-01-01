@@ -252,6 +252,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     sharing.advance ()
     devices.advance ()
     llm.pump ()
+    sending.advance ()
     tests.advance g
     real.pump g
     if ui.due () then {

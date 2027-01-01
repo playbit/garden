@@ -153,7 +153,7 @@ fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || 
 fn pump g ref std.gateway.Gateway = {
   refreshcells ()
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
-  if workers.build == workers.Needed && offer AskHostedRoot 0 "" "main" "" then workers.begun ()
+  if workers.build == workers.Needed && offer AskHostedRoot 0 "" "main" "" then workers.begun workers.TEST
   for i in 0..relay.slots.len {
     if relay.next i && ask AskRelay i "" then relay.slots[i].owed = false
   }

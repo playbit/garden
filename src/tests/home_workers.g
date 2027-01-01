@@ -105,7 +105,7 @@ fn settle what Moment = {
   }
 }
 
-fn issue -> std.compute.Grant = try sys.home.workers.issue number (arr 16 byte)
+fn issue -> std.compute.Grant = try sys.home.workers.issue number (arr 16 byte) 0
 fn asked kind u32 -> int = hosting.asked[int kind]
 
 -- Init may send Home every optional grant at once. Each has its own place,
@@ -188,7 +188,7 @@ const SAYS str = "-- A test's source.\n-- run: hello from a worker\n-- run: bedr
 -- What a test wrote against what its source says. A source that says
 -- nothing leaves it open, and so does a log that is cut.
 fn compared = {
-  use sys.home.workers std.compute
+  use sys.home.workers
   for n in 0..5 {
     begin "what it wrote and what its source says"
     workers.supply "a program" (match n {
@@ -202,12 +202,12 @@ fn compared = {
     workers.start number (arr 16 byte)
     settle Over
     let r = ref workers.jobs[0].result
-    assert r.end == compute.Exited && !compute.passed r
-    assert r.said == (if n < 2 then compute.Other else if n < 4 then compute.Unchecked else compute.Same)
+    assert r.end == std.compute.Exited && !std.compute.passed r
+    assert r.said == (if n < 2 then std.compute.Other else if n < 4 then std.compute.Unchecked else std.compute.Same)
   }
-  var long = buffer 4096 byte
+  var long = buffer 9000 byte
   for b in "-- run: " { push long b }
-  for _ in 0..compute.OUTPUT { push long 97 }
+  for _ in 0..sys.home.versions.lines.MAX { push long 97 }
   assert !workers.says long
   workers.supply "a program" SAYS
 }
@@ -328,7 +328,7 @@ fn leaves = {
   while workers.build != workers.Needed { time.sleep 5ms }
   time.sleep 100ms
   assert workers.wish.waits && workers.jobs.len == 0
-  workers.begun ()
+  workers.begun workers.TEST
   workers.receive "a program"
   workers.built 0 ""
   settle Over
@@ -336,7 +336,7 @@ fn leaves = {
   begin "a test that does not build"
   workers.start number (arr 16 byte)
   while workers.build != workers.Needed { time.sleep 5ms }
-  workers.begun ()
+  workers.begun workers.TEST
   workers.built 1 "no such name"
   while workers.wish.waits { time.sleep 5ms }
   assert workers.failed && workers.jobs.len == 0 && asked sys.hosting.ACQUIRE == 0

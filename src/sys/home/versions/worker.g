@@ -1,7 +1,8 @@
 -- One version of a project, run from exactly its files. The cell reads
 -- them, asks Source for the programs among them, and starts one. Nothing
 -- is saved, published or installed. A test is a named program that gets no
--- window.
+-- window. One that goes away runs on another machine. Nothing starts here,
+-- and its bytes go into the memory in built.
 type Start = rec
   root std.fs.Root,
   revision std.fs.Digest,
@@ -9,7 +10,9 @@ type Start = rec
   test bool,
   expected opt cap Memory,
   line relay.Line,
-  reports wchan Report
+  reports wchan Report,
+  away bool,
+  built opt cap Memory
 
 -- status is of reading the files, stopped names the one that stopped it and
 -- file is its ID. rejected says that Source could not build the files.
@@ -20,6 +23,7 @@ type Start = rec
 -- prints, and more says that they are not all there. cut says that said is
 -- only the start of what there was to say. unformatted counts the test's G
 -- files that `lang fmt` would change, and paths has a line for each that fits.
+-- ran says of a test that goes away that bytes of it are in built.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
@@ -34,7 +38,8 @@ type Report = rec
   more bool,
   cut bool,
   unformatted int,
-  paths buffer std.gateway.TEST_PATHS_MAX byte
+  paths buffer std.gateway.TEST_PATHS_MAX byte,
+  bytes int
 
 fn main start Start = {
   var s = start
@@ -68,12 +73,13 @@ fn run start ref Start -> Report = {
   if start.test then { r.base = shared (ref start.root) (ref s) }
   var sent = 0
   loop {
-    let answer = relay.ask (ref port) (std.gateway.preview program files digest sent start.test)
+    let answer = relay.ask (ref port) (if start.away then std.gateway.binary program files digest sent else std.gateway.preview program files digest sent start.test)
     sent = std.gateway.next sent files.len
     if sent == files.len then {
-      r.ran = answer >= 0
-      r.rejected = answer == REJECTED
+      r.ran = if start.away then answer == 0 else answer >= 0
+      r.rejected = answer == (if start.away then REFUSED else REJECTED)
       if start.test then unformatted (ref r) review.answer
+      if start.away && r.ran && !deliver (ref r) start then return r
       if r.ran then {
         for b in program { push r.programs b }
         if start.test then expect (ref r) start files program
@@ -107,6 +113,36 @@ fn unformatted r ref Report, answer str = {
 -- What the gateway answers when Source refused the build (INIT_E_BUILD),
 -- also when the compiler took too long. What it said tells them apart.
 const REJECTED int = -37
+
+-- What Source itself answers then, where nothing was to start.
+const REFUSED int = 2
+
+-- The program's bytes come after what Source said of the layout.
+fn deliver r ref Report, start ref Start -> bool = {
+  r.ran = false
+  let head = if sys.review.answer.len < 8 then 0 else 8 + int (load u32 sys.review.answer 4)
+  let size = sys.review.answer.len - head
+  if head == 0 || size <= 0 then {
+    note r "This could not be built."
+    return false
+  }
+  if size > workers.PROGRAM then {
+    let words = look.num2 (size / 1024) " KB is too large for a worker, which takes 256 KB."
+    note r words
+    return false
+  }
+  let held = start.built
+  let memory = try held
+  var pos = 0
+  while pos < size {
+    let end = look.min size (pos + 65536)
+    if !memwrite memory pos sys.review.answer[head + pos..head + end] then return false
+    pos = end
+  }
+  r.bytes = size
+  r.ran = true
+  true
+}
 
 fn untested answer int -> str = if answer == REJECTED then "This could not be built." else if answer == -5 then "There is no room to run a test now." else "This was built, but it could not be started. A test gets no window, no files and no other access."
 
