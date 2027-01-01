@@ -1,4 +1,6 @@
 """Build a Pi 5 qualification loader in Raspberry Pi OS. No firmware edits."""
+import ctypes
+import ctypes.util
 import fcntl
 import hashlib
 import os
@@ -52,6 +54,20 @@ def ticket_location(ticket, identity):
     return info.st_ino, generation, start + physical // 512, sb[104:120], hashlib.sha256(mbr).digest()
 
 
+def compressed_image(kernel):
+    # Only the Pi OS packer needs liblz4. Keep the archive (already zstd)
+    # and the independent observer in their existing Linux format.
+    name = ctypes.util.find_library("lz4")
+    check(name, "the qualification packer needs liblz4")
+    compress = ctypes.CDLL(name).LZ4_compress_HC
+    compress.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int)
+    compress.restype = ctypes.c_int
+    data = ctypes.create_string_buffer(len(kernel) * 2)
+    size = compress(kernel, data, len(kernel), len(data), 12)
+    check(0 < size < len(kernel), "kernel did not compress")
+    return struct.pack("<II", len(kernel), size) + hashlib.sha256(kernel).digest() + data.raw[:size]
+
+
 def pack(loader, kernel, archive, line, witness, location):
     # Bind the unmodified bank to the ticket using standalone.shared_identity.
     check(len(loader) in range(1, 32769) and len(kernel) >= 64 and kernel[56:60] == b"ARMd"
@@ -61,7 +77,7 @@ def pack(loader, kernel, archive, line, witness, location):
     check(witness.startswith(b"070701") and b"/sd/garden-qualif\0" in witness
           and b"/sd/garden-shared" not in witness, "expected the qualification witness")
     offset, reserve, flags = struct.unpack_from("<QQQ", kernel, 8)
-    check(offset == 0 and len(kernel) <= reserve < 128 << 20 and reserve % 4096 == 0
+    check(offset == 0 and len(kernel) <= reserve <= 16 << 20 and reserve % 4096 == 0
           and (flags & 9) == 8, "unsupported arm64 Image layout")
     command, sep, identity = line.rstrip(b"\n").rpartition(b" desktop=")
     content = hashlib.sha256(kernel).digest() + hashlib.sha256(archive).digest()
@@ -72,9 +88,11 @@ def pack(loader, kernel, archive, line, witness, location):
     if b"pi5debug=1" in command.split():
         command += b" watchdog.open_timeout=15"
     command += b" rdinit=/witness"
-    image = kernel.ljust(reserve, b"\0") + archive + bytes(-len(archive) % 4) + witness
+    packed = compressed_image(kernel)
+    archive_offset = (len(packed) + 4095) & ~4095
+    image = packed.ljust(archive_offset, b"\0") + archive + bytes(-len(archive) % 4) + witness
     check(len(command) < 1024 and len(image) <= 128 << 20, "image too large")
-    plan = struct.pack("<6I16s32s32s64s1024s", 1, len(image), reserve, *location,
+    plan = struct.pack("<6I16s32s32s64s1024s", 1, len(image), archive_offset, *location,
                        hashlib.sha256(image).digest(), identity, command)
     code = loader.ljust(32768, b"\0") + plan + hashlib.sha256(plan).digest()
     return code.ljust(65536, b"\0"), image, command + b"\n"

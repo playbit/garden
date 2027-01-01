@@ -22,15 +22,19 @@ flowchart TD
   A -->|reset| P[Raspberry Pi OS]
 ```
 
-For example, the installer packs the selected B Image, enough padding
-for its in-memory size, its unchanged archive and the independent witness.
-The firmware loads this as one initramfs at 32 MiB. The separate 64 KiB
-kernel file holds the loader and a checksummed plan. The plan binds the
-expected ticket to a digest of the padded bundle and carries the exact
-command line. The loader rewrites the existing chosen properties in place,
-advancing the initrd start to skip the kernel. It enters that Image with
-the MMU and data cache off. A remains a separate, directly bootable image.
-A new B needs a new bundle and plan, never a matching kernel in A.
+The packer stores B's kernel as one raw LZ4 block followed by its unchanged
+Linux archive and the independent witness. The firmware loads this bundle
+as an initramfs at 32 MiB. A separate 64 KiB kernel file holds the loader
+and a checksummed plan. Always build both with the same checkout. The plan
+binds the expected ticket to a digest of the entire packed bundle and
+carries the exact command line. Neither bank's own identity changes.
+
+After checking the ticket and the bundle, the loader expands the kernel
+at 192 MiB and checks those bytes against the original Image digest. It
+cleans the output to the point of coherency and advances the initrd
+start past the packed kernel. It enters the expanded Image with the MMU
+and data cache off. A remains a separate, directly bootable image. A new
+B needs a new bundle and plan, never a matching kernel in A.
 
 The loader uses the firmware's selected SDHC card through the Pi 5 SDHCI
 controller. It checks the MBR digest, partition bounds, ext4 UUID, inode
@@ -48,7 +52,10 @@ standalone button and watchdog are unchanged.
 Build the existing isolated pair and its witness with their paths rooted
 at `/garden-qualif` and `garden-qualif-{a,b}`. Never use the installed
 ticket or a witness that targets the installed profile. Build and test
-the standalone loader from the repository root.
+the standalone loader from the repository root. The test and Pi OS
+packer need the liblz4 shared library. The loader itself is freestanding.
+The experiment accepts a kernel with up to 16 MiB of in-memory size and
+a firmware device tree at or above 256 MiB.
 
 ```sh
 gmake pi5-loader
@@ -69,7 +76,7 @@ may contain the debug pairing. For the test the firmware's selector
 branch uses the bundle's `garden8.img` and `trial.txt` and loads
 `garden.cpio` at `0x02000000` instead of `followkernel`. Keep the reset
 target, 15 s watchdog, retained branch and Pi OS escape intact. Verify
-those routes and all files before any boot. See the [hardware measurements](../../../docs/measurements/pi5-loader.md).
+those routes and all files before any boot. See the [hardware measurements](../../../docs/measurements/pi5-firmware-payload.md).
 
 ## Limits
 

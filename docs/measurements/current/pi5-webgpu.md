@@ -1,5 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+The independent loader with kernel compression presented Home at
+9.320 s and the first shortcut response at 9.537 s on one cold boot.
+Home and Skyview pixels matched the uncompressed controls.
+[Jan 1, firmware payload](../pi5-firmware-payload.md)
+
 With the same experimental V3D driver and a single Linux start,
 one cold boot presented Home at 9.813 s and the shortcut response
 at 10.030 s. The matched warm comparison was 10.581 s with the

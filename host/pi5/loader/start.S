@@ -38,12 +38,12 @@ reset:
 1:  wfe
     b 1b
 
-// The Pi enters with data caching off. For the image hash alone map the
+// The Pi enters with data caching off. For hashing and unpacking map the
 // first GiB, including the constants and stack that SHA-256 uses on every
-// block. The payload is read-only. Only the loader stack can become dirty.
+// block. The payload stays read-only. expand_image cleans the kernel.
 // Arm ARM (DDI 0487), AArch64 VMSA, stage 1 translation table descriptors
 // and the TCR_EL2, TTBR0_EL2, MAIR_EL2 and SCTLR_EL2 register descriptions.
-// See also its TLBI ALLE2, DC CIVAC and IC IALLU system instructions.
+// See also its TLBI ALLE2, DC CVAC, DC CIVAC and IC IALLU system instructions.
 // Linux arch/arm64/include/asm/{kvm_arm,pgtable-hwdef,sysreg}.h.
 .global verify_image
 verify_image:
@@ -68,8 +68,8 @@ verify_image:
     orr x4, x19, x4
     msr sctlr_el2, x4
     isb
-    bl verified
-    // All stores since enabling translation were to our 16 KiB stack.
+    bl expand_image
+    // The kernel has been cleaned. Our 16 KiB stack can still be dirty.
     // Clean and invalidate it before the first uncached access (A76, 64 B).
     adr x3, _start
     add x4, x3, #16, lsl #12
