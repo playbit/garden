@@ -546,6 +546,8 @@ void scope_pop(struct checker* ck, uint32_t mark) {
     for (uint32_t i = mark; i < ck->scope_len; i++) {
         const struct bind* b = &ck->scope[i];
         if (b->unused_stmt) {
+            if (ck->said != NULL && ck->said[ck->def] == SAID_NOW)
+                continue; /* the use can be in what an error kept from being read */
             uint32_t tok = b->tok;
             uint8_t  mask = (uint8_t)(1u << (tok % 8));
             if (ck->unused_reported[tok / 8] & mask)

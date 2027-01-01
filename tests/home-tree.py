@@ -246,6 +246,11 @@ def change(d, thread, edits):
 SOURCE, ASSET, DOC = "src/tests/hello.g", "src/std/paint/blend.wgsl", "docs/running.md"
 
 
+def wrong(text):
+    """A definition more, with a type error."""
+    return text.replace("fn ns ", 'fn wrong -> int = "text"\n\nfn ns ', 1)
+
+
 def expect(source, out, edits):
     want, got = tree(source), tree(out)
     for path, edit in edits.items():
@@ -257,7 +262,7 @@ def apart(d, source, scratch, base):
     """Two branches change the same files in different ways."""
     out = scratch / "out"
     one = {SOURCE: lambda t: t + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: t + "\nOne.\n"}
-    two = {SOURCE: lambda t: "-- Two.\n" + t, DOC: lambda t: "Two.\n" + t}
+    two = {SOURCE: lambda t: "-- Two.\n" + wrong(t), DOC: lambda t: "Two.\n" + t}
     first_thread, second_thread = branch(d, "Evening"), branch(d, "Night")
     assert export(d, first_thread, out) == base
     expect(source, out, {})
@@ -328,7 +333,7 @@ def layout(d, source):
 def reviewed(d, source, scratch):
     """Both branches go into Main, one after the other. A build makes
     sys.platform, which Git does not track, so each result has an error that a
-    person keeps."""
+    person keeps. An error that the branch made is beside it."""
     def begin(branch, questions, *names):
         version(d, branch)
         d.click("Review...")
@@ -338,8 +343,10 @@ def reviewed(d, source, scratch):
         for name in names:
             assert f'"{name}"' in tree, (name, tree)
 
-    def finish():
+    def finish(*errors):
         d.see('"E007 [^"]*platform')
+        said = re.findall(r"E\d{3} [\w.]+:\d+", d("tree"))
+        assert sorted(set(said)) == sorted(["E007 sys.garden.main:1", "E007 sys.garden.main:3", *errors]), said
         timed("Kept the result", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
         timed("Finished", lambda: (d.click("Finish Review"), d.see('"Main has this result[^"]*"', 60)))
 
@@ -348,10 +355,11 @@ def reviewed(d, source, scratch):
     finish()
     begin("Night", "2 questions are open.", "Changed differently in both", DOC)
     timed("Took a file from Night", lambda: (d.click("Use Night"), d.see('"One question is open."', 120)))
-    finish()
+    d.shot("error-Night")
+    finish("E008 tests.hello.wrong:1")
     out = scratch / "out"
     export(d, branch(d, "Morning"), out)
-    expect(source, out, {SOURCE: lambda t: "-- Two.\n" + t + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: "Two.\n" + t})
+    expect(source, out, {SOURCE: lambda t: "-- Two.\n" + wrong(t) + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: "Two.\n" + t})
     print("Main has what two reviews decided, byte for byte", flush=True)
 
 

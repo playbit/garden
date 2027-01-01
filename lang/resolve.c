@@ -1586,7 +1586,7 @@ uint32_t program_reach(struct checker* ck, char* passes) {
     for (uint32_t i = 0; i < ck->prog_count; i++) {
         resolve_def(ck, ck->prog[i], 1, NULL, NULL, 0);
     }
-    if (!ck->errors && ck->source_calls && !source_fold(ck, passes))
+    if (ck->source_calls && !source_fold(ck, passes))
         return 1;
     return ck->errors - errors;
 }

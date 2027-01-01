@@ -375,28 +375,111 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
     return status ? status : emit_checked_runtime(after, exports, out);
 }
 
+/* What the tree's check knows of each definition, by its number, which is
+ * the same in every root's checker: the table is a function of the unit. */
+struct tree {
+    uint8_t  said[DEFS_MAX];    /* enum said */
+    bool     held[DEFS_MAX];    /* it has an error or reaches what has one */
+    bool     covered[DEFS_MAX]; /* a clean root reached it */
+    bool     named[DEFS_MAX];   /* a function a prog names */
+    uint32_t users[DEFS_MAX];   /* head of the list of what refers to it, in uses */
+    uint32_t work[DEFS_MAX];
+    uint32_t use_count; /* 0 before the first error: index 0 ends a list */
+    bool     full;      /* uses had no room */
+    struct {
+        uint32_t from, next;
+    } uses[EDGES_MAX]; /* last: written as it fills, so a clean tree costs none of it */
+};
+
+static void tree_use(void* arg, uint32_t from, uint32_t to) {
+    struct tree* t = arg;
+    uint32_t     head = t->users[to];
+    if (head != 0 && t->uses[head].from == from) {
+        return; /* a definition is walked once, so its uses of one are together */
+    }
+    if (t->use_count == EDGES_MAX) {
+        t->full = true;
+        return;
+    }
+    t->uses[t->use_count].from = from;
+    t->uses[t->use_count].next = head;
+    t->users[to] = t->use_count++;
+}
+
+/* After a pass that found errors: nothing more is said of what has one, and
+ * what reaches it is held back. False, said, for a tree whose uses do not
+ * fit. Ends the checker's use for this root: the walk resolves the tree. */
+static bool tree_hold(struct tree* t, struct checker* ck) {
+    uint32_t count = 0;
+    for (uint32_t d = 1; d < DEFS_MAX; d++) {
+        if (t->said[d] == SAID_UNUSED || t->said[d] == SAID_NOW) {
+            t->said[d] = SAID_BEFORE;
+        }
+        if (t->said[d] == SAID_BEFORE && !t->held[d]) {
+            t->held[d] = true;
+            t->work[count++] = d;
+        }
+    }
+    if (t->use_count == 0) {
+        t->use_count = 1;
+        ck->executable = 0; /* as step 1 walks it, so the uses are the same after any pass */
+        for (uint32_t d = 1; d < ck->def_count; d++) {
+            ck->defs[d].resolved = 0;
+        }
+        resolve_all(ck, tree_use, t);
+    }
+    if (t->full) {
+        out_printf(ck->u->err, "E004 ?:0 Limit more than %u uses of definitions\n", EDGES_MAX - 1);
+        return false;
+    }
+    /* Bound: a definition is added once. */
+    while (count > 0) {
+        for (uint32_t e = t->users[t->work[--count]]; e != 0; e = t->uses[e].next) {
+            uint32_t from = t->uses[e].from;
+            if (!t->held[from]) {
+                t->held[from] = true;
+                t->work[count++] = from;
+            }
+        }
+    }
+    return true;
+}
+
+/* Whether anything that is not held back refers to d, by the uses there are. */
+static bool tree_used(const struct tree* t, uint32_t d) {
+    for (uint32_t e = t->users[d]; e != 0; e = t->uses[e].next) {
+        if (!t->held[t->uses[e].from] && t->uses[e].from != d) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* One root's checks from a fresh check_begin, those of a program full.
- * count is the unit's definitions, numbered as they were: the table is a
- * function of the unit. Marks what the root reached in covered. Returns the
- * errors, each said, or UINT32_MAX for a fault of the compiler's, said. */
+ * count is the unit's definitions. Marks what a clean root reached as
+ * covered. Returns the errors, each said, or UINT32_MAX for a fault of the
+ * compiler's, said. */
 static uint32_t root_checks(
-    struct checker* ck, char* after, uint32_t d, uint32_t count, bool full, uint8_t* covered) {
+    struct checker* ck, char* after, uint32_t d, uint32_t count, bool full, struct tree* t) {
     if (check_begin(ck, ck->u) != 0 || ck->def_count != count) {
         out_put(ck->u->err, "lang: internal: the definitions changed between two checks\n");
         return UINT32_MAX;
     }
+    ck->said = t->said;
     program_add(ck, d);
     ck->root = d;
     uint32_t errors = program_passes(ck, after, full, false, NULL);
-    for (uint32_t i = 0; i < ck->prog_count; i++) {
-        covered[ck->prog[i]] = 1;
+    for (uint32_t i = 0; errors == 0 && i < ck->prog_count; i++) {
+        t->covered[ck->prog[i]] = true;
     }
     return errors;
 }
 
 /* Step 1 of the tree's check (run_tree): every definition of the tree a
- * root, resolved and checked in one checker, counted in defs. Returns the
- * errors, each said. */
+ * root, resolved and checked in one checker, counted in defs. In the
+ * tree's check (said) a name of nothing keeps no other definition from
+ * being checked. What uses the one that has it finds no type there, as
+ * with a plain name of nothing. Returns the errors, each said. */
 static uint32_t every_definition(struct checker* ck, char* after, uint32_t* defs) {
     /* Bound: one turn per definition of the unit. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
@@ -406,7 +489,15 @@ static uint32_t every_definition(struct checker* ck, char* after, uint32_t* defs
         }
     }
     uint32_t errors = program_reach(ck, after);
-    return errors != 0 ? errors : check(ck);
+    if (errors != 0 && (ck->said == NULL || ck->errors == 0)) {
+        return errors; /* or the tree was refused whole */
+    }
+    for (uint32_t d = 1; errors != 0 && d < ck->def_count; d++) {
+        if (ck->said[d] == SAID_NOW) {
+            ck->said[d] = SAID_BEFORE; /* the checker would name it again */
+        }
+    }
+    return check(ck);
 }
 
 /* During identity lookup diagnostics from an unrelated live edit do not
@@ -476,7 +567,7 @@ int run_find_program(
 }
 
 /* Explicit whole-tree check for a directory or graph revision
- * (docs/source.md 6). Stop at the first step that fails.
+ * (docs/source.md 6), in three steps.
  *
  * 1. Every definition of the tree is a root: each resolves, and each is
  *    checked, a function without type variables or block parameters as
@@ -495,6 +586,14 @@ int run_find_program(
  *    twice) is as wrong in one nothing calls yet. Not the last checks: what
  *    they refuse, a raw fn, is fine until a program reaches it.
  *
+ * Decision: an error holds back the roots that reach it and nothing else,
+ * so one that stays, a name that only a build supplies, hides no error
+ * beside it. The first pass that finds errors in a definition says them,
+ * and later ones stay silent about it (enum said): the checker would name
+ * again what the resolver already has. What met a type that failed in
+ * another definition stays silent too: its next error can be that one's,
+ * and to correct it would break what is right. So these wait until the
+ * first is gone.
  * Decision: the roots of steps 2 and 3 are checked one at a time, each
  * from check_begin, since those passes read the program from the
  * checker's tables: a program's stacks are counted over what its root
@@ -503,13 +602,13 @@ int run_find_program(
  * N_NAME, lang/resolve.c) and resolves them again as what they became:
  * the same definition, but ref_keep, which only a rendering reads, is not
  * to be relied on after this.
- * Decision: the check ends at the first root of steps 2 and 3 that fails.
- * A function two programs reach would say its error once for each, and no
- * line says which program it was said for.
  * Decision: a function with type variables or block parameters is checked
  * once per use (lang/check.c, check_def), so one that nothing in the tree
  * uses is held to its syntax and to its qualified names alone. No program
  * holds it, and main is not one: step 2 refuses a generic main.
+ * An error of no definition, a full table, ends the check. So does step 1
+ * in a tree whose names do not build, as when one is defined twice: no root
+ * can begin there.
  * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
  * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
  * some 65,536 instances and blocks, where the unit holds 65,535
@@ -518,41 +617,50 @@ int run_find_program(
  * again: 180 microseconds a root with 4,000 definitions no program
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
  * them would count their stacks together, which is no program's count.
- * Print one summary for the tree. */
+ * Print one summary for a tree without errors. */
 int run_tree(struct checker* ck, char* after, struct out* out) {
-    static uint8_t covered[DEFS_MAX];
-    static uint8_t named[DEFS_MAX];
-    uint32_t       count = ck->def_count;
-    uint32_t       defs = 0;
-    uint32_t       programs = 0;
-    if (every_definition(ck, after, &defs) != 0) {
-        return 1;
-    }
+    static struct tree t;
+    uint32_t           count = ck->def_count;
+    uint32_t           defs = 0;
+    uint32_t           programs = 0;
+    bool               tables = ck->errors == 0; /* check_begin's, which each root begins with */
+    memset(&t, 0, offsetof(struct tree, uses));
+    ck->said = t.said;
+    bool failed = every_definition(ck, after, &defs) != 0;
     /* What step 1's resolver marked, read before step 2's check_begin
      * makes the definitions again. */
     for (uint32_t d = 1; d < count; d++) {
-        named[d] = ck->defs[d].kind == D_FN && ck->defs[d].named;
+        t.named[d] = ck->defs[d].kind == D_FN && ck->defs[d].named;
     }
-    memset(covered, 0, sizeof covered);
-    /* Bound, all three loops: one turn per definition of the unit. */
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind != D_FN || !(named[d] || tok_is(ck, ck->defs[d].tok, "main"))) {
-            continue;
-        }
-        uint32_t errors = root_checks(ck, after, d, count, true, covered);
-        if (errors != 0) {
-            return errors == UINT32_MAX ? 2 : 1;
-        }
-        programs++;
+    if (failed && (!tables || ck->errors == 0 || t.said[0] != SAID_NOTHING || !tree_hold(&t, ck))) {
+        return 1;
     }
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind == D_VARIANT || covered[d]) {
-            continue;
+    /* Step 2, then step 3 in two turns. With programs held back, much that
+     * only they reached is left: first what nothing else uses, since each
+     * such root covers what it reaches, then what is in cycles.
+     * Bound: three turns of one each per definition of the unit. */
+    for (int turn = 2; turn <= 4; turn++) {
+        for (uint32_t d = 1; d < count; d++) {
+            bool program =
+                ck->defs[d].kind == D_FN && (t.named[d] || tok_is(ck, ck->defs[d].tok, "main"));
+            if (t.held[d] || (turn == 2 ? !program : ck->defs[d].kind == D_VARIANT || t.covered[d])
+                || (turn == 3 && tree_used(&t, d)))
+            {
+                continue;
+            }
+            uint32_t errors = root_checks(ck, after, d, count, turn == 2, &t);
+            if (errors == UINT32_MAX) {
+                return 2;
+            }
+            if (errors != 0 && (t.said[0] != SAID_NOTHING || !tree_hold(&t, ck))) {
+                return 1;
+            }
+            failed |= errors != 0;
+            programs += turn == 2;
         }
-        uint32_t errors = root_checks(ck, after, d, count, false, covered);
-        if (errors != 0) {
-            return errors == UINT32_MAX ? 2 : 1;
-        }
+    }
+    if (failed) {
+        return 1;
     }
     out_printf(out, "%u definitions, %u programs\n", defs, programs);
     return 0;

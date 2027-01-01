@@ -341,6 +341,19 @@ struct checker {
     uint32_t source_calls;  /* sourceof sites in this program */
     uint32_t source_fields; /* prefix of cfields kept across executable checks */
     uint32_t errors;
+    uint8_t* said; /* the tree's check (lang/run.c): what each definition's errors have come to,
+                      enum said; NULL for every other run, which prints them all */
+};
+
+/* A definition's errors in the tree's check. Each is printed by the first
+ * pass that finds one in it. Later passes count more, and print none. */
+enum said {
+    SAID_NOTHING,
+    SAID_UNUSED, /* only that locals are unused, which puts nothing else in doubt */
+    SAID_NOW,
+    /* From here on nothing more is said of it in this check: */
+    SAID_ELSEWHERE, /* it met what failed in another, so an error can be that one's */
+    SAID_BEFORE,    /* an earlier pass or use said its errors */
 };
 
 /* ---- lang/check.c ----------------------------------------------------- */
@@ -372,6 +385,10 @@ void check_structural(struct checker* ck);
 /* One diagnostic line on the unit's err: E<code> <definition>:<statement>
  * <kind> <details>. */
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
+
+/* In the tree's check: the definition being checked met what failed in
+ * another. Its errors wait until that one is gone. */
+void said_elsewhere(struct checker* ck);
 
 /* E007 for a name that resolves to nothing, with what it waits for at the
  * end of its details (lang.md 5): "(pending)" when a definition of the

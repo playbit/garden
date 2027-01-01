@@ -1964,6 +1964,9 @@ uint32_t check_expr(
             t = TY_ERR;
             break;
     }
+    if (t == TY_ERR) {
+        said_elsewhere(ck);
+    }
     view_lent(ck, n, expected, t, pl);
     if (!(flags & X_OBJ_PLACE) && type_contains(ck, t, TY_OBJ)) {
         check_error(ck, 19, "Place", "an owned object field cannot be copied, use moveobj");

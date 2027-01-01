@@ -344,6 +344,8 @@ nothing. A candidate with errors, or text that is not G, stays editable.
 Its error is a question of its own, which a person can answer for exactly
 the files that the candidate has. That is how a project can be reviewed whose
 build makes some of its G, as [Garden's own](home.md#several-versions-of-one-project) does.
+The names that the build makes stay unresolved, and the other errors are beside them
+([An explicit check](#6-the-operations)).
 
 Source gets the G files and `bindings` of the folder that has `bindings`,
 `src` or the whole project, and the names of the other files there that a
@@ -1025,7 +1027,12 @@ reply object, waiting for each `PART` to be taken before reuse. See
 
 - **An explicit check** verifies resolution and types across the tree.
   Each `main` and each function named by a `prog` must pass whole-program
-  checks. Section 12 covers definitions no program reaches.
+  checks. Section 12 covers definitions no program reaches. An error, an
+  unresolved name included, holds back only what reaches it. Each
+  definition's errors are said once, by the first pass that finds any. So
+  another error in that definition, or one in what uses it, can appear once
+  the first is gone. In a tree with a name defined twice, so can any that the
+  first pass does not look for.
 - **Where an operation reads** is a session by its name, a ref by its
   name, which is its head, or a commit by the 64 digits of its hash. A
   session never has a ref's name, so a name is one or the other.

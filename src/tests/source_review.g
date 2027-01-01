@@ -197,6 +197,24 @@ fn check state ref sys.gateway.State = {
   print "review: malformed candidates remain open\n"
 }
 
+-- A build makes the numbers in made, so the result lacks them. What is wrong
+-- beside that is said too, and nothing is said of what is right.
+fn beside state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  for side in 0..4 {
+    var set = buffer byte
+    review.add (ref set) "app.g" (if side >= review.SOURCE then "fn main = exit (made.SIZE + half 2)\n\nfn half n int -> int = n / true\n" else "fn main = exit (made.SIZE + half 2)\n\nfn half n int -> int = n / 2\n")
+    review.add (ref set) "bindings" "G1\n"
+    review.give side set
+  }
+  assert ask state (none ()) == 1 && review.outcome == review.Unchecked && review.open () == 1
+  item review.Unread ""
+  item review.FromSource "app.half"
+  assert review.same review.said "E007 app.main:1 Unresolved made.SIZE (pending)\nE008 app.half:1 Type expected int, got bool\n"
+  print "review: named an error beside a name that a build makes\n"
+}
+
 -- One project's caller and the name it reads, which one side brings nearer.
 fn caller side int, body str = {
   var set = buffer byte
@@ -666,6 +684,7 @@ fn main boots rchan sys.gateway.Boot = {
     } else if b.kind == u32 sys.BootAgent then {
       check (ref state)
       consequences (ref state)
+      beside (ref state)
       late ()
       whole (ref state)
       meanings (ref state)

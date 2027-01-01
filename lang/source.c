@@ -322,6 +322,10 @@ int source_fold(struct checker* ck, char* passes) {
             || (ck->defs[d].kind != D_TYPE
                 && (ck->defs[d].kind != D_FN || !u->nodes[ck->defs[d].node].c)))
             continue;
+        if (ck->errors) {
+            call->c = 0; /* a source the checker accepts, in a tree with no program to make */
+            continue;
+        }
         char name[DEF_STR_MAX];
         if (!u->bound && !directory_source(g, d))
             return 0;
@@ -340,6 +344,7 @@ int source_fold(struct checker* ck, char* passes) {
         ck->cfield_count += 4;
     }
     ck->source_fields = ck->cfield_count;
+    ck->source_calls = 0;
     return 1;
 }
 

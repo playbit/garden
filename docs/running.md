@@ -3484,7 +3484,8 @@ prints [how long each step took](measurements/project-import.md).
 
 [A review](home.md#several-versions-of-one-project) then puts each branch into
 Main, [with its times](measurements/project-review-tree.md). The second has to
-settle the document that both changed. Main, exported through a new branch,
+settle the document that both changed, and has a type error, which must be on the
+page beside the names that only a build makes. Main, exported through a new branch,
 must have what the two reviews decided.
 
 Two small projects are then built. One has the shape of Garden's tree
@@ -4137,7 +4138,8 @@ and lets a request find the service gone.
 Run `python3 tests/source-review.py` to [compare two revisions](source.md#reviewing-two-revisions).
 A test gateway gives the Source cell Weather 100, A3 and B2. It checks the
 plan, the question about the scale, a decision that lapses when the
-candidate changes, and candidates that do not check or parse. One project
+candidate changes, and candidates that do not check or parse. A missing name
+and a type error elsewhere must both be named. One project
 shows every kind of item a review can list. The machine has
 2,048 MiB. After the reviews the test imports `src/` and builds a program,
 which needs the memory that they used.
