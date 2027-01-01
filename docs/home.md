@@ -2619,7 +2619,10 @@ all of them. A program that prints more never passes. A result has the last
 2 KiB of it. Home keeps 16 results, for all projects together. A
 later save changes none of them, and the page says **an earlier save**. It
 shows the newest four until **Show All Tests**. **Its Files** opens the
-revision that was run.
+revision that was run. **Test This Version** beside an earlier save's result, or
+one that was lost, runs the same program on what the branch has now. It is the
+person's own run: it has the same bounds, needs no permission for agents, takes
+none of their runs, and an agent cannot stop it.
 
 A result also names the G files that its build read and that are not in G's
 standard layout, the one that `lang fmt` writes. That is a note. It changes no verdict,

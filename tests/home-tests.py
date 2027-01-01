@@ -448,7 +448,7 @@ def stops(d, agent, thread):
     print("The agent, the owner and one minute each stopped a program that does not end", flush=True)
 
 
-def review(d):
+def review(d, thread):
     """The next morning Home opens with the request, before the other branch."""
     d.halt()
     d.boot()
@@ -458,6 +458,22 @@ def review(d):
     # The newest run is of a later save than the one the request is for.
     d.see('"An agent asks[^"]*"[\\s\\S]*"Review These Changes..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
     d.shot("conversation")
+    # The person runs it on what is saved now. That takes none of the agent's
+    # runs, and neither the request nor its own result changes.
+    agent = Agent(d)
+    old = agent("thread_tests", thread=thread)
+    d.click("Test This Version")
+    number = running(agent, thread)
+    agent.refused("another test is running", "thread_test", thread=thread, program="tests.quiet.main", revision=old["revision"])
+    nobody = agent.ask("tools/call", {"name": "garden_thread_test_stop", "arguments": {"thread": thread, "run": number}})
+    assert nobody.get("isError"), nobody
+    d.see('"tests.slow.main"[\\s\\S]*"Passed, this version"', 60)
+    assert "Test This Version" not in d("tree")
+    d.shot("retested")
+    now = agent("thread_tests", thread=thread)
+    mine = state(agent, thread, number)
+    assert mine["passed"] and mine["revision"] == now["revision"] and now["runs_left"] == old["runs_left"] and now["review"] == old["review"], now
+    agent.end()
     d.click("Review These Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, in Evening"', 60)
     d.see('"Nothing here needs an answer[^"]*"', 60)
@@ -629,7 +645,7 @@ def ends(d, agent, thread):
 def tested(d, agent, thread):
     moves(d, agent, thread)
     agent.end()
-    review(d)
+    review(d, thread)
     moved(d, Agent(d), thread)
 
 
