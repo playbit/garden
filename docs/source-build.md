@@ -573,7 +573,7 @@ that is reached stays as written, for the compiler to report. Run
 to check a whole tree.
 
 **A checkout** is sent by the driver above. A change of one file sends
-and reads the tree again. [Measurements](measurements/current/source-preparation.md)
+the tree again, and reads what each root consults. [Measurements](measurements/current/source-preparation.md)
 
 **The compiler's own source** takes the same path. `/batch` holds the
 reader, and the [retained seed](#the-retained-seed) has one too. So
@@ -591,7 +591,8 @@ compiler's tree, small trees and each compiler test text with the C graph.
 
 ### Load namespaces on demand
 
-**M14 design, after the whole-directory reader above.** I add a million
+**M14 design. The reader above parses only what a program consults, and
+still takes the whole tree as frames.** I add a million
 lines of games to my project. Running `tests.hello.main` should still
 read about as much source as before. I can even leave a syntax error
 in a game while working on Hello. A project can exceed the memory of
