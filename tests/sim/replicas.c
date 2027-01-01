@@ -3022,7 +3022,9 @@ static bool carried(struct replica* r, int64_t id, int save, const struct set* c
 
 /* Does nobody miss this save, by what the device has heard? The closers saw it
  * on the branch, or it was saved there and somebody took it to another one. A
- * publication on the branch can make it late again. */
+ * publication on the branch can make it late again. A made-up record can put it
+ * on a branch without saying that its writer had seen it here, and then it is
+ * still missed. */
 static bool settled(const struct replica* r, int64_t id, int save) {
     const struct branch* b = branch_of(id);
     int                  assigned = 0; /* the branch's first revision, and publications */
@@ -3031,8 +3033,12 @@ static bool settled(const struct replica* r, int64_t id, int save) {
         assigned += !saves[i].branch && saves[i].file == id && !set_has(&b->closes, i);
     for (int i = 0; i < DEVICES; i++)
         all &= set_within(&replica[i].have, &r->have);
-    for (int i = 0; i < branch_count; i++)
-        taken |= branches[i].id != id && set_has(&branches[i].covers, save);
+    for (int i = 0; i < branch_count; i++) {
+        bool said = branches[i].id != id && set_has(&branches[i].covers, save);
+        for (int j = 0; said && j < save_count; j++)
+            said = saves[j].branch || saves[j].file != branches[i].id || !made_up(saves[j].stamp);
+        taken |= said;
+    }
     return assigned < 2
         && ((set_within(&b->closes, &r->have) && set_has(&b->let_go, save)) || (all && taken));
 }
