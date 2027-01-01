@@ -53,7 +53,7 @@ def main():
             plan = code[32768:32768 + 1192]
             assert hashlib.sha256(plan).digest() == code[33960:33992]
             offset = struct.unpack_from("<I", plan, 8)[0]
-            assert struct.unpack_from("<6I", plan) == (1, len(payload), offset, *loc[:3])
+            assert struct.unpack_from("<6I", plan) == (2, len(payload), offset, *loc[:3])
             assert plan[72:104] == hashlib.sha256(payload).digest()
             assert plan[104:168] == identity.encode()
             assert plan[168:].rstrip(b"\0") == cmd.rstrip(b"\n")

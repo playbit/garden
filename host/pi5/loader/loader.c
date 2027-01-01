@@ -298,7 +298,7 @@ static int chosen(uint8_t* dt, const struct plan* plan) {
 
 uintptr_t select_bank(uint8_t* dt, const struct plan* p) {
     log_line("loader: start\n");
-    if (!verified(p, offsetof(struct plan, checksum), p->checksum) || p->version != 1
+    if (!verified(p, offsetof(struct plan, checksum), p->checksum) || p->version != 2
         || p->archive_offset < 64 || p->archive_offset >= p->size || p->size > limit
         || !chosen(dt, p))
     {

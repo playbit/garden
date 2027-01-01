@@ -53,13 +53,16 @@ Build the existing isolated pair and its witness with their paths rooted
 at `/garden-qualif` and `garden-qualif-{a,b}`. Never use the installed
 ticket or a witness that targets the installed profile. Build and test
 the standalone loader from the repository root. The test and Pi OS
-packer need the liblz4 shared library. The loader itself is freestanding.
+packer need the liblz4 shared library. On Apple silicon use Homebrew
+Python with `brew install python lz4` so it can find that library.
+The loader itself is freestanding. The compressed bundle requires a
+version 2 plan. A version mismatch resets before consuming the ticket.
 The experiment accepts a kernel with up to 16 MiB of in-memory size and
 a firmware device tree at or above 256 MiB.
 
 ```sh
 gmake pi5-loader
-python3 tests/pi5-loader.py
+/opt/homebrew/bin/python3 tests/pi5-loader.py
 ```
 
 On Pi OS, in a private staging area with the loader directory, the

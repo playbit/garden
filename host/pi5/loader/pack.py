@@ -92,7 +92,7 @@ def pack(loader, kernel, archive, line, witness, location):
     archive_offset = (len(packed) + 4095) & ~4095
     image = packed.ljust(archive_offset, b"\0") + archive + bytes(-len(archive) % 4) + witness
     check(len(command) < 1024 and len(image) <= 128 << 20, "image too large")
-    plan = struct.pack("<6I16s32s32s64s1024s", 1, len(image), archive_offset, *location,
+    plan = struct.pack("<6I16s32s32s64s1024s", 2, len(image), archive_offset, *location,
                        hashlib.sha256(image).digest(), identity, command)
     code = loader.ljust(32768, b"\0") + plan + hashlib.sha256(plan).digest()
     return code.ljust(65536, b"\0"), image, command + b"\n"
