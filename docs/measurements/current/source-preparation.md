@@ -2,11 +2,15 @@
 
 ## Reading only what a program consults, M5 Max
 
-In a prototype, preparing Hello took 2.7 ms and Home 336 ms in the guest,
-against 377 and 780 ms with the whole tree read. From start to binary, Hello
-took 0.40 s and not 0.81, and Home 2.5 s and not 3.0. A batch of all 381
-programs took about as long as before. All binaries were the same.
+Preparing Hello takes 2.7 ms and Home 336 ms in the guest, against 377 and
+780 ms with the whole tree read. From start to binary, Hello takes 0.40 s and
+not 0.81, and Home 2.5 s and not 3.0. A batch of all 381 programs takes about
+as long as before. All binaries are the same.
 [Dec 31, preparing a program from the files it consults](../demand-preparation.md)
+
+The least VM is 112 MiB for an empty program, 152 for Hello and 248 for Home,
+against 104, 328 and 360. The times stayed.
+[Jan 1, tables that grow](../demand-preparation-memory.md)
 
 ## Stored source on an M5 Max
 
