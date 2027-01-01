@@ -11,6 +11,7 @@
 fn main = {
   every ()
   timed ()
+  alone ()
   print "select_frames: every case\n"
   nested ()
   print "select_frames: nested\n"
@@ -118,6 +119,9 @@ fn timed = {
   try send tx 1
   assert try await t
 }
+
+-- A default alone has no case, and this frame has room for nothing else.
+fn alone = { select { default => yield () } }
 
 fn sum a rchan int, b rchan int -> int = {
   var total = 0

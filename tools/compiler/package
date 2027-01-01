@@ -1,9 +1,9 @@
 # The compiler image that builds this checkout's compiler (docs/source-build.md,
 # "The retained seed"). tools/compiler/release.py writes this file. The build
 # reads url and sha256. The rest says how to make the same bytes again.
-url=https://blob.garden/BjNson6VLt4bMUHKUiZQsCJkvnecmxkXx6RCURD6oRkN
-sha256=9f6fff9ce315bedb9b0308878af9a3a0878a46c5d0a75d897cc85e4b6b9e55b3
-revision=c801eaf589d437a46fb8ce20f5e6532d5f457f6d
-batch=c2deccaec273188ac21a6065702c01d6bf7ce1ae3294a6aa05f0628b8f96b75e
+url=https://blob.garden/D8LzbwE9cQoEzxET1k3UW6zGiiogwvefrNYFfq86Z44d
+sha256=b42dea43f1c5cfb4a3930747a027d2422381076c0f996722e5dfb92ae92630ee
+revision=9e564c51e772902d11bd2b12a93d2dce44eb1411
+batch=12da21da2e2bfa37170894e45a9d3d42990deb79d1c1c5f4de8897ca45c965d2
 clang=Homebrew clang version 23.1.5
 lld=Homebrew LLD 23.1.5

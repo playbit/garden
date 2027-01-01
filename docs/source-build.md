@@ -483,8 +483,9 @@ always compile the checkout.
   change builds with that seed. Advance the pin once it has landed.
 - *Arguments of a runtime function that compiled code calls.* The seed's
   calls run on the checkout's runtime. Have the compiler pass the new argument
-  last, where the old runtime ignores it. Advance the pin to that, then use
-  the argument in the runtime.
+  last, where the old runtime ignores it. Pin a seed of that commit, then use
+  the argument in the runtime. One pull request can hold both. After a squash
+  its commits stay at `refs/pull/<number>/head`.
 - *Framing, boot line or kernel.* Make the new driver or kernel work with
   the old seed, advance the pin, then remove what only the old seed used.
 
