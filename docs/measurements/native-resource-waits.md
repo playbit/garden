@@ -19,22 +19,22 @@ they vary by a few lines with how the two cells meet. One boot of each.
 | Beside | Older | Before | Waits |
 |---|---:|---:|---:|
 | **Two tasks in one cell** | | | |
-| nothing | 67 | 68 | 69 |
-| 80 idle Channels | 227 | 228 | 227 |
-| 80 parked receives | 1,314 | 1,389 | 717 |
-| 80 parked sends | 1,193 | 1,197 | 557 |
-| 80 selects with a deadline | 1,516 | 1,520 | 795 |
-| 80 sleeping tasks | 1,192 | 1,196 | 551 |
-| nothing, after 80 Channels closed | 227 | 228 | 229 |
-| itself a select of 16 | 253 | 251 | 262 |
+| nothing | 67 | 72 | 69 |
+| 80 idle Channels | 227 | 232 | 227 |
+| 80 parked receives | 1,314 | 1,364 | 719 |
+| 80 parked sends | 1,193 | 1,201 | 558 |
+| 80 selects with a deadline | 1,516 | 1,524 | 796 |
+| 80 sleeping tasks | 1,192 | 1,200 | 552 |
+| nothing, after 80 Channels closed | 227 | 232 | 229 |
+| itself a select of 16 | 253 | 255 | 262 |
 | **Two cells** | | | |
-| nothing | 168 | 44 | 44 |
-| 80 idle Channels | 326 | 244 | 199 |
-| 80 parked receives | 1,005 | 1,064 | 665 |
-| 80 parked sends | 871 | 868 | 511 |
-| 80 selects with a deadline | 1,102 | 1,105 | 758 |
-| 80 sleeping tasks | 944 | 919 | 514 |
-| nothing, after 80 Channels closed | 321 | 284 | 197 |
+| nothing | 168 | 46 | 44 |
+| 80 idle Channels | 326 | 244 | 202 |
+| 80 parked receives | 1,005 | 981 | 674 |
+| 80 parked sends | 871 | 846 | 516 |
+| 80 selects with a deadline | 1,102 | 1,074 | 777 |
+| 80 sleeping tasks | 944 | 918 | 521 |
+| nothing, after 80 Channels closed | 321 | 281 | 199 |
 
 ## Time
 

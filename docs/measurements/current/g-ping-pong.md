@@ -41,6 +41,6 @@ records in fixed arrays and 56.5 ns in tables that grow.
 
 M4 Pro at a load of about 5: 85.4 ns with waits in lists and 55.0 ns before,
 20 rounds in turn. The faster mode of each is 63 and 54 ns. Beside 80 parked
-receives it reads 717 lines of memory where it read 1,389.
+receives it reads 719 lines of memory where it read 1,364.
 
 - [Jan 1, waits at their resources](../native-resource-waits.md)
