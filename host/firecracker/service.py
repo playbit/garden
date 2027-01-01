@@ -155,7 +155,7 @@ class Guest:
 
     async def log(self, target):
         """struct sys_log_header and the cell's last output, or None once
-        another cell has its slot. It outlives the cell until then."""
+        the guest has dropped it (docs/m6.md 6). It outlives the cell."""
         self.send(LOG, target)
         data = b""
         while True:
@@ -424,7 +424,7 @@ class Service:
 
     async def look(self, launch, target):
         """Nobody watches this one any more. The guest can still tell how that
-        very cell ended, until its slot has another. Else nobody knows."""
+        very cell ended, while it keeps the log. Else nobody knows."""
         run, life = self.run(launch["allocation"]), launch["boot"].hex()
         while target and running(run) and state(run).get("lives", {}).get("agent") == life:
             guest = None

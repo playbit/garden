@@ -540,7 +540,7 @@ flowchart LR
     O -->|hold both top corners| B
     B -->|read selection| S
     P[Cold start] -->|ordinary boot| S
-    P -->|hold top corners| M[Startup menu]
+    P -->|press both top corners at logo| M[Startup menu]
     M -->|Start Garden or timeout| S
     M -->|Previous desktop| V[Confirmed owner checks retained build]
     V -->|valid and committed| S
@@ -559,11 +559,22 @@ invoke the restart chord.
 
 ### Touch-only recovery
 
-On an editable Pi 5, hold both **top** corners of the built-in screen
-before the Garden logo appears and keep holding until the menu opens.
-Lift both fingers and tap one row. The menu runs before Home, the GPU
-service and the network operator start. The KVM and injected contacts
-cannot select a row.
+On an editable Pi 5, start with your hands off the glass. **As soon as
+the Garden logo appears**, press both top corners of the picture together,
+about 8 mm in from each edge. Hold until the menu opens. Lift both fingers,
+then tap and release one row. The [panel can miss contacts held through
+startup](measurements/pi5-protected-home.md#touch-recovery-on-the-glass).
+If Home appears, no row was selected. To reach Pi OS from a running
+standalone desktop, briefly press and release the board power button.
+
+Bedrock gives the gesture up to 2.5 seconds, including retries if the
+touchscreen is missing from the first scan. Once the panel is present,
+a confirmed desktop starts immediately. The first modeset for Home ends
+gesture detection. The next page flip still confirms the foundation.
+An earlier gesture stops the desktop and restarts Bedrock into the menu.
+An unconfirmed or unreadable selection waits for the gesture before
+charging an attempt or rejecting the selection. Only the built-in panel
+can select a row.
 
 * **Start Garden** continues the ordinary boot. Waiting ten seconds
   does the same. Opening the menu spends no boot attempt.
@@ -2333,7 +2344,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Prefilled Channel at program spawn | Run `./run.sh incognito=1 _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
 | Transfer-only Channel writer | Run `./run.sh incognito=1 _build/tests/channel_promotion.g.bin _build/tests/channel_promotion.bin`. The accepted message keeps a transfer-only writer when a parked send also offers it through a nested queue. The C peer receives 42. Both cells exit 0. [G test](../src/tests/channel_promotion.g) · [C peer](../tests/channel_promotion.c) |
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
-| Starter-supplied spaces | `python3 tests/start/check.py` after `gmake full` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. A [display owner](../tests/start/quitter.c) that ends before [init's first grant](../tests/start/refused.c) is started again with the same grants. Pass `--help` for the historical-disk checks. |
+| Starter-supplied spaces | `python3 tests/start/check.py` after `gmake full` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. A [display owner](../tests/start/quitter.c) that ends before [init's first grant](../tests/start/refused.c) is started again with the same grants. The run goes on when a vault, llm cell, QUIC provider or AP client ends as early, with [stand-ins](../tests/start/standin.c) for the other roles. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vault_bench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | Conversations with a model | `./run.sh incognito=1 _build/tests/llm_talk.g.bin` runs `sys.llm`'s conversations and queue in a second cell with a scripted engine, without a GPU or weights. It covers growth, refusals, dropping a conversation at each stage and one that stops reading, which takes 30 s. |
 | The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers each conversation without model weights. [Run recipe](../src/tests/llm_probe.g) |
@@ -2343,6 +2354,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The llm cell's engine | Boot `llm_engine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llm_ask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G Cell completion | `./run.sh incognito=1 _build/tests/cell_wait.g.bin` exercises a [late wait, transfers, competing cases, cancellation and drop](../src/tests/cell_wait.g). Expect a stranded child to exit 2, one deliberate child fault, `cell_wait: ok` and cell 0 exiting 0. Run `start_fail.g.bin` for the separate startup diagnostic and `spawn_count.g.bin` for reuse of a named child. |
+| The output of a watched program after its slot is reused | After `gmake full`, run `python3 tests/last-output.py`. It boots a disposable instance on `_build/garden.sock`. Several clients at once start short programs with a watch, some with a child, and read every output. Sixteen that read late lose none, and 100 that never read leave no slot in use. The ring test covers which log is given up. |
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
 | G independent start | After `gmake full`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
 | Explicit preparation | After `gmake full`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
@@ -3344,6 +3356,106 @@ beside its program. A project of notes alone goes through a review. At the end
 two imports into one project start together, and Main must show the files of
 one of them alone.
 
+### Send a Garden revision to Git
+
+The integration owner does this in one checkout of the upstream repository,
+with ordinary Git and `gh`. An agent needs neither. [Plan](source_plan.md#develop-garden-as-a-project)
+
+```mermaid
+flowchart LR
+  C["Commit 4b275fb"] -->|seed| D["Directory"]
+  D -->|import once| R0["Garden revision R0"]
+  R0 -->|edit, run, review| R1["Garden revision R1"]
+  R0 -->|export| B["before/"]
+  R1 -->|export| A["after/"]
+  B --> P["propose"]
+  A --> P
+  C --> P
+  P --> F["Branch fix, one commit on 4b275fb"]
+```
+
+Seed the base and import it once. The import prints Main's revision, `$R0`:
+
+```sh
+tools/garden-git.py seed 4b275fb /tmp/garden-4b275fb
+garden project import Garden /tmp/garden-4b275fb
+```
+
+When an agent has [asked for a review](home.md#agents-in-a-projects-branch),
+read the request with the `garden_thread_tests` tool of `garden mcp`. **Stop
+Agents** and a finished review both end it, so read it before either. Its
+`review` has the `revision` that was tested, `$R1`, the `base`, which must be
+`$R0`, and the `message`. With the branch's thread, here 2:
+
+```sh
+garden thread export 2 before $R0
+garden thread export 2 after $R1
+tools/garden-git.py propose --base 4b275fb --revision $R1 \
+  --message message.txt --branch fix before after
+git show fix
+git push origin fix
+```
+
+`message.txt` has the request's message. Home [cannot finish a
+review](home.md#agents-in-a-projects-branch) of a project as large as Garden
+yet. Until it can, a person reviews `fix` before the push. The tool has these
+rules:
+
+- A directory holds each path's exact Git bytes as an ordinary file, and a
+  symlink as a file with its target. No filter converts them. The tool
+  follows no link.
+- `after` is committed as it is. Nothing in a directory says which revision
+  it came from or that it is whole, so take it from an export that finished,
+  and read the `A`, `M` and `D` lines before you push.
+- G files are not put in the standard layout. When a reviewed one is not in
+  it, the next `gmake` in a checkout of the commit rewrites that file. Put it
+  in the layout in Garden, then review and run that revision. A change made
+  after the review is not what was reviewed.
+- `before` must be the base commit byte for byte. A revision that started
+  from another commit is refused, since its difference would take back what
+  upstream did in between.
+- A path keeps its mode from the base. A new one is `100644`. State another
+  with `--mode 100755:PATH`. This is required for new paths when an
+  executable or symlink is gone, as after a rename, and for a new file that
+  starts with `#!`.
+- Links, pipes, empty folders, `.git`, names that are not UTF-8 and
+  submodules are refused by name. So is a seed that the disk cannot hold,
+  such as two names that differ in case on a Mac.
+- A new symlink target is the plain relative path of a file or folder in
+  the tree, such as `../src/a.g`. A target that is itself a symlink is
+  refused.
+- The new branch appears last, with the whole commit. After an interruption
+  run the same command again. It returns the commit it already made and
+  never replaces another. The checkout, its index and other branches stay
+  as they are. Nothing is pushed.
+
+`git format-patch -1 --binary fix` gives the change as a patch.
+
+If upstream moved, the proposal keeps its commit. Merge it for review:
+
+```sh
+tools/garden-git.py merge fix origin/main candidate
+```
+
+When the merged tree is the one that was reviewed, it says so. Otherwise it
+writes the merged files to `candidate` and commits nothing. Then:
+
+1. Note the commit that `merge` prints as `base`. Use it below, since
+   `origin/main` moves with the next fetch and a candidate proposed on a
+   later commit would take back what came between.
+2. Seed that commit and bring it into the project as the new base.
+3. Import `candidate` on a Garden branch. Review and run that revision.
+4. `propose` it on that commit, with the new base as `before`, a new
+   `--branch` and the `--mode` options that `merge` printed.
+
+Git does this merge, with the merge attributes and settings of the checkout.
+When it finds a conflict the tool names the files. Seed the newer commit and
+[settle them in Garden](#reviewing-a-branch-in-home).
+
+`python3 tests/garden-git.py` takes 20 seconds. It checks each rule in
+temporary repositories, kills the tool before and after every call to Git,
+and takes this checkout's own tree through a round trip to the same tree ID.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
@@ -3374,6 +3486,12 @@ rejects its contents. If a remote revision arrives before its bytes,
 use **Check** to retry those bytes. A later revision can still wake
 the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
+
+The same channel can bring the editor a Channel to a
+[language model](llm_plan.md#6-any-program-can-use-a-model). Select text and
+choose **Rewrite...** to say what should change. The new text shows below
+the file as it is written. You can edit it before **Replace**, which one undo
+takes back. Without a model the button does not show.
 
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
 tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
@@ -3408,6 +3526,32 @@ The supplier checks the bytes before and after closing.
   prog0=/garden/_build/programs/sys/home/launch/starter.g.bin \
   prog1=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
+```
+
+### Rewriting a passage with the model
+
+After `gmake` and `tools/build-app.sh tests.text_editor.model.main`,
+`python3 -B tests/editor-rewrite.py` opens Home's Clock document in the text
+editor while a thread of Home's waits for the same model. That
+[script](../src/tests/text_editor/model.g) plays the model behind the llm
+cell's own queue, so it takes no weights. The editor says that one answer is
+ahead, then shows the new text. The test replaces, undoes and saves it, has
+answers fail, stops one, and closes the editor while it queues. The thread
+must have its whole answer both times. `--out` keeps screenshots.
+
+`tools/build-app.sh tests.text_editor.rewrite.main`, then
+`./run.sh incognito=1 _build/tests/text_editor/rewrite.g.bin`, checks what
+the editor [offers for an answer](../src/tests/text_editor/rewrite.g): its
+outer space, a code fence and the length limit.
+
+With the [weights](llm_plan.md#trying-it) and `src/` in the store
+`llmstore`, this boots the desktop's Home with the G model. Choose
+**Settings...**, **Date & Time**, an offset and **Edit as Text**.
+
+```sh
+_build/garden boot -n llmstore service=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
+  _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin _build/apps/source.bin \
+  _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
 ```
 
 ### Constants in the text editor
