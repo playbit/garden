@@ -307,10 +307,17 @@ and OPEN returns AGAIN for each of them.
 | Memory | 6 MiB of [pages](../src/std/quic/pool.g) shared by all connections and unread data |
 | Endpoints | 32 issued streams across the provider |
 
-The last is a temporary ceiling of the dispatcher, apart from the other
-three. An issued stream holds two Channels, a cell has 96, and the
-connections, dials and retry clock need the rest. One connection alone ran
-44 streams. Reaching more takes fewer Channels per stream or more per cell.
+The last is a temporary ceiling of the dispatcher. An issued stream holds
+two Channels and a reader coroutine alongside the connections, dials and
+retry clock. The transport alone ran 44 streams on one connection.
+
+After [native records grow on demand](cells_plan.md#capacity-inside-one-cell),
+test more than 32 issued streams with enough peer credit. Keep the guard
+until the provider can admit the whole stream or return AGAIN without
+exhausting the cell. Include reader stacks, handles, unread tails after
+disconnect and promised bytes. Check that control traffic progresses
+under pressure and capacity returns after close. Peer credit and the
+provider's memory budget still apply.
 
 Received bytes wait in 2 KiB pages taken when data arrives. Credit is a
 promise to store what the peer sends, so the provider reserves the pages

@@ -1852,7 +1852,9 @@ cell. Native G runs the entry on the cell's machine stack. Each coroutine
 everything it calls. The stack of a coroutine that ended is kept for the
 next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
-stack or frame ends the cell.
+stack or frame ends the cell. The [native runtime plan](cells_plan.md#capacity-inside-one-cell)
+removes the fixed counts of task and Channel records while preserving
+declared queue depths and the separate limits on data stacks.
 
 ### Channels across cells
 
