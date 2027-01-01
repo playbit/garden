@@ -200,7 +200,8 @@ static struct {
     struct demand unwanted;
     /* A pull is in the ring, and its result not yet read. */
     struct demand asked;
-    uint32_t      asked_count;
+    /* Ring slots used since the first of those. */
+    uint32_t slots;
     /* Channels that another cell can end a wait on. */
     uint32_t external;
 } demands;
@@ -1708,24 +1709,29 @@ static bool settle(void) {
             fail("recv: Bedrock refused a pull\n");
         changed(ch);
     }
-    demands.asked_count = 0;
+    demands.slots = 0;
     return refused;
 }
 
-/* As many pulls as leave room behind them for a WAIT and a CLOCK. Then no
- * slot is used again before its result is read. */
-enum { ASKED_MAX = SYS_RING_SLOT_COUNT - 1 - 2 };
+/* As many slots as leave room behind them for a WAIT and a CLOCK. */
+enum { SLOTS_MAX = SYS_RING_SLOT_COUNT - 1 - 2 };
 
-static void push_pull(struct channel* ch, uint32_t flags) {
-    if (demands.asked_count == ASKED_MAX) {
+/* Before an op among pushed pulls, so that no slot is used again before its
+ * result is read. */
+static void take_slot(void) {
+    if (demands.slots == SLOTS_MAX) {
         hcall_flush();
         (void)settle();
     }
+    ++demands.slots;
+}
+
+static void push_pull(struct channel* ch, uint32_t flags) {
+    take_slot();
     withdraw(ch);
     ch->slot = enqueue(SYS_OP_MSG_RECV, flags, ch->rx, 1, 0);
     ch->credit = true;
     file(ch, &demands.asked, demands.asked.last);
-    ++demands.asked_count;
 }
 
 /* The cell's last doorbell before it sleeps carries the pulls of all its
@@ -1771,6 +1777,8 @@ static void pulls(bool last) {
             push_pull(ch, 0);
             continue;
         }
+        if (last)
+            take_slot();
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_BUSY)
             continue; /* An earlier alias owns the pull. */
