@@ -6,7 +6,10 @@
 -- which the cell answers in turn: a short one of Home's kind, a long one
 -- past position 2,050 whose message is more than a Say holds, and the
 -- short one again with 8 tokens at most. The first goes on with a second
--- message. After them come a conversation past 8,192 tokens, one past the
+-- message. The long one is asked again and goes on at once, so that the
+-- engine reads only what is new, and a conversation that replays its
+-- transcript, which the engine reads whole, must get the same answer.
+-- After them come a conversation past 8,192 tokens, one past the
 -- model's context, one whose word is too long, and conversations dropped
 -- while they queue, while they are read and while they are answered.
 -- Each answer's text is printed between braces, then its Done with the
@@ -72,10 +75,11 @@ fn main boot rchan std.gateway.Boot = {
   let more = answered 4 (ref one) llm.Limit
   assert more.prompttokens > asked.prompttokens + asked.tokens && more.tokens == 8
   drop one
+  resumes (clone models) long[0..long.len]
   var past = try llm.open (clone models)
   for _ in 0..4 { try llm.say (ref past) llm.User long[0..long.len] }
   try llm.answer (ref past) 1
-  let read = answered 5 (ref past) llm.Limit
+  let read = answered 8 (ref past) llm.Limit
   assert read.prompttokens > 8192 && read.tokens == 1
   drop past
   var digits = buffer byte
@@ -83,7 +87,7 @@ fn main boot rchan std.gateway.Boot = {
   var full = try llm.open (clone models)
   try llm.say (ref full) llm.User digits[0..digits.len]
   try llm.answer (ref full) 1
-  let none = answered 6 (ref full) llm.Failed
+  let none = answered 9 (ref full) llm.Failed
   assert none.prompttokens == ops.MAX_CTX && none.tokens == 0
   assert tok.same none.why[0..none.why.len] "the prompt has at least 1,048,576 tokens and leaves no room to reply"
   var word = buffer byte
@@ -91,7 +95,7 @@ fn main boot rchan std.gateway.Boot = {
   var oversized = try llm.open (clone models)
   try llm.say (ref oversized) llm.User word[0..word.len]
   try llm.answer (ref oversized) 1
-  let refused = answered 7 (ref oversized) llm.Failed
+  let refused = answered 10 (ref oversized) llm.Failed
   assert tok.same refused.why[0..refused.why.len] "one tokenizer word exceeds 256 KiB"
   drop full
   drop oversized
@@ -99,6 +103,28 @@ fn main boot rchan std.gateway.Boot = {
   print "llm_ask: ok\n"
   drop first
   drop second
+}
+
+-- The long conversation goes on right after its answer, then again in a
+-- conversation that says all of it.
+fn resumes models wchan std.llm.Open, long str = {
+  use std.llm
+  let more = "Add its opposite, which counts the empty lines, in the same way."
+  var kept = asks (clone models) long 64
+  let before = answered 5 (ref kept) llm.Stop
+  try llm.say (ref kept) llm.User more
+  try llm.answer (ref kept) 256
+  let after = answered 6 (ref kept) llm.Stop
+  drop kept
+  var whole = try llm.open models
+  try llm.say (ref whole) llm.System SYSTEM
+  try llm.say (ref whole) llm.User long
+  try llm.say (ref whole) llm.Assistant before.text[0..before.text.len]
+  try llm.say (ref whole) llm.User more
+  try llm.answer (ref whole) 256
+  let again = answered 7 (ref whole) llm.Stop
+  assert again.prompttokens == after.prompttokens && again.tokens == after.tokens
+  assert sys.llm.tok.same again.text[0..again.text.len] after.text[0..after.text.len]
 }
 
 -- Four conversations fill the cell in each round. The first is dropped
@@ -122,13 +148,13 @@ fn drops models wchan std.llm.Open, long str = {
     drop queued
     let t0 = monotime ()
     drop first
-    let _ = answered (8 + writing * 3) (ref third) llm.Limit
+    let _ = answered (11 + writing * 3) (ref third) llm.Limit
     print "llm_ask: the next answer came " ((monotime () - t0) / 1ms) " ms after the " (if writing == 1 then "writing" else "reading") " was dropped\n"
-    let _ = answered (9 + writing * 3) (ref fourth) llm.Limit
+    let _ = answered (12 + writing * 3) (ref fourth) llm.Limit
     drop third
     drop fourth
     var last = asks (clone models) SHORT 1
-    let _ = answered (10 + writing * 3) (ref last) llm.Limit
+    let _ = answered (13 + writing * 3) (ref last) llm.Limit
   }
 }
 
@@ -141,7 +167,11 @@ fn asks models wchan std.llm.Open, text str, maxtokens int -> std.llm.Chat = {
   chat
 }
 
-type Answer = rec prompttokens int, tokens int, why buffer 128 byte
+type Answer = rec
+  prompttokens int,
+  tokens int,
+  why buffer 128 byte,
+  text buffer byte
 
 -- The n-th answer printed, which must end so.
 fn answered n int, c ref std.llm.Chat, want std.llm.Status -> Answer = {
@@ -162,7 +192,7 @@ fn answered n int, c ref std.llm.Chat, want std.llm.Status -> Answer = {
         if why.len > 0 then print ", " why[0..why.len]
         print "\n"
         if status != want then fail "an answer of another status"
-        return Answer { prompttokens, tokens, why }
+        return Answer { prompttokens, tokens, why, text }
       }
     }
   }

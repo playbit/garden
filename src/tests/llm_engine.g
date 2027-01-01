@@ -7,6 +7,7 @@
 -- greedy, so 64 ids in all, as q4 gen prints them with Q4_CHUNK=1024,
 -- Q4_TOKFILE and Q4_IDS=1. The ids are printed and compared with q4's,
 -- which follow each prompt in PROMPTS: the first that differs is said.
+-- Then the history goes on after the answer, in larger buffers (resumes).
 -- Exits 0 when every prompt's are q4's.
 -- _build/garden boot -n llmstore incognito=1 offscreen=1 service=0 fs=0 gateway=1 gpu=2 llm=3 \
 --   _build/apps/fs.g.bin _build/apps/gateway.g.bin _build/apps/gpu.g.bin _build/tests/llm_engine.g.bin
@@ -16,6 +17,7 @@
 -- run: llm_engine: prompt <k>: <n> tokens in <ms> ms, <tok/s> a second; 64 ids in <ms> ms, <tok/s> a second
 -- run: llm_engine: prompt <k>: <ids>
 -- run: llm_engine: prompt <k>: q4's
+-- run: llm_engine: prompt <k>: went on at <n>: larger buffers in <ms> ms, 41 tokens in <ms> ms; the first <n> of 64 ids are a whole read's
 -- run: llm_engine: ok
 
 -- The prompts, each a line of ids, and after each the 64 ids q4 gen
@@ -26,6 +28,9 @@ const PROMPTS str = blob "CUnYvWehAxik8SriUHXkUfkiu3Tugcy7qENRh1QSjg59"
 
 -- The ids each prompt makes.
 const MAKE int = 64
+
+-- The ids said after an answer.
+const MORE int = 41
 
 global made arr MAKE u32
 global want arr MAKE u32
@@ -58,6 +63,7 @@ fn test g ref std.wgpu.Gpu = {
     line = line + 1
     if m != MAKE then fail "a prompt without q4's 64 ids"
     if !generate g line n then wrong = wrong + 1
+    if !resumes g line n then wrong = wrong + 1
     engine.releasehistory g
     assert engine.capacity == 0
   }
@@ -121,25 +127,11 @@ fn lastpool g ref std.wgpu.Gpu = {
 -- The prompt of n tokens in the history, prefilled and decoded: MAKE ids,
 -- printed and compared with want; whether they are q4's.
 fn generate g ref std.wgpu.Gpu, k int, n int -> bool = {
-  use sys.llm.engine
-  if !engine.reset g (n + MAKE) then return false
+  if !sys.llm.engine.reset g (n + MAKE) then return false
   let t0 = monotime ()
-  var i = 0
-  var x = u32 0
-  while i < n {
-    let c = sys.llm.ops.chunksize i (n - i)
-    x = engine.prefill g i c
-    i = i + c
-  }
+  made[0] = read g 0 n
   let t1 = monotime ()
-  made[0] = x
-  var pos = n
-  engine.start g pos
-  for j in 1..MAKE {
-    if j + 1 < MAKE then engine.start g (pos + 1)
-    made[j] = engine.finish g (pos % 2)
-    pos = pos + 1
-  }
+  decode g n
   let t2 = monotime ()
   let prefill = (t1 - t0) / 1us
   let decode = (t2 - t1) / 1us
@@ -155,6 +147,58 @@ fn generate g ref std.wgpu.Gpu, k int, n int -> bool = {
   }
   print "llm_engine: prompt " k ": q4's\n"
   true
+}
+
+-- The history of n tokens goes on after its answer with more of them, read
+-- from the states the answer left, in larger buffers. Read whole, the same
+-- ids are in other chunks, whose sums round differently, so a close choice
+-- further on can be another: only the first must agree.
+fn resumes g ref std.wgpu.Gpu, k int, n int -> bool = {
+  use sys.llm.engine
+  if !engine.reset g (n + MAKE) then return false
+  made[0] = read g 0 n
+  decode g n
+  for j in 0..MAKE - 1 { engine.settoken (n + j) made[j] }
+  for j in 0..MORE { engine.settoken (engine.held + j) (engine.token j) }
+  let end = engine.held + MORE
+  let t0 = monotime ()
+  if !engine.room g (end + MAKE + sys.llm.ops.TC) then return false
+  let t1 = monotime ()
+  made[0] = read g engine.held end
+  let t2 = monotime ()
+  decode g end
+  want = made
+  if !engine.reset g (end + MAKE) then return false
+  made[0] = read g 0 end
+  decode g end
+  var same = 0
+  while same < MAKE && made[same] == want[same] { same = same + 1 }
+  print "llm_engine: prompt " k ": went on at " (end - MORE) ": larger buffers in " ((t1 - t0) / 1ms) " ms, " MORE " tokens in " ((t2 - t1) / 1ms) " ms; the first " same " of " MAKE " ids are a whole read's\n"
+  same > 0
+}
+
+-- Positions first to end of the history read: the token after them.
+fn read g ref std.wgpu.Gpu, first int, end int -> u32 = {
+  var i = first
+  var x = u32 0
+  while i < end {
+    let c = sys.llm.ops.chunksize i (end - i)
+    x = sys.llm.engine.prefill g i c
+    i = i + c
+  }
+  x
+}
+
+-- The MAKE ids after n positions, the first of them in made.
+fn decode g ref std.wgpu.Gpu, n int = {
+  use sys.llm.engine
+  var pos = n
+  engine.start g pos
+  for j in 1..MAKE {
+    if j + 1 < MAKE then engine.start g (pos + 1)
+    made[j] = engine.finish g (pos % 2)
+    pos = pos + 1
+  }
 }
 
 -- The line of ids at p of PROMPTS into the history: how many.

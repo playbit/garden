@@ -10,7 +10,9 @@
 -- command copies the head of I, the token chosen, to a buffer read back:
 -- the token never leaves the GPU between steps but to be read. A step
 -- started (start) is read back with finish, and the next can be started
--- before, two read buffers apart. A cell has one engine: its objects are
+-- before, two read buffers apart. The states, KV and pools are of the
+-- history's first positions (held), and a prefill or a step goes on from
+-- there, whatever chunks made them. A cell has one engine: its objects are
 -- globals.
 
 -- The shaders, src/sys/llm/qwen4.wgsl.
@@ -40,6 +42,9 @@ global pipelines arr 42 std.wgpu.ComputePipeline
 const SEQ_BYTES int = ops.MAX_CTX * 4
 
 global seq arr SEQ_BYTES byte
+
+-- The positions of the history that the GPU's states, KV and pools are of.
+global held int
 
 -- Where a run of Q6_K blocks is repacked before its write, and the run's
 -- d values.
@@ -220,35 +225,55 @@ fn group g ref std.wgpu.Gpu, w std.wgpu.Buffer, size u64, state std.wgpu.Buffer,
   wgpu.device.createbindgroup g dev layout e[0..8]
 }
 
+-- A new history of at most so many positions, of which nothing is held.
+fn reset g ref std.wgpu.Gpu, positions int -> bool = {
+  held = 0
+  room g positions
+}
+
 -- Bind histories for this request in chunks of TC positions. A million positions
 -- require 2 GiB of KV per attention layer, beyond a single binding for all ten.
 -- A new sequence overwrites its KV, four-key ring and completed pools before use.
-fn reset g ref std.wgpu.Gpu, positions int -> bool = {
-  use std.wgpu
+-- What is held goes on into larger buffers, a layer submitted at a time so that
+-- no more than one is there twice. After false, reset starts over.
+fn room g ref std.wgpu.Gpu, positions int -> bool = {
+  use std.wgpu std.wgpu.device
   if positions < 1 || positions > ops.MAX_CTX then return false
-  let n = (positions + ops.TC - 1) / ops.TC * ops.TC
+  let asked = (positions + ops.TC - 1) / ops.TC * ops.TC
+  let n = if held > 0 && asked < capacity then capacity else asked
   let cachebytes = u64 n * u64 ops.KV_TOKEN_BYTES
   let statebytes = u64 ((ops.S_POOL + n / 4 * 128) * 4)
   if cachebytes > bindinglimit || statebytes > bindinglimit then return false
   if n != capacity then {
-    releasehistory g
+    if held == 0 then releasehistory g
+    let usage = wgpu.BUFFER_STORAGE + wgpu.BUFFER_COPY_SRC + wgpu.BUFFER_COPY_DST
     var k = 0
     for l in 0..ops.N_LAYER {
       if ops.recurrent[l] then continue
-      kv[k] = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { cachebytes, wgpu.BUFFER_STORAGE }
-      pools[k] = wgpu.device.createbuffer g dev wgpu.BufferDescriptor { statebytes, wgpu.BUFFER_STORAGE }
+      let cache = device.createbuffer g dev wgpu.BufferDescriptor { cachebytes, usage }
+      let pool = device.createbuffer g dev wgpu.BufferDescriptor { statebytes, usage }
+      if held > 0 then {
+        let copies = device.createcommandencoder g dev
+        wgpu.command_encoder.copybuffertobuffer g copies kv[k] 0 cache 0 (u64 held * u64 ops.KV_TOKEN_BYTES)
+        wgpu.command_encoder.copybuffertobuffer g copies pools[k] 0 pool 0 (u64 ((ops.S_POOL + held / 4 * 128) * 4))
+        commit g copies
+        wgpu.bind_group.release g groups[l]
+        wgpu.buffer.release g kv[k]
+        wgpu.buffer.release g pools[k]
+      }
+      kv[k] = cache
+      pools[k] = pool
       groups[l] = group g weights[l] (u64 ops.sizes[l]) pools[k] statebytes kv[k] cachebytes
       k = k + 1
     }
     capacity = n
   }
-  let encoder = wgpu.device.createcommandencoder g dev
-  wgpu.command_encoder.clearbuffer g encoder deltas 0 (u64 ops.D_BYTES)
-  wgpu.command_encoder.clearbuffer g encoder states 0 (u64 (ops.S_SIZE * 4))
-  let commands = wgpu.command_encoder.finish g encoder
-  wgpu.queue.submit g queue commands
-  wgpu.command_buffer.release g commands
-  wgpu.command_encoder.release g encoder
+  if held == 0 then {
+    let encoder = device.createcommandencoder g dev
+    wgpu.command_encoder.clearbuffer g encoder deltas 0 (u64 ops.D_BYTES)
+    wgpu.command_encoder.clearbuffer g encoder states 0 (u64 (ops.S_SIZE * 4))
+    commit g encoder
+  }
   let ok = wgpu.queue.onsubmittedworkdone g queue
   if quiet g && ok then return true
   releasehistory g
@@ -257,6 +282,7 @@ fn reset g ref std.wgpu.Gpu, positions int -> bool = {
 
 fn releasehistory g ref std.wgpu.Gpu = {
   use std.wgpu
+  held = 0
   if capacity == 0 then return
   var k = 0
   for l in 0..ops.N_LAYER {
@@ -275,12 +301,13 @@ fn settoken i int, t u32 = store seq[0..SEQ_BYTES] (4 * i) t
 
 fn token i int -> u32 = load u32 seq[0..SEQ_BYTES] (4 * i)
 
--- Positions i0 to i0 + nt of the history in one chunk, nt at most TC; the
--- token after them, the greedy choice of the last's logits (q4.c,
--- step_chunk).
+-- Positions i0 to i0 + nt of the history in one chunk, nt at most TC and
+-- i0 what is held; the token after them, the greedy choice of the last's
+-- logits (q4.c, step_chunk).
 fn prefill g ref std.wgpu.Gpu, i0 int, nt int -> u32 = {
   use std.wgpu.queue std.wgpu
-  if nt < 1 || nt > ops.TC || i0 < 0 || i0 + nt > capacity then fail "a chunk outside the context" i0
+  if nt < 1 || nt > ops.TC || i0 != held || i0 + nt > capacity then fail "a chunk outside the context" i0
+  held = i0 + nt
   var head = arr 12 byte
   store head[0..12] 4 (u32 i0)
   store head[0..12] 8 (u32 nt)
@@ -307,7 +334,8 @@ fn prefill g ref std.wgpu.Gpu, i0 int, nt int -> u32 = {
 -- enc_dec and submit_a, on one command buffer).
 fn start g ref std.wgpu.Gpu, pos int = {
   use std.wgpu
-  if pos < 0 || pos >= capacity then fail "a step outside the context" pos
+  if pos != held || pos >= capacity then fail "a step outside the context" pos
+  held = pos + 1
   var w = arr 4 byte
   store w[0..4] 0 (u32 pos)
   wgpu.queue.writebuffer g queue ints (u64 (ops.I_POS * 4)) w[0..4]
@@ -334,8 +362,13 @@ fn finish g ref std.wgpu.Gpu, slot int -> u32 = {
 -- The head of I copied into read buffer slot, then the commands
 -- submitted.
 fn submit g ref std.wgpu.Gpu, encoder std.wgpu.CommandEncoder, slot int = {
+  std.wgpu.command_encoder.copybuffertobuffer g encoder ints 0 reads[slot] 0 (u64 READ_I)
+  commit g encoder
+}
+
+-- The commands of an encoder submitted.
+fn commit g ref std.wgpu.Gpu, encoder std.wgpu.CommandEncoder = {
   use std.wgpu
-  wgpu.command_encoder.copybuffertobuffer g encoder ints 0 reads[slot] 0 (u64 READ_I)
   let commands = wgpu.command_encoder.finish g encoder
   wgpu.queue.submit g queue commands
   wgpu.command_buffer.release g commands

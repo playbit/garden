@@ -1,5 +1,7 @@
 -- A scripted llm= for exercising Home against the real source cell. Withhold
 -- Done on the first answer: only a checked, rejected block can trigger a repair.
+-- The second answer ends before its error is found, so its repair goes on in
+-- the same conversation.
 fn main boot rchan sys.llm.Grant = {
   var grant = try recv boot
   let reader = grant.opens
@@ -14,10 +16,12 @@ fn main boot rchan sys.llm.Grant = {
     var body = false
     var scrubbed = false
     var answered = false
+    var says = 0
     for turn in o.turns {
       use std.llm
       match turn {
         llm.Say _ _ said => {
+          says = says + 1
           let text = said[0..said.len]
           if sys.home.real.ends text "inspect the code" then inspect = true
           if sys.home.real.ends text "hold for discard" then hold = true
@@ -53,9 +57,16 @@ fn main boot rchan sys.llm.Grant = {
             print "home_stream: holding the open fence\n"
             std.time.sleep 5000ms
             emit (ref o) "  false\n}\nfn value -> int = 42\n```\n"
-          } else {
+          } else if attempt == 2 then {
             assert cancelled && feedback
             print "home_stream: repair received compiler feedback before Done\n"
+            emit (ref o) "fn main -> int = false"
+            try send o.events llm.Done { status = llm.Stop }
+            says = 0
+            feedback = false
+          } else {
+            assert says == 1 && feedback
+            print "home_stream: repair went on in the answer's conversation\n"
             emit (ref o) "```g\nfn broken -> int = helper ()\nscrub fn nonempty b view byte -> bool = b.len > 0\nfn main = print (broken ())\n```"
             try send o.events llm.Done { status = llm.Stop }
           }
