@@ -9,14 +9,16 @@ type Job = rec
   report worker.Report
 
 -- A program that was started here. missed counts the lists of cells
--- without it, since the first may be older than its start.
+-- without it, since the first may be older than its start. code is what it
+-- failed with (sys_log_header in cell/sys.h), and 0 until then.
 type Running = rec
   view int,
   revision std.fs.Digest,
   program buffer 128 byte,
   cell int,
   incarnation u64,
-  missed int
+  missed int,
+  code int
 
 type Wanted = rec view int, look int, program buffer 128 byte
 
@@ -46,6 +48,7 @@ fn advance = {
   asked = None
   job = Job { view = next.view, report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()
+  forget next.view
   let i = projects.find (views.filesystem next.view)
   if i < 0 || !runs next.view then return
   let root = if let r = projects.lend i then r else return
@@ -111,17 +114,46 @@ fn listed = {
     let r = ref running[i]
     let c = data.cellindex r.cell
     r.missed = if c >= 0 && data.cells[c].incarnation == r.incarnation then 0 else r.missed + 1
-    if r.missed == 1 then gone = true
+    if r.missed == 1 && r.code == 0 then {
+      gone = true
+      let _ = real.queuecell real.AskLog r.cell r.incarnation
+    }
   }
   if gone then data.cellsagain ()
   keep 0
   if running.len < before then std.ui.again ()
 }
 
--- Forget the programs that ended, and the first few.
+-- Forget the programs that ended well, and the first few.
 fn keep first int = {
   var rest = buffer 16 Running
-  for i in first..running.len { if running[i].missed < 2 then push rest running[i] }
+  for i in first..running.len {
+    if running[i].missed < 2 || running[i].code != 0 then push rest running[i]
+  }
+  running = rest
+}
+
+-- The log of a program missing from a list says how it ended, and comes before
+-- the next list. One that a person stopped or closed did not fail.
+fn logged id int, inc u64, result int, s str = {
+  let i = find id inc
+  if i < 0 || result < 16 || result != s.len then return
+  let code = load int s 8
+  if code == cell.LIVE then {
+    running[i].missed = 0
+    return data.cellsagain ()
+  }
+  if code == -1 || code == 0 then return
+  running[i].code = code
+  std.ui.again ()
+}
+
+-- A new try of a version takes the place of those that failed there.
+fn forget v int = {
+  var rest = buffer 16 Running
+  for i in 0..running.len {
+    if running[i].view != v || running[i].code == 0 then push rest running[i]
+  }
   running = rest
 }
 
@@ -143,10 +175,10 @@ fn runlist pane ref files.Browser, v int = {
     if r.view != v && !(views.exact v && std.ap.equal r.revision (revision v)) then continue
     ui.key i
     ui.box { row = true, w = ui.FILL, h = 30, gap = 6, across = ui.Center } {
-      look.icon ui.icons.Play look.colors.text
+      look.icon (if r.code == 0 then ui.icons.Play else ui.icons.Circle) look.colors.text
       ui.cuttitle r.program look.colors.text ui.Start
-      ui.label (if std.ap.equal r.revision (revision v) then "Running" else "Running an earlier save") look.colors.quiet 11 false
-      if files.button 1 "Show" ui.icons.Window false then {
+      ui.label (standing r (!std.ap.equal r.revision (revision v))) look.colors.quiet 11 false
+      if r.code == 0 && files.button 1 "Show" ui.icons.Window false then {
         data.showcell = r.cell
         data.showinc = r.incarnation
         ui.again ()
@@ -156,6 +188,13 @@ fn runlist pane ref files.Browser, v int = {
       if c >= 0 && data.cells[c].incarnation == r.incarnation && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
     }
   }
+}
+
+fn standing r ref Running, older bool -> buffer 64 byte = {
+  if r.code == 0 then return look.words (if older then "Running an earlier save" else "Running")
+  var s = if r.code == -2 then look.words "Crashed" else look.num "Ended with code " r.code
+  if older then data.add (ref s) ", an earlier save"
+  s
 }
 
 -- The exact files a program was built from, whatever the branch shows now.
@@ -175,7 +214,10 @@ fn trouble pane ref files.Browser, v int = {
   let r = ref job.report
   let older = !std.ap.equal (revision v) begun
   if older && r.status == fs.Conflict then return
-  if older && r.rejected then return ui.para "An earlier save did not build, so nothing started. Try It builds what is saved now." look.colors.quiet
+  if older && r.rejected then {
+    if runs v then ui.para "An earlier save did not build, so nothing started. Try It builds what is saved now." look.colors.quiet
+    return
+  }
   if r.status != fs.Ok then {
     var text = buffer 512 byte
     if r.stopped.len > 0 then {

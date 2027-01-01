@@ -110,7 +110,7 @@ const REJECTED int = -37
 
 fn untested answer int -> str = if answer == REJECTED then "This could not be built." else if answer == -5 then "There is no room to run a test now." else "This was built, but it could not be started. A test gets no window, no files and no other access."
 
--- The files were built and the program was not started. A desktop whose
+-- The program was not started, or not even built. A desktop whose
 -- gateway cannot start programs answers INVALID.
 fn refused answer int -> str = {
   if answer == REJECTED then "This could not be built." else if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and try again." else "This was built, but it could not be started. Try again."

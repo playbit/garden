@@ -2361,7 +2361,8 @@ ago counts, then builds exactly those files and starts the program in
 them. With several programs it asks which. A version that does not build starts
 nothing and changes nothing. Its page and its conversation say so, with what the
 compiler said, until the next **Try It**. After a newer save they say only that an
-earlier one did not build.
+earlier one did not build. A program that crashes, or ends with another code than
+0, says so on the same pages until the next **Try It** there.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was
