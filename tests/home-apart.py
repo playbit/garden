@@ -78,6 +78,7 @@ def scenario(shot):
         assert f'"{name}"' in tree, name
     # Two people saved the same bytes in same.txt, which leaves one version.
     listed = tree.partition("more than one version")[2].partition("Someone has to settle")[0]
+    assert '"The next save here, in any file, joins' in listed, listed
     assert '"same.txt"' not in listed and '"Run"' not in tree
     shot("branch")
 
@@ -167,10 +168,11 @@ def scenario(shot):
     print("One save from the editor settled three versions", flush=True)
 
     # The other files still wait, though the branch has one last save again.
+    # Its program names the plan, so a run stops there.
     outline("Anna")
     wait('"docs/plan.txt"')
     click("Run")
-    wait('"Show File"', timeout=60)
+    wait('"docs/plan.txt: This file has more than one version[^"]*"[\\s\\S]*"Show File"', timeout=60)
     shot("run")
     page("Anna", "stamp.bin")
     wait('"This is no text, and Home cannot')
@@ -204,6 +206,12 @@ def scenario(shot):
     assert '"Paint the boat"' not in garden("tree")
     shot("kept")
     select_window(garden, "My Garden")
+    outline("Anna")
+    wait('"One file has more than one version"[\\s\\S]*"Cove"')
+    click("Run")
+    wait('"This version has no program that opens a window."', timeout=60)
+    assert '"One file has more than one version"' in garden("tree")
+    print("A run stopped at the file that it needs, and not at the one that it does not", flush=True)
     page("Anna", "Cove")
     shot("drawings")
     click("Look at It", first=True)
@@ -219,11 +227,19 @@ def scenario(shot):
     assert agent("thread_file", thread=thread, path="notes.txt")["text"].endswith("and a kite")
     agent.end()
 
+    # Home shows the last run alone, so another branch's takes the answer
+    # from Anna's page.
+    ran = '"This version has no program that opens a window."'
+    outline("Summer")
+    wait('"Harbour   /   Summer"[\\s\\S]*"Run"')
+    click("Run")
+    wait('"Harbour   /   Summer"[\\s\\S]*' + ran, timeout=60)
     outline("Anna")
     time.sleep(3)
-    assert '"Several versions"' not in garden("tree")
+    tree = garden("tree")
+    assert '"Several versions"' not in tree and ran not in tree
     click("Run")
-    wait('"This version has no program that opens a window."', timeout=60)
+    wait(ran, timeout=60)
     assert '"Show File"' not in garden("tree")
     shot("runs")
     click("Review...")

@@ -2,6 +2,24 @@
 
 ## Raspberry Pi 5
 
+On two confirmed warm starts, listening during startup reduced the
+touch detection to selection interval from 109–112 to 40–55 ms.
+The first frame appeared earlier but the USB shortcut response was later.
+[Dec 30, recovery during startup](../pi5-gesture.md)
+
+One earlier protected cold start responded at 10.771 s on the firmware clock.
+The original touch check missed both attempts to enter recovery.
+A diagnostic that waited for a fresh touch confirmed both the previous
+desktop and Pi OS recovery on the physical panel.
+[Dec 30, touch recovery](../pi5-protected-home.md#touch-recovery-on-the-glass)
+
+On an isolated editable pair, a mismatched B failed before init.
+The selector's fallback route displayed the edited A desktop at
+19.564 s including the restart. Its draft survived. A separately
+prepared pair booted offline without a compiler and confirmed B.
+The original installation used a different manifest and stayed in place.
+[Dec 30, standalone recovery](../pi5-protected-home.md)
+
 Over three rounds bypassing the selector, the median first Home flip
 on Linux's monotonic clock took 2.304 s with the service (ae23c3ed5)
 and 2.319 s with the direct grant (8d9f9a8c2) on a fresh store. With a

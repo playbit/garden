@@ -1,6 +1,6 @@
-/* A display owner whose first start ends before init's first grant to it.
- * The next start needs the grants that the first one never took. See
- * tests/start/check.py. */
+/* A cell whose first start ends at once, before init could send it anything.
+ * As the display's owner it is started again, and the next start needs the
+ * grants that the first one never took. See tests/start/check.py. */
 #include "cell/cell.h"
 
 void cell_main(const struct sys_boot_info* boot) {

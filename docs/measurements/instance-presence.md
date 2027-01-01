@@ -1,4 +1,4 @@
-# M13 · Five local instances, 2026-12-15
+# 2026-12-15, M13, five local instances
 
 [Discovery](../../ap/guest.md#instance-discovery) on one Apple
 M5 Max, 16 KiB host pages, macOS 27.2, Garden Linux 7.3.3 in VZ, EL0 cells

@@ -45,9 +45,11 @@ RELEASES = set("""
 """.split())
 # Assigning a whole record with slices appends to its stack. The checked
 # stream still starts that stack over. It also clears a nested record that
-# is given every field. So these differ from their control.
+# is given every field. And it copies an optional channel that try only
+# lends to a send or a receive. So these differ from their control.
 DIFFERENT = {"held_copy", "set_copy", "set_literal", "set_record",
-             "nested_order", "nested_replace", "nested_slices"}
+             "nested_order", "nested_replace", "nested_slices",
+             "port_store", "try_channel", "try_port"}
 
 
 def inputs(directory):
@@ -2353,10 +2355,25 @@ fn main = { assert (view { TAIL }) == 5 }"""
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             call = site.split(":")[0]
-            call = {"found": "finds", "part": "sliced", "boxed": "boxes", "inplace": "places"}.get(call, call)
+            call = {"found": "finds", "part": "sliced", "boxed": "boxes", "inplace": "places", "given_to": "given"}.get(call, call)
             (tree / "probe.g").write_text(f"{text}fn main = {{ var b = buffer C; push b C {{ 1 }}; {call} b }}\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E022 probe.{site} "))
+
+    # These rules once ran on raw source alone.
+    for name, call, why in (
+        ("borrow_roots", "let _ = inpair true", "E021 probe.inpair:1 "), ("holders", 'wrapped (User { "abc", 1 })', "E021 probe.wrapped:1 "),
+        ("scope_temps", "let _ = elsecopy true", "E021 probe.elsecopy:1 "), ("moved", "indexed ()", "E027 probe.indexed:3 "),
+        ("moved", "rebuildall ()", "E027 probe.rebuildall:2 "), ("moved", "rebuildif true", "E027 probe.rebuildif:2 "),
+        ("moved", "let c, _ = channel int 1; droptext c", "E022 probe.droptext:3 "),
+        ("inplace", "triedsome ()", "E013 probe.triedsome:1 "), ("inplace", "triedpick true", "E013 probe.triedpick:1 "),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            text = re.sub(r"^-- .*\n", "", Path(f"lang/test/err_{name}.g").read_text(), flags=re.M)
+            (tree / "probe.g").write_text(f"{text}\nfn main = {{ {call} }}\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The loan forces a cross-cell layout check. A valid first field
     # must not hide the local-only type of the second.

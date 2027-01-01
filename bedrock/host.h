@@ -53,6 +53,7 @@ enum room_use {
     ROOM_CELL,    /* a cell's start */
     ROOM_MEMORY,  /* a Memory object */
     ROOM_UNIT,    /* a unit of the block pool, for a block or a shadow */
+    ROOM_SMALL,   /* a small unit once no other can go (bedrock/space.c, unit_take) */
     ROOM_RAM,     /* a unit of a cell's RAM at its first touch (bedrock/cell.c, ram_access) */
     ROOM_STACK,   /* mapping metadata for a stack alias (bedrock/cell.c, stack_mapping) */
     ROOM_TABLE,   /* a step of a cell's capability table (bedrock/cell.c, cell_cap_grow) */

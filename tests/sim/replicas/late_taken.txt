@@ -1,0 +1,23 @@
+# Device 2 took the late work on Anna to Dee, and closed Dee. Device 0 hears of
+# that from device 1, which has given back a file by then. Then a save on Anna
+# that follows the file comes. Device 0 can't open it. It could open the save of
+# device 1, but that was on Dee, so nobody misses it.
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+0 save Anna a 1
+2 sync 0 0
+1 save Anna b 2
+2 sync 1 0
+2 save Anna c 4
+2 look Anna r1
+2 fork Dee r1
+2 close Dee
+0 close Anna
+0 collect
+1 sync 0 0
+1 sync 2 0
+1 collect
+0 sync 1 0
+2 save Anna d/a 6
+0 sync 2 0

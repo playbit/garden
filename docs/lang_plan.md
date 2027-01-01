@@ -217,6 +217,12 @@ small enough to understand completely. Each program should depend only
 on the implementation it uses. Share code when the saving is measurable
 and sharing is invisible to the program.
 
+For [D0](system.md#d0-one-change-through-garden-alone), let a small
+program in a large project fit on a small machine. Move the working
+limit from all the tokens in the project to the source needed to
+[prepare the requested programs](source-build.md#load-namespaces-on-demand).
+Keep full checks available for the language and repository suites.
+
 I want to change how my window manager arranges windows. I edit its
 source in Garden, build it and replace it while two clients keep running.
 I can [extend the scene protocol](m4.md#outline-and-state-changes) in G

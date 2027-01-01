@@ -2123,10 +2123,19 @@ fn choice_ends tree ref types.Source, node u32 -> buffer u32 = {
   ends
 }
 
--- Each owner that a choice can name keeps its handles.
+-- Each owner that a choice can name keeps its handles. So does a named
+-- option that try only looks into.
 fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
-  for id in choice_ends tree node {
-    if tree.nodes[int id].kind == parse.Name then push writes Write { id, BORROW_HANDLE }
+  for end in choice_ends tree node {
+    var id = end
+    if instance.named_part tree id then {
+      while tree.nodes[int id].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int id].token].kind == lex.Try {
+        push writes Write { id, BORROW_HANDLE }
+        id = tree.nodes[int id].a
+      }
+    }
+    let kind = tree.nodes[int id].kind
+    if kind == parse.Name || id != end && kind == parse.Field then push writes Write { id, BORROW_HANDLE }
   }
 }
 
@@ -5632,6 +5641,8 @@ fn wait_tasks f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
 -- The step of a ref parts its place from the operands that wait, or
 -- inline_result would copy the place and lose what is written to it.
 -- An array is not copied, and its reader has to see who uses it.
+-- A borrowed option is read where it lies, so a handle that is taken out
+-- leaves the option itself.
 fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree ref types.Source, t ref types.Table, inferred slice u32, targets slice u32, stack ref buffer Step, depth ref int, step Step, n parse.Node, ty int, writes slice u32 -> str = {
   let flags = writes[int step.node]
   let token = tree.input.tokens[int n.token]
@@ -5705,7 +5716,7 @@ fn lower_prefix f ref Func, s ref Builder, imports ref Imports, pool ref Pool, t
       return ""
     }
     let taken = takes_result tree t inferred step.node
-    let base, length = if taken then take_present f s else test_value f s imports t item true
+    let base, length = if taken then take_present f s else test_value f s imports t item (flags != BORROW_HANDLE)
     if base < 0 then return "unsupported option"
     let call = tree.nodes[int n.a]
     let op = if call.kind == parse.Call && tree.refs[int tree.nodes[int call.a].token] == 0 then service (types.spelling tree tree.nodes[int call.a]) else 0
