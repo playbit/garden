@@ -439,9 +439,9 @@ Two runs of one build give the same.
   or changes it while it sends. Nothing is copied from a device to it.
 - **A filesystem without branches.** Each one here is a project. A copy into the
   other kind has a check of its own, which nothing here reaches.
-- **Changes at a copy's place that came together.** When one sync brings several
-  records, only the last state is seen. What was at the place can have left and
-  come back in between, so the copy may be refused or not.
+- **Changes at a copy's place that nobody sees.** What was there can have left and
+  come back between two records of one sync, or while its folder can't be listed.
+  So if it is there in the end, the copy may be refused or not.
 - **Contents that nothing finds.** A power cut can take the record of a save or copy
   and leave the contents. So can a store that fails to drop them. What a device
   receives isn't checked for this.
