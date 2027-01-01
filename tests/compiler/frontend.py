@@ -13,6 +13,9 @@ import suite
 import test
 
 
+LIBRARY = "atomic", "display", "input", "instance", "mailbox", "clipboard/device"
+
+
 def files(directory):
     # Match dir.c's breadth-first, byte-ordered directory reads.
     dirs = [directory]
@@ -36,7 +39,7 @@ def request(case):
     if standalone:
         paths = [path, Path("src/prelude.g")]
         paths.extend(Path("src/std", name + ".g") for name in
-                     ("atomic", "display", "input", "instance", "mailbox", "clipboard/device"))
+                     LIBRARY)
     else:
         paths = files(path)
     for file in paths:
@@ -162,6 +165,34 @@ def regressions():
                              error=control.stderr, report=control.stdout)
 
 
+# Samples of the formatter and the parser. Most of their names are missing,
+# and the two checkers go on differently within a statement that failed.
+SAMPLES = {"conc", "expr", "fmt_boundaries", "fmt_loop_body", "prelude", "research", "stmt", "wrap"}
+
+
+def pairs(home):
+    """Trees of two language fixtures, each in a namespace of its own. C checks
+    every definition first, then one root at a time, and stops where one fails."""
+    paths = []
+    for path in sorted(Path("lang/test").glob("*.g")):
+        if path.stem in SAMPLES or b"\0" in path.read_bytes():
+            continue
+        plain = subprocess.run(["_build/lang", "check", path], capture_output=True, text=True)
+        if not plain.stderr.startswith(("E001", "E002")):
+            paths.append(path)
+    for i, path in enumerate(paths):
+        other = paths[(i + 57) % len(paths)]
+        tree = home / f"{path.stem}+{other.stem}"
+        for name in ("prelude", *LIBRARY):
+            file = tree / ("" if name == "prelude" else "std") / (name + ".g")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(Path("src", file.relative_to(tree)).read_bytes())
+        (tree / "one.g").write_bytes(path.read_bytes())
+        (tree / "two.g").write_bytes(other.read_bytes())
+        p = subprocess.run(["_build/lang", "check", tree], capture_output=True, text=True)
+        yield suite.Case("pair." + tree.name, (tree,), check_only=True, code=p.returncode, error=p.stderr)
+
+
 def cases(project):
     for case in suite.language():
         path = case.args[0]
@@ -174,6 +205,8 @@ def cases(project):
         yield case
     yield from (case for case in suite.layouts() if case.code)
     yield from regressions()
+    with tempfile.TemporaryDirectory() as home:
+        yield from pairs(Path(home))
     if project:
         for root in ("sys.home.main", "tests.compiler.frontend.main"):
             yield suite.Case("src." + root, (Path("src"), root), check_only=True)
@@ -215,6 +248,9 @@ def check(peer, inputs):
     for name, kind, data, expected in inputs:
         reply = test.exchange(peer, data, 1 << 20)
         got = reply[0], reply[1:].decode()
+        # C walks the calls of a root from the last, so these come in another order.
+        if "err_scrub" in name and name.startswith("pair."):
+            got, expected = [(code, sorted(text.splitlines())) for code, text in (got, expected)]
         if got != expected:
             counts["different"] += 1
             print(name, "got", got, "expected", expected, flush=True)

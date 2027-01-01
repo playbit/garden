@@ -129,7 +129,7 @@ fn stage item Issue -> int = {
   let message = item.message[0..item.message.len]
   match item.code {
     4 => 0
-    13 => if lex.same message "unbound temporary handle" then 3 else 1
+    13 => if lex.same message "unbound temporary handle" || lex.same message "unmatched handle" then 3 else 1
     20 => if lex.same message "global initializer suspends" then 2 else 1
     25 => if lex.same message "type contains itself" then 0 else 3
     21 | 22 | 23 | 24 | 26 | 27 | 29 | 33 => 3
