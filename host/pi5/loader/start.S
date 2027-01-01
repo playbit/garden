@@ -41,6 +41,9 @@ reset:
 // The Pi enters with data caching off. For the image hash alone map the
 // first GiB, including the constants and stack that SHA-256 uses on every
 // block. The payload is read-only. Only the loader stack can become dirty.
+// Arm ARM (DDI 0487), AArch64 VMSA, stage 1 translation table descriptors
+// and the TCR_EL2, TTBR0_EL2, MAIR_EL2 and SCTLR_EL2 register descriptions.
+// See also its TLBI ALLE2, DC CIVAC and IC IALLU system instructions.
 // Linux arch/arm64/include/asm/{kvm_arm,pgtable-hwdef,sysreg}.h.
 .global verify_image
 verify_image:

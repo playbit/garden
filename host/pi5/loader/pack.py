@@ -56,6 +56,10 @@ def pack(loader, kernel, archive, line, witness, location):
     # Bind the unmodified bank to the ticket using standalone.shared_identity.
     check(len(loader) in range(1, 32769) and len(kernel) >= 64 and kernel[56:60] == b"ARMd"
           and witness and archive, "expected loader, arm64 Image, archive and witness")
+    # The observer reopens next independently of the loader. Catch a stock
+    # selector build before its observer can touch the personal ticket.
+    check(witness.startswith(b"070701") and b"/sd/garden-qualif\0" in witness
+          and b"/sd/garden-shared" not in witness, "expected the qualification witness")
     offset, reserve, flags = struct.unpack_from("<QQQ", kernel, 8)
     check(offset == 0 and len(kernel) <= reserve < 128 << 20 and reserve % 4096 == 0
           and (flags & 9) == 8, "unsupported arm64 Image layout")

@@ -15,7 +15,7 @@ def main():
     loader = Path("_build/linux-pi5/loader.bin").read_bytes()
     kernel = bytes(8) + struct.pack("<QQQ", 0, 8192, 10) + bytes(24) + b"ARMd" + bytes(4)
     archive = b"cpio!"
-    witness = b"independent observer"
+    witness = b"070701.../sd/garden-qualif\0"
     loc = (100, 42, 888, b"i" * 16, b"p" * 32)
     with TemporaryDirectory() as directory:
         bank = Path(directory)
@@ -25,6 +25,14 @@ def main():
             command = "cachekey=saved" + debug
             identity = shared_identity(bank, command)
             line = f"{command} desktop={identity}\n".encode()
+            installed = b"070701.../sd/garden-shared\0"
+            for unsafe in (installed, witness + installed, b"070701.../sd/garden-qualif-extra\0"):
+                try:
+                    pack(loader, kernel, archive, line, unsafe, loc)
+                except ValueError as e:
+                    assert "qualification witness" in str(e)
+                else:
+                    raise AssertionError("accepted an observer for a different installation")
             code, payload, cmd = pack(loader, kernel, archive, line, witness, loc)
             assert len(code) == 65536 and code.startswith(loader)
             plan = code[32768:32768 + 1192]
