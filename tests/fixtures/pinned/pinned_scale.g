@@ -310,9 +310,14 @@ fn find revision std.fs.Digest, id str, out ref buffer byte = {
 fn lose revision std.fs.Digest, data str, out ref buffer byte = {
   let status, s = pinned_reads.grant (ref pinned_rules.root) revision "src"
   assert status == std.fs.Ok
+  let again, other = pinned_reads.grant (ref pinned_rules.root) revision "src"
+  assert again == std.fs.Ok
   var l = pinned_rules.link (try s)
   let before = pinned_rules.ask (ref l) pinned_reads.Look data 0
-  service = None
+  -- A preparation loses it too, after its first listing.
+  let cut = pinned_prepare.watched (try other) "tests.greeting.main" { n => if n == 2 then service = None }
+  number out "cut" (int (u32 cut.status))
+  number out "calls" cut.calls
   let after = pinned_rules.ask (ref l) pinned_reads.Look data 0
   let absent = pinned_rules.ask (ref l) pinned_reads.Look "no_such_file.g" 0
   let listed = pinned_rules.ask (ref l) pinned_reads.List "" 0

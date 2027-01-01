@@ -12,9 +12,9 @@ type Want = enum#u32 Look#0 | Read#1 | List#2
 type Ask = rec want Want, offset int, path buffer 1024 byte
 
 -- Look gives file, size and digest, the SHA-256 of the bytes. Read adds count
--- bytes in memory. List puts a page of entries in names: a byte that is 1 for
--- a file, the length of the name and the name. Count is how many there are in
--- it, and zero after the last.
+-- bytes in memory. List puts a page of entries in names: a byte that says
+-- what it is, the length of the name and the name. Count is how many there are
+-- in it, and zero after the last.
 type Answer = rec
   status std.fs.Status,
   file bool,
@@ -23,6 +23,13 @@ type Answer = rec
   count int,
   memory opt cap Memory,
   names buffer PAGE byte
+
+-- What an entry is. An alias is neither file nor folder here, and asking for
+-- it gives why it cannot be read. A BARE folder has no G file at any depth.
+const FOLDER byte = 0
+const FILE byte = 1
+const ALIAS byte = 2
+const BARE byte = 3
 
 -- What the asker cost. Trips are requests to the filesystem.
 type Counts = rec
@@ -211,6 +218,42 @@ fn asked r ref Reader, q Ask -> Answer = {
   answer r (ref question)
 }
 
+-- Folders that are still to be looked into for a G file, by ID.
+global beneath buffer 1024 int
+
+-- Whether a G file, or an alias named like one, is anywhere in a folder. It
+-- looks no further than the first. The ending is all that is known of G here.
+fn sourced r ref Reader, folder std.fs.Token -> std.fs.Status, bool = {
+  use std.fs
+  trim beneath
+  var at_ = 0
+  var dir = folder
+  loop {
+    let rows = call r { op = fs.LIST, file = dir }
+    if at_ > 0 then release r dir
+    if rows.status != fs.Ok then return rows.status, false
+    var status = fs.Ok
+    var found = false
+    while status == fs.Ok && !found {
+      let row = call r { op = fs.NEXT, file = rows.file }
+      if row.status == fs.End then break
+      status = row.status
+      if status != fs.Ok then break
+      let n = row.count
+      let alias = if let _ = row.info.alias then true else false
+      if fs.hasblob row.info || alias then found = n > 2 && row.data[n - 2] == 46 && row.data[n - 1] == 103 else if beneath.len == 1024 then status = fs.Full else push beneath row.info.file
+      release r row.file
+    }
+    release r rows.file
+    if status != fs.Ok || found || at_ == beneath.len then return status, found
+    let held = call r { op = fs.LOOKUP, offset = beneath[at_] }
+    if held.status != fs.Ok then return held.status, false
+    dir = held.file
+    at_ = at_ + 1
+  }
+  fs.Damaged, false
+}
+
 -- A page of a folder. The next page goes on where this one ended.
 fn list r ref Reader, q ref Ask -> Answer = {
   use std.fs
@@ -245,7 +288,13 @@ fn list r ref Reader, q ref Ask -> Answer = {
     let row = call r { op = fs.NEXT, file = r.list }
     if row.status == fs.End then break
     if row.status != fs.Ok then return Answer { status = row.status }
-    push page (if fs.hasblob row.info then 1 else 0)
+    var what = FILE
+    if let _ = row.info.alias then what = ALIAS else if !fs.hasblob row.info then {
+      let status, found = sourced r row.file
+      if status != fs.Ok then return Answer { status = status }
+      what = if found then FOLDER else BARE
+    }
+    push page what
     push page (byte row.count)
     for b in row.data[0..row.count] { push page b }
     if !rival r.listed row.data[0..row.count] then return Answer { status = fs.Full }

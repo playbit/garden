@@ -36,6 +36,43 @@ fn folder t ref sys.compiler.prepare.Tree -> buffer 600 byte = {
   path
 }
 
+-- Folders that were listed, with a newline after each. Only a listing shows
+-- that two branches made a file, so an asset's folder is listed before it.
+global shown buffer 65536 byte
+
+fn listed path str -> bool = {
+  var start = 0
+  for i in 0..shown.len {
+    if shown[i] != 10 then continue
+    if std.ap.equal shown[start..i] path then return true
+    start = i + 1
+  }
+  false
+}
+
+fn show path str = {
+  if listed path || path.len + 1 > 65536 - shown.len then return
+  for b in path { push shown b }
+  push shown 10
+}
+
+fn beside r ref pinned_reads.Reader, path str -> std.fs.Status = {
+  use std.fs
+  var end = path.len
+  while end > 0 && path[end - 1] != 47 { end = end - 1 }
+  let above = path[0..(if end > 0 then end - 1 else 0)]
+  if listed above then return fs.Ok
+  var n = 0
+  loop {
+    let a = pinned_reads.asked r (pinned_reads.question pinned_reads.List n above)
+    if a.status != fs.Ok then return a.status
+    if a.count == 0 then break
+    n = n + a.count
+  }
+  show above
+  fs.Ok
+}
+
 -- One listing or one file. Any failure ends the preparation.
 fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Outcome -> bool = {
   use sys.compiler.prepare std.fs
@@ -54,12 +91,17 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
         name (ref path) above
         if above.len > 0 then push path 47
         name (ref path) a.names[pos + 2..end]
-        if a.names[pos] == 0 then name (ref path) ".g"
-        if !prepare.enter t path (a.names[pos] == 0) then return refuse out fs.Full path
+        -- A folder without a G file is no namespace (docs/lang.md). An alias
+        -- named like a G file is entered as one, so that who consults it is
+        -- refused and no outer file takes its name.
+        let what = a.names[pos]
+        if what == pinned_reads.FOLDER then name (ref path) ".g"
+        if what != pinned_reads.BARE && !prepare.enter t path (what == pinned_reads.FOLDER) then return refuse out fs.Full path
         pos = end
       }
     }
     prepare.listed t
+    show above
     return true
   }
   var path = buffer 1040 byte
@@ -69,6 +111,8 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
   let status = whole r path (ref body)
   if status != fs.Ok then return refuse out status path
   let text = named body out { file =>
+    let along = beside r file
+    if along != fs.Ok then return Found { status = along }
     let a = pinned_reads.asked r (pinned_reads.question pinned_reads.Look 0 file)
     Found { (if a.status == fs.Ok && !a.file then fs.Missing else a.status), a.size, a.digest }
   }
@@ -149,14 +193,19 @@ fn constant text str -> bool = {
   end > 0 && text[end - 1] == 61
 }
 
-fn pinned s std.fs.Session, root str -> Outcome = {
+fn pinned s std.fs.Session, root str -> Outcome = watched s root { _ => }
+
+-- step runs before each time that the preparer goes on, with the count.
+fn watched s std.fs.Session, root str, step (fn int) -> Outcome = {
   use sys.compiler.prepare
+  trim shown
   var out = Outcome { }
   var r = pinned_reads.reader s
   var errors = buffer byte
   let ok = prepare.unread "" errors { t =>
     loop {
       out.calls = out.calls + 1
+      step out.calls
       out.size = prepare.closure t root errors
       if out.size != 0 || t.wanted == 0 then break
       if !supply t (ref r) (ref out) then break
@@ -172,7 +221,7 @@ fn pinned s std.fs.Session, root str -> Outcome = {
       out.inputs = sha256 chain
     }
   }
-  if out.status == std.fs.Ok && out.size == 0 && out.lost.len > 0 then {
+  if out.status == std.fs.Ok && out.size == 0 && out.lost.len > 0 && errors.len > 4 && std.ap.equal errors[0..4] "E010" then {
     out.status = out.missed
     out.why = out.lost
   }

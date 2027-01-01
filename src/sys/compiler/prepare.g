@@ -178,13 +178,13 @@ fn file s ref snapshot.Snapshot, text ref buffer byte, frame int, path str -> bo
 
 -- List or read the namespace that a lookup needs. False when its file is
 -- refused, with the reason.
+-- A definition cannot have the name of a namespace, so the directory of
+-- a file is listed before the file is declared.
 fn supply t ref Tree, out ref buffer byte -> bool = {
   let s = t.snapshot
   let id = s.need
   s.need = 0
   if !t.framed && (s.listing || s.spaces[id].flags & snapshot.WAITING != 0) then {
-    -- A definition cannot have the name of a namespace, so the directory of
-    -- a file is listed before the file is declared.
     s.listing = s.listing || s.spaces[id].flags & snapshot.LISTED == 0
     t.wanted = id
     return false

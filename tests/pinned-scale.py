@@ -427,7 +427,7 @@ def run(args):
                 note(boot, "MiB held", held)
                 guest(HOLD)
                 lost = note(boot, "service ended", guest(LOSE, programs[0].encode()))
-                assert (lost["before"], lost["after"], lost["absent"], lost["listed"]) == (0, 8, 8, 8)
+                assert (lost["before"], lost["cut"], lost["calls"], lost["after"], lost["absent"], lost["listed"]) == (0, 8, 2, 8, 8, 8)
                 guest.close()
             except BaseException:
                 print(guest.log())
