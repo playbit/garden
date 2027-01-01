@@ -2662,7 +2662,7 @@ and otherwise the whole project. **Run** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
-1,025 G files, 60 such other files and 20 MiB in one build. A review gives
+2,047 G files, 60 such other files and 40 MiB in one build. A review gives
 Source the same choice of files, and compares the others itself, by their
 hashes. It reads a G file that several versions share once.
 
@@ -2702,7 +2702,9 @@ folders, which is four of this tree today and three once it has more than
 4,095. A review needs two of them. When other windows leave too little, the
 review says that there is no room, and goes on with **Try Again** once one is
 closed.
-[How long a review takes](measurements/project-review-tree.md).
+[How long a review takes](measurements/project-review-tree.md). In a Garden with
+2 GiB, memory usually ends a review before the limits of Source do. This tree fits, and one with
+30 % more G would not, by [estimate](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree).
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
