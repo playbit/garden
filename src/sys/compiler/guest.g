@@ -95,16 +95,17 @@ fn fail errors ref buffer byte, why str -> Image = {
   Image { }
 }
 
--- What was inferred for each node is mapped and not a buffer. Its size is
--- known, and a check that nests deep uses all other data stacks.
+-- The records and what was inferred for each node are mapped and not
+-- buffers. Their sizes are known, and a check that nests deep uses all
+-- other data stacks.
 fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var s = snapshot.create 1024 0
   var u = lex.Unit { }
   var parser = parse.Parser { }
   let started_at = monotime ()
-  var records = buffer byte
-  parse.put records request.records
-  let data = records[0..records.len]
+  let text = try memcreate ((request.records.len + 4095) / 4096 * 4096)
+  let data = (try map byte text)[0..request.records.len]
+  std.blit data request.records
   let count = read s data request.root request.additional u parser errors
   if count == 0 then return Image { }
   let parsed = monotime ()

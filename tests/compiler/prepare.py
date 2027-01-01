@@ -383,6 +383,22 @@ DEMAND = {
         ({"app/other.g": None, "app/other/more.g": VALUE % 4}, {"app.main": None}, ()),
         ({"app/other/more.g": BAD}, {"app.main": None}, ("app/other/more.g",)),
     ],
+    # app.a blocks a.B. What a walk took a.B for before it had read app.g is
+    # no answer, whichever definition names it and whoever asks first.
+    "guesses": [
+        ({"a.g": "type B = int\nfn x = {}\n", "app.g": "fn a = {}\n", "app/inner.g": "fn f v a.B = print v\nfn g = f 7\nfn main = {\n  @a.x ()\n  g ()\n}\ntype R = rec v a.B\nfn r v R = {}\n"},
+         {"app.inner.main": None, "a.x": None, "app.inner.r": None, "app.inner.f": None}, ()),
+    ],
+    # A kind, a parameter and a name in a file that is known look nowhere else.
+    "literals": [
+        ({"app.g": BAD, "app/deep.g": "fn hold v cap Memory = {}\ntype Pair A B = rec a A, b B\ntype Maybe Z = opt Z\nfn both p Pair int int = {}\n"},
+         {"app.deep.hold": None, "app.deep.Pair": None, "app.deep.Maybe": None, "app.deep.both": None}, ("app.g",)),
+    ],
+    # The later of two definitions is the duplicate, a constructor's too.
+    "twice": [
+        ({"app.g": "type A = enum Red | Blue\ntype Red = int\nfn main = {}\n"}, {"app.main": b"E006 app.Red:0 Duplicate Red is defined twice\n"}, None),
+        ({"app.g": "type Red = int\ntype A = enum Red | Blue\nfn main = {}\n"}, {"app.main": b"E006 app.A:0 Duplicate Red is defined twice\n"}, None),
+    ],
     # Errors that no root consults, in a file beside, above and below.
     "unread": [
         ({"app.g": MAIN + "fn fine = {}\n", "other.g": VALUE % 1, "bad.g": BAD, "other/bad.g": BAD, "zoo/a/b.g": "print 1\n"},
@@ -434,7 +450,7 @@ DEMAND = {
     ],
     # No name can spell these paths, so none consults them.
     "unnamed": [
-        ({"app.g": MAIN, "other.g": VALUE % 1, "Other.g": BAD, "app/9.g": BAD, "app/a-b.g": BAD, "x" * 70 + ".g": BAD}, {"app.main": None}, ("Other.g", "app/9.g", "app/a-b.g", "x" * 70 + ".g")),
+        ({"app.g": MAIN, "other.g": VALUE % 1, "Other.g": BAD, "app/9.g": BAD, "app/a-b.g": BAD, "prelude/deep.g": VALUE % 2, "x" * 70 + ".g": BAD}, {"app.main": None, "prelude.deep.value": b"prelude.deep.value: no such definition\n"}, ("prelude/deep.g", "Other.g", "app/9.g", "app/a-b.g", "x" * 70 + ".g")),
     ],
 }
 OTHER = """fn value -> int = 1
@@ -566,18 +582,33 @@ def demand(peer, tmp):
 
 
 def wide(peer, tmp):
-    """A definition that names 1,000 files is not walked once for each. That took 16 s."""
-    tree = tmp / "wide"
-    (tree / "z").mkdir(parents=True)
-    (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
-    (tree / "app.g").write_text("fn main = {\n" + "".join(f"  print (z.f{i}.v ())\n" for i in range(1000)) + "}\n")
-    for i in range(1000):
-        (tree / f"z/f{i}.g").write_text(f"fn v -> int = {i}\n")
-    start = time.monotonic()
-    got = prepared(peer, tree, ["app.main"])
-    took = time.monotonic() - start
-    print(f"wide: {took:.2f} s", flush=True)
-    return got == control(tree, ["app.main"]) and took < 5
+    """A long definition is not walked once for each file that it leads to. These took 16, 6 and 31 s."""
+    prelude = Path("src/prelude.g").read_text()
+    trees = {
+        # It names 1,000 files.
+        "names": {"app.g": "fn main = {\n" + "".join(f"  print (z.f{i}.v ())\n" for i in range(1000)) + "}\n",
+                  **{f"z/f{i}.g": f"fn v -> int = {i}\n" for i in range(1000)}},
+        # A type that it uses is an alias of an alias, in 200 files.
+        "aliases": {"app.g": "fn take a z.f0.T = {}\nfn main = {\n" + "  take 1\n" * 8000 + "}\n",
+                    **{f"z/f{i}.g": f"type T = z.f{i + 1}.T\n" for i in range(199)}, "z/f199.g": "type T = int\n"},
+        # Each call leads to 1,000 types and then to ten files.
+        "types": {"app.g": "fn main = {\n" + "  h.k 1\n" * 4000 + "}\n", "h.g": "fn k v ref t.T0 -> int = 1\n",
+                  "t.g": "".join(f"type T{i} = rec n opt ref T{i + 1}\n" for i in range(1000)) + "type T1000 = rec n opt ref c0.T\n",
+                  **{f"c{i}.g": f"type T = rec n opt ref c{i + 1}.T\n" for i in range(10)}, "c10.g": "type T = int\n"},
+    }
+    ok = True
+    for name, files in trees.items():
+        tree = tmp / f"wide-{name}"
+        for path, text in {"prelude.g": prelude, **files}.items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_text(text)
+        start = time.monotonic()
+        got = prepared(peer, tree, ["app.main"])
+        took = time.monotonic() - start
+        same = got == control(tree, ["app.main"])
+        print(f"wide {name}: {took:.2f} s", "" if same else "DIFFERS", str(got)[:120] if not same else "", flush=True)
+        ok &= same and took < 3
+    return ok
 
 
 def small(peer, tmp):

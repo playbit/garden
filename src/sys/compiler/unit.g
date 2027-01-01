@@ -233,7 +233,7 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
     var path = buffer byte
     parse.put path input.source[ns.start..ns.end]
     parse.put path word
-    let sym = bind.lookup b s input path[0..path.len]
+    let sym = b.slots[bind.slot b s input path[0..path.len]]
     if sym.owner != 0 && s.definitions[int sym.owner - 1].token > d.token then d = s.definitions[int sym.owner - 1]
     site out (if word.len > 64 then "E004" else "E006") input d 0
     if word.len > 64 then {
