@@ -2409,6 +2409,38 @@ so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
 
+`garden_thread_layout` tells the agent what that layout is. It takes the file
+and the branch's revision, and answers with edits, each a piece of text to
+replace and what to put there. For `src/tests/a.g` that is one edit, which
+takes the empty line out. Where edits are no shorter than the file the answer
+has the whole text. The agent saves it with the same tools as any change. The
+answer also has the Blob ID of the file in the standard layout, which the last
+save has to give.
+
+Layout needs every name that the file uses, so Source reads all the G files of
+that revision, as for a test. It builds nothing and uses no run. A file among
+them that does not parse, or a `use` of something that is not there, is an
+error that names the place. A plain name of nothing is left as it is written,
+as `lang fmt` does, and a build says so. An agent needs the same permission as
+for a test, and Home does one or the other at a time.
+
+```mermaid
+sequenceDiagram
+  participant A as garden_thread_layout
+  participant H as Home
+  participant W as a cell
+  participant S as Source
+  A->>H: src/tests/a.g at revision R
+  H->>W: R, src/tests/a.g
+  H-->>A: working
+  W->>S: R's G files, tests/a.g
+  S-->>W: tests/a.g in the standard layout
+  W-->>H: the bytes, in a Memory
+  A->>H: src/tests/a.g at revision R
+  H-->>A: the bytes
+  Note over A: compares, and gives the agent edits
+```
+
 Source compares the files once they have all been read and checked, before it
 builds the program. A set that does not get that far has no note. The note has
 at most 512 bytes of paths, and the count of all such files. It covers the

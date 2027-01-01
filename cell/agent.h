@@ -408,7 +408,15 @@ struct agent_thread_set {
  * it, in order, or one with no path when the entry is a file. PUBLISH shows
  * all of it on Main at once. Until then nobody sees any of it. BEGIN is answered
  * with a THREAD_FILE whose revision names this import. PACK and PUBLISH carry
- * it, and are in CONFLICT once another BEGIN came. */
+ * it, and are in CONFLICT once another BEGIN came.
+ *
+ * STANDARD reads a G file as `lang fmt` writes it, and saves nothing. Source
+ * says what that is, from all G files of the revision, so it takes the
+ * permission for tests and waits for a test that runs, but it uses no run. The
+ * gateway keeps Home's requests back while Home owes an answer, so the first
+ * STANDARD begins the work and is answered WORKING. The same one again has the
+ * form once it is there. An answer of UNREADABLE comes after a THREAD_FILE with
+ * what is wrong. */
 struct agent_thread_files {
     uint32_t thread;
     uint32_t op;          /* AGENT_FILES_* */
@@ -418,7 +426,8 @@ struct agent_thread_files {
     uint8_t revision[24]; /* SAVE: the revision it replaces, zeros for a new file. PACK and
                              PUBLISH: what BEGIN gave. 0 otherwise */
     uint8_t digest[32];   /* SAVE and PACK: the SHA-256 of all size bytes. LIST and READ: a
-                             revision, or 0 for what the branch shows now. 0 otherwise */
+                             revision, or 0 for what the branch shows now. STANDARD: the
+                             revision that the branch is at. 0 otherwise */
     uint32_t path_size;   /* path bytes that follow, at most AGENT_THREAD_PATH_MAX */
     uint32_t reserved;    /* 0 */
 };
@@ -431,6 +440,7 @@ struct agent_thread_files {
 #define AGENT_FILES_BEGIN    5 /* a THREAD_FILE whose revision names the import */
 #define AGENT_FILES_PACK     6
 #define AGENT_FILES_PUBLISH  7 /* a THREAD_FILE as REVISION's, of Main */
+#define AGENT_FILES_STANDARD 8 /* as READ, with no file's revision */
 
 struct agent_thread_file {
     uint8_t  revision[24]; /* READ and SAVE: the file's. BEGIN: the import's. A LIST gives none */
@@ -459,8 +469,10 @@ struct agent_thread_file {
     (-310) /* the project does something else, or another save came between \
             */
 #define AGENT_FILES_OFFLINE \
-    (-311)                      /* no answer from the project. A last piece may have been saved */
-#define AGENT_FILES_NAME (-312) /* a new file that Source would refuse the project for */
+    (-311) /* no answer from the project. A last piece may have been saved */
+#define AGENT_FILES_NAME       (-312) /* a new file that Source would refuse the project for */
+#define AGENT_FILES_WORKING    (-313) /* STANDARD: not there yet, so ask again */
+#define AGENT_FILES_UNREADABLE (-314) /* STANDARD: Source could not read the files */
 
 /* Tests of a project's branch (docs/home.md, "Agents in a project's branch").
  * Home serves these only while the person lets agents run tests on the
