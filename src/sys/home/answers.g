@@ -28,7 +28,8 @@
 --                 does in an open thread now, at most 127, which the foot
 --                 of its conversation says; either empty for none; DONE 0
 --   THREAD_FILES  the files of a project's branch, listed, read and saved by
---                 the project's cell while a person allows it (sys.home.agents)
+--                 the project's cell while a person allows it (sys.home.agents),
+--                 and a G file in the standard layout (sys.home.tests)
 --   THREAD_TESTS  tests of that branch, run at one revision while a person
 --                 allows that too, their results, and the request that a
 --                 person reviews a tested revision (sys.home.tests)

@@ -18,6 +18,7 @@
 -- run: ui_edit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, and a drag ended at a text its program wrote and where the text became another and was no other field's
 -- run: ui_edit: a line longer than its room scrolled to keep its head in view and no further
 -- run: ui_edit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection
+-- run: ui_edit: a row that ended at several spaces left out those past its edge, with no row of spaces after it and no word that fit moved down, and the row's end and Ctrl-K never went back from a caret among them
 -- run: ui_edit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew
 -- run: ui_edit: first view <us> us, 553 paragraph bytes, 16 deferred frames; 1639 rows agree with full layout in <us> us
 -- run: ui_edit: a key took the engine <n> ns in a line of 40 bytes, <n> us in the last of 819 paragraphs of 80 bytes and <n> us in the middle one, each less than an eighth of the <n> ms that laying out all of them took; in one paragraph of as many it took <n> ms
@@ -68,6 +69,7 @@ fn main = {
   presses ()
   scrolls ()
   lines ()
+  spaces ()
   linebreak ()
   separators ()
   largeseparators ()
@@ -803,7 +805,7 @@ fn row r int -> int, int = {
   int it.start, int it.end
 }
 
--- A field of many lines. Its rows partition its text but for the space
+-- A field of many lines. Its rows partition its text but for the spaces
 -- or the line feed a row ended at, and an empty paragraph is a row. Up
 -- and Down keep the x the moves began at, from the first row go to the
 -- text's start and from the last to its end. Enter breaks the line and
@@ -916,6 +918,49 @@ fn lines = {
   edit.unbind (ref note)
   note.flags = ui.FIELD_MULTI
   print "ui_edit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection\n"
+}
+
+-- A row that ends at spaces leaves out those that do not fit, however
+-- many they are. In a field as wide as "bbb", "bbb  ccc" is two rows
+-- with no row of a space between them; in one as wide as "a bbb", "bbb"
+-- stays on the first row; spaces that fit stay in the row but for the
+-- last; and where no row may break after the spaces the next starts
+-- there all the same. From a caret among the spaces past the edge, the
+-- row's end is where it is and Ctrl-K has nothing to delete.
+fn spaces = {
+  use std.ui.edit
+  gapped "bbb  ccc" "bbb" 0 3 5 8
+  gapped "bbb   ccc" "bbb" 0 3 6 9
+  gapped "a bbb  ccc" "a bbb" 0 5 7 10
+  gapped "bbb  ccc" "bbb  cc" 0 4 5 8
+  gapped "bbb     ccc" "bbb  " 0 5 8 11
+  gapped "bbb    !" "bbb" 0 3 7 8
+  roomy (ref note) page (std.ui.latin.width "bbb" coord)
+  edit.bind (ref note) page coord
+  assert edit.paste page "bbb    ccc" 0 && went page edit.KEY_UP META && sel 0 0
+  for _ in 0..5 { assert went page edit.KEY_RIGHT 0 }
+  assert sel 5 5 && key page edit.KEY_K CTRL == edit.QUIET && edit.ed.len == 10
+  let _ = key page edit.KEY_END 0
+  assert sel 5 5
+  let _ = key page edit.KEY_END SHIFT
+  assert sel 5 5 && went page edit.KEY_HOME 0 && sel 0 0 && went page edit.KEY_END 0 && sel 3 3
+  assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0 && edit.ed.len == 0
+  edit.unbind (ref note)
+  print "ui_edit: a row that ended at several spaces left out those past its edge, with no row of spaces after it and no word that fit moved down, and the row's end and Ctrl-K never went back from a caret among them\n"
+}
+
+-- Text s, in a field of many lines as wide as sample is, is two rows:
+-- bytes a0..b0 and a1..b1.
+fn gapped s str, sample str, a0 int, b0 int, a1 int, b1 int = {
+  use std.ui.edit
+  roomy (ref note) page (std.ui.latin.width sample coord)
+  edit.bind (ref note) page coord
+  assert edit.paste page s 0 && edit.ed.rows == 2
+  let c0, d0 = row 0
+  let c1, d1 = row 1
+  assert c0 == a0 && d0 == b0 && c1 == a1 && d1 == b1
+  assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0 && edit.ed.len == 0
+  edit.unbind (ref note)
 }
 
 -- More rows than a field has are not made: the last row runs to the

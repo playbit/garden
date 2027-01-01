@@ -778,6 +778,17 @@ def hangup(bench):
         late.close()
         os.kill(bench.service.pid, signal.SIGCONT)
         check(f"{sent} of a client that is gone makes no worker", c.ask(LIST) == (OK, []), "")
+    far = Client(bench)
+    with contextlib.suppress(OSError):
+        far.s.sendall(hosting.record(ACQUIRE, hosting.REQUESTS[ACQUIRE].pack(request(), b"none", b"worker", 60, 0)) + bytes(1 << 20))
+    try:
+        while ended := far.s.recv(65536):
+            pass
+    except ConnectionError:
+        ended = b""
+    except TimeoutError:
+        ended = b"no end"
+    check("a client that sends far ahead of its answers loses the stream", not ended, ended)
     check("nor do bytes for a peer port", asyncio.run(revoked(bench.args.bundle)) == [], "")
     c, a = bench.worker()
     agent = bench.give(a, "cell_stop.main")

@@ -918,6 +918,10 @@ fn to64 x int -> int = (x * EM64 + (if x < 0 then -std.text.face.units / 2 else 
 -- The row the head of the field is on.
 fn headrow -> int = rowof ed.head ed.upstream
 
+-- Where the head's row ends, or the head itself when it is past that,
+-- among the spaces that hang off the row's edge.
+fn headend -> int = most ed.head (int rows[headrow ()].end)
+
 -- The field scrolled the least that shows its head: a single line left
 -- and right, the rows of a multi-line field up and down.
 fn reveal t view byte = {
@@ -980,7 +984,7 @@ fn rowedge t view byte, end bool, extend bool = {
   headready t
   let f = ref ed
   let r = headrow ()
-  let p = if end then int rows[r].end else int rows[r].start
+  let p = if end then headend () else int rows[r].start
   move t p extend
   f.upstream = end && r + 1 < f.rows && int rows[r + 1].start == p
   reveal t
@@ -1092,7 +1096,7 @@ fn key t view byte, logical u32, mods u32, text str, time u64 -> int = {
       }
       KEY_K => {
         headready t
-        return delete t (int rows[headrow ()].end) time
+        return delete t (headend ()) time
       }
       _ => return PASS
     }
