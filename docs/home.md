@@ -1780,7 +1780,7 @@ shows what the system answers and leaves the rest out:
 | a play button over a paused cell's picture | the picture dimmed alone: the compositor draws a client's picture under no node of the home's |
 | a button's name in a chip under it, over the card | the name in the toolbar's row: the kit lays boxes out in flow and draws none over another |
 | when a cell started, its CPU and memory | the program's memory usage and limit, including the cell that owns the share. Start time and CPU usage are unavailable. |
-| a cell's persistent roots and its log | a gateway serves recent console output, including after exit until the slot is reused. Persistent roots are unavailable. |
+| a cell's persistent roots and its log | a gateway serves recent console output, including after exit. For a program that init started, [reuse of the slot](m6.md#6-the-inspector) does not end that at once. Persistent roots are unavailable. |
 | Reload and Fork | neither: nothing answers them |
 | Terminate in Pause's place while ALT is held | Terminate on a paused cell alone: the kit gives a program no key's release, so it cannot tell that ALT is held |
 | a node's Reaches | nothing, without a gateway too: no operation of the source cell gives it |
