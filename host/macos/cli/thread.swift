@@ -414,7 +414,7 @@ func threadLayout(_ c: Connection, thread: UInt32, path: String, revision: Strin
             let why = r.result == -306 ? testsRefusals[-306] : filesRefusals[r.result] ?? testsRefusals[r.result]
             throw Failure("thread \(thread), \(oneLine(path)): " + (why ?? "refused (\(r.result))"))
         }
-        usleep(200_000)
+        try turnSleep(200_000)
     }
     throw Failure("\(oneLine(path)): the standard layout is not there after two minutes. Ask again")
 }

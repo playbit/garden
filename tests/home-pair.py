@@ -25,7 +25,7 @@ from desktop.recovery import wait
 
 BUILD = Path(__file__).resolve().parents[1] / "_build"
 TOOLS = {"threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_edit", "thread_save",
-         "thread_tests", "thread_test", "thread_test_stop", "thread_review", "src"}
+         "thread_tests", "thread_test", "thread_layout", "thread_test_stop", "thread_review", "src"}
 EDIT, TEST = "Let Agents Edit", "Let Agents Run Tests"
 ENDLESS = '''fn main = {
   print "started\\n"
@@ -322,7 +322,7 @@ def pair(d, t):
                                ("thread_edit", {"path": "app.g", "old": "Hello", "new": "no"}),
                                ("thread_save", {"path": "app.g", "text": "no", "revision": revision}),
                                ("thread_tests", {}), ("thread_test", {"program": "app.main", "revision": revision}),
-                               ("thread_test_stop", {"run": 1}), ("thread_review", {"revision": revision, "message": "no"})):
+                               ("thread_layout", {"path": "app.g"}), ("thread_test_stop", {"run": 1}), ("thread_review", {"revision": revision, "message": "no"})):
                 turn.refused("is another conversation", tool, **{**args, "thread": thread})
                 turn.refused("is another conversation", tool, **{**args, "thread": str(thread)})
         for args in ["list", ["thread-2", "std"]], ["log", [f"thread-{other.thread}-work"]], ["diff", ["main", "thread-2"]]:
