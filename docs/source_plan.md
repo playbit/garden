@@ -271,7 +271,26 @@ it if the merge changed the inputs.
 [`garden project import`](home.md#agents-in-a-projects-branch) does this from
 a directory, and `garden thread export` writes an exact revision back.
 
-Use a single integration checkout while GitHub holds upstream. Import
+**Review in Garden.** An agent [asks for review](home.md#agents-in-a-projects-branch)
+from the branch's conversation. Keep the request with its base, proposed
+revision, target, explanation and test evidence. The unit of review is
+the whole project change, including assets, documentation and deletions.
+Use the source graph to show changed definitions and callers. A function
+hash alone cannot identify the change. [Garden's own tree](measurements/project-review-tree.md)
+can now be reviewed through **Finish Review** in Home.
+
+**Target.** Let another person with access open the proposal by link,
+comment on the exact change, try it and request a revision. Keep earlier
+comments and results attached to what they saw. A new save can supersede
+a proposal without silently moving its approval. Retain the inputs and
+discussion through restart and independently of an agent's permission to
+keep working. Check the [target heads at publication](#branches-and-checkpoints).
+Only a person with authority on the target can accept. Reuse project
+history, conversations and review. Once collaborators can do this across
+Gardens, the entire review and merge can stay in Garden without any text
+export, Git hosting or second review database.
+
+**While GitHub holds upstream**, use a single integration checkout. Import
 a known commit as the project base. Edit only the Garden branch. [Carry the
 reviewed revision to Git](running.md#send-a-garden-revision-to-git) with
 [garden-git.py](../tools/garden-git.py), which commits the exported files
@@ -279,9 +298,10 @@ as they are, on the commit they started from. If upstream moved, keep
 the proposal, take the merged candidate back into Garden, and review and
 run it there. No live two-way mirror or Git credentials in a test.
 
-An agent [submits the review](home.md#agents-in-a-projects-branch) through
-`garden`. Still open: finishing that review in Home for a project as large
-as Garden, then one change carried from an agent to a PR.
+The [wrapping pilot](https://github.com/playbit/garden/pull/1112) reached
+a review request through `garden mcp project`. Next demonstrate a person
+starting and completing the [whole exchange in Home](home.md#daily-work-in-a-project).
+Retire the Git handoff for projects whose upstream moves to Garden.
 
 ### Acceptance and retirement
 
@@ -393,6 +413,43 @@ Refusing every inconsistent record takes the G frontend's own name lookup,
 written again in C. The prototype's copy still missed two kinds of record.
 Keep whole-tree reads for named builds until the G
 frontend can resolve names in a stored tree, then delete them with it.
+
+#### G preparation, measured
+
+[The prototype](measurements/demand-preparation.md) built the same binaries
+as the whole-tree reader for all 381 programs of `src/`. Extend **one
+selected unit**. A file is parsed once into it, and its numbers stay.
+
+```mermaid
+flowchart LR
+    W["Walk a definition of sketch.main"] -->|"std.ui.windowon: std not listed"| Q["Queue the directory and go on"]
+    Q -->|"end of the walk"| S["List and parse all that was queued"]
+    S -->|"walk it again"| W
+    W -->|"nothing queued"| R["Write its record"]
+```
+
+What a walk finds after its first unknown name is a guess. It may queue a
+file, and binds and refuses nothing. A chain of types is followed to its end
+before the next walk, so that a long body is not walked once for each file.
+
+A lookup asks for a directory's names or one file's bytes, and nothing else.
+It asks before it can take a name for absent, so it never reaches an outer
+name past a namespace that is unread or refused. A caller that reads one
+pinned revision can answer the same two questions. It lists a directory as
+a namespace only when somewhere below it is a `.g` file whose path spells a
+[name](lang.md#namespaces-and-files). A folder of only notes or artwork would
+otherwise hide an outer name. Such a reader has to look below each folder to
+know. The prototype cannot ask that about one folder when a lookup reaches
+it, which would be cheaper.
+
+| To land it | |
+|---|---|
+| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, how the compiler cell holds the records in `guest.g`, and the fresh unit in `tools/compiler/batch.g`. The format of the records stays |
+| Remove | The pass that parses, declares and types the whole tree before the first root. Its tables with an entry for each token stay, now as large as the limits |
+| Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
+| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
+| Fix first | An empty program needs 184 MiB and not 104, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
+| Leave | The framed capture and its 20 MiB, until project reads replace it |
 
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
@@ -668,6 +725,26 @@ through the CLI or on the [Pi's local review screen](running.md#edit-and-restart
 First installation uses management.
 
 #### The installed development Garden
+
+**First personal installation.** Give the person one stable, signed
+[Garden.app](vzrun.md#9-gardenapp-by-itself) and a dedicated profile outside
+all checkouts. Keep earlier disks and development profiles intact. Point
+the Dock, bundled CLI and agent service at the same installation. Verify
+[vault access](vault.md#unlocking) with the provisioned app identity.
+The person signs in through Home. Check restart online and offline.
+Account presence alone does not restore files. Seed Garden's own project
+from one known revision and reopen it without a checkout.
+
+**Next compatible update.** Today a changed bundle disk version offers
+replacement. Keep the same profile directory, disk and device identity
+when installing a compatible update. Use the existing trial, confirmation
+and previous-system path. Check compatibility and approval before writing.
+Test interruption and failed startup on disposable copies first. Return
+to the working system with new work intact. If either version cannot
+read the data safely, refuse the trial and keep the previous app usable.
+Verify account access, settings, an unfinished conversation, a branch,
+review and files across both upgrade and return. A backup followed by a
+fresh desktop fails this test.
 
 Use the installed compiler and target inputs for the
 [daily development loop](system.md#d0-one-change-through-garden-alone).
