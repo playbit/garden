@@ -256,6 +256,17 @@ def first(d):
     d.click("Conversation")
     d.see('"It says Good night now.')
     d.shot("answered")
+    # One sentence and each error once. The next save ends it, and the window
+    # that runs an earlier save is still there.
+    now = agent("thread_save", thread=thread, path="broken.g", text="fn broken = {\n")
+    d.click("Try It")
+    d.see('"This version did not build, so nothing started and nothing else changed[.]"[\\s\\S]*"[^"]*E001 broken')
+    tree = d("tree")
+    assert tree.count("E001") == 1 and "source: the" not in tree and '"Good night"' in tree, tree
+    d.shot("broken")
+    agent("thread_save", thread=thread, path="broken.g", text="fn whole -> int = 1\n", revision=now["revision"])
+    wait(lambda: "did not build" not in d("tree"), "the end of what an earlier save said")
+    print("A version that did not build said so once, and the next save ended that", flush=True)
     # A review reads the G by definition, whatever else the branch keeps.
     page(d, "Evening")
     d.click("Review Changes...")

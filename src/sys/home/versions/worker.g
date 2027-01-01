@@ -113,7 +113,7 @@ fn untested answer int -> str = if answer == REJECTED then "This could not be bu
 -- The files were built and the program was not started. A desktop whose
 -- gateway cannot start programs answers INVALID.
 fn refused answer int -> str = {
-  if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and run again." else "This was built, but it could not be started. Run again to retry."
+  if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and try again." else "This was built, but it could not be started. Try again."
 }
 
 fn stopped status std.fs.Status -> Report = {
@@ -156,8 +156,24 @@ fn programs port ref relay.Port, files str -> Report = {
       pos = pos + n + 1
     }
     if r.programs.len == 0 then note (ref r) "This version has no program that opens a window."
-  } else note (ref r) review.said
+  } else {
+    r.rejected = true
+    note (ref r) (once review.said)
+  }
   r
+}
+
+-- Source read one version as all sides, and says for each what is wrong with
+-- it. The first time is enough.
+fn once text str -> str = {
+  let side = "source: the "
+  var start = 0
+  for i in 0..text.len {
+    if text[i] != 10 then continue
+    start = i + 1
+    if start + side.len <= text.len && std.ap.equal text[start..start + side.len] side then return text[0..i]
+  }
+  text
 }
 
 fn expect r ref Report, start ref Start, files str, program str = {

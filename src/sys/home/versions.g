@@ -167,11 +167,13 @@ fn source pane ref files.Browser, i int = {
   if made >= 0 then files.reveal pane (views.top made)
 }
 
--- A save after the run stopped at a file may have settled that file.
+-- A save after the run stopped at a file may have settled that file, and one
+-- after a build failed may have mended it. What the compiler said scrolls, so
+-- that it leaves room for the page below.
 fn trouble pane ref files.Browser, v int = {
-  use std.fs std.ui
+  use std.ui std.fs
   let r = ref job.report
-  if r.status == fs.Conflict && !std.ap.equal (revision v) begun then return
+  if (r.status == fs.Conflict || r.rejected) && !std.ap.equal (revision v) begun then return
   if r.status != fs.Ok then {
     var text = buffer 512 byte
     if r.stopped.len > 0 then {
@@ -179,13 +181,22 @@ fn trouble pane ref files.Browser, v int = {
       data.addtext (ref text) ": "
     }
     data.addtext (ref text) (match r.status {
-      fs.Conflict => "This file has more than one version. Settle it on its page, then run again."
+      fs.Conflict => "This file has more than one version. Settle it on its page, then try again."
       fs.Missing => "Some of these files are not on this computer yet."
       fs.Full => "There is no room to build this."
-      _ => "This could not be built now. Run again to retry."
+      _ => "This could not be built now. Try again."
     })
     ui.para text look.colors.text
     if r.status == fs.Conflict then apart.lead pane 2 v r.file r.stopped
+    return
+  }
+  if r.rejected then {
+    ui.box { w = ui.FILL, pady = 8, gap = 6 } {
+      ui.para "This version did not build, so nothing started and nothing else changed." look.colors.text
+      ui.box { w = ui.FILL, maxh = 120, pad = 10, radius = 4, color = look.colors.well, scroll = true } {
+        ui.para r.said look.colors.text
+      }
+    }
     return
   }
   if r.said.len > 0 then return ui.para r.said look.colors.text
