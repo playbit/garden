@@ -164,7 +164,7 @@ fn file s ref snapshot.Snapshot, text ref buffer byte, frame int, path str -> bo
     var id = snapshot.find s text[0..text.len] text[start..i]
     if id == 0 then {
       id = s.space_count
-      snapshot.enter s text[0..text.len] snapshot.Namespace { start = start, end = i + 1, depth = depth, parent = parent, flags = snapshot.LISTED }
+      snapshot.enter s text[0..text.len] { start = start, end = i + 1, depth = depth, parent = parent, flags = snapshot.LISTED }
     }
     if !last then s.spaces[id].flags = s.spaces[id].flags & snapshot.WAITING else {
       if s.spaces[id].flags & snapshot.WAITING != 0 then return false
@@ -242,7 +242,7 @@ fn enter t ref Tree, path str, directory bool -> bool = {
       if s.space_count == s.spaces.len then return false
       id = s.space_count
       let parent = snapshot.find s all word[0..snapshot.above word]
-      snapshot.enter s all snapshot.Namespace { start = start, end = all.len, depth = s.spaces[parent].depth + 1, parent = parent, flags = snapshot.LISTED }
+      snapshot.enter s all { start = start, end = all.len, depth = s.spaces[parent].depth + 1, parent = parent, flags = snapshot.LISTED }
     }
   }
   let ns = ref s.spaces[id]
@@ -290,7 +290,9 @@ fn declare t ref Tree, id int, path str, body str = {
   }
   if p.fault == parse.Limit then t.full = true
   if status == 1 || t.reports.len != report then return
-  for i in node..p.nodes.len { if p.nodes[i].kind == parse.Variant then t.variants = t.variants + 1 }
+  for i in node..p.nodes.len {
+    if p.nodes[i].kind == parse.Variant then t.variants = t.variants + 1
+  }
   if status != 0 || s.definitions.len + t.variants > 65535 then {
     t.full = true
     parse.put t.reports "lang: too many definitions\n"
@@ -302,10 +304,14 @@ fn declare t ref Tree, id int, path str, body str = {
 
 -- Name the files of a directory and give it to use. False when that or
 -- the prelude is refused, with the reason.
-fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = opened data true base out { tree => use_tree tree }
+fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = opened data true base out { tree =>
+  use_tree tree
+}
 
 -- Give a directory to use that the caller has, and nothing of it is known.
-fn unread base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = opened "" false base out { tree => use_tree tree }
+fn unread base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = opened "" false base out { tree =>
+  use_tree tree
+}
 
 -- The namespaces of a directory whose size is not known.
 const SPACES int = 16384
@@ -484,7 +490,7 @@ fn range t ref Tree, i int -> int, int = {
   }
   var end = d.token
   while t.unit.tokens[end].kind != lex.End { end = end + 1 }
-  end, (if i + 1 == t.nodes.len then p.nodes.len else int t.snapshot.definitions[i + 1].node)
+  end, if i + 1 == t.nodes.len then p.nodes.len else int t.snapshot.definitions[i + 1].node
 }
 
 -- A walk reads the types in the signature of each definition it refers to,

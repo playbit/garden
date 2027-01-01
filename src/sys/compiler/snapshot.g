@@ -48,6 +48,7 @@ type Definition = rec
 -- once it is listed. One without a directory has none. A file waits until
 -- a name may be in it, and is then declared or refused.
 const LISTED byte = 1
+
 const WAITING byte = 2
 const DECLARED byte = 4
 const REFUSED byte = 8
@@ -343,7 +344,7 @@ fn namespaces s ref Snapshot, data str -> str = {
       if slots[at_slot] == 0 then {
         if s.space_count == SPACES then return "more than 1024 namespaces"
         slots[at_slot] = u32 s.space_count
-        add s Namespace { start = d.name, end = j + 1, depth = depth }
+        add s { start = d.name, end = j + 1, depth = depth }
       }
       ns = int slots[at_slot]
     }
