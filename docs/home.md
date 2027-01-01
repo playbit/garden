@@ -2196,6 +2196,11 @@ computer that has the project. Home keeps only what is on screen.
   text into the result. **Keep Result** answers with exactly the text
   shown. An edit since then asks again.
 - **Changes that need no answer** are already in the result.
+- **What Source could not check** is a question too. It has the compiler's
+  message, which is not always all: a missing name stops the check before it
+  finds other errors. **Keep Result** takes exactly the files that the result
+  has then, and a later save asks again. When a version cannot even be read as G, no
+  definitions can be compared. The review then goes file by file and says so.
 - **The result** is a branch. Its files open, run and save like those of
   any other version. A save there is judged again by itself.
 - **Compare Again** takes in what somebody saved in Main meanwhile. The
@@ -2520,7 +2525,8 @@ other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
 1,025 G files, 60 such other files and 20 MiB in one build. A review gives
-Source the same choice of files, and compares the others itself.
+Source the same choice of files, and compares the others itself, by their
+hashes. It reads a G file that several versions share once.
 
 ```mermaid
 flowchart LR
@@ -2546,13 +2552,19 @@ that anybody has. File modes and the commit are not kept. Whoever made the
 directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
-Three limits show at that size. **Run** without a program's name checks every
-program, and Garden's first one needs the [generated](source.md#c-content-leaves)
-`sys.platform`, which is no tracked file. **Review...** reads the whole project
-and stops at 1,085 files. It can be finished in a project with its `bindings`
-at the top, or in one with no G at all. Source cannot check a result with its
-G in `src/`, and Home asks about that without a way to answer. The Text Editor holds
+Three limits show at that size. Garden's source names the
+[generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
+file. **Run** without a program's name checks every program, and the first one
+needs it. Each review of this tree says so too, and the person keeps the
+result with that error. Until Source can check the rest of such a tree, an
+error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
+The versions that a project shows at once share room for 16,384 files and
+folders, which is four of this tree today and three once it has more than
+4,095. A review needs two of them. When other windows leave too little, the
+review says that there is no room, and goes on with **Try Again** once one is
+closed.
+[How long a review takes](measurements/project-review-tree.md).
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and

@@ -57,9 +57,12 @@ type Piece = rec
 -- One item. mine and theirs say whose text its two sides are. In the first
 -- comparison they are what the target and the reviewed branch have, and
 -- either can be taken. Another one asks about what the result took in
--- before.
+-- before. whole is of the question about a result that Source could not check:
+-- it could not even compare the versions by definition, so files were
+-- compared whole.
 type Row = rec
   first bool,
+  whole bool,
   mine Version,
   theirs Version,
   header bool,
@@ -102,9 +105,9 @@ fn main start Start = {
     let ready = begin (ref c) (ref root) (ref s)
     for order in s.orders {
       trim sys.review.project.stopped
-      let judged = order.step == Publish && unchanged (ref root)
-      let done = if ready != fs.Ok then ready else if judged then publish (ref c) (ref root) else run (ref c) (ref root) order (ref port)
-      if !send s.reports (report (ref root) done) then return
+      let judged = order.step == Publish && unchanged (ref c)
+      let done = if ready != fs.Ok then ready else if judged then publish (ref c) else run (ref c) (ref root) order (ref port)
+      if !send s.reports (report (ref c) done) then return
     }
   } else {
     let _ = send s.reports Report { status = status }
@@ -135,23 +138,23 @@ fn begin c ref std.fs.Session, root ref std.fs.Root, start ref Start -> std.fs.S
 
 -- Whether the result still is what was judged. After a later save it is
 -- judged again first, and the person sees that before they finish.
-fn unchanged root ref std.fs.Root -> bool = {
+fn unchanged c ref std.fs.Session -> bool = {
   let checked = sys.review.branch.checked
-  checked.len > 0 && std.ap.equal (result root) (sha256 checked)
+  checked.len > 0 && std.ap.equal (result c) (sha256 checked)
 }
 
-fn result root ref std.fs.Root -> arr 32 byte = {
+fn result c ref std.fs.Session -> arr 32 byte = {
   let file = sys.review.record.current.candidate.file
   if file == 0 then return arr 32 byte
-  let status, bytes = sys.review.branch.showing root file
+  let status, bytes = sys.review.branch.showing c file
   if status == std.fs.Ok then sha256 bytes else arr 32 byte
 }
 
 -- A target that moved is no failure. Home sees its new revision and offers
 -- to compare again.
-fn publish c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+fn publish c ref std.fs.Session -> std.fs.Status = {
   had = sha256 sys.review.branch.checked
-  let done = sys.review.branch.publish c root
+  let done = sys.review.branch.publish c
   if done == std.fs.Ok then over = true
   if done == std.fs.Conflict then std.fs.Ok else done
 }
@@ -171,8 +174,8 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
   for _ in 0..review.record.JOINS * 8 {
     use sys.review.branch
     if stage == Looking then {
-      had = result root
-      let known = branch.look c root
+      had = result c
+      let known = branch.look c
       over = known == fs.End
       if over then {
         clear ()
@@ -230,7 +233,7 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
       stage = Giving
       continue
     }
-    gather c root i
+    gather root i
     let _ = branch.judged ()
     i = i + 1
     if i < branch.count () then continue
@@ -249,7 +252,7 @@ fn clear = {
 -- Keep one comparison's items for the report. Open questions have half of
 -- its room to themselves, so that answering some shows the next. One that
 -- finds no room still counts. Several comparisons can have the same question.
-fn gather c ref std.fs.Session, root ref std.fs.Root, i int = {
+fn gather root ref std.fs.Root, i int = {
   use sys.review sys.review.record
   let j = joined i
   let mine = if j.first then Main else Result
@@ -266,14 +269,14 @@ fn gather c ref std.fs.Session, root ref std.fs.Root, i int = {
         more = more + 1
         continue
       }
-      var row = Row { first = i == 0, mine = mine, theirs = theirs, header = item.header, kind = u32 item.kind, asks = asks, settled = !asks || review.settled item, key = item.key, holds = item.holds }
+      var row = Row { first = i == 0, whole = item.kind == review.Unread && review.outcome == review.Files, mine = mine, theirs = theirs, header = item.header, kind = u32 item.kind, asks = asks, settled = !asks || review.settled item, key = item.key, holds = item.holds }
       row.name = keep path true
-      let other = item.kind != review.Unread && !review.text path
+      let other = item.kind != review.Unread && !review.compiles path
       for side in 0..4 {
         let p = item.pieces[side]
         if !p.present then continue
         let digest = other && p.end - p.start == 32
-        if !digest || !file c root i side path (ref row.pieces[side]) then row.pieces[side] = keep review.texts[p.start..p.end] true
+        if !digest || !file root side path (ref row.pieces[side]) then row.pieces[side] = keep review.texts[p.start..p.end] true
       }
       if item.kind == review.Unread then row.pieces[review.CANDIDATE] = keep review.said true
       push rows row
@@ -287,24 +290,23 @@ fn known key arr 32 byte -> bool = {
   false
 }
 
--- Files other than G are compared by their digest. Show the text of one.
+-- Files other than G are compared by their digest. Show the beginning of one.
 -- False if there is no such file, so that path names a definition.
-fn file c ref std.fs.Session, root ref std.fs.Root, i int, side int, path str, out ref Piece -> bool = {
+fn file root ref std.fs.Root, side int, path str, out ref Piece -> bool = {
   use std.fs
+  let n = sys.review.seek side path
+  if n < 0 then return false
   out.present = true
-  let status, grant = fs.exact root (sha256 (selected c i side))
+  let status, grant = fs.pin root sys.review.entries[n].blob
   if status != fs.Ok then return true
   var s = try grant
-  var set = buffer byte
-  let read = sys.review.project.alone (ref s) path (ref set)
-  if read != fs.Ok then return read != fs.Missing
-  let f = try sys.review.file set 0
-  let bytes = set[f.bytes.start..f.bytes.end]
-  let kept = keep bytes (plain bytes)
-  out.readable = kept.readable
-  out.cut = kept.cut
-  out.start = kept.start
-  out.end = kept.end
+  var part = fs.maprange (ref s) { } 0 (PIECE + 1)
+  if part.status != fs.Ok then return true
+  let held = part.memory
+  if let memory = held then {
+    let bytes = map slice byte memory
+    out = keep bytes[0..part.count] (plain bytes[0..part.count])
+  } else out.readable = part.count == 0
   true
 }
 
@@ -313,18 +315,6 @@ fn file c ref std.fs.Session, root ref std.fs.Root, i int, side int, path str, o
 fn joined i int -> sys.review.record.Join = {
   use sys.review.record
   if i > 0 then record.joins[record.joins.len - i] else record.Join { true, record.named sys.review.branch.main, record.current.source }
-}
-
--- The revision that comparison i has on a side.
-fn selected c ref std.fs.Session, i int, side int -> buffer 80 byte = {
-  use sys.review.record sys.review
-  if side == review.CANDIDATE then return record.bytes (record.named review.branch.checked)
-  let j = joined i
-  if side == review.BASE then {
-    let _, both = std.fs.common c (record.bytes j.had) (record.bytes j.took)
-    return both
-  }
-  record.bytes (if side == review.TARGET then j.had else j.took)
 }
 
 fn plain bytes str -> bool = {
@@ -344,7 +334,7 @@ fn keep text str, readable bool -> Piece = {
   p
 }
 
-fn report root ref std.fs.Root, status std.fs.Status -> Report = {
+fn report c ref std.fs.Session, status std.fs.Status -> Report = {
   use sys.review.branch sys.review std.fs
   let current = review.record.current
   var e = Report { status = status, candidate = current.candidate, rows = rows.len, more = more, finished = over }
@@ -356,7 +346,7 @@ fn report root ref std.fs.Root, status std.fs.Status -> Report = {
   }
   if current.source.size > 0 then e.source = sha256 (review.record.bytes current.source)
   if over then {
-    let one, main = branch.showing root current.target.file
+    let one, main = branch.showing c current.target.file
     if one == fs.Ok then e.main = sha256 main
     e.result = had
   } else {
