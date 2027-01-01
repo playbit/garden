@@ -9,27 +9,32 @@
 -- order, and each writes its number.
 type Node = rec before opt wchan int, next opt rchan Node, job opt task rchan Node, after opt wchan int
 
-fn reader rx rchan int, n int, log wchan int = {
+-- What the witnesses write, and their tasks: a dropped one would be canceled.
+type Log = rec out wchan int, tasks wchan task int
+
+fn reader rx rchan int, n int, out wchan int -> int = {
   if let _ = recv rx then panic "unexpected value"
-  try send log n
+  try send out n
+  n
 }
 
-fn writer tx wchan Node, n int, log wchan int = {
+fn writer tx wchan Node, n int, out wchan int -> int = {
   assert !send tx Node { }
-  try send log n
+  try send out n
+  n
 }
 
--- The sole sender of a channel whose reader waits
-fn mark n int, log wchan int -> wchan int = {
-  let tx, rx = channel int
-  let _ = spawn coro reader rx n log
+-- The sole sender of a channel whose reader waits. A depth over
+-- SYS_CHANNEL_DEPTH keeps a channel in the cell, so it closes at once.
+fn mark n int, l ref Log -> wchan int = {
+  let tx, rx = channel int 17
+  try send l.tasks (spawn coro reader rx n (clone l.out))
   tx
 }
 
--- A depth over SYS_CHANNEL_DEPTH keeps a channel in the cell.
-fn leaf a int, b int, log wchan int -> rchan Node = {
+fn leaf a int, b int, l ref Log -> rchan Node = {
   let tx, rx = channel Node 17
-  try send tx Node { before = Some (mark a (clone log)), after = Some (mark b log) }
+  try send tx Node { before = Some (mark a l), after = Some (mark b l) }
   rx
 }
 
@@ -41,23 +46,23 @@ fn later gate rchan int, rx rchan Node -> rchan Node = {
 }
 
 -- Full, with a sender that waits for room
-fn full n int, first Node, second Node, log wchan int -> rchan Node = {
+fn full n int, first Node, second Node, l ref Log -> rchan Node = {
   let tx, rx = channel Node 17
   try send tx first
   try send tx second
   for _ in 2..17 { try send tx Node { } }
-  let _ = spawn coro writer tx n log
+  try send l.tasks (spawn coro writer tx n (clone l.out))
   rx
 }
 
 fn settle = { for _ in 0..8 { yield () } }
 
-fn tree log wchan int = {
-  let a = full 10 Node { } Node { before = Some (mark 5 (clone log)), after = Some (mark 6 (clone log)) } (clone log)
-  let job = spawn coro hold (leaf 7 8 (clone log))
-  let left = Node { before = Some (mark 1 (clone log)), next = Some a, after = Some (mark 2 (clone log)) }
-  let right = Node { before = Some (mark 3 (clone log)), job = Some job, after = Some (mark 4 (clone log)) }
-  let root = full 9 left right log
+fn tree l ref Log = {
+  let a = full 10 Node { } Node { before = Some (mark 5 l), after = Some (mark 6 l) } l
+  let job = spawn coro hold (leaf 7 8 l)
+  let left = Node { before = Some (mark 1 l), next = Some a, after = Some (mark 2 l) }
+  let right = Node { before = Some (mark 3 l), job = Some job, after = Some (mark 4 l) }
+  let root = full 9 left right l
   settle ()
   drop root
 }
@@ -70,9 +75,11 @@ fn numbers rx rchan int -> arr 10 int = {
 
 -- Rounds reuse the records many times. Each must repeat the first.
 fn order = {
-  let log, seen = channel int 20
+  let out, seen = channel int 20
+  let tasks, kept = channel task int 20
+  var log = Log { out, tasks }
   for round in 0..200 {
-    tree (clone log)
+    tree (ref log)
     let xs = numbers (clone seen)
     if round == 0 then {
       print "order"
@@ -82,15 +89,21 @@ fn order = {
     var digits = 0
     for x in xs { digits = digits * 16 + x }
     assert digits == 238439197225
+    for _ in 0..xs.len {
+      let witness = try recv kept
+      let _ = try await witness
+    }
   }
 }
 
 -- A queued coroutine that has not ended keeps what it holds until it ends.
 fn canceled = {
-  let log, seen = channel int 20
+  let out, seen = channel int 20
+  let tasks, _ = channel task int 20
+  var log = Log { out, tasks }
   let open, gate = channel int
   let tx, rx = channel Node 17
-  try send tx Node { job = Some (spawn coro later gate (leaf 11 12 log)) }
+  try send tx Node { job = Some (spawn coro later gate (leaf 11 12 (ref log))) }
   settle ()
   drop rx
   select {

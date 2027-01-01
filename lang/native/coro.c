@@ -1545,6 +1545,14 @@ static void remember(uint64_t sequence) {
 
 static bool malformed(int64_t);
 
+/* Kept out of channel_event, whose frame every dispatch pays for. */
+__attribute__((noinline)) static void instance_changed(void) {
+    if (channels[index_of(changes.reader)].stored)
+        return;
+    const struct sys_event wake = { .size = 1, .payload = { 1 } };
+    deliver(changes.reader, &wake);
+}
+
 /* A positive sequence has already entered Bedrock. Only WITHDRAW,
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
 static void channel_event(const struct sys_event* e) {
@@ -1566,11 +1574,7 @@ static void channel_event(const struct sys_event* e) {
             if (!cell_replica_revision(handle))
                 return;
         }
-        if (!channels[index_of(changes.reader)].stored) {
-            static struct sys_event wake; /* too large for a stack that dispatch uses */
-            wake.size = wake.payload[0] = 1;
-            deliver(changes.reader, &wake);
-        }
+        instance_changed();
         return;
     }
     if ((e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) && word) {
