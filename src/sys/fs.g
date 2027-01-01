@@ -5,7 +5,7 @@
 -- the service. The sessions, the calls, web_read and the transfer worker take
 -- stacks for the values they hold. tests/fs-wait.py fills the sessions with
 -- 16 of those out of reach. tests.fs_records brings a message to every
--- receiver in one turn, which takes 78 Channels with ten sessions.
+-- receiver in one turn.
 const SESSIONS int = 10
 
 const HANDLES int = 16

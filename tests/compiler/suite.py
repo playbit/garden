@@ -379,7 +379,7 @@ SCENARIOS = {
     ],
 }
 # More coroutines and Channels at once than the C backend has room for.
-NATIVE = {"src.tests.many_tasks.main", "src.tests.waits.main"}
+NATIVE = {"src.tests.many_sends.main", "src.tests.many_tasks.main", "src.tests.waits.main"}
 MIGRATIONS = {f"src.tests.{name}.main": group for group, seq in SCENARIOS.items() for name, _ in seq}
 
 
@@ -430,7 +430,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:", "waits: begin"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -560,6 +560,8 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("spawn_bench:"):
         starts = (2,) * 20 + ("fred",) * 62
         expected = [*expected, "spawn_bench: 20 pairs through CELL_READY, named <us> us, bound <us> us"]
+    if expected[0] == "waits: begin":
+        starts = (2,)
     if expected[0].startswith("vault_bench:"):
         starts = ("vault",)
     if expected[0].startswith("spawn_count:"):

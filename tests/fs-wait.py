@@ -15,7 +15,7 @@ SESSIONS = int(re.search(r"^const SESSIONS int = (\d+)$", (ROOT / "src/sys/fs.g"
 
 
 def check_records():
-    """The service must live through a burst that fills its channel records."""
+    """The service must live through a message for every receiver at once."""
     binary = fs_local.BUILD / "tests/fs_records.g.bin"
     service = fs_local.BUILD / "tests/fs_records/service.g.bin"
     selection = subprocess.check_output(

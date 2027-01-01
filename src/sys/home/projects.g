@@ -375,8 +375,8 @@ fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int 
   if send events Event { project = i, kind = Ended } then 1 else 0
 }
 
--- The sender ends here. Home would otherwise hold a channel record for it as
--- long as the project's cell runs.
+-- The sender ends here. Home would otherwise hold its Channel as long as the
+-- project's cell runs.
 fn told start Start -> rchan Start = {
   let tell, project = channel Start 1
   let _ = send tell start

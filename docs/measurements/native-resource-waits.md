@@ -88,6 +88,9 @@ old searches went.
 
 ## Repeat
 
+At the commit of this entry, as the scheduler before it holds 128 tasks and
+152 Channels and the workload now waits with up to 1,000.
+
 ```sh
 git show 134cb6b39:lang/native/coro.c > _build/before.c
 python3 -B tests/waits.py --rounds 5 before=_build/before.c now=lang/native/coro.c

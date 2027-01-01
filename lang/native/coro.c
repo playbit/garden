@@ -77,17 +77,17 @@ struct drops {
 struct task {
     struct row row;
     /* What every wait touches comes first and together. */
-    struct task *prev, *next; /* in the one queue it is in */
-    enum state   state;
-    bool         retry;
-    bool         blocked; /* in the queue of that name */
-    bool         accepted, canceled, dropped;
-    uint64_t     since; /* counts up with each wait */
-    uint64_t     seq;   /* of a send that Bedrock has accepted but no one took */
-    uint64_t     word;
-    int64_t      then; /* what it receives from right after the send it makes, or 0 */
-    int64_t      deadline;
-    uint32_t     count, filled, chosen, timer;
+    struct task * prev, *next; /* in the one queue it is in */
+    enum state    state;
+    bool          retry;
+    bool          blocked; /* in the queue of that name */
+    bool          accepted, canceled, dropped;
+    uint64_t      since; /* counts up with each wait */
+    uint64_t      seq;   /* of a send that Bedrock has accepted but no one took */
+    uint64_t      word;
+    int64_t       then; /* what it receives from right after the send it makes, or 0 */
+    int64_t       deadline;
+    uint32_t      count, filled, chosen, timer;
     struct offer* offers; /* the count cases of the operation, until it ends */
 
     struct context       regs;
@@ -161,7 +161,7 @@ enum {
 };
 static uint8_t* arrays;
 /* What runs next, and the waits in no channel's lists. In one struct they are one
- * section of the 1,536 that a program can link (SECTIONS in
+ * section of the 2,048 that a program can link (SECTIONS in
  * src/sys/compiler/linker.g). */
 static struct {
     struct queue runnable;
