@@ -33,8 +33,8 @@ struct table {
     uint8_t* block[TABLE_INDEX_BITS];
 };
 
-/* Callers pass the size and first of their table as constants, which makes
- * this a count of leading zeros, a load and a multiplication. */
+/* Callers pass the size and first of their table as constants, which leaves
+ * a count of leading zeros, a load and a multiplication. */
 static inline void* table_row(const struct table* t, uint32_t size, uint32_t first, uint32_t id) {
     uint32_t n = id + (1u << first);
     uint32_t top = 31 - (uint32_t)__builtin_clz(n);

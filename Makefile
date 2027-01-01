@@ -439,6 +439,14 @@ $(B)/divtest: cell/div.c cell/test/div_test.c $(wildcard cell/*.h lib/*.h) Makef
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
 
+# The table that the native scheduler keeps its tasks and channels in
+# (lang/native/table.h) on the host, under ASan and UBSan, against a model.
+$(B)/tabletest: lang/native/test/table_test.c lang/native/table.h $(wildcard cell/*.h lib/*.h) Makefile
+	@echo "build $@"
+	@$(HOST_CC_CHECK)
+	@mkdir -p $(@D)
+	@$(HOST_CC) $(HOST_FLAGS) $(filter %.c,$^) -o $@
+
 # The readers of a blob catalog and a blob table (cell/assets.h,
 # cell/system_assets.h, cell/assets.c) on the host, under ASan and UBSan:
 # every G program with a blob reads one at its start.
@@ -448,7 +456,7 @@ $(B)/assetstest: lib/sha256.c cell/assets.c cell/test/assets_test.c $(wildcard c
 	@mkdir -p $(@D)
 	@$(HOST_CC) $(HOST_FLAGS) -march=armv8.2-a+crypto $(filter %.c,$^) -o $@
 
-$(B)/divtest.ok $(B)/assetstest.ok: %.ok: %
+$(B)/divtest.ok $(B)/tabletest.ok $(B)/assetstest.ok: %.ok: %
 	@echo "test $<"
 	@$<
 	@touch $@
@@ -967,7 +975,7 @@ $(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): $(STORE_FIXTURE_TREE)/.ready
 
 test-host: $(B)/fetch-blob.ok $(B)/garden-git.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
-    $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok \
+    $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/tabletest.ok $(B)/assetstest.ok \
     $(FIXTURE_APPS:%=$(B)/check/%.ok)
 build: $(B)/app.env $(filter-out $(B)/tests/%,$(APP_BINS)) $(B)/bedrock
 test-programs: $(filter $(B)/tests/%,$(APP_BINS))

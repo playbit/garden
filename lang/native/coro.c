@@ -67,7 +67,8 @@ struct task {
     struct context       regs;
     uintptr_t            top;
     const char*          child_name;
-    uint32_t             next, stack;
+    struct task*         next; /* in the one queue it is in */
+    uint32_t             stack;
     uint64_t             kept, slots; /* data stacks of its arguments, and of its result */
     int64_t              result_stride;
     const struct layout* holder;
@@ -75,7 +76,8 @@ struct task {
     uint32_t             strides[8];
     const struct drops*  owners;
     enum state           state;
-    uint32_t             awaiter, waiting;
+    struct task*         awaiter;
+    uint32_t             waiting; /* the index of the channel or task it waits for */
     uint64_t             child, seq;
     bool                 retry;
     struct sys_event*    packet;
@@ -95,20 +97,20 @@ struct task {
 };
 
 struct queue {
-    uint32_t first, last;
+    struct task *first, *last;
 };
 struct channel {
-    struct row     row;
-    uint32_t       writers, readers;
-    uint32_t       start, capacity, head, count, stride, size, tail;
-    int64_t        tx, rx;
-    bool           shared, credit, closed, stored, record, narrow, duplex, endpoints;
-    bool           strict, malformed, sole, foreign, replica, alias, live;
-    uint8_t        batch, count_in, first, room, base;
-    uint32_t       below, above; /* the buffers next to this one in its arena */
-    uint64_t       saved;
-    uint64_t       lo, hi;
-    struct events* events;
+    struct row      row;
+    uint32_t        writers, readers;
+    uint32_t        start, capacity, head, count, stride, size, tail;
+    int64_t         tx, rx;
+    bool            shared, credit, closed, stored, record, narrow, duplex, endpoints;
+    bool            strict, malformed, sole, foreign, replica, alias, live;
+    uint8_t         batch, count_in, first, room, base;
+    struct channel *below, *above; /* the buffers next to this one in its arena */
+    uint64_t        saved;
+    uint64_t        lo, hi;
+    struct events*  events;
     /* A canceled pull leaves its event for the next waiter. An explicit
      * prefetch may fill a separate bounded queue behind that first page. */
     struct sys_event* arrived;
@@ -129,7 +131,6 @@ enum {
 };
 static uint8_t*     arrays;
 static struct queue runnable;
-static uint32_t     current = 1;
 static struct queue waiting;
 static uint32_t     sleepers;
 static uint32_t     watchers;
@@ -151,6 +152,8 @@ static struct table channels = {
     .first = FIRST_CHANNELS,
     .block = { (uint8_t*)first_channels },
 };
+
+static struct task* current = &first_tasks[1];
 
 static struct task* task_at(uint32_t id) {
     return table_row(&tasks, sizeof(struct task), FIRST_TASKS, id);
@@ -183,33 +186,33 @@ static _Noreturn void fail(const char* s) {
 
 /* A slot belongs to at most one list. Cancellation unlinks its node
  * immediately, before another coroutine can accept a withdrawn send. */
-static void push(struct queue* q, uint32_t id) {
+static void push(struct queue* q, struct task* t) {
     if (q->last)
-        task_at(q->last)->next = id;
+        q->last->next = t;
     else
-        q->first = id;
-    q->last = id;
-    task_at(id)->next = 0;
+        q->first = t;
+    q->last = t;
+    t->next = NULL;
 }
 
-static uint32_t pop(struct queue* q) {
-    uint32_t id = q->first;
-    cell_assert(id != 0);
-    q->first = task_at(id)->next;
+static struct task* pop(struct queue* q) {
+    struct task* t = q->first;
+    cell_assert(t != NULL);
+    q->first = t->next;
     if (!q->first)
-        q->last = 0;
-    return id;
+        q->last = NULL;
+    return t;
 }
 
-static void remove_wait(struct queue* q, uint32_t id) {
-    uint32_t prev = 0;
-    for (uint32_t i = q->first; i; i = task_at(i)->next) {
-        if (i == id) {
+static void remove_wait(struct queue* q, struct task* t) {
+    struct task* prev = NULL;
+    for (struct task* i = q->first; i; i = i->next) {
+        if (i == t) {
             if (prev)
-                task_at(prev)->next = task_at(i)->next;
+                prev->next = t->next;
             else
-                q->first = task_at(i)->next;
-            if (q->last == id)
+                q->first = t->next;
+            if (q->last == t)
                 q->last = prev;
             return;
         }
@@ -218,10 +221,9 @@ static void remove_wait(struct queue* q, uint32_t id) {
     cell_assert(0);
 }
 
-static void ready(uint32_t id) {
-    struct task* t = task_at(id);
+static void ready(struct task* t) {
     if (t->state == SENDING || t->state == RECEIVING || t->state == SELECT) {
-        remove_wait(&waiting, id);
+        remove_wait(&waiting, t);
         if (t->deadline) {
             --sleepers;
             t->deadline = 0;
@@ -231,18 +233,18 @@ static void ready(uint32_t id) {
         || t->state == WAIT_PROGRAM)
         --watchers;
     t->state = READY;
-    push(&runnable, id);
+    push(&runnable, t);
 }
 
 /* Selects found due at one reading run in deadline order. Break ties
  * in slot order as in lang/crt.c g_wake_due. A deadline is live only
  * until the instant that ANY case wins. */
-static uint32_t earliest(void) {
-    uint32_t first = 0;
+static struct task* earliest(void) {
+    struct task* first = NULL;
     for (uint32_t i = 1; i <= tasks.high; ++i) {
-        const struct task* t = task_at(i);
-        if (t->state == SELECT && t->deadline && (!first || t->deadline < task_at(first)->deadline))
-            first = i;
+        struct task* t = task_at(i);
+        if (t->state == SELECT && t->deadline && (!first || t->deadline < first->deadline))
+            first = t;
     }
     return first;
 }
@@ -258,11 +260,11 @@ static uint32_t unclocked;
 static void wake_due(int64_t now) {
     unclocked = 0;
     while (sleepers) {
-        uint32_t first = earliest();
-        cell_assert(first != 0);
-        if (task_at(first)->deadline > now)
+        struct task* first = earliest();
+        cell_assert(first != NULL);
+        if (first->deadline > now)
             break;
-        task_at(first)->chosen = task_at(first)->timer;
+        first->chosen = first->timer;
         ready(first);
     }
 }
@@ -330,7 +332,7 @@ static void cell_end(uint64_t h, bool ended) {
              * repoll in source order, including when ownership moved. */
             for (uint32_t j = 0; j < t->count; ++j) {
                 if (t->offers[j].h > UNTIL && (uint64_t)t->offers[j].h == h) {
-                    ready(i);
+                    ready(t);
                     break;
                 }
             }
@@ -341,7 +343,7 @@ static void cell_end(uint64_t h, bool ended) {
         cell_assert(result >= 0);
         t->accepted = result != 0;
         ended = false;
-        ready(i);
+        ready(t);
     }
 }
 
@@ -361,7 +363,7 @@ static void loan_end(uint64_t h) {
         loans[k] = loans[--loan_count];
         for (uint32_t i = 1; i <= tasks.high; ++i)
             if (task_at(i)->state == WAIT_LOAN && task_at(i)->child == h)
-                ready(i);
+                ready(task_at(i));
         return;
     }
 }
@@ -394,7 +396,7 @@ static bool program_event(const struct sys_event* e) {
         else
             retire(e);
         cell_assert(!cell_cap_drop((int64_t)e->endpoint));
-        ready(i);
+        ready(t);
         return true;
     }
     return false;
@@ -433,7 +435,7 @@ static void notices(void) {
                 if (e->kind == SYS_EVENT_ENDED && !(end.flags & SYS_ENDED_READY)
                     && end.code != SYS_EXIT_STOPPED)
                     start_failure(t->child_name, end.code);
-                ready(i);
+                ready(t);
                 break;
             }
         } else if (e->kind == SYS_EVENT_RETURNED)
@@ -465,13 +467,13 @@ static void dispatch(void) {
         else
             deadlock();
     }
-    uint32_t old = current;
-    task_at(old)->kept = app_stack_kept;
+    struct task* old = current;
+    old->kept = app_stack_kept;
     current = pop(&runnable);
-    task_at(current)->state = RUNNING;
-    app_stack_kept = task_at(current)->kept;
+    current->state = RUNNING;
+    app_stack_kept = current->kept;
     if (current != old)
-        app_switch(&task_at(old)->regs, &task_at(current)->regs);
+        app_switch(&old->regs, &current->regs);
 }
 
 /* The receive or select that asks has taken a message from another cell. */
@@ -491,7 +493,7 @@ static void turn(void) {
 }
 
 bool app_canceled(void) {
-    return task_at(current)->canceled;
+    return current->canceled;
 }
 
 void app_yield(void) {
@@ -572,29 +574,24 @@ static const uint64_t* task_result(const struct task* t) {
 enum { STACK_LINK = 16 };
 static uintptr_t spare[SYS_STACK_SIZE / SYS_PAGE_SIZE + 1];
 
-/* Pages for messages that wait in the cell, and runs for values over a
- * page. One that is given back is the next one out. */
-struct spare {
-    void*    first;
-    uint32_t pages;
-};
-static struct spare event_pages = { .pages = 1 };
-static struct spare value_runs = { .pages = CO_CHANNEL_BYTES_MAX / SYS_PAGE_SIZE };
+/* Memory for what waits in the cell: a page for a message, or a run for a
+ * value over a page. The last one given back is the next one out. */
+static void* spare_pages[2];
 
-static struct sys_event* take_spare(struct spare* s) {
-    void* e = s->first;
-    if (!e)
-        return cell_pool_run(s->pages);
-    memcpy(&s->first, e, sizeof(void*));
-    return e;
+static void* take_pages(bool run) {
+    void* p = spare_pages[run];
+    if (!p)
+        return cell_pool_run(run ? CO_CHANNEL_BYTES_MAX / SYS_PAGE_SIZE : 1);
+    memcpy(&spare_pages[run], p, sizeof p);
+    return p;
 }
 
-static void give_spare(struct spare* s, struct sys_event** e) {
-    if (!*e)
+static void give_pages(bool run, struct sys_event** p) {
+    if (!*p)
         return;
-    memcpy(*e, &s->first, sizeof(void*));
-    s->first = *e;
-    *e = NULL;
+    memcpy(*p, &spare_pages[run], sizeof(void*));
+    spare_pages[run] = *p;
+    *p = NULL;
 }
 
 static void finish_task(struct task* t) {
@@ -616,8 +613,8 @@ static void finish_task(struct task* t) {
     }
     app_stack_give(t->slots);
     t->slots = 0;
-    give_spare(&event_pages, &t->selected_page);
-    give_spare(&value_runs, &t->selected_run);
+    give_pages(false, &t->selected_page);
+    give_pages(true, &t->selected_run);
     t->state = FREE;
     table_give(&tasks, &t->row);
     uintptr_t* first = &spare[t->stack / SYS_PAGE_SIZE];
@@ -636,10 +633,9 @@ uint8_t app_private_scrub(uint8_t (*body)(void*), void* args, uintptr_t bottom, 
  * The scheduler owns the stack and supplies both ends. The language
  * checker guarantees the call tree cannot suspend. */
 uint8_t app_scrub_call(uint8_t (*body)(void*), void* args) {
-    if (current == 1)
+    if (current == &first_tasks[1])
         return cell_scrub_call(body, args);
-    cell_assert(current > 1 && current <= tasks.high);
-    return app_private_scrub(body, args, stack_bottom(task_at(current)), task_at(current)->top);
+    return app_private_scrub(body, args, stack_bottom(current), current->top);
 }
 
 /* Large fixed results and fixed arguments share the initial stack
@@ -688,9 +684,7 @@ int64_t app_coro_spawn(
         top = (uintptr_t)base + bytes - STACK_LINK;
     }
     cell_assert(t->state == FREE);
-    *t = (struct task){
-        .row = t->row, .top = top, .stack = bytes, .canceled = task_at(current)->canceled
-    };
+    *t = (struct task){ .row = t->row, .top = top, .stack = bytes, .canceled = current->canceled };
     t->result_stride = stride;
     t->regs.sp = top;
     t->regs.x[0] = entry;
@@ -707,7 +701,7 @@ int64_t app_coro_spawn(
         }
     }
     t->regs.x[11] = (uintptr_t)app_coro_begin;
-    ready(id);
+    ready(t);
     return handle(TASK, id, t->row.generation);
 }
 
@@ -775,7 +769,7 @@ void app_task_holder(int64_t h, const struct layout* table, uint32_t type) {
 #define RESULT (const uint8_t*)"a coroutine's result", sizeof "a coroutine's result" - 1
 
 _Noreturn void app_coro_done(uint64_t word) {
-    struct task* t = task_at(current);
+    struct task* t = current;
     if (!t->dropped && t->holder) {
         const void* src = (const void*)(uintptr_t)word;
         word = (uintptr_t)task_place(
@@ -812,7 +806,7 @@ static struct task* wait_task(int64_t h) {
     struct task* t = task_of(h);
     if (!t || t->state == DONE)
         return t;
-    struct task* me = task_at(current);
+    struct task* me = current;
     if (me->canceled)
         return NULL;
     /* Coroutines can share a global's task. The last one gets the
@@ -883,8 +877,7 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
     return 1;
 }
 
-static void cancel(uint32_t id) {
-    struct task* t = task_at(id);
+static void cancel(struct task* t) {
     t->dropped = true;
     if (t->state == DONE) {
         finish_task(t);
@@ -892,9 +885,9 @@ static void cancel(uint32_t id) {
     }
     t->canceled = true;
     if (t->state == AWAITING) {
-        if (task_at(t->waiting)->awaiter == id)
-            task_at(t->waiting)->awaiter = 0;
-        ready(id);
+        if (task_at(t->waiting)->awaiter == t)
+            task_at(t->waiting)->awaiter = NULL;
+        ready(t);
     } else if (t->state == SENDING || t->state == RECEIVING || t->state == WAIT_CELL) {
         if (t->seq) {
             int64_t r = hcall(SYS_OP_MSG_WITHDRAW, t->seq, 0, 0, 0, 0, 0);
@@ -903,45 +896,44 @@ static void cancel(uint32_t id) {
             cell_assert(r == 1);
             t->seq = 0;
         }
-        ready(id);
+        ready(t);
         (void)pulls(false);
     }
 }
 
 /* The channels with a ring buffer, by address: in arena, and in arrays. */
-static uint32_t buffers[2];
+static struct channel* buffers[2];
 
 /* First fit for a buffer of n bytes among those of its arena. Sets where it
  * starts and the buffer below it, or returns false. */
-static bool reserve(uint32_t n, bool array, uint32_t* start, uint32_t* below) {
-    *start = *below = 0;
-    for (uint32_t id = buffers[array]; id;) { /* Bound: a buffer has 16 bytes or more */
-        const struct channel* ch = channel_at(id);
+static bool reserve(uint32_t n, bool array, uint32_t* start, struct channel** below) {
+    *start = 0;
+    *below = NULL;
+    for (struct channel* ch = buffers[array]; ch; ch = ch->above) { /* Bound: 16 bytes each */
         if (ch->start - *start >= n)
             break;
         *start = ch->start + ch->capacity * ch->stride;
-        *below = id;
-        id = ch->above;
+        *below = ch;
     }
     return *start + n <= sizeof arena;
 }
 
-/* Puts a buffer above another (0 for the first place), or takes it out. */
-static void link_buffer(struct channel* ch, uint32_t below) {
-    uint32_t* at = below ? &channel_at(below)->above : &buffers[ch->size == ARRAY_SIZE];
+/* Puts a buffer above another (NULL for the first place), or takes it out. */
+static void link_buffer(struct channel* ch, struct channel* below) {
+    struct channel** at = below ? &below->above : &buffers[ch->size == ARRAY_SIZE];
     ch->below = below;
     ch->above = *at;
     if (ch->above)
-        channel_at(ch->above)->below = ch->row.id;
-    *at = ch->row.id;
+        ch->above->below = ch;
+    *at = ch;
 }
 
 static void unlink_buffer(struct channel* ch) {
-    uint32_t* at = ch->below ? &channel_at(ch->below)->above : &buffers[ch->size == ARRAY_SIZE];
-    cell_assert(*at == ch->row.id);
+    struct channel** at = ch->below ? &ch->below->above : &buffers[ch->size == ARRAY_SIZE];
+    cell_assert(*at == ch);
     *at = ch->above;
     if (ch->above)
-        channel_at(ch->above)->below = ch->below;
+        ch->above->below = ch->below;
 }
 
 /* After an end of a channel goes. Frees the channel once neither is left
@@ -954,7 +946,7 @@ static void channel_free(struct channel* ch) {
     ch->live = false;
     if (ch->capacity)
         unlink_buffer(ch);
-    give_spare(&event_pages, &ch->arrived);
+    give_pages(false, &ch->arrived);
     table_give(&channels, &ch->row);
 }
 
@@ -971,7 +963,8 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
         stride = CO_CHANNEL_VBYTES;
     if ((uint64_t)capacity > sizeof arena / stride)
         fail("channel: buffer exceeds G_CHANNEL_BYTES_MAX bytes\n");
-    uint32_t n = (uint32_t)capacity, start = 0, below = 0;
+    uint32_t        n = (uint32_t)capacity, start = 0;
+    struct channel* below = NULL;
     if (n && !reserve(n * stride, size == ARRAY_SIZE, &start, &below)) {
         if (size != ARRAY_SIZE)
             fail("channel: no room for the declared buffer\n");
@@ -1143,7 +1136,7 @@ static struct source source_of(const struct channel* ch) {
 
 /* The source of what this task receives next from h. */
 static struct source incoming(int64_t h) {
-    const struct task* me = task_at(current);
+    const struct task* me = current;
     if (me->selected) {
         cell_assert(me->selected == h);
         return me->from;
@@ -1176,16 +1169,16 @@ int64_t app_local_clone(int64_t h) {
  * every other case in that select before the peer can run again.
  * Closure (word == NULL) asks a selector to retry in source order. */
 static bool match(int64_t h, uint64_t* word) {
-    for (uint32_t id = waiting.first; id; id = task_at(id)->next) {
-        struct task* t = task_at(id);
+    for (struct task* t = waiting.first; t; t = t->next) {
         for (uint32_t j = 0; j < t->count; ++j) {
             struct offer a = t->offers[j];
             if (a.h != h)
                 continue;
             if (word) {
-                uint32_t size = channel_at(index_of(h))->size;
+                struct channel* ch = channel_at(index_of(h));
+                uint32_t        size = ch->size;
                 if ((size == SIZED_SIZE || size == PACKED_SIZE) && kind_of(h) == TX && !*word) {
-                    if (!buffer_sized(channel_at(index_of(h)), (const void*)(uintptr_t)a.word))
+                    if (!buffer_sized(ch, (const void*)(uintptr_t)a.word))
                         return false;
                 } else if (size == ARRAY_SIZE && a.stride && kind_of(h) == TX) {
                     array_packet(
@@ -1203,11 +1196,11 @@ static bool match(int64_t h, uint64_t* word) {
                 else
                     t->word = *word;
                 if (kind_of(h) == RX)
-                    t->from = source_of(channel_at(index_of(h)));
+                    t->from = source_of(ch);
                 t->chosen = j + 1;
                 t->accepted = true;
             }
-            ready(id);
+            ready(t);
             return true;
         }
     }
@@ -1218,11 +1211,11 @@ static bool match(int64_t h, uint64_t* word) {
  * the destination stable while registering the other arms. Only the
  * winning arm writes, so even a mixed select needs at most two runs. */
 static void* select_buffer(uint32_t size) {
-    struct task*       me = task_at(current);
+    struct task*       me = current;
     bool               wide = size > SYS_PAGE_SIZE && size < ARRAY_SIZE;
     struct sys_event** slot = wide ? &me->selected_run : &me->selected_page;
     if (!*slot)
-        *slot = take_spare(wide ? &value_runs : &event_pages);
+        *slot = take_pages(wide);
     if (!*slot)
         fail("select: no RAM for a message\n");
     return *slot;
@@ -1247,8 +1240,7 @@ static void retire(const struct sys_event* e) {
 }
 
 static void deliver(int64_t h, const struct sys_event* e) {
-    for (uint32_t id = waiting.first; id; id = task_at(id)->next) {
-        struct task* t = task_at(id);
+    for (struct task* t = waiting.first; t; t = t->next) {
         if (t->state == SELECT) {
             for (uint32_t j = 0; j < t->count; ++j) {
                 if (t->offers[j].h != h)
@@ -1258,7 +1250,7 @@ static void deliver(int64_t h, const struct sys_event* e) {
                 t->from = source_of(channel_at(index_of(h)));
                 t->chosen = j + 1;
                 t->accepted = true;
-                ready(id);
+                ready(t);
                 return;
             }
         }
@@ -1267,7 +1259,7 @@ static void deliver(int64_t h, const struct sys_event* e) {
         cell_assert(t->packet != NULL);
         memcpy(t->packet, e, sizeof *e);
         t->accepted = true;
-        ready(id);
+        ready(t);
         return;
     }
     struct channel* ch = channel_at(index_of(h));
@@ -1277,7 +1269,7 @@ static void deliver(int64_t h, const struct sys_event* e) {
         return;
     }
     if (!ch->arrived)
-        ch->arrived = take_spare(&event_pages);
+        ch->arrived = take_pages(false);
     if (!ch->arrived)
         fail("recv: no RAM for a message\n");
     memcpy(ch->arrived, e, sizeof *e);
@@ -1404,8 +1396,9 @@ static void close_end(struct channel* ch, enum kind kind) {
 int64_t app_local_drop(int64_t h) {
     enum kind kind = kind_of(h);
     if (kind == TASK) {
-        if (task_of(h))
-            cancel(index_of(h));
+        struct task* t = task_of(h);
+        if (t)
+            cancel(t);
         return 1;
     }
     struct channel* ch = channel_of(h, kind);
@@ -1474,7 +1467,7 @@ static bool settle(void) {
  * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
  * the time, or 0 if no task has a deadline. */
 static int64_t doze(void) {
-    uint64_t until = sleepers ? (uint64_t)task_at(earliest())->deadline : 0;
+    uint64_t until = sleepers ? (uint64_t)earliest()->deadline : 0;
     int64_t  now = 0;
     cell_stack_offer_free();
     uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
@@ -1496,8 +1489,7 @@ static bool pulls(bool last) {
     bool     need[CO_CHANNELS_MAX + 1] = { 0 }, external = false;
     uint8_t  order[CO_CHANNELS_MAX];
     uint32_t count = 0;
-    for (uint32_t id = waiting.first; id; id = task_at(id)->next) {
-        const struct task* t = task_at(id);
+    for (struct task* t = waiting.first; t; t = t->next) {
         for (uint32_t j = 0; j < t->count; ++j) {
             int64_t h = t->offers[j].h;
             if (h > UNTIL)
@@ -1595,13 +1587,12 @@ static void channel_event(const struct sys_event* e) {
         return;
     }
     if ((e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED) && word) {
-        for (uint32_t id = waiting.first; id; id = task_at(id)->next) {
-            struct task* t = task_at(id);
+        for (struct task* t = waiting.first; t; t = t->next) {
             if (t->state != SENDING || t->seq != word)
                 continue;
             t->seq = 0;
             t->accepted = e->kind == SYS_EVENT_TAKEN;
-            ready(id);
+            ready(t);
             return;
         }
         for (uint32_t i = 0; i < pending_count; ++i) {
@@ -1614,8 +1605,7 @@ static void channel_event(const struct sys_event* e) {
     }
     if (e->kind == SYS_EVENT_ROOM) {
         ++readiness;
-        for (uint32_t id = waiting.first, next; id; id = next) {
-            struct task* t = task_at(id);
+        for (struct task *t = waiting.first, *next; t; t = next) {
             next = t->next;
             if (t->seq)
                 continue;
@@ -1626,7 +1616,7 @@ static void channel_event(const struct sys_event* e) {
                 int64_t tx = channel_at(index_of(h))->tx;
                 if (tx && (!e->endpoint || (uint64_t)tx == e->endpoint)) {
                     t->retry = true;
-                    ready(id);
+                    ready(t);
                     break;
                 }
             }
@@ -1678,7 +1668,7 @@ static void consume(struct channel* ch) {
         ch->count_in--;
     } else {
         ch->stored = false;
-        give_spare(&event_pages, &ch->arrived);
+        give_pages(false, &ch->arrived);
     }
 }
 
@@ -1700,7 +1690,7 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
     if (!ch->stored) /* The poll itself can bring a malformed word. */
         return ch->closed || (ch->strict && ch->malformed) ? 0 : -1;
     if (ch->record) {
-        struct sys_event* dst = task_at(current)->selected_page;
+        struct sys_event* dst = current->selected_page;
         cell_assert(dst && *word == (uintptr_t)dst);
         *dst = *ch->arrived;
     } else
@@ -1716,10 +1706,10 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
  * already. Leave it to the receive that comes next. Only that sets the
  * channel's record, which says how to keep a message. */
 static void choices(void) {
-    if (task_at(current)->then || !cell_event_peek(0))
+    if (current->then || !cell_event_peek(0))
         return;
-    for (uint32_t id = waiting.first; id; id = task_at(id)->next) {
-        if (task_at(id)->state == SELECT) {
+    for (struct task* t = waiting.first; t; t = t->next) {
+        if (t->state == SELECT) {
             notices();
             (void)pulls(false);
             return;
@@ -1733,7 +1723,7 @@ static void choices(void) {
  * the WAIT. A credit left after pulls() is another task's. Look for events
  * last, since that also finishes the cell's own work (cell_sync_idle). */
 static struct channel* reply_to(const struct channel* ch) {
-    int64_t         h = task_at(current)->then;
+    int64_t         h = current->then;
     struct channel* reply = h && !runnable.first && ch->shared ? channel_of(h, RX) : NULL;
     if (!reply || !reply->rx || !reply->shared || reply->closed || reply->stored || reply->batch
         || reply->malformed)
@@ -1757,7 +1747,7 @@ static int64_t transmit(
     uint32_t                     flags) {
     struct channel* reply = (flags & SYS_MSG_OFFER) && !count ? reply_to(ch) : NULL;
     if (!reply) {
-        task_at(current)->then = 0;
+        current->then = 0;
         return cell_msg_send_attached(ch->tx, bytes, size, caps, count, flags);
     }
     hcall_flush(); /* the three slots need one doorbell */
@@ -1771,7 +1761,7 @@ static int64_t transmit(
 }
 
 static int wire_send(struct channel* ch, uint64_t word, bool select) {
-    struct task*    me = task_at(current);
+    struct task*    me = current;
     static uint64_t payload;
     payload = word;
     uint32_t flags =
@@ -1854,7 +1844,7 @@ static int try_recv(int64_t rx, uint64_t* word) {
 }
 
 static bool park(int64_t h, enum state state, uint64_t word) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     if (me->canceled && state != SELECT)
         return false;
     me->waiting = index_of(h);
@@ -1869,7 +1859,7 @@ static bool park(int64_t h, enum state state, uint64_t word) {
 }
 
 static int64_t send_value(int64_t tx, uint64_t word) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     do {
         int status = try_send(tx, word, false);
         if (status >= 0)
@@ -1892,13 +1882,13 @@ static void check_word(int64_t h, enum kind kind) {
  * after an accepted send, with nothing between them that another cell can
  * notice (src/sys/compiler/ssa/follow.g), or 0. It is for this send only. */
 static int64_t follow(int64_t sent) {
-    task_at(current)->then = 0;
+    current->then = 0;
     return sent;
 }
 
 int64_t app_send(int64_t tx, uint64_t word, int64_t next) {
     check_word(tx, TX);
-    task_at(current)->then = next;
+    current->then = next;
     return follow(send_value(tx, word));
 }
 
@@ -1909,7 +1899,7 @@ static int64_t app_fixed_send(int64_t tx, const void* src, uint32_t size) {
 }
 
 static int64_t app_fixed_recv(int64_t rx, void* dst, uint32_t size) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     bool         none = me->selected && !me->accepted;
     cell_assert(size && (incoming(rx).size == size || none));
     if (me->selected) {
@@ -1935,14 +1925,14 @@ int64_t app_recv(int64_t rx, uint64_t* word) {
     }
     if (!park(rx, RECEIVING, 0))
         return 0;
-    *word = task_at(current)->word;
+    *word = current->word;
     return 1;
 }
 
 /* Evaluate all operands before registration. The result is 1-based in
  * source order among non-default arms. Zero chooses the default. */
 void app_select_start(int64_t count, int64_t fallback) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     cell_assert((uint64_t)count <= FN_PARAMS_MAX);
     me->count = (uint32_t)count;
     me->filled = 0;
@@ -1952,7 +1942,7 @@ void app_select_start(int64_t count, int64_t fallback) {
 }
 
 static void offer(int64_t h, uint64_t word) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     cell_assert(me->filled < me->count);
     me->offers[me->filled++] = (struct offer){ .h = h, .word = word };
 }
@@ -2030,7 +2020,7 @@ void app_select_expect(
     uint32_t             len,
     const struct layout* table,
     uint32_t             type) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     cell_assert(me->filled > 0);
     struct offer* a = &me->offers[me->filled - 1];
     if (a->h == DISABLED || !channel_of(a->h, RX)->rx)
@@ -2078,7 +2068,7 @@ void app_select_end(int64_t h, int64_t end, uint32_t role) {
     } else
         ch->endpoints = true;
     offer(h, (uint64_t)end);
-    struct task* me = task_at(current);
+    struct task* me = current;
     me->offers[me->filled - 1].gift = gift;
 }
 
@@ -2129,7 +2119,7 @@ int64_t app_select_array(
         return 0;
     }
     offer(h, (uintptr_t)src);
-    struct task* me = task_at(current);
+    struct task* me = current;
     me->offers[me->filled - 1].stride = stride;
     return 0;
 }
@@ -2151,7 +2141,7 @@ static int try_bytes(struct offer a) {
         packet[0],
         NULL,
         0,
-        SYS_MSG_NOW | (task_at(current)->fallback ? 0 : SYS_MSG_ROOM));
+        SYS_MSG_NOW | (current->fallback ? 0 : SYS_MSG_ROOM));
     if (r == SYS_E_FULL || r == SYS_E_AGAIN)
         return -1;
     if (!r) {
@@ -2186,7 +2176,7 @@ static int try_message(struct offer a) {
 }
 
 static int64_t choose(void) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     cell_assert(me->filled == me->count);
     do {
         uint64_t before = readiness;
@@ -2265,7 +2255,7 @@ static int64_t choose(void) {
 
 int64_t app_select_wait(void) {
     int64_t      chosen = choose();
-    struct task* me = task_at(current);
+    struct task* me = current;
     for (uint32_t j = 0; j < me->count; ++j) {
         if (chosen == j + 1 && me->accepted)
             continue;
@@ -2279,7 +2269,7 @@ int64_t app_select_wait(void) {
 }
 
 int64_t app_select_result(uint64_t* word) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     if (me->accepted && word)
         *word = me->word;
     return me->accepted;
@@ -2731,9 +2721,9 @@ static struct optional_cell start_result(int64_t h, const char* name) {
         fail(
             "spawn: refused by Bedrock (no free cell slot, or no room in the machine's "
             "memory or in the program's share of it for the cell and its binary's .bss)\n");
-    task_at(current)->child = (uint64_t)h;
-    task_at(current)->child_name = name;
-    task_at(current)->state = STARTING;
+    current->child = (uint64_t)h;
+    current->child_name = name;
+    current->state = STARTING;
     ++watchers;
     dispatch();
     return (struct optional_cell){ 1, h };
@@ -2881,7 +2871,7 @@ static int64_t resolve(const uint8_t* code, const uint8_t* boot) {
         return 0;
     cell_msg_recv(reply, 1);
     hcall_flush(); /* a sibling that only yields rings no doorbell */
-    struct task* me = task_at(current);
+    struct task* me = current;
     me->state = WAIT_PROGRAM;
     me->child = (uint64_t)reply;
     ++watchers;
@@ -2954,8 +2944,8 @@ void app_wait_loan(uint64_t h) {
     for (uint32_t i = 0; i < loan_count; ++i) {
         if (loans[i] != h)
             continue;
-        task_at(current)->state = WAIT_LOAN;
-        task_at(current)->child = h;
+        current->state = WAIT_LOAN;
+        current->child = h;
         ++watchers;
         dispatch();
         return;
@@ -2966,7 +2956,7 @@ int64_t app_wait_cell(uint64_t h, uint64_t* code) {
     int status = take_cell(h, code);
     if (status >= 0)
         return status;
-    struct task* me = task_at(current);
+    struct task* me = current;
     if (me->canceled)
         return 0;
     me->state = WAIT_CELL;
@@ -3348,7 +3338,7 @@ static int64_t send_record(
             release_fields(src, fields, count);
         return 0;
     }
-    struct task* me = task_at(current);
+    struct task* me = current;
     for (;;) {
         uint64_t n = size;
         if (table) {
@@ -3448,12 +3438,12 @@ void app_select_record(
         *msg = (struct sized){ packed + 1, packed[0] };
         offer(h, ch->size == ARRAY_SIZE ? (uintptr_t)packed : (uintptr_t)msg);
         if (packed[0] > SYS_MSG_MAX)
-            task_at(current)->offers[task_at(current)->filled - 1].gift = REFUSED;
+            current->offers[current->filled - 1].gift = REFUSED;
         return;
     }
     offer(h, (uintptr_t)src);
     *pending = (struct record_offer){ table, lo, hi, size, type };
-    struct task*  me = task_at(current);
+    struct task*  me = current;
     struct offer* a = &me->offers[me->filled - 1];
     a->stride = RECORD_OFFER;
     a->record = pending;
@@ -3468,7 +3458,7 @@ int64_t app_send_packed(
     const struct layout* table,
     uint32_t             type,
     int64_t              next) {
-    task_at(current)->then = next;
+    current->then = next;
     return follow(send_record(BLOCK, h, src, size, lo, hi, table, type));
 }
 
@@ -3503,7 +3493,7 @@ static bool malformed(int64_t h) {
 }
 
 static bool receive(int64_t h, struct sys_event* event) {
-    struct task* me = task_at(current);
+    struct task* me = current;
     if (me->selected) {
         cell_assert(me->selected == h);
         me->selected = 0;
@@ -3668,7 +3658,7 @@ static int64_t recv_wire(
     struct sys_event e;
     uint16_t         fields[MESSAGE_FIELDS];
     struct source    from = incoming(h);
-    bool             admitted = task_at(current)->selected != 0;
+    bool             admitted = current->selected != 0;
     while (receive(h, &e)) {
         if (from.replica && !admitted)
             replica_message(&e, size);
@@ -3736,7 +3726,7 @@ int64_t app_recv_packed(
 
 int64_t app_recv_record(int64_t h, uint8_t* dst, uint32_t size, uint64_t lo, uint64_t hi) {
     if (incoming(h).local && size == 8 && lo >= 1 && lo <= 3 && !hi) {
-        struct task* me = task_at(current);
+        struct task* me = current;
         if (!me->selected)
             return app_recv(h, (uint64_t*)dst);
         me->selected = 0;
