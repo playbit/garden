@@ -385,6 +385,12 @@ fn prepares s ref std.fs.Session, trunk ref std.fs.Session = {
   if !was.ok then print "pinned: " was.why "\n"
   assert was.ok && was.assets == 1
   print "pinned: prepared from " was.files " files and " was.listed " listings, " was.bytes " bytes\n"
+  -- A definition and a namespace with one name. The file alone cannot tell.
+  fs_client.save trunk "lab/clash.g" "fn main = { print 1 \"\\n\" }\n" 140
+  fs_client.save trunk "lab/clash/main.g" "fn x -> int = 1\n" 141
+  let clash = prepared (keep s "Lab clash" trunk 142) "clash.main"
+  print "pinned: a definition beside a namespace of its name gave " clash.why "\n"
+  assert !clash.ok && clash.status == fs.Ok && clash.why.len > 4 && std.ap.equal clash.why[0..4] "E028"
   -- A file that the program does not consult cannot stop it.
   let worse = prepared base "uses.main"
   assert !worse.ok && worse.why.len > 0

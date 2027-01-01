@@ -183,6 +183,9 @@ fn supply t ref Tree, out ref buffer byte -> bool = {
   let id = s.need
   s.need = 0
   if !t.framed && (s.listing || s.spaces[id].flags & snapshot.WAITING != 0) then {
+    -- A definition cannot have the name of a namespace, so the directory of
+    -- a file is listed before the file is declared.
+    s.listing = s.listing || s.spaces[id].flags & snapshot.LISTED == 0
     t.wanted = id
     return false
   }
