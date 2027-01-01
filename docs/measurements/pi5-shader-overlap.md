@@ -38,6 +38,12 @@ key. A mismatch or failure discards the result and uses the actual
 draw state for synchronous compilation. Upload stays on the GL thread.
 There is no persistent shader cache.
 
+The measurements below predate a review fix. Mesa 26.2.8 signals job
+completion with a release exchange, but the Linux wait can return
+after a relaxed load. The published patch adds an acquire fence before
+the GL thread reads or frees the worker's results. The revised driver
+has been cross-compiled but has no new physical timing sample.
+
 In the first worker run, image compilation started at 1621 ms and
 took 104 ms. Outline started at 1779 ms and took 188 ms. Both finished
 before the submit began at 2094 ms on Linux's monotonic clock. They

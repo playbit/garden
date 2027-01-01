@@ -9,7 +9,7 @@
 
  static struct v3d_compiled_shader *
  v3d_get_compiled_shader(struct v3d_context *v3d,
-@@ -325,12 +327,105 @@
+@@ -325,12 +327,108 @@
                                     nir_metadata_control_flow, NULL);
  }
 
@@ -92,6 +92,9 @@
 +        if (!p->pending)
 +                return NULL;
 +        util_queue_fence_wait(&p->fence);
++        /* Mesa's Linux wait observes completion with a relaxed load.
++         * Acquire the worker's release exchange before using its output. */
++        __atomic_thread_fence(__ATOMIC_ACQUIRE);
 +        util_queue_fence_destroy(&p->fence);
 +        p->pending = false;
 +        bool match = key && p->code && !memcmp(key, &p->key, sizeof(p->key));
@@ -116,7 +119,7 @@
          if (!so)
                  return NULL;
 
-@@ -422,6 +517,7 @@
+@@ -422,6 +520,7 @@
                  nir_log_shaderi(s);
          }
 
@@ -124,7 +127,7 @@
          if (V3D_DBG(PRECOMPILE))
                  v3d_shader_precompile(v3d, so);
 
-@@ -504,12 +600,14 @@
+@@ -504,12 +603,14 @@
                  int program_id = uncompiled->program_id;
                  uint64_t *qpu_insts;
 
@@ -145,7 +148,7 @@
 
                  /* qpu_insts being NULL can happen if the register allocation
                   * failed. At this point we can't really trigger an OpenGL API
-@@ -1086,6 +1184,7 @@
+@@ -1086,6 +1187,7 @@
                  v3d_free_compiled_shader(shader);
          }
 
