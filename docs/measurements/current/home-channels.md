@@ -3,6 +3,6 @@
 122 in one boot with a vault, a model and the peer port, its settings saved,
 eight projects, six drawings, a review, a run and a model turn. It was 133 of
 96 before, with no settings saved. A hosted test adds 11 and needs an account,
-which was not in that boot. About 142 with every part at once.
+which was not in that boot. About 147 with every part at once.
 
 - [Dec 31, channels that Home holds](../home-channels.md)

@@ -107,8 +107,11 @@ project's cell runs.
 - **Two paired Gardens.** What a pairing needs is in the cell with the port.
   Home's 6 for that cell, the port and its secrets are in the boot above.
 - **All of it at one moment.** A model turn during a run, an agents' test, the
-  account, a hosted test and the page of a saved theme make 121 into 142.
-  Without the peer port, as init has it today, that is 136.
+  account, a hosted test and the page of a saved theme make 121 into 142. Two
+  brief uses can fall on the same moment, by reading the source. Starting a
+  program from its hash holds 2 and trying closed drawings with another Sketch
+  holds 3. That is 147, or 141 without the peer port, as init has it today.
+  Other brief uses may have been missed.
 
 ## Why both changes
 
@@ -116,7 +119,8 @@ Without the two dead ends per project Home would still pass 96, and 114, which
 is the most that the native runtime's stack reserve of 48 KiB allows. Dropping a
 channel drops what is queued in it, so the deepest chain that the build allows
 for grows by 208 bytes a record (`tools/native-stack.py`). At 152 records it
-is 56,992 bytes. `RUNTIME_STACK` is now 56 KiB, enough for 153.
+is 57,008 bytes. `RUNTIME_STACK` is now 56 KiB, enough for 153, with 336 bytes
+to spare. With 96 records 48 KiB left about 3.8 KB for changes to the runtime.
 
 | Cost | |
 |---|---:|
