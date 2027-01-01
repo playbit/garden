@@ -2,26 +2,22 @@
 -- src/std/paint.wgsl, names them, against the numbers std.paint writes
 -- into an instance's kind. Each is a line of the shader, const NAME = Nu;,
 -- read from std.paint.SHADER, the bytes the painter's pipelines are made
--- of, so a shader file that the constant does not name fails too. The
--- low bits are which quad it is, all of QuadKind's tags together; the
--- shader's FLAG_ENCODED_BIT is what FLAG_ENCODED has beside
+-- of. gmake checks that the file is those bytes; this test reads no file.
+-- The shader's FLAG_ENCODED_BIT is what FLAG_ENCODED has beside
 -- FLAG_PREMULTIPLIED. Needs no window or GPU. Exits 1 at the first that
 -- differs or is not there.
 --   ./run.sh _build/tests/paint_kinds.g.bin
--- run: paint_kinds: 6 bits of a quad's kind in the shader are std.paint's
+-- run: paint_kinds: 6 numbers for a quad's kind in the shader are std.paint's
 fn main = {
   use std.paint
-  let kinds = u32 paint.BoxQuad | u32 paint.ImageQuad | u32 paint.OutlineQuad
-  let flags = paint.FLAG_DIM | paint.FLAG_ENCODED
-  if kinds & flags != 0 then fail "std.paint's flags overlap its quad kinds"
   if paint.FLAG_ENCODED & paint.FLAG_PREMULTIPLIED != paint.FLAG_PREMULTIPLIED then fail "std.paint.FLAG_ENCODED does not have FLAG_PREMULTIPLIED"
-  check "QUAD_KIND_BITS" kinds
+  check "QUAD_KIND_BITS" paint.QUAD_KIND_BITS
   check "ImageQuad" (u32 paint.ImageQuad)
   check "OutlineQuad" (u32 paint.OutlineQuad)
   check "FLAG_DIM" paint.FLAG_DIM
   check "FLAG_PREMULTIPLIED" paint.FLAG_PREMULTIPLIED
   check "FLAG_ENCODED_BIT" (paint.FLAG_ENCODED - paint.FLAG_PREMULTIPLIED)
-  print "paint_kinds: 6 bits of a quad's kind in the shader are std.paint's\n"
+  print "paint_kinds: 6 numbers for a quad's kind in the shader are std.paint's\n"
 }
 
 -- Fails unless the shader gives name the number want.

@@ -90,6 +90,9 @@ type Instance = rec
 
 type QuadKind = enum#u32 BoxQuad#0 | ImageQuad#1 | OutlineQuad#3
 
+-- The bits of an instance's kind that say which QuadKind it is.
+const QUAD_KIND_BITS u32 = 3
+
 const FLAG_DIM u32 = 4
 
 -- Shared canvas pixels are premultiplied linear P3.
@@ -462,7 +465,7 @@ fn quad k Clip, shape Box, q Instance, group wgpu.BindGroup -> bool = {
   v.h = p.bottom
   v.round = u32 k.round
   v.fade = batch.fade
-  assert batch.pipeline.id == 0 || v.kind & 3 == u32 BoxQuad
+  assert batch.pipeline.id == 0 || v.kind & QUAD_KIND_BITS == u32 BoxQuad
   if batch.pipeline.id != 0 then {
     v.srcx = batch.numbers[0]
     v.srcy = batch.numbers[1]
@@ -471,7 +474,7 @@ fn quad k Clip, shape Box, q Instance, group wgpu.BindGroup -> bool = {
   }
   store batch.staged[0..STAGED] (batch.count * INSTANCE) v
   batch.groups[batch.count] = group
-  batch.pipes[batch.count] = if batch.pipeline.id == 0 && v.kind & 3 == u32 BoxQuad then renderer.solidbox else batch.pipeline
+  batch.pipes[batch.count] = if batch.pipeline.id == 0 && v.kind & QUAD_KIND_BITS == u32 BoxQuad then renderer.solidbox else batch.pipeline
   batch.count = batch.count + 1
   true
 }
