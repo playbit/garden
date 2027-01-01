@@ -194,6 +194,9 @@ fn runlist pane ref files.Browser, v int = {
   for i in 0..running.len {
     let r = ref running[i]
     if !shows v r then continue
+    let c = data.cellindex r.cell
+    let live = c >= 0 && data.cells[c].incarnation == r.incarnation
+    if live && data.noted == r.cell then ui.para "Home could not stop this program." look.colors.quiet
     ui.key i
     ui.box { row = true, w = ui.FILL, h = 30, gap = 6, across = ui.Center } {
       look.icon (if r.code == 0 then ui.icons.Play else ui.icons.Circle) look.colors.text
@@ -205,8 +208,7 @@ fn runlist pane ref files.Browser, v int = {
         ui.again ()
       }
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then source pane i
-      let c = data.cellindex r.cell
-      if c >= 0 && data.cells[c].incarnation == r.incarnation && home.running.controllable c && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
+      if live && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
     }
   }
 }

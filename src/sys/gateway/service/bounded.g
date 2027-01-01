@@ -17,10 +17,29 @@ fn began made Target, linked bool = {
   if linked then ends = ends + std.gateway.TEST_SECONDS * 1sec
 }
 
--- A STOP's payload that names this test and no other cell.
+-- The last previews with a window that this Home started. A person ends one
+-- from Home, which may stop no other program. Ended ones count too, so this
+-- is well over the 16 that Home lists (sys.home.versions, running).
+const SHOWN int = 64
+
+global shown arr SHOWN Target = arr SHOWN Target
+global nshown int
+
+fn windowed q Request -> bool = q.flags & INIT_START_PREVIEW != 0 && q.flags & std.gateway.CLIENT != 0
+
+fn show made Target = {
+  shown[nshown % SHOWN] = made
+  nshown = nshown + 1
+}
+
+-- A STOP's payload that names the test or one of those windows, in the
+-- incarnation that was started, and no other cell.
 fn names payload str -> bool = {
-  let t = if let t = running then t else return false
-  std.ap.equal payload (encode t)
+  if let t = running then if std.ap.equal payload (encode t) then return true
+  for i in 0..(if nshown < SHOWN then nshown else SHOWN) {
+    if std.ap.equal payload (encode shown[i]) then return true
+  }
+  false
 }
 
 fn deadline -> opt MonoTime = if let _ = running then Some ends else None
@@ -32,8 +51,12 @@ fn sooner other opt MonoTime -> opt MonoTime = {
 }
 
 -- Home's link ended. The main loop stops the test, since init may be
--- answering something else now.
-fn expire = { ends = monotime () }
+-- answering something else now. The windows stay, and the next Home did not
+-- start them.
+fn expire = {
+  ends = monotime ()
+  nshown = 0
+}
 
 fn due -> bool = if let t = deadline () then t <= monotime () else false
 

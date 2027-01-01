@@ -158,10 +158,10 @@ fn close port ref Output = {
 -- that program's source and start it already, and the bytes give it no
 -- other way to run them here. Linking is part of a checked START.
 -- A draft and a selection of files are the only STARTs without
--- management, and the test that such a START began is all that Home may
--- stop then. source.link checks the options and supplies the label
--- before it calls Source. Home can send the earlier pieces of a selection,
--- which source.serve keeps from being one that Source derives.
+-- management, and what such a START began is all that Home may stop then.
+-- source.link checks the options and supplies the label before it calls
+-- Source. Home can send the earlier pieces of a selection, which
+-- source.serve keeps from being one that Source derives.
 fn allowed kind u32, p str -> bool = {
   use std.gateway service.source
   let op = if let k = decode gateway.MessageKind (encode kind) then k else return false
