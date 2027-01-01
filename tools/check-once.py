@@ -76,7 +76,8 @@ def main(command):
         warn(error)
     try:
         where = cache.get(name)
-        if where is not None:
+        # A file may have been edited while this one waited.
+        if where is not None and key(command) == name:
             print(f"{' '.join(command)[:60]}: passed in {where.decode()}", file=sys.stderr, flush=True)
             return 0
         status = run(command)
