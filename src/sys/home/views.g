@@ -619,6 +619,7 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
+      launch.refusal pane.window
       review.standing pane n.view
       versions.runlist pane n.view
     }
@@ -635,6 +636,7 @@ fn view pane ref files.Browser, w int = {
       tests.list pane n.view
     }
     if n.kind == Project then {
+      launch.refusal pane.window
       projects.standing pane n.view
       projects.lates pane n.view
     }
