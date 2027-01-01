@@ -414,6 +414,43 @@ written again in C. The prototype's copy still missed two kinds of record.
 Keep whole-tree reads for named builds until the G
 frontend can resolve names in a stored tree, then delete them with it.
 
+#### G preparation, measured
+
+[The prototype](measurements/demand-preparation.md) built the same binaries
+as the whole-tree reader for all 381 programs of `src/`. Extend **one
+selected unit**. A file is parsed once into it, and its numbers stay.
+
+```mermaid
+flowchart LR
+    W["Walk a definition of sketch.main"] -->|"std.ui.windowon: std not listed"| Q["Queue the directory and go on"]
+    Q -->|"end of the walk"| S["List and parse all that was queued"]
+    S -->|"walk it again"| W
+    W -->|"nothing queued"| R["Write its record"]
+```
+
+What a walk finds after its first unknown name is a guess. It may queue a
+file, and binds and refuses nothing. A chain of types is followed to its end
+before the next walk, so that a long body is not walked once for each file.
+
+A lookup asks for a directory's names or one file's bytes, and nothing else.
+It asks before it can take a name for absent, so it never reaches an outer
+name past a namespace that is unread or refused. A caller that reads one
+pinned revision can answer the same two questions. It lists a directory as
+a namespace only when somewhere below it is a `.g` file whose path spells a
+[name](lang.md#namespaces-and-files). A folder of only notes or artwork would
+otherwise hide an outer name. Such a reader has to look below each folder to
+know. The prototype cannot ask that about one folder when a lookup reaches
+it, which would be cheaper.
+
+| To land it | |
+|---|---|
+| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, how the compiler cell holds the records in `guest.g`, and the fresh unit in `tools/compiler/batch.g`. The format of the records stays |
+| Remove | The pass that parses, declares and types the whole tree before the first root. Its tables with an entry for each token stay, now as large as the limits |
+| Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
+| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
+| Fix first | An empty program needs 184 MiB and not 104, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
+| Leave | The framed capture and its 20 MiB, until project reads replace it |
+
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
 parser tables. Retire whole-tree reconstruction for named builds when
