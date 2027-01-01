@@ -33,15 +33,19 @@ def prep(n):
         for k in IM:
             d=t[c,k]; print(f"{c:14} {k:7} first {d['first']:7.1f} | open+roots min med max {fmt(d['sum'])} | open med {st.median(d['open']):7.1f} roots med {st.median(d['roots']):7.1f} | round trip med {st.median(d['wall']):7.1f} {d['hash']}")
     print('\n'.join(dict.fromkeys(l for l in logs['next'].splitlines() if l.startswith('counts'))))
-def zoo(files,lines):
+def zoo(size):
+    """At least size bytes of Garden's own system files, copied to names nothing uses."""
     import struct
-    text=''.join(f"fn f{i} a int -> int = {'+'.join('a'*20)}\n" for i in range(lines)).encode(); out=bytearray()
-    for i in range(files):
-        q=f'zoo/a{i}.g'.encode(); out+=struct.pack('<II',len(q),len(text))+q+text; out+=bytes(-len(out)%8)
+    files=[(p.relative_to(B/'src/sys' if (B/'src').is_dir() else B/'sys'),p.read_bytes()) for p in sorted((B/'src/sys' if (B/'src').is_dir() else B/'sys').rglob('*.g'))]; out=bytearray(); i=0
+    while len(out)<size:
+        for p,b in files:
+            q=f'zoo{i}/{p}'.encode(); out+=struct.pack('<II',len(q),len(b))+q+b; out+=bytes(-len(out)%8)
+            if len(out)>=size: break
+        i+=1
     return bytes(out)
 def bulk(n):
     """Hello and Home with files added that neither consults."""
-    fr=driver.frames(B); trees={'src':fr,'+1.9 MB':fr+zoo(8,4000),'+6.1 MB':fr+zoo(24,4000),'+12.2 MB':fr+zoo(48,4000)}
+    fr=driver.frames(B); trees={'src':fr}|{f'+{m} MB':fr+zoo(m*1000000) for m in (2,4,6,8,12)}
     vms={k:VM(k) for k in IM}; order={k:[] for k in IM}; t={}; why={}
     for r in range(n+1):
         for c,f in trees.items():
