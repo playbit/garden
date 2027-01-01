@@ -124,7 +124,7 @@ fn revisions bindings str = {
 
 -- The bytes of a program for another machine, whole and in two pieces. They
 -- come after what Source says of the layout, and nothing starts. One that
--- needs artwork or another program has no such bytes.
+-- needs artwork, another program or one Bedrock has no such bytes.
 fn binaries g ref std.gateway.Gateway, set str, large str = {
   use std.gateway sys.review
   var first = arr 32 byte
@@ -144,15 +144,19 @@ fn binaries g ref std.gateway.Gateway, set str, large str = {
     first = hash
   }
   let art = tell g (gateway.binary "app.main" set (sha256 set) 0)
-  assert art.status == 2 && review.same review.said[0..review.said.len] "source: app.main needs artwork or other programs of its project\n"
+  assert art.status == 2 && review.same review.said[0..review.said.len] "source: app.main needs artwork, other programs or a Bedrock of its own\n"
   let pair = tell g (gateway.binary "pair.main" set (sha256 set) 0)
-  assert pair.status == 2 && review.same review.said[0..review.said.len] "source: pair.main needs artwork or other programs of its project\n"
+  assert pair.status == 2 && review.same review.said[0..review.said.len] "source: pair.main needs artwork, other programs or a Bedrock of its own\n"
+  let system = tell g (gateway.binary "alone.system.main" set (sha256 set) 0)
+  assert system.status == 2 && review.same review.said[0..review.said.len] "source: alone.system.main needs artwork, other programs or a Bedrock of its own\n"
   let both = gateway.piece gateway.SourceDerive (gateway.SOURCE_BINARY | gateway.SOURCE_LINK) "alone.main" set (sha256 set) 0
   assert (tell g (gateway.message gateway.MsgSource "" both)).status == REFUSED
   print "review: gave a program's bytes\n"
 }
 
 const ALONE str = "fn main = { print \"alone: here\\n\" }\n"
+
+const SYSTEM str = "fn main = {\n  bedrock \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n  print \"system: here\\n\"\n}\n"
 
 -- What Home may not ask for, and a selection that is not what it says.
 fn refusals g ref std.gateway.Gateway, set str, large str = {
@@ -288,6 +292,7 @@ fn main startup rchan std.gateway.Boot = {
   refusals g reviewed large
   var own = buffer byte
   review.add (ref own) "alone.g" ALONE
+  review.add (ref own) "alone/system.g" SYSTEM
   review.put (ref own) reviewed
   var more = buffer byte
   review.add (ref more) "alone.g" ALONE

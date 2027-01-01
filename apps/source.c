@@ -2309,7 +2309,7 @@ static void serve(const struct source_request* q) {
     answer_send(SOURCE_DONE, status);
     if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
         || q->kind == SOURCE_DROP
-        || (q->kind == SOURCE_DERIVE && !(q->flags & SOURCE_LINK) && !status))
+        || (q->kind == SOURCE_DERIVE && !(q->flags & (SOURCE_LINK | SOURCE_BINARY)) && !status))
         status_changed();
 }
 

@@ -218,13 +218,17 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
         enum share_result walked =
             graph_begin(g) ? share_walk(g, root, &closure, name) : SHARE_ERROR;
         bool alone =
-            walked == SHARE_OK && !closure.assets.count && !program_requirements(g->ck, NULL, 0);
+            walked == SHARE_OK && !closure.assets.count
+                     && !program_requirements(g->ck, NULL, 0) && !g->ck->defs[g->ck->root].bedrock;
         graph_end(g, 0);
         if (walked == SHARE_OK && program == SOURCE_BINARY) {
             if (alone)
                 return source_build(g, q, NULL, root);
             out_put3(
-                g->err, "source: ", q->name, " needs artwork or other programs of its project\n");
+                g->err,
+                "source: ",
+                q->name,
+                " needs artwork, other programs or a Bedrock of its own\n");
             return 2;
         }
         if (walked != SHARE_OK || (closure.assets.count && !hold_directory_assets(&closure.assets)))
