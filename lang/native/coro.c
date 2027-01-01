@@ -256,7 +256,7 @@ static void join(void) {
             continue;
         struct waits* q = waits_at(ch, a->h);
         struct offer* before = q->last;
-        /* Bound: Bedrock's limits on the cells and loans of one cell */
+        /* Bound: the cases of all tasks that wait for a cell, a loan or init */
         while (q == &parked.watching && before && before->task > id)
             before = before->prev;
         a->task = id;
@@ -449,8 +449,7 @@ static int64_t doze(void);
 static void    channel_event(const struct sys_event* e);
 static void    retire(const struct sys_event* e);
 
-/* Init's answer to one resolve below: status zero with a Program, or a refusal.
- */
+/* Init's answer to one resolve below: status zero with a Program, or a refusal. */
 static bool program_event(const struct sys_event* e) {
     if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
         return false;
@@ -947,25 +946,27 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
  * the corresponding TAKEN or CLOSED events. */
 enum { MAX_PENDING = SYS_SENDS_PENDING_MAX + SYS_CQ_ENTRIES };
 static struct {
-    uint64_t     sequence;
-    struct task* sender;
-} pending[MAX_PENDING];
-static uint32_t pending_count;
+    struct {
+        uint64_t     sequence;
+        struct task* sender;
+    } item[MAX_PENDING];
+    uint32_t count;
+} pending;
 
 static void remember(uint64_t sequence, struct task* sender) {
-    cell_assert(pending_count < MAX_PENDING);
-    pending[pending_count].sequence = sequence;
-    pending[pending_count++].sender = sender;
+    cell_assert(pending.count < MAX_PENDING);
+    pending.item[pending.count].sequence = sequence;
+    pending.item[pending.count++].sender = sender;
 }
 
 /* Takes one out of the table, which has room for no more than Bedrock lets
  * a cell have. The latest is often the next to end. */
 static struct task* forget(uint64_t sequence) {
-    for (uint32_t i = pending_count; i--;) {
-        if (pending[i].sequence != sequence)
+    for (uint32_t i = pending.count; i--;) {
+        if (pending.item[i].sequence != sequence)
             continue;
-        struct task* sender = pending[i].sender;
-        pending[i] = pending[--pending_count];
+        struct task* sender = pending.item[i].sender;
+        pending.item[i] = pending.item[--pending.count];
         return sender;
     }
     fail("send: unexpected completion\n");
@@ -1323,8 +1324,10 @@ static void* select_buffer(uint32_t size) {
     return *slot;
 }
 
-static struct sys_event* batch_pages;
-static uint32_t          batch_mask;
+static struct {
+    struct sys_event* pages;
+    uint32_t          mask; /* of the events in use */
+} batches;
 
 static uint32_t reservation(const struct channel* ch) {
     return ((1u << ch->room) - 1) << ch->base;
@@ -1332,7 +1335,7 @@ static uint32_t reservation(const struct channel* ch) {
 
 static struct sys_event* queued(const struct channel* ch, uint32_t offset) {
     cell_assert(offset < ch->room && ch->base + ch->room <= SYS_CQ_ENTRIES);
-    return &batch_pages[ch->base + (ch->first + offset) % ch->room];
+    return &batches.pages[ch->base + (ch->first + offset) % ch->room];
 }
 
 static void retire(const struct sys_event* e) {
@@ -1382,7 +1385,9 @@ struct events {
     uint8_t* data;
     uint32_t size, capacity, count, head;
 };
-static struct events frames, inputs, changes;
+static struct {
+    struct events frames, inputs, changes;
+} devices;
 
 static int64_t event_reader(
     struct events* q, uint8_t* data, uint32_t size, uint32_t capacity, bool start) {
@@ -1400,17 +1405,17 @@ static int64_t event_reader(
 
 int64_t app_display_frames(int64_t start) {
     static uint8_t data[(SYS_CQ_ENTRIES - 1) * 24];
-    return event_reader(&frames, data, 24, SYS_CQ_ENTRIES, start);
+    return event_reader(&devices.frames, data, 24, SYS_CQ_ENTRIES, start);
 }
 
 int64_t app_input_events(int64_t start) {
     static uint8_t data[(SYS_INPUT_QUEUE - 1) * sizeof(struct sys_input)];
-    return event_reader(&inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
+    return event_reader(&devices.inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
 }
 
 int64_t app_instance_changes(int64_t start) {
     /* A second change before the reader runs is coalesced below. */
-    return event_reader(&changes, NULL, 1, 2, start);
+    return event_reader(&devices.changes, NULL, 1, 2, start);
 }
 
 int64_t app_replica_adapt(int64_t h) {
@@ -1464,7 +1469,7 @@ static void close_end(struct channel* ch, enum kind kind) {
             retire(ch->arrived);
         for (uint32_t i = 0; i < ch->count_in; i++)
             retire(queued(ch, i));
-        batch_mask &= ~reservation(ch);
+        batches.mask &= ~reservation(ch);
         ch->room = ch->count_in = ch->batch = 0;
         if (ch->endpoints) {
             while (ch->count) {
@@ -1506,9 +1511,9 @@ int64_t app_local_drop(int64_t h) {
 }
 
 /* The channel of each Bedrock handle that is or was an end, by the handle's
- * index. Bedrock reuses the lowest free index, so the table stays as short as
- * the cell's capabilities are few. An entry needs no removal: the channel
- * itself says which handles it has. */
+ * index. Bedrock reuses a freed index before it takes a new one, so the
+ * table is as short as the most capabilities that the cell has held at once. An entry needs no
+ * removal: the channel itself says which handles it has. */
 enum { FIRST_ENDS = 8 }; /* log2 */
 static uint32_t     first_ends[1 << FIRST_ENDS];
 static struct table ends_by_index = {
@@ -1679,13 +1684,13 @@ static bool malformed(int64_t);
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
 static void channel_event(const struct sys_event* e) {
     if (e->kind == SYS_EVENT_FRAME || e->kind == SYS_EVENT_INPUT) {
-        device_event(e->kind == SYS_EVENT_FRAME ? &frames : &inputs, e);
+        device_event(e->kind == SYS_EVENT_FRAME ? &devices.frames : &devices.inputs, e);
         return;
     }
     uint64_t word = 0;
     if (e->size == sizeof word)
         memcpy(&word, e->payload, sizeof word);
-    if (changes.reader
+    if (devices.changes.reader
         && (e->kind == SYS_EVENT_CELLS || e->kind == SYS_EVENT_SPACES
             || e->kind == SYS_EVENT_REVISION))
     {
@@ -1696,9 +1701,9 @@ static void channel_event(const struct sys_event* e) {
             if (!cell_replica_revision(handle))
                 return;
         }
-        if (!channel_at(index_of(changes.reader))->stored) {
+        if (!channel_at(index_of(devices.changes.reader))->stored) {
             const struct sys_event wake = { .size = 1, .payload = { 1 } };
-            deliver(changes.reader, &wake);
+            deliver(devices.changes.reader, &wake);
         }
         return;
     }
@@ -2777,9 +2782,7 @@ static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** m
     if (cap == SYS_E_FULL)
         fail("channel: Bedrock has no room to transfer the channel value\n");
     if (cap <= 0)
-        fail(
-            "spawn: an argument's channel is closed here and cannot be passed "
-            "on\n");
+        fail("spawn: an argument's channel is closed here and cannot be passed on\n");
     return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
 }
 
@@ -2842,10 +2845,8 @@ static struct optional_cell start_result(int64_t h, const char* name) {
         return (struct optional_cell){ 0 };
     if (h <= 0)
         fail(
-            "spawn: refused by Bedrock (no free cell slot, or no room in the "
-            "machine's "
-            "memory or in the program's share of it for the cell and its binary's "
-            ".bss)\n");
+            "spawn: refused by Bedrock (no free cell slot, or no room in the machine's "
+            "memory or in the program's share of it for the cell and its binary's .bss)\n");
     current->child_name = name;
     watch(STARTING, (uint64_t)h);
     return (struct optional_cell){ 1, h };
@@ -2890,9 +2891,7 @@ struct optional_cell app_cell_spawn(
             write_text((const char*)word);
             write_text("\"");
         }
-        fail(
-            ": Bedrock refused the spawn arguments or data spaces "
-            "(SYS_E_INVALID)\n");
+        fail(": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)\n");
     }
     return start_result(h, name);
 }
@@ -3993,11 +3992,11 @@ int64_t app_mail_prefetch(int64_t reader, uint64_t n) {
     _Static_assert(
         SYS_CQ_ENTRIES < 32 && sizeof(struct sys_event) == SYS_PAGE_SIZE,
         "the prefetch window has one bit per page");
-    if (!batch_pages)
-        batch_pages = cell_pool_run(SYS_CQ_ENTRIES);
-    if (!batch_pages)
+    if (!batches.pages)
+        batches.pages = cell_pool_run(SYS_CQ_ENTRIES);
+    if (!batches.pages)
         return 0;
-    uint32_t used = batch_mask & ~reservation(ch);
+    uint32_t used = batches.mask & ~reservation(ch);
     uint32_t room = ch->room < n ? (uint32_t)n : ch->room;
     uint32_t mask = (1u << room) - 1, base = 0;
     while (used & (mask << base)) {
@@ -4007,7 +4006,7 @@ int64_t app_mail_prefetch(int64_t reader, uint64_t n) {
     int64_t got = hcall_flags(SYS_OP_MSG_RECV, ch->sole ? 0 : SYS_RECV_NOW, ch->rx, n, 0, 0, 0, 0);
     if (got < 0)
         return 0;
-    batch_mask = used | (mask << base);
+    batches.mask = used | (mask << base);
     ch->base = (uint8_t)base;
     ch->room = (uint8_t)room;
     ch->first = 0;
