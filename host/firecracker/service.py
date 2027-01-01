@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""playbit.host/1: disposable Garden workers for accounts (docs/hosting.md).
+"""playbit.host/1: Garden workers for accounts (docs/hosting.md).
 
 python3 service.py HOME CONFIG SOCKET
 
@@ -32,10 +32,10 @@ from agentport import E_LATE, PING, PONG, RECORD_MAX, START, START_WATCH, STARTE
 from boots import orphan, running, state
 import hosting
 from hosting import (
-    ACQUIRE, AGENT, ALLOCATION, BOOTING, COMPLETED, CONNECT, DONE, E_BOOTING, E_BUSY, E_ENDED, E_MALFORMED, E_NONE, E_REFUSED,
-    E_STALE, EXPIRED, FAILED, GUEST, INSPECT, INSPECTED, LAUNCH, LAUNCHED, LIST, LOST, NEVER, OK, OUTPUT,
+    ACQUIRE, AGENT, ALLOCATION, BOOTING, COMPLETED, CONNECT, DONE, E_BOOTING, E_BUSY, E_ENDED, E_MALFORMED, E_NONE,
+    E_REFUSED, E_STALE, EXPIRED, FAILED, GUEST, IDLE, INSPECT, INSPECTED, LAUNCH, LAUNCHED, LIST, LOST, NEVER, OK, OUTPUT,
     PEER, PENDING, READY, REFUSED, RELEASE, RELEASED, REQUESTS, STOPPING, UNKNOWN, WAITING, WATCHED, record)
-from ledger import Ledger, now, usage
+from ledger import WAIT, Ledger, now, usage
 
 HERE = Path(__file__).resolve().parent
 BOUNDARY = 1  # what the AP says first, before the account
@@ -55,6 +55,8 @@ STORE = 256 << 20  # run.py's STORE_MIN. A disposable worker's is sparse and goe
 STOP, CELLS, CAPS, TREE, SPACES, PUSH, BINARIES, PAUSE, RESUME, LOG = 4, 5, 6, 7, 9, 10, 14, 30, 31, 36
 PASSED = {PING, STOP, CELLS, CAPS, TREE, SPACES, PUSH, BINARIES, PAUSE, RESUME, LOG}
 AGENT_E_TYPE = 1
+AGENT_CELL = 102
+CELLS_FREE = (0, 3)  # SYS_CELL_STATE_FREE and _DONE. A paused or waiting cell lives.
 CELL_DISCARD = 4  # the one START flag a client may set. The others grant what a worker does not have.
 LOG_DATA, LOG_LIVE = 127, 256  # cell/agent.h, cell/sys.h
 
@@ -129,6 +131,9 @@ class Incoming:
         return bool(self.poll.poll(0))
 
 
+BROKEN = (EOFError, OSError, ValueError, OverflowError, struct.error)  # a guest that ended, or that speaks no sense
+
+
 class Guest:
     """A connection to the agent port of one life of a guest."""
 
@@ -153,6 +158,22 @@ class Guest:
         self.send(PING, b"hosting\0")
         return await self.read() == (PONG, b"hosting\0")
 
+    async def cells(self):
+        """The live cells, {struct agent_target: name}. The gateway answers in
+        turn, so what a START before this made is among them."""
+        self.send(CELLS)
+        live = {}
+        while True:
+            kind, part = await self.read()
+            if kind == AGENT_CELL:
+                index, state_, _, _, _, incarnation, name = struct.unpack_from("<IIqQQQ192s", part)
+                if state_ not in CELLS_FREE:
+                    live[struct.pack("<IIQ", index, 0, incarnation)] = hosting.text(name)
+            elif kind == AGENT_DONE:
+                return live
+            else:
+                raise EOFError
+
     async def log(self, target):
         """struct sys_log_header and the cell's last output, or None once
         the guest has dropped it (docs/m6.md 6). It outlives the cell."""
@@ -176,6 +197,8 @@ class Service:
         self.ledger = Ledger(home / "ledger", config)
         self.changed = asyncio.Event()
         self.streams = {}  # account: how many are open
+        self.pushed = {}  # allocation: when a client last gave it a part of a binary
+        self.quiet = {}  # allocation: its boot, how often it was launched in, and since when it has no work
         self.clients = {}  # allocation: the writers of the streams connected to its guest
         self.tasks = set()
 
@@ -216,8 +239,12 @@ class Service:
         """Ask systemd for the worker. False if there was no answer that it runs."""
         home, system = self.home / row["id"].hex(), self.config["systems"][row["system"]]
         home.mkdir(mode=0o700)
-        with open(home / "store", "xb") as store:
-            store.truncate(STORE)
+        if "instance" in system:
+            disk = system["instance"]["store"]  # it stays, and run.py refuses one that is in use
+        else:
+            disk = home / "store"
+            with open(disk, "xb") as store:
+                store.truncate(STORE)
         left = (row["deadline"] - now()) / 1000
         if left <= 0:
             return False
@@ -229,7 +256,7 @@ class Service:
         code, out = await tool(
             "systemd-run", "--quiet", f"--unit={self.unit(row['id'])}", "-p", f"RuntimeMaxSec={left:.3f}",
             "-p", "KillMode=mixed", "-p", f"TimeoutStopSec={STOP_SECONDS}", "-p", f"StandardOutput=file:{home / 'said'}",
-            "-p", "StandardError=inherit", sys.executable, HERE / "run.py", "--dir", home / "r", "--store", home / "store",
+            "-p", "StandardError=inherit", sys.executable, HERE / "run.py", "--dir", home / "r", "--store", disk,
             "--memory", row["memory"] >> 20, "--cpus", row["vcpus"], "--timeout", 0,
             "--until", row["deadline"] / 1000, *self.config.get("run", []),
             HERE / "Image", HERE / system["initramfs"], system["line"])
@@ -268,18 +295,21 @@ class Service:
                     self.close(allocation, EXPIRED)
                 elif row["state"] == BOOTING and now() > booted + BOOT_SECONDS * 1000:
                     self.close(allocation, FAILED)
-                elif life and life != known and await self.answers(run, port, life):
+                elif life and life != known and (management := await self.answers(row, life)) is not None:
                     if known:
                         self.disconnect(allocation)
-                        self.ledger.restarted(allocation, bytes.fromhex(life))
+                        self.ledger.restarted(allocation, bytes.fromhex(life), management)
                     else:
-                        self.ledger.ready(allocation, bytes.fromhex(life))
+                        self.ledger.ready(allocation, bytes.fromhex(life), management)
                     say(f"{name}: ready, life {life}")
                     self.notify()
+                elif row["state"] == BOOTING:
+                    await asyncio.sleep(.1)
                 else:
-                    if row["state"] == READY and now() - row["seen"] >= SEEN_SECONDS * 1000:
+                    if now() - row["seen"] >= SEEN_SECONDS * 1000:
                         self.ledger.seen(allocation)
-                    await asyncio.sleep(.1 if row["state"] == BOOTING else .25)
+                    if not row["management"] or not await self.idle(row):
+                        await asyncio.sleep(.25)
                 continue
             if row["state"] == STOPPING:
                 self.fence(allocation)
@@ -292,6 +322,8 @@ class Service:
                 (self.home / name / "store").unlink(missing_ok=True)
                 self.shorten(run / "console.log")
                 self.ledger.freed(allocation)
+                for each in (self.quiet, self.pushed):
+                    each.pop(allocation, None)
                 self.notify()
                 say(f"{name}: gone, {self.ledger.get(allocation)['reason']}")
             return
@@ -306,19 +338,71 @@ class Service:
         for writer in self.clients.pop(allocation, ()):
             writer.close()
 
-    async def answers(self, run, port, life):
-        if port != "agent":
-            return True  # the guest opened it, and its first client is the one to speak
+    async def ask(self, row, life, question):
+        """The answer of this life of its guest, or None."""
         try:
-            guest = await Guest.open(run, life)
+            guest = await Guest.open(self.run(row["id"]), life)
         except OSError:
-            return False
+            return None
         try:
-            return await asyncio.wait_for(guest.ping(), 5)
-        except (EOFError, OSError, asyncio.TimeoutError):
-            return False
+            return await asyncio.wait_for(question(guest), 5)
+        except (*BROKEN, asyncio.TimeoutError):
+            return None
         finally:
             guest.close()
+
+    async def answers(self, row, life):
+        """None until the guest serves. Then the cells that are not work, of an
+        instance that can stop by itself, and nothing of any other."""
+        if row["port"] != "agent":
+            return b""  # the guest opened it, and its first client is the one to speak
+        if not await self.ask(row, life, Guest.ping):
+            return None
+        # The configuration is the only one to know what manages it, and may have changed.
+        instance = self.config["systems"].get(row["system"], {}).get("instance")
+        if row["idle"] is None or not instance:
+            return b""
+        cells = await self.ask(row, life, Guest.cells)
+        if cells is None:
+            return None
+        # No client reached it yet. If more runs than manages it, some of that
+        # is work, and nobody here knows when it ends.
+        if sorted(cells.values()) != sorted(instance["management"]):
+            say(f"{row['id'].hex()}: stays up, it has {sorted(cells.values())}")
+            return b""
+        return b"".join(cells)
+
+    async def empty(self, row):
+        """True if nothing lives in it but what manages it: no program, none
+        that one left behind, asleep or paused, and no start still under way."""
+        cells = await self.ask(row, row["boot"].hex(), Guest.cells)
+        management = {row["management"][at:at + 16] for at in range(0, len(row["management"]), 16)}
+        return cells is not None and cells.keys() <= management
+
+    async def idle(self, row):
+        """Stop an instance some time after its last work. True if it did."""
+        launched, unsettled = self.ledger.work(row["id"])
+        pushed = self.pushed.get(row["id"], 0)
+        this, (last, since) = (row["boot"], launched), self.quiet.pop(row["id"], (None, 0))
+        if unsettled:
+            return False
+        if this != last or now() - max(since, pushed) >= row["idle"]:
+            if not await self.empty(row):
+                await asyncio.sleep(.75)
+                return False
+            if this == last:
+                # Only a LAUNCH makes work out of none, and a PUSH tells of one
+                # to come. So if none came while the guest answered, it is
+                # still empty. From here to the end of close() nothing else
+                # runs, and after it none is taken.
+                row = self.ledger.get(row["id"])
+                if row["state"] == READY and (row["boot"], *self.ledger.work(row["id"])) == (*this, 0) \
+                        and self.pushed.get(row["id"], 0) == pushed:
+                    self.close(row["id"], IDLE)
+                return True
+            since = now()
+        self.quiet[row["id"]] = this, since
+        return False
 
     async def over(self, allocation):
         """When its unit ended, and None while the runner lives or systemd may
@@ -380,10 +464,8 @@ class Service:
         target, guest = launch["target"], None
         try:
             if launch["state"] == WAITING:
-                try:
+                with contextlib.suppress(OSError):
                     guest = await Guest.open(run, life)
-                except OSError:
-                    pass
                 if not guest or not self.ledger.dispatch(launch):
                     self.ledger.settle(launch, NEVER)
                     return
@@ -394,6 +476,8 @@ class Service:
                 while True:
                     kind, data = await guest.read()
                     if kind == STARTED:
+                        if len(data) != 16:  # struct agent_target
+                            raise EOFError
                         target = data
                         self.ledger.started(launch, target)
                         self.notify()
@@ -406,14 +490,14 @@ class Service:
                     elif kind == AGENT_COMPLETED:
                         code, flags = struct.unpack_from("<qQ", data, 16)
                         # If this service ended here, the next one would read
-                        # both from the same log.
-                        try:
+                        # both from the same log. Bedrock gives a new cell the
+                        # lowest free slot, and then the output is gone.
+                        output = None
+                        with contextlib.suppress(*BROKEN, asyncio.TimeoutError):
                             output = await asyncio.wait_for(guest.log(target), 10)
-                        except (EOFError, OSError, asyncio.TimeoutError):
-                            output = None
                         self.ledger.settle(launch, COMPLETED, WATCHED, code, flags, output)
                         return
-        except (EOFError, OSError):
+        except BROKEN:
             pass
         finally:
             if guest:
@@ -437,7 +521,7 @@ class Service:
                 if code != LOG_LIVE:
                     self.ledger.settle(launch, COMPLETED, INSPECTED, code, 0, log)
                     return
-            except (EOFError, OSError, asyncio.TimeoutError):
+            except (*BROKEN, asyncio.TimeoutError):
                 pass
             finally:
                 if guest:
@@ -499,7 +583,15 @@ class Service:
             return done(OK)
         if kind == ACQUIRE:
             request, size, system, seconds, _ = fields
-            result, row, new = self.ledger.acquire(account, request, hosting.text(size), hosting.text(system), seconds)
+            while True:
+                changed = self.changed
+                result, row, new = self.ledger.acquire(
+                    account, request, hosting.text(size), hosting.text(system), seconds)
+                if result != WAIT:
+                    break
+                await self.change(incoming, changed)
+                if incoming.left():
+                    return False
             if result:
                 return done(result)
             if new:
@@ -552,12 +644,16 @@ class Service:
                 last = seen
             if settled(row):
                 return row
-            waits = [asyncio.ensure_future(event.wait()) for event in (changed, incoming.ended)]
-            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-            for wait in waits:
-                wait.cancel()
-            if incoming.end:
-                raise EOFError
+            await self.change(incoming, changed)
+
+    async def change(self, incoming, changed):
+        """Until something changed. A client that leaves waits for nothing."""
+        waits = [asyncio.ensure_future(event.wait()) for event in (changed, incoming.ended)]
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        for wait in waits:
+            wait.cancel()
+        if incoming.end:
+            raise EOFError
 
     async def connect(self, row, boot, port, incoming, writer, done):
         """Give the client the guest's own stream, once it is sure whose and which."""
@@ -590,7 +686,7 @@ class Service:
             done(OK)
             answered = asyncio.Event()
             works = [asyncio.ensure_future(work) for work in (incoming.ended.wait(), *(
-                (self.records_up(incoming, guest, writer, answered), self.records_down(guest, writer, answered))
+                (self.records_up(row["id"], incoming, guest, writer, answered), self.records_down(guest, writer, answered))
                 if port == AGENT else (self.bytes_up(incoming, guest), self.bytes_down(guest, writer))))]
             await asyncio.wait(works, return_when=asyncio.FIRST_COMPLETED)
             for work in works:
@@ -602,7 +698,7 @@ class Service:
             if clients:
                 clients.discard(writer)
 
-    async def records_up(self, incoming, guest, writer, answered):
+    async def records_up(self, allocation, incoming, guest, writer, answered):
         """One request at a time. What run.py has of a client it drops when the
         client goes, but only if it reads that far: more requests behind the
         first would keep it from that, and the first would still be done."""
@@ -611,6 +707,8 @@ class Service:
             if incoming.left():
                 return
             if kind in PASSED:
+                if kind == PUSH:
+                    self.pushed[allocation] = now()
                 answered.clear()
                 guest.send(kind, payload)
                 await guest.writer.drain()
@@ -648,7 +746,7 @@ class Service:
     def allocation(row):
         return record(ALLOCATION, hosting.ALLOCATION_RECORD.pack(
             row["id"], row["boot"] or bytes(16), row["request"], row["size"].encode(), row["system"].encode(), row["state"],
-            row["reason"], row["vcpus"], 0, row["memory"], row["created"], row["ready"] or 0, row["deadline"],
+            row["reason"], row["vcpus"], hosting.STOPS_IDLE if row["management"] else 0, row["memory"], row["created"], row["ready"] or 0, row["deadline"],
             row["ended"] or 0, *usage(row)))
 
     @staticmethod
@@ -664,6 +762,23 @@ class Service:
             for row in self.ledger.expired(now() - self.config["retain"] * 1000):
                 shutil.rmtree(self.home / row["id"].hex(), ignore_errors=True)
             await asyncio.sleep(3600)
+
+
+def check(home, config, system):
+    """Refuse an instance here that would else end this service at its first wake."""
+    if "instance" not in system:
+        return
+    instance = system["instance"]
+    if system["port"] != "agent" or not instance["idle"] > 0:
+        raise ValueError("an instance has an agent port and an idle time")
+    if not isinstance(instance["management"], list) or not all(isinstance(name, str) for name in instance["management"]):
+        raise ValueError("management is a list of names")
+    if not Path(instance["store"]).is_absolute():
+        raise ValueError("its store is an absolute path")
+    config["accounts"][instance["account"]], config["sizes"][instance["size"]]
+    # A worker's directory goes with the worker, and the disk under it may.
+    if home in Path(instance["store"]).resolve().parents:
+        raise ValueError(f"its store is not to be in {home}")
 
 
 async def main(home, config, path):
@@ -687,9 +802,15 @@ if __name__ == "__main__":
     if len(str(home)) > 30:  # and then /ID/r/LIFE.sock, which run.py holds to 100
         sys.exit(f"service.py: {home} is too long for a Unix socket")
     home.mkdir(mode=0o700, exist_ok=True)
+    config = json.loads(Path(sys.argv[2]).read_text())
+    for name, system in config["systems"].items():
+        try:
+            check(home, config, system)
+        except (KeyError, TypeError, ValueError) as error:
+            sys.exit(f"service.py: {name}: {error!r}")
     lock = open(home / "lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit(f"service.py: {home} has a service")  # two would both hold its watches
-    asyncio.run(main(home, json.loads(Path(sys.argv[2]).read_text()), sys.argv[3]))
+    asyncio.run(main(home, config, sys.argv[3]))
