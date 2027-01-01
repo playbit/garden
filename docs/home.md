@@ -2358,7 +2358,9 @@ reviews stay under its row. A Home that never saw the branch open calls it
 
 **Try It** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in
-them. With several programs it asks which.
+them. With several programs it asks which. A version that does not build starts
+nothing and changes nothing. Its page and its conversation say so, with what the
+compiler said, until the next save.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was
@@ -2368,7 +2370,7 @@ needs later.
 
 ```mermaid
 flowchart LR
-  A["Anna, revision A3"] -->|Run| P["Running program"]
+  A["Anna, revision A3"] -->|Try It| P["Running program"]
   P -->|Its Files| R["Revision A3, read-only"]
   R -->|New Branch| M["My copy"]
   M -->|Run| Q["Tried beside the first"]
