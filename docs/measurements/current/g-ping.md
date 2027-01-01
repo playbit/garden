@@ -27,3 +27,9 @@ before its scheduler gave turns in a busy cell and 2,681 ns through C.
 24 rounds in turn, with overlapping quartiles for the two native builds.
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
+
+M5 Max at a load above 100: 3,702 ns built by the native compiler and
+4,068 ns before owned values were released without recursion, ten alternating
+pairs with overlapping ranges.
+
+- [Jan 1, iterative drops](../iterative-drop.md#time)

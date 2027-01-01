@@ -292,9 +292,9 @@ report deadlock while an external completion can make progress.
 
 ### Acceptance
 
-- Run [nested drops](../tests/compiler/nested_drop.g), which mix queued
-  endpoints and task results beside a parked task, and the
-  [release order](../tests/compiler/release_order.g). Check one
+- Run [nested drops](../tests/compiler/nested_drop.g), chains that
+  [mix queued endpoints and task results](../tests/compiler/mixed_drop.g)
+  beside a parked task, and the [release order](../tests/compiler/release_order.g). Check one
   release per owner, stale handles, delayed completion, reuse and real
   exhaustion. Include [cancellation](../src/tests/channel_cancel.g),
   simultaneous readiness, moves, a full ring and late deliveries.
