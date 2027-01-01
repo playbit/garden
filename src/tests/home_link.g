@@ -1,6 +1,6 @@
--- run: fspeer: in step, 0 waiting, 0 refused
--- run: fspeer: in step, 0 waiting, 0 refused
 -- run: home_link: met, and known again
+-- run: fspeer: in step, 0 waiting, 0 refused
+-- run: fspeer: in step, 0 waiting, 0 refused
 -- run: home_link: Carol gets nothing
 -- run: home_link: a lost approval undoes nothing
 -- run: home: the vault did not keep a change of the pairings
@@ -81,12 +81,12 @@ fn main = {
   shares (ref anna) (ref ben)
   noisy (ref anna) (ref ben)
   busy (ref anna) (ref ben)
-  fills (ref anna) (ref ben)
   ben = again ben
   see (ref ben) Live
   see (ref ben) Offered
   see (ref anna) Live
   print "home_link: met, and known again\n"
+  fills (ref anna) (ref ben)
   stranger (ref anna)
   print "home_link: Carol gets nothing\n"
   join ANNA BEN
@@ -383,7 +383,6 @@ fn busy a ref Person, b ref Person = {
 -- two may not wait for each other for good.
 fn fills a ref Person, b ref Person = {
   let songs = offer 30 "Songs"
-  leave b (offer 1 "Weather") 0
   slow = true
   let _ = spawn coro project ANNA (carry a songs a.news.friends[0].id)
   let _ = spawn coro project BEN (carry b songs b.news.friends[0].id)
