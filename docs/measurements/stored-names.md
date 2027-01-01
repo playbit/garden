@@ -98,9 +98,9 @@ fails only its callers.
 **Two are not intended.** Each is a record that leaves out something its tree
 defines:
 
-- A `print` whose record lacks one of the prelude's printers. The whole read
-  refuses it. By name it built, with a code hash that differs from
-  the one the correct record gives.
+- A `print` whose record lacks a printer of the prelude that this `print` does
+  not call, such as any of them when it prints only a literal. The whole read
+  refuses it. By name it built.
 - A constructor whose type the record lacks. Both refuse it, but by name as an
   unresolved name and not as an inconsistent record.
 
