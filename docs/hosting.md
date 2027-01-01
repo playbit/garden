@@ -80,7 +80,7 @@ request had no effect.
 | 2 | no such allocation or launch of this account | 8 | the worker is over |
 | 3 | the request ID was used with other values | 9 | the worker had its one launch |
 | 4 | the parent is full, or the peer stream has its one client | 10 | the worker is not ready |
-| 5 | the account has all its workers | | |
+| 5 | the account has all the workers it may have at once, or had all it may in 24 hours | | |
 
 Another account's allocation gets 2, like one that never was.
 
@@ -108,6 +108,11 @@ ready in 60 seconds, 4 the guest ended by itself, 5 the runner was lost. The fir
 **Capacity** is reserved with the record and comes back when the runner's lock,
 the unit, the VM and the lock the VM has on its store are all gone. A
 worker that does not end keeps its capacity.
+
+**A daily limit** holds what an account's workers leave on the parent's disk.
+Every allocation of the last 24 hours counts, also one that failed or was
+released at once. Asking again with the same request ID does not, nor does a
+request that is refused.
 
 **Usage** is the reservation from ready to the end of service: vCPU-milliseconds
 and memory byte-seconds. The time a worker takes to start and to stop is not
@@ -197,6 +202,6 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 | `vcpus`, `memory` | what all workers together may hold, in vCPUs and bytes |
 | `sizes` | name: `vcpus` and `memory` |
 | `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer` |
-| `accounts` | account in hex: `workers` at once and `seconds` at most |
-| `retain` | seconds to keep outputs, and the last 64 KiB of a console |
+| `accounts` | account in hex: `workers` at once, `daily` in any 24 hours and `seconds` at most. All are needed. |
+| `retain` | seconds to keep outputs, and the last 64 KiB of a console. With `daily` it sets how much disk to have. |
 | `run` | more words for run.py |

@@ -12,6 +12,7 @@ from hosting import (
     BOOTING, COMPLETED, E_BOOTING, E_BUSY, E_CHANGED, E_ENDED, E_LIMIT, E_NONE, E_REFUSED, E_SPENT, E_STALE, ENDED,
     NEVER, OK, PENDING, READY, REFUSED, STOPPING, UNKNOWN, WAITING)
 
+DAY = 86_400_000  # the last 24 hours. A calendar day would let twice the limit through around midnight.
 LISTED = 64  # allocations in one LIST. What runs is among them: limits keep that far below.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS allocations (
@@ -27,6 +28,7 @@ CREATE TABLE IF NOT EXISTS allocations (
     ended INTEGER,   -- it stopped serving and usage ends, at the deadline at the latest
     freed INTEGER,   -- its VM is gone and its capacity is back
     UNIQUE (account, request)) STRICT;
+CREATE INDEX IF NOT EXISTS recent ON allocations (account, created); -- for the daily limit
 CREATE TABLE IF NOT EXISTS launches (
     allocation BLOB NOT NULL REFERENCES allocations, request BLOB NOT NULL,
     boot BLOB NOT NULL, start BLOB NOT NULL,
@@ -79,7 +81,9 @@ class Ledger:
                 return E_REFUSED, None, False
             # What is not freed counts, also when it no longer serves.
             mine = self.one("SELECT count(*) FROM allocations WHERE freed IS NULL AND account = ?", account)[0]
-            if mine >= limits["workers"]:
+            # Each leaves files for a while and a record for good, whatever became of it.
+            today = self.one("SELECT count(*) FROM allocations WHERE account = ? AND created > ?", account, now() - DAY)[0]
+            if mine >= limits["workers"] or today >= limits["daily"]:
                 return E_LIMIT, None, False
             used = self.one("SELECT total(vcpus), total(memory) FROM allocations WHERE freed IS NULL")
             if used[0] + shape["vcpus"] > self.config["vcpus"] or used[1] + shape["memory"] > self.config["memory"]:
