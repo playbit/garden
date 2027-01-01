@@ -9,7 +9,7 @@ type Want = enum#u32 Look#0 | Read#1 | List#2
 
 -- A path is relative to the granted folder, with slashes, and empty for the
 -- folder itself. Offset is a byte of a Read and an entry of a List.
-type Ask = rec want Want, offset int, path str
+type Ask = rec want Want, offset int, path buffer 1024 byte
 
 -- Look gives file, size and digest, the SHA-256 of the bytes. Read adds count
 -- bytes in memory. List puts a page of entries in names: a byte that is 1 for
@@ -22,7 +22,7 @@ type Answer = rec
   digest std.fs.Digest,
   count int,
   memory opt cap Memory,
-  names str
+  names buffer PAGE byte
 
 -- What the asker cost. Trips are requests to the filesystem.
 type Counts = rec
@@ -52,13 +52,15 @@ type Reader = rec
   list std.fs.Token,
   at_ int
 
-global folders buffer Folder
+-- Nothing here grows: a growable global takes one of a cell's 64 data stacks
+-- in every cell of the program.
+global folders buffer 1024 Folder
 
-global names buffer byte
+global names buffer 65536 byte
 
 -- Paths that a listing showed two branches to have made. One of the files
 -- keeps the name, and the filesystem says so nowhere but in the other's.
-global rivals buffer Folder
+global rivals buffer 256 Folder
 
 -- A session on one folder of one revision. It takes the project's root, so
 -- only who may choose a revision can call it. What it returns reaches neither
@@ -107,6 +109,7 @@ fn way r ref Reader, path str -> std.fs.Status = {
         if let _ = held.info.alias then status = fs.Invalid
         release r held.file
       }
+      if folders.len == 1024 || i > 65536 - names.len then return if status == fs.Ok then fs.Full else status
       let start = names.len
       for b in path[0..i] { push names b }
       known = folders.len
@@ -122,19 +125,21 @@ fn way r ref Reader, path str -> std.fs.Status = {
 const MARK str = " [conflict: "
 
 -- Note the path whose name this entry of the folder lost to another.
-fn rival folder str, name str = {
+fn rival folder str, name str -> bool = {
   var at_ = 0
   while at_ + MARK.len < name.len && !std.ap.equal name[at_..at_ + MARK.len] MARK { at_ = at_ + 1 }
-  if at_ + MARK.len >= name.len then return
+  if at_ + MARK.len >= name.len then return true
   var end = name.len
   while end > 0 && name[end - 1] != 93 { end = end - 1 }
-  if end < at_ + MARK.len then return
+  if end < at_ + MARK.len then return true
+  if rivals.len == 256 || folder.len + 1 + name.len > 65536 - names.len then return false
   let start = names.len
   for b in folder { push names b }
   if folder.len > 0 then push names 47
   for b in name[0..at_] { push names b }
   for b in name[end..name.len] { push names b }
   push rivals Folder { start, names.len, std.fs.Conflict }
+  true
 }
 
 -- A path is contested with everything beneath it.
@@ -243,7 +248,7 @@ fn list r ref Reader, q ref Ask -> Answer = {
     push page (if fs.hasblob row.info then 1 else 0)
     push page (byte row.count)
     for b in row.data[0..row.count] { push page b }
-    rival r.listed row.data[0..row.count]
+    if !rival r.listed row.data[0..row.count] then return Answer { status = fs.Full }
     release r row.file
     n = n + 1
   }
@@ -262,4 +267,11 @@ fn serve s std.fs.Session, asks rchan Ask, answers wchan Answer, done wchan Coun
   var r = reader s
   for var q in asks { if !send answers (answer (ref r) (ref q)) then break }
   let _ = send done r.counts
+}
+
+fn question want Want, offset int, path str -> Ask = {
+  assert path.len <= 1024
+  var q = Ask { want = want, offset = offset }
+  for b in path { push q.path b }
+  q
 }

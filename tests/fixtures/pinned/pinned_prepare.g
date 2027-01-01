@@ -21,6 +21,9 @@ type Outcome = rec
 
 fn put out ref buffer byte, text str = { for b in text { push out b } }
 
+-- Growable values are few: a cell has 64, and the preparer needs most.
+fn name out ref buffer 1040 byte, text str = { for b in text { push out b } }
+
 fn clip out ref buffer 1024 byte, text str = { for b in text { if out.len < 1024 then push out b } }
 
 -- The directory path of a namespace.
@@ -40,18 +43,18 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
   if prepare.listing t then {
     var n = 0
     loop {
-      let a = pinned_reads.asked r pinned_reads.Ask { want = pinned_reads.List, offset = n, path = above }
+      let a = pinned_reads.asked r (pinned_reads.question pinned_reads.List n above)
       if a.status != fs.Ok then return refuse out a.status above
       if a.count == 0 then break
       n = n + a.count
       var pos = 0
       while pos < a.names.len {
         let end = pos + 2 + int a.names[pos + 1]
-        var path = buffer byte
-        put (ref path) above
+        var path = buffer 1040 byte
+        name (ref path) above
         if above.len > 0 then push path 47
-        put (ref path) a.names[pos + 2..end]
-        if a.names[pos] == 0 then put (ref path) ".g"
+        name (ref path) a.names[pos + 2..end]
+        if a.names[pos] == 0 then name (ref path) ".g"
         if !prepare.enter t path (a.names[pos] == 0) then return refuse out fs.Full path
         pos = end
       }
@@ -59,13 +62,17 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
     prepare.listed t
     return true
   }
-  var path = buffer byte
-  put (ref path) (if t.wanted == 1 then "prelude" else above)
-  put (ref path) ".g"
+  var path = buffer 1040 byte
+  name (ref path) (if t.wanted == 1 then "prelude" else above)
+  name (ref path) ".g"
   var body = buffer byte
   let status = whole r path (ref body)
   if status != fs.Ok then return refuse out status path
-  prepare.give t t.wanted path (named body r out)
+  let text = named body out { file =>
+    let a = pinned_reads.asked r (pinned_reads.question pinned_reads.Look 0 file)
+    Found { (if a.status == fs.Ok && !a.file then fs.Missing else a.status), a.size, a.digest }
+  }
+  prepare.give t t.wanted path text
   true
 }
 
@@ -79,7 +86,7 @@ fn refuse out ref Outcome, status std.fs.Status, path str -> bool = {
 fn whole r ref pinned_reads.Reader, path str, out ref buffer byte -> std.fs.Status = {
   use std.fs
   loop {
-    var a = pinned_reads.asked r pinned_reads.Ask { want = pinned_reads.Read, offset = out.len, path = path }
+    var a = pinned_reads.asked r (pinned_reads.question pinned_reads.Read out.len path)
     if a.status != fs.Ok then return a.status
     if let m = a.memory then if let bytes = map m then put out bytes[0..a.count]
     if out.len >= a.size then return fs.Ok
@@ -93,7 +100,7 @@ fn whole r ref pinned_reads.Reader, path str, out ref buffer byte -> std.fs.Stat
 -- this revision's file in the path's place, as the stored form of a
 -- definition has it. An ID is never taken for a path. A file that is not
 -- there stays as written, and only a program that reaches it is refused.
-fn named body str, r ref pinned_reads.Reader, out ref Outcome -> buffer byte = {
+fn named body str, out ref Outcome, look (fn str -> Found) -> buffer byte = {
   var text = buffer byte
   var i = 0
   var done = 0
@@ -111,24 +118,26 @@ fn named body str, r ref pinned_reads.Reader, out ref Outcome -> buffer byte = {
     while i < body.len && body[i] != 34 && body[i] != 10 { i = i + (if body[i] == 92 then 2 else 1) }
     let end = if i < body.len then i else body.len
     i = end + 1
-    if end - start < 3 || body[start] != 46 || body[start + 1] != 47 || !constant body[done..start - 1] then continue
+    if end - start < 3 || end - start > 1000 || body[start] != 46 || body[start + 1] != 47 || !constant body[done..start - 1] then continue
     let path = body[start + 2..end]
-    let a = pinned_reads.asked r pinned_reads.Ask { want = pinned_reads.Look, path = path }
-    if a.status != std.fs.Ok || !a.file then {
+    let a = look path
+    if a.status != std.fs.Ok then {
       if out.lost.len == 0 then {
-        out.missed = if a.status == std.fs.Ok then std.fs.Missing else a.status
+        out.missed = a.status
         clip (ref out.lost) path
       }
       continue
     }
     put (ref text) body[done..start]
-    put (ref text) (std.base58.encode (sha256 (std.fs.blobinfo a.size 0 0 a.digest)))
+    put (ref text) (std.base58.encode (sha256 (std.fs.blobinfo a.size 0 0 a.bytes)))
     done = end
     out.assets = out.assets + 1
   }
   put (ref text) body[done..body.len]
   text
 }
+
+type Found = rec status std.fs.Status, size int, bytes std.fs.Digest
 
 -- Whether the word blob after an equals sign ends this.
 fn constant text str -> bool = {
@@ -153,11 +162,11 @@ fn pinned s std.fs.Session, root str -> Outcome = {
       if !supply t (ref r) (ref out) then break
     }
     finish t (ref out)
-    var chain = buffer byte
-    put (ref chain) out.root
+    var chain = arr 64 byte
+    store chain 0 out.root
     if out.size != 0 then {
-      let names = pinned_reads.asked (ref r) pinned_reads.Ask { want = pinned_reads.Look, path = "bindings" }
-      if names.status == std.fs.Ok then put (ref chain) names.digest
+      let names = pinned_reads.asked (ref r) (pinned_reads.question pinned_reads.Look 0 "bindings")
+      if names.status == std.fs.Ok then store chain 32 names.digest
       out.ok = names.status == std.fs.Ok || names.status == std.fs.Missing
       if !out.ok then { let _ = refuse (ref out) names.status "bindings" }
       out.inputs = sha256 chain
@@ -180,18 +189,34 @@ fn finish t ref sys.compiler.prepare.Tree, out ref Outcome = {
   if out.size != 0 then out.root = t.objects[int t.order[0] - 1].hash
 }
 
+fn captured files str, path str -> Found = {
+  var pos = 0
+  while pos < files.len {
+    let f = try sys.review.file files pos
+    if std.ap.equal files[f.path.start..f.path.end] path then {
+      let bytes = files[f.bytes.start..f.bytes.end]
+      return Found { std.fs.Ok, bytes.len, sha256 bytes }
+    }
+    pos = f.next
+  }
+  Found { status = std.fs.Missing }
+}
+
 -- The same program from a whole capture, as a control.
 fn framed files str, root str -> Outcome = {
   use sys.compiler.prepare
+  var out = Outcome { }
   var source = buffer byte
   var pos = 0
   while pos < files.len {
     let f = try sys.review.file files pos
     let path = files[f.path.start..f.path.end]
-    if path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g" then put (ref source) files[pos..f.next]
+    if path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g" then {
+      let text = named files[f.bytes.start..f.bytes.end] (ref out) { name => captured files name }
+      sys.review.add (ref source) path text
+    }
     pos = f.next
   }
-  var out = Outcome { }
   var errors = buffer byte
   let ok = prepare.directory source "" errors { t =>
     out.calls = 1

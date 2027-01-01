@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
 PACK, KEEP, ASK, CAPTURE, EDIT, HOLD, QUIT, PREPARE, FRAMED = range(1, 10)
 LOOK, READ, LIST = range(3)
+VOLUME = "sys.home.drawings.volume.main"
 PACK_BYTES, PACK_FILES = 12 << 20, 4000  # under std.fs.pack.LIMIT and BODIES
 STATUS = "Ok Missing Invalid Conflict Full Stale Denied Damaged Offline Occupied Unavailable Busy End".split()
 
@@ -202,12 +203,18 @@ def frames(files, source):
 
 # ---- the guest ----
 
+def children():
+    """The selection with which the fixture may start Home's volume program."""
+    return subprocess.check_output(["python3", "-B", "tools/selection.py", "0", "_build/tests/pinned_scale.g.bin", "--bind",
+                                    f"{VOLUME}=_build/tests/pinned_volume.g.bin"], cwd=ROOT, text=True).strip()
+
+
 class Guest:
     def __init__(self, temp, disk, boot, memory):
         self.peer_path, self.name = f"{temp}/peer{boot}", f"pinned{os.getpid()}-{boot}"
         self.agent = BUILD / (self.name + ".sock")
         self.console = open(f"{temp}/console{boot}", "w+b")
-        line = ("console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 gateway=1 first=2 -- "
+        line = (f"console=hvc0 share=garden driver_async_probe=virtio-pci peer=0 gateway=1 first=2 {children()} -- "
                 "/garden/_build/tests/pinned_scale.g.bin /garden/_build/apps/gateway.g.bin /garden/_build/apps/init.bin")
         self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line, str(memory), "4",
                                     f"share={ROOT}", f"disk={disk}", f"peer={self.peer_path}", f"agent={self.agent}", "timeout=3600"],
@@ -272,9 +279,9 @@ class Guest:
 
     def held(self, call=lambda: time.sleep(.05)):
         """The most MiB that the fixture's cells held while call was repeated
-        for 20 looks at them."""
+        for 40 looks at them."""
         self.peaks = {}
-        until = self.polls + 21
+        until = self.polls + 41
         while self.polls < until:
             call()
         return self.peaks[0]
@@ -428,7 +435,7 @@ def main():
     args = parser.parse_args()
     if not args.built:
         with tempfile.TemporaryDirectory(prefix="pinned-src-") as temp:
-            import_module("pinned-reads").build(Path(temp) / "src", "pinned_scale")
+            import_module("pinned-reads").build(Path(temp) / "src", "pinned_scale", **{VOLUME: "pinned_volume"})
     run(args)
 
 

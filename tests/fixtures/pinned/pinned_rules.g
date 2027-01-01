@@ -50,7 +50,7 @@ fn granted revision std.fs.Digest, folder str -> std.fs.Session = {
 
 fn ask l ref Link, want pinned_reads.Want, path str, offset int -> pinned_reads.Answer = {
   if let tx = l.ask then if let rx = l.answers then {
-    if send tx pinned_reads.Ask { want, offset, path } then if let a = recv rx then {
+    if send tx (pinned_reads.question want offset path) then if let a = recv rx then {
       l.ask = Some tx
       l.answers = Some rx
       return a
@@ -307,7 +307,7 @@ fn canceled s ref std.fs.Session = {
   let one = kept s "One"
   for i in 0..40 {
     var l = link (granted one "src")
-    if let tx = l.ask then assert send tx pinned_reads.Ask { (if i % 2 == 0 then pinned_reads.Read else pinned_reads.List), 0, (if i % 2 == 0 then "app.g" else "") }
+    if let tx = l.ask then assert send tx (pinned_reads.question (if i % 2 == 0 then pinned_reads.Read else pinned_reads.List) 0 (if i % 2 == 0 then "app.g" else ""))
     l.answers = None
     drop l
   }

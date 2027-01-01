@@ -15,13 +15,13 @@ FIXTURES = ROOT / "tests/fixtures"
 PROJECT = "fsids=project:" + "5c" * 16 + ":branches"
 
 
-def build(tree, *names):
+def build(tree, *names, **others):
     """The fixtures with the sources they use, in a tree of their own."""
     shutil.rmtree(tree, ignore_errors=True)
     shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
     for path in (*(FIXTURES / "pinned").glob("*.g"), FIXTURES / "fs-store/fs_project_branches.g", FIXTURES / "fs-store/fs_branch_merge.g"):
         shutil.copyfile(path, tree / "tests" / path.name)
-    subprocess.run([sys.executable, "-B", "tools/programs.py", "--tree", tree, *(f"tests.{n}.main=tests/{n}.g.bin" for n in names)],
+    subprocess.run([sys.executable, "-B", "tools/programs.py", "--tree", tree, *(f"{root}=tests/{n}.g.bin" for root, n in [(f"tests.{n}.main", n) for n in names] + list(others.items()))],
                    cwd=ROOT, check=True)
 
 

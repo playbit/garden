@@ -46,7 +46,7 @@ fn mounted boot int -> std.fs.Root = {
   let tx, rx = channel fs.Attach 1
   let _, requests = channel volume.Request 1
   let _, links = channel sys.fs.peer.Ends 1
-  service = spawn cell volume.main "project-1" volume.Start { rx, id, 2 + boot * sys.fs.tree.FILES, try decode fs.Epoch epoch, true, requests, links }
+  service = spawn prog volume.main "project-1" volume.Start { rx, id, 2 + boot * sys.fs.tree.FILES, try decode fs.Epoch epoch, true, requests, links }
   fs.Root { tx }
 }
 
@@ -183,27 +183,37 @@ fn captured revision std.fs.Digest, out ref buffer byte = {
   }
 }
 
--- A program's records from a pinned folder, or from the whole capture that a
--- run reads today. Each has a cell of its own.
-fn prepared port wchan std.fs.Attach, revision std.fs.Digest, folder buffer 64 byte, program buffer 128 byte, capture bool, reply wchan Prepared = {
-  var root = std.fs.Root { port }
+type Job = rec port wchan std.fs.Attach, revision std.fs.Digest, folder buffer 64 byte, program buffer 128 byte
+
+-- A program's records from a pinned folder. This and the next have a cell
+-- each, since together they would need more growable values than one has.
+fn prepared jobs rchan Job, reply wchan Prepared = {
+  let job = try recv jobs
+  var root = std.fs.Root { clone job.port }
   var p = Prepared { }
   let started = cpuTicks ()
-  if capture then {
-    let status, grant = std.fs.exact (ref root) revision
-    p.pin = status
-    if status == std.fs.Ok then {
-      var s = try grant
-      var files = buffer byte
-      p.out.status = sys.review.project.inputs (ref s) true (ref files)
-      p.read_us = us (cpuTicks () - started)
-      if p.out.status == std.fs.Ok then p.out = pinned_prepare.framed files program
-    }
-  } else {
-    let status, grant = pinned_reads.grant (ref root) revision folder
-    p.pin = status
+  let status, grant = pinned_reads.grant (ref root) job.revision job.folder
+  p.pin = status
+  p.read_us = us (cpuTicks () - started)
+  if status == std.fs.Ok then p.out = pinned_prepare.pinned (try grant) job.program
+  p.us = us (cpuTicks () - started) - p.read_us
+  let _ = send reply p
+}
+
+-- The same from the whole capture that a run reads today.
+fn framed jobs rchan Job, reply wchan Prepared = {
+  let job = try recv jobs
+  var root = std.fs.Root { clone job.port }
+  var p = Prepared { }
+  let started = cpuTicks ()
+  let status, grant = std.fs.exact (ref root) job.revision
+  p.pin = status
+  if status == std.fs.Ok then {
+    var s = try grant
+    var files = buffer byte
+    p.out.status = sys.review.project.inputs (ref s) true (ref files)
     p.read_us = us (cpuTicks () - started)
-    if status == std.fs.Ok then p.out = pinned_prepare.pinned (try grant) program
+    if p.out.status == std.fs.Ok then p.out = pinned_prepare.framed files job.program
   }
   p.us = us (cpuTicks () - started) - p.read_us
   let _ = send reply p
@@ -220,7 +230,9 @@ fn prepare revision std.fs.Digest, data str, capture bool, out ref buffer byte =
   for b in data[first..second] { push folder b }
   var program = buffer 128 byte
   for b in data[second..data.len] { push program b }
-  let worker = try spawn cell prepared (clone pinned_rules.root.tx) revision folder program capture reply
+  let send_job, jobs = channel Job 1
+  try send send_job Job { clone pinned_rules.root.tx, revision, folder, program }
+  let worker = if capture then try spawn cell framed jobs reply else try spawn cell prepared jobs reply
   var got = Prepared { }
   if let p = recv answers then got = p else got.out.status = std.fs.Damaged
   let _ = await worker
