@@ -1,11 +1,14 @@
 -- Review two revisions of a project and settle what only a person can.
 --
--- A set holds a revision's selected files as DERIVE and REVIEW take them
--- (cell/source.h): sorted source_file frames. A file other than G and
--- bindings stands for its bytes by their identity, so a set stays small.
--- Source compares three sets and keeps nothing. This namespace asks it,
--- compares other files whole and says which questions are still open.
--- The candidate is an ordinary branch and the decisions an ordinary file.
+-- A set is all files of one revision. It has the bytes of G and bindings. Any
+-- other file stands for its bytes by their identity, so a set stays small, and
+-- sets that have the same file share it. Source compares three sets and keeps
+-- nothing. This namespace asks it, compares other files whole and says which
+-- questions are still open. The candidate is an ordinary branch and the
+-- decisions an ordinary file.
+--
+-- A set is given as sorted source_file frames, which DERIVE and REVIEW take
+-- too (cell/source.h), or read from a project by sys.review.project.
 
 type Hash = arr 32 byte
 
@@ -57,14 +60,37 @@ type Picks = rec names int, keys buffer byte
 -- in it as the target has it. Its Whole item holds what the source has.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
--- Source could read. Unavailable: a dependency is not here yet.
+-- Source could read, or some side has no G and said is empty. Unavailable: a
+-- dependency is not here yet.
 type Outcome = enum#byte Unasked#0 | Planned#1 | Compared#2 | Unchecked#3 | Files#4 | Unavailable#5 | Failed#6
+
+-- One file of a set. Its path and bytes are in revisions. The project calls
+-- it file, at a revision that has just these bytes, and blob names them. The
+-- three are zero for a file that no project gave.
+type Entry = rec
+  path Span,
+  bytes Span,
+  file int,
+  revision std.fs.Token,
+  blob std.fs.Digest
 
 -- A cell has one review open. The revisions are three sets and, when one
 -- is judged, the candidate. An absent candidate is planned into planned.
 global revisions buffer byte
 
+global entries buffer Entry
+
+-- Each is a part of entries, in the order of the paths.
 global sets arr 4 Span
+
+-- The revision of a project that each set is, by the digest of its name, or
+-- zero when the set came from elsewhere.
+global origins arr 4 Hash
+
+-- The folder that the G source is in, with a slash, or nothing. Source reads
+-- what is there and knows it by the rest of its path. A review has one, which
+-- view takes from the revision that both sides share.
+global top buffer 8 byte
 
 -- What the last comparison found. Names and pieces are in texts.
 global outcome Outcome
@@ -120,7 +146,10 @@ fn put out ref buffer byte, bytes str = { for b in bytes { push out b } }
 fn reset = {
   forget ()
   trim revisions
+  trim entries
+  trim top
   sets = arr 4 Span
+  origins = arr 4 Hash
   comparison = 0
 }
 
@@ -146,23 +175,59 @@ fn release side int = {
   drop side
 }
 
--- Let go of one set's bytes, so a long review keeps only what it compares.
+-- Let go of one set. The bytes that only it had stay until the next reset.
 fn drop side int = {
-  if !sets[side].present then return
+  let old = sets[side]
+  if !old.present then return
   sets[side] = Span { }
-  var moving = buffer byte
-  put (ref moving) revisions
-  trim revisions
+  origins[side] = arr 32 byte
+  var moving = buffer Entry
+  for e in entries { push moving e }
+  trim entries
+  for i in 0..moving.len { if i < old.start || i >= old.end then push entries moving[i] }
   for i in 0..4 {
-    let s = sets[i]
-    if s.present then sets[i] = piece (ref revisions) moving[s.start..s.end]
+    if sets[i].start < old.end then continue
+    sets[i].start = sets[i].start - (old.end - old.start)
+    sets[i].end = sets[i].end - (old.end - old.start)
   }
 }
 
+-- Replace a set. What any set has already is not kept twice.
 fn give side int, set str = {
-  release side
-  sets[side] = piece (ref revisions) set
+  forget ()
+  let start = entries.len
+  var pos = 0
+  while pos < set.len {
+    let f = try file set pos
+    let path = set[f.path.start..f.path.end]
+    pos = f.next
+    var e = Entry { }
+    for i in 0..4 {
+      let n = seek i path
+      if n < 0 || !same revisions[entries[n].bytes.start..entries[n].bytes.end] set[f.bytes.start..f.bytes.end] then continue
+      e = entries[n]
+      break
+    }
+    if !e.path.present then e = Entry { path = piece (ref revisions) path, bytes = piece (ref revisions) set[f.bytes.start..f.bytes.end] }
+    push entries e
+  }
+  let count = entries.len - start
+  drop side
+  sets[side] = Span { true, entries.len - count, entries.len }
 }
+
+-- The entry that a set has by a path, or -1.
+fn seek side int, path str -> int = {
+  var low = sets[side].start
+  var high = sets[side].end
+  while low < high {
+    let middle = (low + high) / 2
+    if before (named middle) path then low = middle + 1 else high = middle
+  }
+  if low < sets[side].end && same (named low) path then low else -1
+}
+
+fn named n int -> view byte = revisions[entries[n].path.start..entries[n].path.end]
 
 fn word out ref buffer byte, n int = {
   var bytes = arr 4 byte
@@ -203,8 +268,12 @@ fn add out ref buffer byte, path str, bytes str = {
   while out.len % 8 != 0 { push out 0 }
 }
 
--- Source reads G by definition and bindings by name.
+-- Source reads G by definition and bindings by name. The path begins where the
+-- G source does.
 fn text path str -> bool = same path "bindings" || path.len > 2 && same path[path.len - 2..path.len] ".g"
+
+-- Whether Source reads this file of a project. Any other is compared whole.
+fn compiles path str -> bool = path.len > top.len && same path[0..top.len] top && text path[top.len..path.len]
 
 -- What stands in quotes after each word blob, with any space between. A
 -- comment can add a file that no program uses.
@@ -231,16 +300,34 @@ fn mentioned source str, texts view Span, path str -> bool = {
   false
 }
 
--- Source compares no other bytes. It needs the name of a file that a
--- constant uses, and has no room for all the others that a project has.
-fn paths out ref buffer byte, set str = {
-  let texts = quoted set
-  var pos = 0
-  while pos < set.len {
-    let f = try file set pos
-    let path = set[f.path.start..f.path.end]
-    if text path then add out path set[f.bytes.start..f.bytes.end] else if mentioned set texts path then add out path ""
-    pos = f.next
+-- One set as Source takes it. It compares no other bytes, but needs the name
+-- of a file that a constant uses, and has no room for all the others that a
+-- project has. A file that the base has too goes without its bytes.
+fn frames out ref buffer byte, side int = {
+  let set = sets[side]
+  var texts = buffer Span
+  for n in set.start..set.end {
+    let b = entries[n].bytes
+    if compiles (named n) then for t in quoted revisions[b.start..b.end] {
+      push texts Span { true, b.start + t.start, b.start + t.end }
+    }
+  }
+  for n in set.start..set.end {
+    let e = entries[n]
+    let path = named n
+    if path.len <= top.len || !same path[0..top.len] top then continue
+    let rest = path[top.len..path.len]
+    if !text rest then {
+      if mentioned revisions texts rest then add out rest ""
+      continue
+    }
+    let base = if side == BASE then -1 else seek BASE path
+    if base >= 0 && entries[base].bytes.start == e.bytes.start && entries[base].bytes.end == e.bytes.end then {
+      word out rest.len
+      word out (int ABSENT)
+      put out rest
+      pad out
+    } else add out rest revisions[e.bytes.start..e.bytes.end]
   }
 }
 
@@ -253,8 +340,7 @@ fn request picks Picks -> buffer byte = {
   for _ in 0..24 { push out 0 }
   for i in 0..4 {
     let start = out.len
-    let set = sets[i]
-    paths (ref out) revisions[set.start..set.end]
+    frames (ref out) i
     store out (4 * i) (u32 (out.len - start))
   }
   put (ref out) picks.keys[0..32 * picks.names]
@@ -283,7 +369,8 @@ fn take kind u32, bytes str = {
   if kind == ERR then put (ref said) bytes
 }
 
--- struct source_review_item, whose alternatives follow its header.
+-- struct source_review_item, whose alternatives follow its header. Source
+-- knows a file by its path from top. A header item has a file's name too.
 const ITEM int = 96
 
 const ABSENT u32 = 4294967295
@@ -305,7 +392,10 @@ fn listed bytes str -> bool = {
     var start = pos + ITEM
     var end = start + int (load u32 bytes (pos + 12))
     if end > pos + size then return false
-    item.name = piece (ref texts) bytes[start..end]
+    let head = texts.len
+    if kind == 0 || item.header then put (ref texts) top
+    put (ref texts) bytes[start..end]
+    item.name = Span { true, head, texts.len }
     for i in 0..4 {
       let n = load u32 bytes (pos + 16 + 4 * i)
       if n == ABSENT then continue
@@ -335,63 +425,11 @@ fn listed bytes str -> bool = {
   true
 }
 
--- The target with the plan's changed files in place. Both are in path
--- order. Source answers for G and bindings alone.
-fn overlay = {
-  let target = sets[TARGET]
-  var pos = target.start
-  var n = 0
-  loop {
-    let f = if pos < target.end then file revisions[0..target.end] pos else None
-    if n < changes.len then {
-      let c = changes[n]
-      let new = c.pieces[CANDIDATE]
-      let first = if let old = f then !before revisions[old.path.start..old.path.end] texts[c.name.start..c.name.end] else true
-      if first then {
-        if new.present then add (ref planned) texts[c.name.start..c.name.end] texts[new.start..new.end]
-        n = n + 1
-        if let old = f then if same revisions[old.path.start..old.path.end] texts[c.name.start..c.name.end] then pos = old.next
-        continue
-      }
-    }
-    if let old = f then {
-      let path = revisions[old.path.start..old.path.end]
-      if text path then add (ref planned) path revisions[old.bytes.start..old.bytes.end]
-      pos = old.next
-    } else return
-  }
-}
-
 fn kinds n int -> Kind = if n == 1 then FromTarget else if n == 2 then FromSource else if n == 3 then OnBoth else if n == 4 then Conflict else if n == 5 then Competing else if n == 6 then Rebound else Move
 
 -- ---- other files ----------------------------------------------------------
 
-fn setof side int, path str -> Span = {
-  let set = sets[side]
-  if let f = find revisions[set.start..set.end] path then return Span { true, set.start + f.bytes.start, set.start + f.bytes.end }
-  Span { }
-}
-
-fn equal a Span, b Span -> bool = a.present == b.present && (!a.present || same revisions[a.start..a.end] revisions[b.start..b.end])
-
--- The first path after another in any set, which are all sorted.
-fn after path str, first bool -> opt Span = {
-  var best = Span { }
-  for side in 0..4 {
-    let set = sets[side]
-    var pos = 0
-    while pos < set.end - set.start {
-      let f = try file revisions[set.start..set.end] pos
-      let found = Span { true, set.start + f.path.start, set.start + f.path.end }
-      if first || before path revisions[found.start..found.end] then {
-        if !best.present || before revisions[found.start..found.end] revisions[best.start..best.end] then best = found
-        break
-      }
-      pos = f.next
-    }
-  }
-  if best.present then Some best else None
-}
+fn equal a Span, b Span -> bool = a.present == b.present && (!a.present || a.start == b.start && a.end == b.end || same revisions[a.start..a.end] revisions[b.start..b.end])
 
 fn hashspan out ref buffer byte, s Span = {
   push out (if s.present then 1 else 0)
@@ -404,34 +442,57 @@ fn picked key Hash -> bool = {
 }
 
 -- Files Source does not read, or every file when it could read none. When
--- planning, the fourth set holds what Source planned, and the candidate
--- is written. Otherwise the fourth set is the candidate to judge.
+-- planning, the candidate is written: what Source read is the target's, but
+-- for the files that it changed. Otherwise the fourth set is the candidate to
+-- judge.
 fn others every bool, planning bool = {
-  var last = Span { }
+  var next = arr 4 int
+  for i in 0..4 { next[i] = sets[i].start }
+  var change = 0
   loop {
-    let path = if let p = after revisions[last.start..last.end] (!last.present) then p else {
-      break
+    var path = buffer byte
+    for i in 0..4 {
+      if next[i] == sets[i].end || path.len > 0 && !before (named next[i]) path then continue
+      trim path
+      put (ref path) (named next[i])
     }
-    last = path
+    var new = Item { }
+    if planning && change < changes.len then {
+      let c = changes[change]
+      let name = texts[c.name.start..c.name.end]
+      if path.len == 0 || !before path name then {
+        trim path
+        put (ref path) name
+        new = c
+        change = change + 1
+      }
+    }
+    if path.len == 0 then break
     var side = arr 4 Span
-    for i in 0..4 { side[i] = setof i revisions[path.start..path.end] }
-    var keep = side[CANDIDATE]
-    if every || !text revisions[path.start..path.end] then {
+    for i in 0..4 {
+      if next[i] == sets[i].end || !same (named next[i]) path then continue
+      side[i] = entries[next[i]].bytes
+      next[i] = next[i] + 1
+    }
+    var keep = side[if planning then TARGET else CANDIDATE]
+    if every || !compiles path then {
       let ours = !equal side[BASE] side[TARGET]
       let theirs = !equal side[BASE] side[SOURCE]
       let both = equal side[TARGET] side[SOURCE]
       var item = Item { kind = (if both then OnBoth else if !theirs then FromTarget else if !ours then FromSource else Whole) }
+      if !ours && !theirs && !planning && equal side[TARGET] keep then continue
       var key = buffer byte
       put (ref key) "file"
-      hashspan (ref key) path
+      push key 1
+      put (ref key) (sha256 path)
       for i in 0..3 { hashspan (ref key) side[i] }
       item.key = sha256 key
-      if planning then keep = if item.kind == FromSource || item.kind == Whole && picked item.key then side[SOURCE] else side[TARGET]
+      if planning && (item.kind == FromSource || item.kind == Whole && picked item.key) then keep = side[SOURCE]
       var held = buffer byte
       hashspan (ref held) keep
       item.holds = sha256 held
       if ours || theirs then {
-        item.name = piece (ref texts) revisions[path.start..path.end]
+        item.name = piece (ref texts) path
         for i in 0..4 {
           let s = if i == CANDIDATE then keep else side[i]
           if s.present then item.pieces[i] = piece (ref texts) revisions[s.start..s.end]
@@ -439,7 +500,9 @@ fn others every bool, planning bool = {
         push items item
       }
     }
-    if planning && keep.present then add (ref planned) revisions[path.start..path.end] revisions[keep.start..keep.end]
+    if !planning then continue
+    let changed = new.pieces[CANDIDATE]
+    if changed.present then add (ref planned) path texts[changed.start..changed.end] else if new.name.present then continue else if keep.present then add (ref planned) path revisions[keep.start..keep.end]
   }
 }
 
@@ -450,24 +513,19 @@ const UNLIKE int = 6
 -- Whether a side was given without a file that Source reads. Source would
 -- plan in the place of such a candidate, and refuses any other side like it.
 fn bare -> bool = {
-  for s in sets { if s.present && !read revisions[s.start..s.end] then return true }
+  for s in sets { if s.present && !read s then return true }
   false
 }
 
 -- Whether any side has a file that Source reads. Without one there is
 -- nothing that it could have checked.
 fn coded -> bool = {
-  for s in sets { if s.present && read revisions[s.start..s.end] then return true }
+  for s in sets { if s.present && read s then return true }
   false
 }
 
-fn read set str -> bool = {
-  var pos = 0
-  while pos < set.len {
-    let f = try file set pos
-    if text set[f.path.start..f.path.end] then return true
-    pos = f.next
-  }
+fn read set Span -> bool = {
+  for n in set.start..set.end { if compiles (named n) then return true }
   false
 }
 
@@ -481,26 +539,20 @@ fn compared digest Hash, status int = {
   let planning = !sets[CANDIDATE].present
   forget ()
   trim planned
-  outcome = if bare () then Files else if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
+  let empty = bare ()
+  outcome = if empty then Files else if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
+  if empty then trim said
   if outcome == Unavailable || outcome == Failed then return
   if outcome != Files && !listed answer then {
     trim items
     outcome = Failed
     return
   }
-  if planning then {
-    overlay ()
-    sets[CANDIDATE] = piece (ref revisions) planned
-    trim planned
-  }
   let files = items.len
   others (outcome == Files) planning
-  if outcome != Compared && coded () then unread planning
+  if outcome != Compared && coded () then unread ()
   if !planning then narrow files
-  if planning then {
-    drop CANDIDATE
-    outcome = Planned
-  }
+  if planning then outcome = Planned
 }
 
 -- A definition, another file, a file's leading comment or one of its other
@@ -575,15 +627,24 @@ fn narrow files int = {
 
 -- One question stands for a candidate nobody could check. Accepting it
 -- accepts those exact files and no later edit.
-fn unread planning bool = {
+fn unread = {
   var item = Item { kind = Unread }
   var key = buffer byte
   put (ref key) "unread"
-  for i in 0..3 { hashspan (ref key) sets[i] }
+  for i in 0..3 { put (ref key) (contents i) }
   item.key = sha256 key
-  let set = sets[CANDIDATE]
-  item.holds = if planning then sha256 planned else sha256 revisions[set.start..set.end]
+  item.holds = contents CANDIDATE
   push items item
+}
+
+-- Names exactly the files of a set.
+fn contents side int -> Hash = {
+  var all = buffer byte
+  for n in sets[side].start..sets[side].end {
+    hashspan (ref all) entries[n].path
+    hashspan (ref all) entries[n].bytes
+  }
+  sha256 all
 }
 
 -- ---- decisions ------------------------------------------------------------

@@ -67,6 +67,15 @@ struct build_root {
 struct build_choice {
     uint8_t source[32], declaration[32];
 };
+/* On Home's preparation Channel a build_choice alone opens its program. One
+ * with an op holds what it can start for good (docs/store.md, "Saved
+ * programs"), or asks after that hold and builds nothing. */
+struct build_hold {
+    struct build_choice choice;
+    uint32_t            op, zero;
+};
+#define BUILD_HOLD            1u  /* 0 once the hold is complete and on disk */
+#define BUILD_HOLD_STATUS     2u  /* 1 for a complete hold, 0 for none */
 #define BUILD_RECEIPT_SECONDS 90u /* local filesystem verification during an install */
 #define BUILD_REQUEST_NS      ((BUILD_SECONDS + 30) * UINT64_C(1000000000))
 struct build_request {

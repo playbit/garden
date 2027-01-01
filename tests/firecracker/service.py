@@ -195,7 +195,8 @@ class Bench:
             "systems": {"worker": worker, "broken": dict(worker, line="-- /none"),
                         "mute": dict(worker, line="-- /gateway"),
                         "compiler": {"initramfs": "compiler.cpio", "line": "peer=0 first=1 -- /batch /first", "port": "peer"}},
-            "accounts": {ALICE.hex(): {"workers": 2, "seconds": 600}, BOB.hex(): {"workers": 3, "seconds": 600}},
+            "accounts": {ALICE.hex(): {"workers": 2, "daily": 100, "seconds": 600},
+                         BOB.hex(): {"workers": 3, "daily": 100, "seconds": 600}},
             "run": ["--firecracker", str(args.vmm)] + (["--kvm"] if args.kvm else [])}
         self.start()
 
@@ -211,6 +212,13 @@ class Bench:
                 return
             time.sleep(.02)
         sys.exit("FAIL the service does not listen")
+
+    def refused(self):
+        """What a service says that does not start with this configuration."""
+        (self.home.parent / "config").write_text(json.dumps(self.config))
+        end = subprocess.run([sys.executable, self.args.bundle / "service.py", self.home, self.home.parent / "config", self.path],
+                             env=self.env, capture_output=True, text=True, timeout=30)
+        return end.stderr if end.returncode == 1 else ""
 
     def kill(self):
         self.service.kill()
@@ -250,6 +258,11 @@ class Bench:
             check(f"it takes {name}", agent.push(self.program(name))[-1][0] == 107, name)
         return agent
 
+
+    def age(self, a, by):
+        """Make its record so many ms older."""
+        with contextlib.closing(sqlite3.connect(self.home / "ledger", timeout=10)) as db, db:
+            db.execute("UPDATE allocations SET created = created - ? WHERE id = ?", (by, a.id))
 
     def agent(self, a):
         """The boot's own agent stream, which no client of the service has."""
@@ -375,6 +388,38 @@ def crowd(bench):
     check("three releases of each at once end each once", len({(e.id, e.ended) for e in ends}) == 2, ends)
     check("what they had is free for others", Client(bench, BOB).acquire(request())[0] == OK
           and c.acquire(request())[0] == OK, "")
+
+
+def daily(bench):
+    """An account has so many workers in 24 hours, whatever became of them."""
+    bench.kill()
+    del bench.config["accounts"][BOB.hex()]["daily"]
+    said = bench.refused()
+    check("a service without the limit of an account does not start", f"{BOB.hex()} needs a whole number as daily" in said, said)
+    for account in bench.config["accounts"].values():
+        account["daily"] = 3
+    bench.start()
+    c, one = Client(bench), request()
+    a = c.acquire(one)[1]
+    check("a request that is refused", c.acquire(request(), size=b"none")[0] == E_REFUSED, "")
+    c.release(a)
+    check("and one that is repeated do not count", c.acquire(one)[1].id == a.id, "")
+    check("one that fails does", c.release(c.acquire(request(), system=b"broken")[1]).reason == FAILED, "")
+    got = together(*[lambda: Client(bench).acquire(request()) for _ in range(5)])
+    check("of five at once the last of the day gets a worker", sorted(r for r, _ in got) == [OK] + [E_LIMIT] * 4, got)
+    last = next(a for r, a in got if r == OK)
+    c.release(last)
+    check("with none left running it is still the last", c.acquire(request()) == (E_LIMIT, None), "")
+    check("what it had can be asked for", c.acquire(one)[1].id == a.id and c.inspect(last).state == ENDED, "")
+    check("another account has its own", Client(bench, BOB).acquire(request())[0] == OK, "")
+    bench.kill()
+    bench.start()
+    check("a new service counts on", Client(bench).acquire(request()) == (E_LIMIT, None), "")
+    bench.age(a, 23 * 3600_000)
+    check("23 hours later too", Client(bench).acquire(request()) == (E_LIMIT, None), "")
+    bench.age(a, 3600_000)
+    got = together(*[lambda: Client(bench).acquire(request()) for _ in range(3)])
+    check("after 24 hours there is one more", sorted(r for r, _ in got) == [OK, E_LIMIT, E_LIMIT], got)
 
 
 def accounts(bench):
@@ -1191,6 +1236,23 @@ def wakes(bench):
     bench.start()
 
 
+def joins(bench):
+    """A wake counts for the day. A request that joins an instance that is up does not."""
+    bench.config["accounts"][ALICE.hex()]["daily"] = 2
+    keep(bench)
+    c, a = wake(bench)
+    got = [c.acquire(request(), system=b"mine") for _ in range(3)]
+    check("three more requests get the one that is up", {(r, b.id) for r, b in got} == {(OK, a.id)}, got)
+    c.release(a)
+    c, b = wake(bench, one := request())
+    check("and the next wake is the last of the day", b.id != a.id, b)
+    check("which others can still join", c.acquire(request(), system=b"mine")[1].id == b.id, "")
+    c.release(b)
+    check("one that stopped does not wake again that day", c.acquire(request(), system=b"mine") == (E_LIMIT, None), "")
+    bench.age(a, 24 * 3600_000)
+    wake(bench)
+
+
 def edge(bench):
     """Starts that arrive just as the instance stops. Each runs once or is refused."""
     keep(bench, idle=.6)
@@ -1297,8 +1359,8 @@ def main():
     parser.add_argument("case", nargs="*")
     args = parser.parse_args()
     args.vmm = args.vmm or build_standin()
-    cases = {f.__name__: f for f in (worked, use, crowd, accounts, failed, expiry, stuck, runner, ended, late, replies, hangup,
-                                     lives, compiler, named, warm, wakes, edge, many)}
+    cases = {f.__name__: f for f in (worked, use, crowd, daily, accounts, failed, expiry, stuck, runner, ended, late, replies, hangup,
+                                     lives, compiler, named, warm, wakes, joins, edge, many)}
     for names in ("acquire", "ready"), ("launch", "dispatch"), ("started", "settle"), ("close", "freed"):
         cases["crash-" + names[0]] = lambda bench, names=names: crashes(bench, *names)
     if args.serve:

@@ -259,7 +259,9 @@ let tools: [Tool] = [
     Tool(name: "garden_start",
          description: "Start a program by the checked code hash from garden_src hash, its full name at main, or a binary's byte hash. "
              + "Init verifies the cached build or builds it on a miss. A C binary must already be in the cache. "
-             + "The start replaces the cell at the label, retains its heap and default store, and pins the requested hash as app/<label>. "
+             + "The start replaces the cell at the label, retains its heap and default store, and saves the program under the pin app/<label>, with every "
+             + "program it can start later. The result says when that was not possible. Starting the pin's listed hash under the same label starts that saved program again. "
+             + "Under another label a binary's hash starts and keeps only those bytes, without the programs they start. "
              + "Use client true for a compositor client. System labels and labels containing # are reserved.",
          properties: ["hash": prop("string", "a program or binary hash (64 hexadecimal digits), or a full program name at main"),
                       "label": prop("string", "the cell's name, 1 to 231 bytes"),
@@ -1180,7 +1182,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let at = try a.string("where") ?? "main"
         let r = try runAt(c, program: program, at: at, client: client, watch: wait > 0)
         return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait,
-                               lines: [r.line],
+                               lines: r.lines,
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "hash": r.hash])
     case "garden_load":
         let c = try connection(try a.instance)
@@ -1201,7 +1203,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let wait = try a.double("wait") ?? 0
         let client = try a.bool("client") ?? false
         let r = try start(c, hash: hash, label: label, client: client, discard: try a.bool("discard") ?? false, clipboard: try a.bool("clipboard") ?? false, vault: try a.bool("vault") ?? false, ramMiB: try ramMiB(a), watch: wait > 0)
-        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: [r.line],
+        return try followStart(c, cell: r.cell, incarnation: r.incarnation, client: client, name: r.label, wait: wait, lines: r.lines,
                                structured: ["incarnation": r.incarnation, "cell": Int(r.cell), "label": r.label, "us": Int(r.us)])
     case "garden_binaries":
         let l = try binaries(try connection(try a.instance))
@@ -1604,7 +1606,7 @@ func readResource(_ params: [String: Any]) throws -> [String: Any] {
 let graphStartInstructions = "Use garden_src find main main to browse defaults, or select another function by name. Check it with hash main <function>. Use garden_start with the second (code) hash, a stable label, "
     + "and client true for a compositor client. You can also start a full program name at main or a cached C binary by hash. "
     + "Edit with garden_src, commit to main, select again and start the new hash under the same label. "
-    + "Init replaces the previous cell, keeps its state and pins the new hash as app/<label>. "
+    + "Init replaces the previous cell, keeps its state and saves the new program under the pin app/<label>. "
 
 let instructions = "Garden is an operating system in which each app runs as an EL0 task called a cell. An instance is a Garden "
     + "VM on this Mac, booted through vzrun by garden_boot. Home owns the display on a root with home and gpu when compositor is omitted. The standalone compositor runs with binaries [\"_build/apps/compositor.g.bin\","

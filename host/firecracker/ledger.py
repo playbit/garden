@@ -17,6 +17,7 @@ LAUNCHES_MAX = 1024  # of one allocation. An INSPECT names them all.
 # As many at once. Each watch has a connection to run.py, which takes 32 with
 # the clients' 8 streams and this service's own questions.
 WATCHES_MAX = 16
+DAY = 86_400_000  # the last 24 hours. A calendar day would let twice the limit through around midnight.
 LISTED = 64  # allocations in one LIST. What runs is among them: limits keep that far below.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS allocations (
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS allocations (
     management BLOB, -- of a named instance: the struct agent_targets that are not work
     freed INTEGER    -- its VM is gone and its capacity is back
 ) STRICT;
+CREATE INDEX IF NOT EXISTS recent ON allocations (account, created); -- for the daily limit
 -- Of several requests that wake one instance at once, one makes the allocation.
 CREATE TABLE IF NOT EXISTS requests (
     account BLOB NOT NULL, request BLOB NOT NULL,
@@ -104,7 +106,9 @@ class Ledger:
                 return OK, row, False
             # What is not freed counts, also when it no longer serves.
             mine = self.one("SELECT count(*) FROM allocations WHERE freed IS NULL AND account = ?", account)[0]
-            if mine >= limits["workers"]:
+            # Each leaves files for a while and a record for good, whatever became of it.
+            today = self.one("SELECT count(*) FROM allocations WHERE account = ? AND created > ?", account, now() - DAY)[0]
+            if mine >= limits["workers"] or today >= limits["daily"]:
                 return E_LIMIT, None, False
             used = self.one("SELECT total(vcpus), total(memory) FROM allocations WHERE freed IS NULL")
             if used[0] + shape["vcpus"] > self.config["vcpus"] or used[1] + shape["memory"] > self.config["memory"]:

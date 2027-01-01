@@ -48,10 +48,13 @@ int64_t cell_binary_read(
 /* The private Space inherits the store's rights. Read only committed
  * snapshots, without a writable KV view, cache edits or build resolver. */
 static int64_t cached_bytes(const uint8_t hash[SHA256_SIZE], uint64_t limit, int64_t* size) {
-    uint8_t key[BINARY_KEY];
-    binary_key(key, hash);
-    uint8_t row[sizeof(struct binary_entry)];
+    uint8_t key[BINARY_KEY], row[sizeof(struct binary_entry)];
+    cache_key(key, SAVED_ENTRY, hash);
     int64_t r = cell_kv_get_inline_snapshot(cell_store_handle(), key, sizeof key, row, sizeof row);
+    if (r == KV_E_NOTFOUND) {
+        binary_key(key, hash);
+        r = cell_kv_get_inline_snapshot(cell_store_handle(), key, sizeof key, row, sizeof row);
+    }
     if (r < 0)
         return r;
     struct binary_entry e;
@@ -147,6 +150,18 @@ int64_t cell_cached_assets(int64_t binary, int64_t size, int64_t assets, int64_t
     return m.count;
 }
 
+/* The runtime artifact the binary in mem is linked against, or zero for
+ * the one this cell runs on, which is Bedrock's own for init. */
+static int64_t image_runtime(int64_t mem, int64_t size, int64_t* length) {
+    const uint8_t* image = cell_mem_frozen(mem, NULL);
+    if (!image || size < SYS_BINARY_RUNTIME + 32)
+        return INIT_E_BUILD;
+    const uint8_t* boot = (const uint8_t*)(uintptr_t)SYS_CELL_ENTRY_IPA;
+    if (!memcmp(image + SYS_BINARY_RUNTIME, boot + SYS_BINARY_RUNTIME, 32))
+        return 0;
+    return cached_bytes(image + SYS_BINARY_RUNTIME, SYS_RUNTIME_MAX, length);
+}
+
 /* The lookup key is the approved P,B pair, never an ordinary build row.
  * Only a live Image for exactly those bytes and kind can bypass the read. */
 static int64_t retained_image(
@@ -168,12 +183,24 @@ static int64_t retained_image(
     int64_t size, mem = cell_cached_program(id.binary, &size);
     if (mem < 0)
         return mem;
-    int64_t assets = content ? 0 : bind(context, p, mem, size);
-    r = assets < 0
-          ? assets
-          : hcall(SYS_OP_PROGRAM_IMAGE, instance, (uintptr_t)&id, mem, size, assets, content);
+    int64_t length = 0, assets = 0;
+    int64_t runtime = content ? 0 : image_runtime(mem, size, &length);
+    r = runtime;
+    if (!content && r >= 0)
+        r = assets = bind(context, p, mem, size);
+    if (r >= 0)
+        r = hcall(
+            SYS_OP_PROGRAM_IMAGE,
+            instance,
+            (uintptr_t)&id,
+            mem,
+            (uint64_t)size | (uint64_t)length << SYS_IMAGE_RUNTIME_SHIFT,
+            assets,
+            content ? SYS_IMAGE_CONTENT : (uint64_t)runtime);
     if (assets > 0)
         cell_assert(!cell_cap_drop(assets));
+    if (runtime > 0)
+        cell_assert(!cell_cap_drop(runtime));
     cell_assert(!cell_cap_drop(mem));
     return r;
 }

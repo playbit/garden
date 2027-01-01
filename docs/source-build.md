@@ -865,6 +865,9 @@ Abandoning the private reader releases a queued result or prevents
 delivery. A build already underway may finish. The caller must trust the
 service, keep H for source display and recheck its choice before granting
 access. Admission checks the structural argument and borrows the handle.
+A [held](store.md#saved-programs) choice opens from its record, and init
+asks neither Source nor the compiler. The same Channel makes a hold and
+answers whether one is complete.
 
 **Temporary legacy path.** An unselected caller can use a boot entry.
 On a bare miss there it waits on a private `PROGRAM_RESOLVE` reply. The
