@@ -374,6 +374,11 @@ Run three independent comparisons toward
 | Project reads | One pinned filesystem revision | Supply ordinary scoped lookups and reads. Run a small root from a project beyond the current whole-tree limits without framing the project. Exercise external bindings, changed artwork, a concurrent save, a conflicted read and restart. |
 | Stored names | A ref or draft pinned once | Walk namespace entries to the selected source hash and reuse the [verified closure reader](../lang/share.c). Compare with [whole-tree reads](../apps/source.c), including missing or inconsistent records, older pins, retired builtins, persistent initializers and children. Establish which stored forms support direct lookup. |
 
+The project reads have [measurements](measurements/pinned-namespace-reads.md)
+and [rules for the caller](source-build.md#reading-from-a-pinned-folder). The
+prototype pins external bindings as names and hashes. It does not fetch
+their definitions or build the prepared program.
+
 Compare canonical records, source and code hashes, requirements, diagnostics
 and executable bytes under the same compiler and target. Account for the
 intentional change to unrelated errors separately. Check Hello, Sketch,
@@ -381,6 +386,13 @@ Home, the compiler and a full batch. Record bytes actually read, tokens
 retained at peak, peak memory and elapsed time cold, repeated and after
 an edit. Add unrelated files while holding the requested program fixed.
 Count capture and transport separately from parsing.
+
+**Stored names, measured.** A direct lookup gives the same programs from sound
+records and [cuts Hello's build after an edit from 1,338 to 23 ms](measurements/stored-names.md).
+Refusing every inconsistent record takes the G frontend's own name lookup,
+written again in C. The prototype's copy still missed two kinds of record.
+Keep whole-tree reads for named builds until the G
+frontend can resolve names in a stored tree, then delete them with it.
 
 #### G preparation, measured
 
@@ -416,7 +428,7 @@ it, which would be cheaper.
 | Remove | The pass that parses, declares and types the whole tree before the first root. Its tables with an entry for each token stay, now as large as the limits |
 | Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
 | Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
-| Fix first | An empty program needs 192 MiB and not 144, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
+| Fix first | An empty program needs 184 MiB and not 104, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
 | Leave | The framed capture and its 20 MiB, until project reads replace it |
 
 **Remove with the last caller.** A local run should need no whole-directory
@@ -645,8 +657,7 @@ and [supply the argument in G](system.md#what-a-program-needs).
 Shipped. [Build protocol](source-build.md) · [Cache test and measurement mode](../tests/build-cache.py)
 · [Workspace](measurements/g2-build-workspace.md) · [Cold and warm starts](measurements/g2-init-cache.md)
 
-Use the installed compiler for [image programs](native_compiler_plan.md#building-the-image-in-garden)
-as well. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
+[Image programs](running.md#g-programs) come from the same compiler. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
 for checking, sharing, review and asset discovery. Preserve the program
 and argument identities that Source checks independently.
 

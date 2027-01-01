@@ -82,20 +82,23 @@ run, so do not count on it.
 
 ## Memory
 
-The least VM in which the test cell prepares the program, in steps of 16 MiB.
-Two runs gave the same, at a load of 18 to 39.
+The least VM in which the test cell prepares the program, in steps of 8 MiB,
+measured on January 1 at a load of 60 to 90. Two runs gave the same.
 
 | Tree and program | Before | Prototype |
 |---|---:|---:|
-| A prelude and an empty `main` | 144 | 192 |
-| Hello | 336 | 224 |
+| A prelude and an empty `main` | 104 | 184 |
+| Hello | 328 | 216 |
 | Sketch | 336 | 224 |
 | The compiler | 352 | 272 |
-| Home | 368 | 304 |
-| These four at once | 368 | 352 |
+| Home | 360 | 296 |
+| These four at once | 368 | 344 |
+| The compiler, in a tree of its own files alone | 184 | 240 |
 
-**The empty program needs 48 MiB more.** The prototype sizes its tables for
-the limits of a unit, and the whole-tree reader for the project.
+**The small trees need 56 and 80 MiB more.** The prototype sizes its tables for
+the limits of a unit, and the whole-tree reader for the project. The raw
+results on the branch say 144 and 192 MiB for the first row. That script never
+tried less than 144 MiB.
 
 ## With files that the program does not use
 

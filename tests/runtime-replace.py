@@ -60,14 +60,16 @@ def exercise(tmp):
 
     src = ROOT / "cell/runtime/mem.c"
     changed = tmp / "seven.c"
+    tailed = tmp / "tail.c"
     # Both comparisons obey the C contract. Only the positive result differs.
-    # The linker also accepts byte-sized read-only constants after .text.
-    changed.write_text(src.read_text().replace("? -1 : 1;", "? -1 : 7;") +
-                       "\nstatic const char tail __attribute__((used)) = 7;\n")
+    changed.write_text(src.read_text().replace("? -1 : 1;", "? -1 : 7;"))
+    # A C cell's linker also takes byte-sized read-only constants after
+    # .text. The native linker takes a runtime of instructions alone.
+    tailed.write_text(changed.read_text() + "\nstatic const char tail __attribute__((used)) = 7;\n")
     probe = "tests/fixtures/runtime-watch.c"
     a, boot = pair(probe, src)
     b, other = pair(probe, changed)
-    assert boot != other and (len(other) - 67) % 4 == 1
+    assert boot != other and (len(other) - 67) % 4 == 0
 
     def boot_offline():
         garden("boot", "offscreen=1", "service=0", "network=0", "buildport=0",
@@ -125,8 +127,9 @@ def exercise(tmp):
         garden("collect")
         listing = garden("binaries")
         assert f"pin app/peer: {second}" in listing and runtime_id in listing, listing
-        binary, runtime = pair("tests/runtime.c", changed)
-        assert runtime == other
+        binary, runtime = pair("tests/runtime.c", tailed)
+        assert runtime not in (boot, other) and (len(runtime) - 67) % 4 == 1
+        push(runtime)
         assert "exited with 0" in garden("start", "-w", "30", push(binary), "check")
         garden("unpin", "app/check")
         # A pinned G app that has never started shares the same dependency.

@@ -1,0 +1,10 @@
+# A copy would replace a file at d. Meanwhile somebody saved a file in it.
+0 look Main r0
+0 fork Anna r0
+0 save Anna d 2
+1 sync 0 0
+0 hold s0 Anna
+0 await s0 d
+1 save Anna d/a 4
+0 sync 1 0
+0 arrive s0 7

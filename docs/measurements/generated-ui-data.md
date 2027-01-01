@@ -137,8 +137,9 @@ deployment totals together.
 
 Use two fresh checkouts named `garden` and the
 [Mac build dependencies](../running.md#build-dependencies), Python 3.11+
-and HarfBuzz's `hb-shape`. Set `study` to the absolute path of this
-change's [measurement script](../../tools/ui-assets/measure.py).
+and HarfBuzz's `hb-shape`. Set `study` to the absolute path of the
+[measurement script](https://github.com/playbit/garden/blob/3763ea731/tools/ui-assets/measure.py)
+as it was at 3763ea731.
 In each checkout, from its root, run
 
 ```sh

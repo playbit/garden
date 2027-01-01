@@ -70,9 +70,8 @@ def overlay(adapter):
 def build(entry):
     folder = WORK / entry
     folder.mkdir(exist_ok=True)
-    deps = folder / 'app.deps'
     c = folder / 'app.g.c'
-    c.write_text(run(LANG, 'build', SRC, entry, deps))
+    c.write_text(run(LANG, 'build', SRC, entry))
     run('_build/app-backend', '--direct', '_build/app.env', c, folder)
     binary = folder / 'app.bin'
     reach = run(LANG, 'check', SRC, entry)
