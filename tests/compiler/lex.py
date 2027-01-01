@@ -8,8 +8,8 @@ import source
 import test
 
 BUILD = test.BUILD
-TOKENS_MAX = 3072 << 10
-SOURCE_MAX = 12 << 20
+TOKENS_MAX = 6144 << 10
+SOURCE_MAX = 24 << 20
 EDIT_MAX = SOURCE_MAX + 2 * TOKENS_MAX
 
 
