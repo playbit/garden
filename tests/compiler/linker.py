@@ -284,23 +284,21 @@ def invalid(peer, target, files, page, source, link=link):
     # less capacity may yield a truncated image.
     def sized(size):
         # Read-only data is aligned to 16 bytes, so more text moves the end
-        # in steps of 16. The namespace table after it makes up the rest:
-        # one more row is 8 bytes and three more names are 196.
-        rest = (size - len(image)) % 16
-        names = [b"notes", b"archive", b"a", b"b", b"c"][:5 if rest % 8 else 2]
-        rows = 3 if rest >= 8 else 2
-        table = struct.pack(f"<{2 + 2 * rows}I", 1 + len(names), rows, 7, 1, *[2, 2] * (rows - 1))
-        table += b"".join(name.ljust(65, b"\0") for name in names)
-        table += bytes(-len(table) % 4)
+        # in steps of 16. One more row in the namespace table is 8 bytes.
+        rows = 3 if (size - len(image)) % 16 else 2
+        table = struct.pack(f"<{2 + 2 * rows}I", 3, rows, 7, 1, *[2, 2] * (rows - 1))
+        table += b"notes".ljust(65, b"\0") + b"archive".ljust(65, b"\0") + bytes(2)
         return grow_text(files, size - len(image) - len(table) + len(spaces)), table
 
-    exact, table = sized(PROGRAM_MAX)
+    # The writable data after it has pointers, so ends are 8 bytes apart.
+    last = PROGRAM_MAX - (PROGRAM_MAX - len(image)) % 8
+    exact, table = sized(last)
     metadata = dict(spaces=table, assets=assets, program=program)
     large = link(peer, target, source, exact, page, **metadata)
-    assert len(large) == PROGRAM_MAX and large.endswith(assets + program)
+    assert len(large) == last and large.endswith(assets + program)
     assert struct.unpack_from("<Q", large, 8)[0] >= 3
     reject("invalid image size", exact, capacity=len(large) - 1, **metadata)
-    larger, table = sized(PROGRAM_MAX + 4)
+    larger, table = sized(last + 8)
     reject("invalid image size", larger, spaces=table, assets=assets, program=program)
     print(rejected, "malformed inputs rejected and namespace rows, ordered assets and interface preserved")
 
