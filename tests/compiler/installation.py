@@ -271,10 +271,11 @@ def packaged(at):
     shutil.copyfile(version, at.profile / "disk.version")
     alone = subprocess.run([resources.parent / "MacOS/garden", "boot", "network=0", other], capture_output=True, text=True,
                            env=dict(os.environ, GARDEN_PROFILE=str(at.profile)), stdin=subprocess.DEVNULL, timeout=60)
+    starter.unlink()
     log = alone.stdout + alone.stderr
     assert alone.returncode and refusal in log and "init has the installation" not in log, log[-1500:]
-    assert "fetching" not in log, log[-1500:]  # a refused root isn't a missing one
-    starter.unlink()
+    # A refused root isn't a missing one, which garden would prepare in another boot first.
+    assert "could not boot the selected root" in log, log[-1500:]
     ship(other)
     runs(boot(), other, "current")
 
