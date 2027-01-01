@@ -168,7 +168,7 @@ fn offer v int = {
 
 -- Over the composer of the branch's conversation: who gets what is written
 -- there, what an agent may do, and the same buttons as on the branch's page.
--- The agent chose its name itself, so it stands apart from Home's words.
+-- The agent chose its name itself, so it has a line of its own.
 fn permits v int = {
   use std.ui
   if !offered v then return
@@ -186,7 +186,13 @@ fn permits v int = {
     data.addtext (ref text) ", and send what they read to their makers."
   }
   ui.para text look.colors.quiet
-  ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
+  if data.agent.len > 0 && !data.same data.agent llm.AGENT then {
+    var name = buffer 64 byte
+    data.add (ref name) "Connected: "
+    data.add (ref name) data.agent
+    ui.para name look.colors.quiet
+  }
+  ui.box { row = true, w = ui.FILL, gap = 8 } {
     if held then {
       if look.button 57 "Stop Agents" false then {
         stop v
@@ -194,11 +200,6 @@ fn permits v int = {
       }
       tests.buttons v
     } else offer v
-    if data.agent.len > 0 && !data.same data.agent llm.AGENT then {
-      ui.rect { w = ui.FILL }
-      ui.label "Connected:" look.colors.quiet 11 false
-      ui.label data.agent look.colors.text 11 false
-    }
   }
 }
 
