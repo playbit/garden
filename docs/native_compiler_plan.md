@@ -1,9 +1,9 @@
 # Native G compiler
 
 **Next for [milestone 14](project.md#6-milestones-after-m0).** Retire
-G-to-C compilation for ordinary programs in the image. [Source](source-build.md)
-already runs the G compiler for development builds. Use that compiler
-in Garden for [building the image](#building-the-image-in-garden) too.
+the last users of G-to-C compilation. [Source](source-build.md) runs the
+G compiler for development builds, and [the image's programs](#building-the-image-in-garden)
+come from the same compiler.
 The end goal is [A9 D6](lang_plan.md#what-d5-and-d6-must-prove).
 On hardware I can edit Garden, rebuild it, boot it and recover from a
 bad change with just the Garden I already have.
@@ -13,8 +13,8 @@ bad change with just the Garden I already have.
 I remove the duplicate request path from [`std.fs`](../src/std/fs.g).
 I can check, share and merge the change, try Home and rebuild the
 installation. The same program that opens my projects on the installed
-system must fit in a clean image build. Today [the smaller native program
-overflows the C emitter](measurements/suspending-calls.md#one-filesystem-request-path).
+system must fit in a clean image build. The C emitter [overflowed on the
+smaller native program](measurements/suspending-calls.md#one-filesystem-request-path).
 
 For a build started outside Garden, boot a minimal Garden VM once for
 a batch. Inside Garden, use the local compiler cell. The external
@@ -105,8 +105,12 @@ explicit build and in CI.
    up to 46 built tests finished sooner on a local instance that stays up.
    [Compiling and testing in one Garden](measurements/combined-test-batch.md) did
    after an edit, by about a second here and more on another Mac. Here a
-   compiler VM that stays up between builds has most of that for a tenth
-   of the code. Do that first, with the VM bound to its compiler's digest.
+   compiler VM that stays up between builds had most of that for a tenth
+   of the code, and [`GARDEN_KEEP_COMPILER`](source-build.md#keeping-the-vm-between-builds)
+   keeps one. It [saves about a quarter of a second](measurements/kept-compiler-vm.md)
+   on a Mac that is not overloaded. Half a second of each such build is the VM
+   reading the whole source tree, which
+   [loading namespaces on demand](source-build.md#load-namespaces-on-demand) would cut.
    The entry lists the 48 tests that qualify and what an ordinary
    supervisor still lacks: a program from new bytes, a budget and fresh
    data for each test, and its output.
@@ -149,33 +153,28 @@ personal store, and no generated C. One VM compiles a batch from one tree
 and survives a failed job. The table there records
 [what still uses C](source-build.md#what-the-seed-is-made-of).
 
-### 3. Switch ordinary image programs
+### 3. Keep image programs native
 
-Build with the [batch driver](../tools/native-build.py). It supplies the
-same source records and target inputs to the same compiler code as an
-installed build. Keep the existing program names,
-dependency files, binary metadata, direct child selection, assets and
-grant checks. Regenerate manifests from the actual outputs. Test an
-offline child start after eviction and remove any remaining reliance on
-[C-only program resolution](source-build.md#where-a8g-and-g2-meet).
+The Makefile and [single-app builds](../tools/build-app.sh) compile
+[every G program](running.md#g-programs) in the build VM and publish a
+binary only when its identity, boot type and right to its one store are
+those the host checker found. It does not compare the rights to named
+stores. A program the compiler refuses fails the build.
+There is no retry through C. Give a new language feature its native
+lowering in the change that first uses it in a program.
 
-Qualify the full program set on the Mac and web profiles, including
-Home's session and drawings with the simplified filesystem. Boot the
-resulting images, exercise editing, restart and rollback, and compare
-the Pi image on hardware. Verify repeated bytes for identical compiler
-and inputs, and observable behavior across compilers. Include errors,
-concurrent waits, cancellation, ownership and recovery. Measure clean,
-unchanged and one-edit builds, peak memory, image size and time to usable
-Home. Include VM startup and transport. Compare with the current build
-and run the [500-save project open](measurements/current/record-lookup.md)
-on both services. Review regressions before changing the default.
+These still emit C. Keep each until its replacement lands:
 
-Switch the default once the clean build and these comparisons pass.
-Remove per-program C generation, Clang and LLD rules for converted G
-targets, including indirect prerequisites. Check [single-app builds](../tools/build-app.sh)
-too. Fail explicitly on an unsupported program. Never retry it through C.
-Keep the signed comparison builds and named host fixtures
-such as the [replica explorer](../tests/sim/replica_cell.c) while needed.
+| Consumer | What it needs | Owner | Goes when |
+|---|---|---|---|
+| [Probe of a replaced compiler](../tests/compiler/source.mk), `guest-control` | One program built through C to push and start | Compiler bootstrap | The emitter goes, and with it the probe's lines in the replacement test |
+| [Native comparison suites](../tests/compiler/) | C's output as the expected result | Compiler qualification | Each case states what it prints. A case then needs no second compiler |
+| [Host language suite](../lang/test.sh), [source test](../tests/sourceof.py) and [entry refusals](../tests/entry.py) | Emitted C that Clang accepts | Compiler qualification | The cases run on native G, and refusals come from `lang check` |
+| [Replica explorer](../tests/sim/replica_cell.c) | The filesystem's code on the Mac, outside a cell | Simulation | It explores in a cell, or a host build of native G exists |
+| Studies whose results are recorded: [entry-bench](../tests/entry-bench.py), [executable pages](../tools/executable-pages/), [scene compatibility](../tools/scene-compat/), [scene payload](../tools/scene-payload/), [checked scalars](../tools/checked-scalars/), [typed palette](../tools/typed-palette/), [icons](../tools/icon-study/) | Emitted C to measure | Image migration | The next change after the switch deletes them. Their measurement entries stay and name the last commit that has the tool |
+
+With the last of these the emitter goes too, as
+[listed below](#retiring-the-remaining-c-backend).
 
 ### 4. Account for coroutine memory
 
@@ -195,6 +194,22 @@ coroutine of its size until the cell ends. Machine stacks are separate
 from [data stacks](stacks.md). [Measured use](measurements/coroutine-machine-stacks.md)
 covers Home, the filesystem, networking, the compiler and a mix of one
 deep coroutine and many small ones.
+
+**Next, [remove fixed record counts](cells_plan.md#capacity-inside-one-cell).**
+The stack proof currently bounds nested drops by the numbers of Channels
+and tasks. Make cleanup iterative first. Delete the `retire_ends` and
+`app_local_drop` exceptions in the check, retain its rejection of unbounded
+recursion and size the reserve from the linked objects on each target.
+Prove the stack bound with [a parked neighbour](../tests/compiler/nested_drop.g)
+before lifting either count.
+
+Charge each `select` for its own offers. Keep them in the suspended
+caller's frame through the last use by the winning arm and cleanup of
+losers. A helper returning before suspension cannot own them. Include
+the storage in frame sizing and check the largest call path, including
+the compiler itself. Compare a coroutine without a choice, one with a
+single operation and one with the largest supported choice. Keep the
+remaining C backend as a control until retirement.
 
 ### Retiring the remaining C backend
 
@@ -223,7 +238,6 @@ Rebuilding Bedrock in G and recovering a failed kernel remain separate D6 work.
 | Can G generate useful code? | N0–N3 replace one running cell's runtime with a page compiled from its edited G bodies. |
 | Which optimizations pay? | N4 compares each pass with the unoptimized native page. |
 | Can G build the apps? | N5–N6 run Hello, the language suite and Home against the existing cell objects. |
-| Can the image build stop generating C for apps? | [Clean bootstrap](#2-boot-the-compiler-from-a-clean-checkout) and [native image qualification](#3-switch-ordinary-image-programs). |
 | Can we omit LLVM from the guest? | N7 links and runs the same corpus with the native compiler alone in a test image. |
 | Can the native backend build itself? | N8.0 reproduces the compiler executable from frozen checked input. |
 | Can G compile its own source? | N8.1–N8.6 move the front end to G and reproduce the compiler from source. |
@@ -752,9 +766,10 @@ They cover no argument, byte arrays, Channels, names, storage bindings,
 refusal cleanup and two [OpenFile](../src/tests/compiler/open_file.g)
 launches with separate grants. Sketch rejects the stale file revision
 and accepts the current one. The [typed starts](../tests/compiler/linker.py)
-repeat all four pairings with borrowed Programs, including a parameterless
-worker, a Channel received after suspension and two OpenFile launches.
-They also check refusal, target reuse, cancellation and dropping the
+use native callers and workers with borrowed Programs, including a
+parameterless worker, a Channel received after suspension and two OpenFile
+launches.
+They check refusal, target reuse, cancellation and dropping the
 last opener while a child runs.
 
 ### N7. Link flat binaries and qualify a guest build
@@ -925,7 +940,7 @@ Source graph.
 #### N8.0. Bootstrap the native backend
 
 The [checked test driver](../src/tests/compiler/guest.g) runs as an
-ordinary G program, still compiled through C. Give the seed and
+ordinary G program. Give the seed and
 both rebuilds the same checked driver input, including the backend and
 linker it reaches. Keep the C exporter outside the rebuild loop.
 
@@ -1038,10 +1053,9 @@ test before extending the path to applications.
 
 **Pass when** both checkers agree on refusals, diagnostic sites,
 stack limits and suspension points. Compare observable transfers,
-cleanup, persistence and restart behavior against N6. Run all four
-C/native pairings for [typed starts](../tests/start/typed.g), and
-[explicit preparation](../tests/compiler/preparation.py) by C and
-native launchers. Cover a suspended argument,
+cleanup, persistence and restart behavior against N6. Run the
+[typed starts](../tests/start/typed.g) and
+[explicit preparation](../tests/compiler/preparation.py). Cover a suspended argument,
 refusal, cancellation, an abandoned reply and a delayed worker start
 after collection. The target stays borrowed and each argument moves once.
 
@@ -1148,3 +1162,10 @@ paired control. These are proposed budgets. Record actual results
 and review any budget change explicitly before switching the default.
 If a criterion fails, keep the working compiler selected and isolate
 the responsible pass or dependency.
+
+**The execution budget is not met** for [Garden's own programs](measurements/native-execution.md).
+Protecting packets takes 3.5 times as long as through C and describing a
+frame of changing text twice as long. The passes of [N4](#n4-optimize-the-same-loops)
+run on the runtime's three loops only. Give them to the functions of
+programs next, then put small functions in their callers and keep small
+records in registers.

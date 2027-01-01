@@ -11,9 +11,8 @@
  *                                    report and the suspension report on
  *                                    stdout when clean (lang.md 5)
  *   lang check src tests.hello.main f  every check of build's, and what the
- *                                    program requires into the file f, as
- *                                    build writes it: its identity and the
- *                                    programs it names
+ *                                    program requires into the file f: its
+ *                                    identity and the programs it names
  *   lang check src out/ name...      that of each program named, from one
  *                                    reading of the tree: into out/name.deps
  *                                    what it requires, into out/name.err its
@@ -134,7 +133,7 @@ enum command {
 
 static int usage(void) {
     fputs(
-        "usage: lang build dir program [requirements] | "
+        "usage: lang build dir program | "
         "lang check dir [program [requirements]] | lang check dir out/ program... | "
         "lang fmt dir [file | dir/ | name] | lang full dir file | lang full dir dir/ | "
         "lang full dir name | lang hash dir name\n"
@@ -572,8 +571,7 @@ static int blob_main(const char* path) {
 }
 
 /* Write the same checked identities as the native compiler's dependency
- * export, after the program's last checks. The optional output of build and
- * check belongs to host tools alone. */
+ * export, after the program's last checks, for host tools alone. */
 static int requirements(struct checker* ck, const char* path) {
     const struct passes* p = (const void*)(ck + 1);
     FILE*                f = fopen(path, "w");
@@ -700,7 +698,7 @@ int main(int argc, char** argv) {
         return blob_main(argv[2]);
     }
     bool refs = argc == 5 && !strcmp(argv[1], "find") && !strcmp(argv[4], "--refs");
-    bool deps = argc == 5 && (!strcmp(argv[1], "build") || !strcmp(argv[1], "check"));
+    bool deps = argc == 5 && !strcmp(argv[1], "check");
     bool each =
         argc >= 5 && !strcmp(argv[1], "check") && argv[3][0] && argv[3][strlen(argv[3]) - 1] == '/';
     bool many = each || (argc >= 4 && !strcmp(argv[1], "sources"));
@@ -832,9 +830,8 @@ int main(int argc, char** argv) {
         } else if (whole) {
             status = run_tree(ck, (char*)(ck + 1), &answer);
         } else if (cmd == C_CHECK || cmd == C_BUILD) {
-            status = deps && cmd == C_CHECK
-                       ? prepare_program(ck, (char*)(ck + 1), name)
-                       : run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
+            status = deps ? prepare_program(ck, (char*)(ck + 1), name)
+                          : run_program(ck, (char*)(ck + 1), name, cmd == C_BUILD, &answer);
             if (!status && deps)
                 status = requirements(ck, argv[4]);
         } else if (cmd == C_HASH) {
