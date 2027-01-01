@@ -1,0 +1,17 @@
+# Device 2 publishes Ben on Anna, which device 0 has closed. The save of device
+# 1 there follows a file that device 0 gave back. What came from Ben can be
+# opened, and is offered first though Ben has it too.
+0 look Main r0
+0 fork Anna r0
+2 sync 0 0
+0 save Anna a 1
+1 sync 0 0
+0 close Anna
+0 collect
+1 save Anna b 2
+2 fork Ben r0
+2 save Ben c 4
+2 look Ben r1
+2 publish Anna r0 r1
+0 sync 1 0
+0 sync 2 0

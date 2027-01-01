@@ -1,0 +1,19 @@
+# Device 1 publishes Cleo on Anna, and device 0 closes both without having seen
+# that. The late save of device 2 follows what came from Cleo and a file that
+# device 0 gave back. What came from Cleo is on no other branch, so device 0
+# offers it, and not only the save that it can't open.
+0 look Main r0
+0 fork Anna r0
+0 fork Cleo r0
+1 sync 0 0
+0 save Anna a 1
+2 sync 0 0
+1 save Cleo b 2
+1 look Cleo r1
+1 publish Anna r0 r1
+2 sync 1 0
+2 save Anna c 4
+0 close Anna
+0 close Cleo
+0 collect
+0 sync 2 0
