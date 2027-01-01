@@ -113,9 +113,10 @@ fn job j ref workers.Job = {
   }
 }
 
--- Nobody compares what a test wrote with what it should write yet, so a
--- run that exits with 0 does not say that the test passed.
+-- A test passed when it exited with 0 and wrote what its source says. An
+-- exit with 0 alone does not say so.
 fn headline j ref workers.Job -> str = {
+  use std.compute
   if !workers.finished j then {
     if j.have == workers.Granted || j.have == workers.Wanted then return "Asking for a worker..."
     if j.release || j.have == workers.Over || !workers.live (ref j.worker) then return "Releasing the worker..."
@@ -125,10 +126,14 @@ fn headline j ref workers.Job -> str = {
   }
   if j.have == workers.Refused then return "No worker"
   match j.ran {
-    workers.Finished => if std.compute.passed (ref j.result) then "Ended with code 0" else match j.result.end {
-      std.compute.Exited => "Failed"
-      std.compute.Faulted => "Failed with a fault"
-      std.compute.Stopped => "Stopped before it ended"
+    workers.Finished => match j.result.end {
+      compute.Exited => if j.result.code != 0 then "Failed" else match j.result.said {
+        compute.Same => "Passed"
+        compute.Other => "Printed something else"
+        compute.Unchecked => "Ended with code 0"
+      }
+      compute.Faulted => "Failed with a fault"
+      compute.Stopped => "Stopped before it ended"
     }
     workers.Lost => "Outcome unknown"
     _ => "The test did not run"
@@ -146,7 +151,13 @@ fn explained j ref workers.Job -> buffer 128 byte = {
     compute.Expired => "Nobody answered in time. Nothing was started."
     _ => "Playbit could not provide a worker. Nothing was started."
   } else if j.ran == workers.Lost then "The test may have run. Nobody can say how it ended, so it is neither passed nor failed." else if j.ran == workers.Never || j.ran == workers.Unsent then "The worker was released before the test started." else "")
-  if j.ran == workers.Finished && j.result.end == compute.Exited && j.result.code != 0 then data.add128 (ref text) (look.num "Exit code " j.result.code)
+  if j.ran == workers.Finished && j.result.end == compute.Exited then {
+    if j.result.code != 0 then data.add128 (ref text) (look.num "Exit code " j.result.code) else match j.result.said {
+      compute.Same => { }
+      compute.Other => data.add128 (ref text) "It ended with code 0, but its source says that it prints something else."
+      compute.Unchecked => data.add128 (ref text) (if j.want.len > 0 then "Not all that it wrote is known, so it was not compared with its source." else "Its source does not say what it should print.")
+    }
+  }
   text
 }
 

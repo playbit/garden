@@ -8,7 +8,7 @@
 -- run: hello from cell
 -- run: sync: 1000000 ops in <ms> ms (CLOCK says <ms> ms): <ns> ns per round trip
 -- run: batched: 1000000 ops in <ms> ms (CLOCK says <ms> ms): <ns> ns per op
--- run: counter frequency: 24000000 Hz
+-- run: counter frequency: <n> Hz
 
 fn main = {
   write "hello from cell\n"

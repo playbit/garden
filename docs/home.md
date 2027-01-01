@@ -1852,7 +1852,7 @@ sequenceDiagram
     participant T as Tool cell
     participant S as Hosting service
     P->>K: Run Test
-    K->>K: Build the test at main's root
+    K->>K: Read the test's source and build it at main's root
     K->>K: Commit the job with its request IDs
     K->>T: Start with one compute grant
     T->>K: Acquire
@@ -1875,10 +1875,13 @@ allocation, boot, the root it was built at and the binary's hash. After a
 lost answer the keeper asks for the outcome with the same IDs under the
 same account. It never sends a launch twice. An outcome that nobody knows
 reads differently from a refusal, which says that nothing was started.
-Home reports how the test exited. It does not check what the test wrote,
-so an exit with 0 reads **Ended with code 0** and not that the test passed.
-When the service could not keep the output, the result says so and does
-not call it empty. Another account sees neither the job nor its worker,
+A job also keeps what the `-- run:` lines in the test's source say, read at
+the root that was built. **Passed** means an exit with 0 and just that
+output, without Bedrock's own lines. An exit with 0 after other output reads
+**Printed something else**. It reads **Ended with code 0** when the source
+has no such lines, or when not all of the output is known: a result holds
+the last 2 KiB, and the service can lose it. The result then says so and
+does not call it empty. Another account sees neither the job nor its worker,
 and the first one picks its job up again when it signs in.
 
 The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded

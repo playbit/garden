@@ -16,6 +16,9 @@ const SYSTEM str = "worker"
 
 const TEST str = "tests.hello.main"
 
+-- Its file, which says what it writes.
+const SOURCE str = "tests.hello"
+
 -- Granted waits for the tool to ask. What is Wanted may have reached the
 -- service. Held has a worker. Over has none any more, and Refused never had.
 type Have = enum#u32 Granted#0 | Wanted#1 | Held#2 | Over#3 | Refused#4
@@ -41,7 +44,8 @@ type Job = rec
   project arr 16 byte,
   saving Saving,
   root arr 32 byte,
-  hash arr 32 byte
+  hash arr 32 byte,
+  want buffer std.compute.OUTPUT byte
 
 -- Whether the project has the result. The job keeps it until then.
 type Saving = enum#u32 Unsaved#0 | Saved#1
@@ -392,7 +396,7 @@ fn unfit i int = {
 
 -- Home builds the test before it asks for a worker, so one that does not
 -- build costs nothing. Source gives the root that main has, and then the
--- binary at exactly that root.
+-- test's source and the binary at exactly that root.
 type Build = enum#u32 Unbuilt#0 | Needed#1 | Building#2 | Built#3 | Unbuildable#4
 
 global build Build
@@ -404,14 +408,18 @@ global root arr 32 byte
 global hash arr 32 byte
 global reason buffer 128 byte
 
+-- What the source says that the test writes, or nothing.
+global want buffer std.compute.OUTPUT byte
+
 -- The worker of the current job has the program.
 global stored bool
 
 -- A test gives Home its program, where Source has nothing to build with.
 global supplied bool
 
-fn supply bytes str = {
+fn supply bytes str, source str = {
   begun ()
+  let _ = says source
   receive bytes
   built 0 ""
   supplied = true
@@ -421,7 +429,17 @@ fn supply bytes str = {
 fn begun = {
   trim program
   trim reason
+  trim want
   build = Building
+}
+
+-- False when the source says more than a result can hold.
+fn says source str -> bool = {
+  var lines = buffer byte
+  if !versions.lines.said source (ref lines) || lines.len > std.compute.OUTPUT then return false
+  trim want
+  for b in lines { push want b }
+  true
 }
 
 fn receive bytes str = for b in bytes {
@@ -524,12 +542,14 @@ fn settle i int = {
   match l.state {
     hosting.Waiting | hosting.Pending => return
     hosting.Completed => {
+      use std.compute
       j.ran = Finished
-      j.result.end = if l.code == -1 then std.compute.Stopped else if l.code == -2 then std.compute.Faulted else std.compute.Exited
+      j.result.end = if l.code == -1 then compute.Stopped else if l.code == -2 then compute.Faulted else compute.Exited
       j.result.code = l.code
       j.result.cut = reply.cut
       j.result.lost = hosting.unlogged (ref reply)
       j.result.output = reply.output
+      j.result.said = if j.result.end != compute.Exited || j.result.cut || j.result.lost || j.want.len == 0 then compute.Unchecked else if versions.lines.same j.want reply.own then compute.Same else compute.Other
     }
     hosting.Unknown => j.ran = Lost
     hosting.Refused | hosting.Never => j.ran = Never
@@ -748,7 +768,7 @@ fn issue seen u64, project arr 16 byte -> opt std.compute.Grant = {
   if seen != generation || serving != generation || !connected || !listed || current () >= 0 || build != Built then return None
   var ids = arr 32 byte
   if !randombytes ids then return None
-  var job = Job { account = who, project = project, before = now () + MINUTES * 60000, root = root, hash = hash }
+  var job = Job { account = who, project = project, before = now () + MINUTES * 60000, root = root, hash = hash, want = want }
   std.blit job.request[0..16] ids[0..16]
   std.blit job.launch[0..16] ids[16..32]
   let slot = place ()
