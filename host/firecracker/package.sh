@@ -20,7 +20,7 @@ OUT=$B/bundle
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-python3 tools/native-build.py --tree src --out "$B/programs" tests.hello.main tests.ping.main tests.cell_stop.main sys.gateway.main
+python3 tools/native-build.py --tree src --out "$B/programs" tests.hello.main tests.ping.main tests.cell_stop.main tests.counter.main sys.gateway.main
 
 cat > "$B/root.list" <<END
 dir /dev 0755 0 0
