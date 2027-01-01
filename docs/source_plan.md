@@ -48,11 +48,10 @@ merges can produce identical inputs.
    The vector editor needs only its file grant. Keep explicit
    [Blob IDs](lang.md#blobs) exact. Test the binding before choosing
    syntax. No editable asset table or path lookup at launch.
-4. **Select.** Rebuild indexes from the pinned inputs. Preserve full
-   names, comments, order, recursive groups and exact references.
-   Materialize immutable objects as programs need them. A missing
-   dependency is unavailable. Keep installed and published objects
-   independently of the project and derived indexes.
+4. **Select.** [Load namespaces on demand](source-build.md#load-namespaces-on-demand)
+   from the pinned inputs. Materialize immutable objects as programs
+   need them. Keep installed and published objects independently of
+   the project and any temporary indexes.
 
 ### Editing a constant in one file
 
@@ -356,10 +355,37 @@ covers a draft that the new head fixes and a resolution across restart.
    Exercise a broken shared dependency, an unaffected program and an
    older pin. Keep sharing editable history separate from publishing
    a runnable program.
-2. **Then measure named builds.** Compare loading a whole tree with
-   resolving the selected name once and using the existing
-   [closure reader](../lang/share.c) for local and pinned source.
-   Verify identical bindings, diagnostics and output before combining paths.
+2. **Measure named builds** alongside the directory reader below. A
+   stored definition already has a source identity and recorded edges.
+   A directory of editable files still needs name resolution.
+
+### Measuring namespace loading
+
+Run three independent comparisons toward
+[D0](system.md#d0-one-change-through-garden-alone). Keep the
+[existing reader](source-build.md#preparing-source-in-g) as the control.
+
+| Comparison | First input | What to establish |
+|---|---|---|
+| G preparation | Existing immutable frames | Discover files on demand. Compare file-local syntax with extending one selected unit. Test alias chains, nearer names appearing or disappearing, cycles, constructors, implicit edges and [error scope](source-build.md#load-namespaces-on-demand). |
+| Project reads | One pinned filesystem revision | Supply ordinary scoped lookups and reads. Run a small root from a project beyond the current whole-tree limits without framing the project. Exercise external bindings, changed artwork, a concurrent save, a conflicted read and restart. |
+| Stored names | A ref or draft pinned once | Walk namespace entries to the selected source hash and reuse the [verified closure reader](../lang/share.c). Compare with [whole-tree reads](../apps/source.c), including missing or inconsistent records, older pins, retired builtins, persistent initializers and children. Establish which stored forms support direct lookup. |
+
+Compare canonical records, source and code hashes, requirements, diagnostics
+and executable bytes under the same compiler and target. Account for the
+intentional change to unrelated errors separately. Check Hello, Sketch,
+Home, the compiler and a full batch. Record bytes actually read, tokens
+retained at peak, peak memory and elapsed time cold, repeated and after
+an edit. Add unrelated files while holding the requested program fixed.
+Count capture and transport separately from parsing.
+
+**Remove with the last caller.** A local run should need no whole-directory
+copy, global token numbering across unrelated files or project-sized
+parser tables. Retire whole-tree reconstruction for named builds when
+verified direct lookup covers them. As directory editing replaces graph
+editing, remove the retained browse tree and its reparse and invalidation
+paths once browsing and review no longer use them. Preserve the stored
+data contract, whole-project operations and explicit transfer formats.
 
 ## Run a draft locally
 

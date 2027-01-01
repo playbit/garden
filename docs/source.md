@@ -726,8 +726,10 @@ store from boot to boot and the same tree in every Garden.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits.** A tree is read whole into the compiler (below), so the
-  compiler's limits for a source tree are the graph's:
+- **Limits.** Today's editable graph reads a tree whole into the
+  compiler. The following limits apply to that representation. The
+  [directory reader design](source-build.md#load-namespaces-on-demand)
+  lets a project exceed the parser's working set.
 
   | limit | value | why |
   |---|---|---|
