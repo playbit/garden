@@ -403,9 +403,7 @@ def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
                 prepare(Path(tmp))
                 launcher, projects, agents, *others = built.result()
             for check, program in (("home_projects", projects), ("home_agents", agents)):
-                # Without its .deps, so that run.sh does not bind the starter, which no check starts.
-                alone = shutil.copyfile(ROOT / program, Path(tmp) / (check + ".bin")).relative_to(ROOT)
-                log = subprocess.run(["./run.sh", "incognito=1", alone], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
+                log = subprocess.run(["./run.sh", "incognito=1", program], cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90).stdout
                 assert check + ": ok" in log, log[-2000:]
             programs = ["programs/sys/home/drawings/volume.g.bin", "programs/sys/home/projects.g.bin", *(p.removeprefix("_build/") for p in others),
                         "programs/sys/home/launch/starter.g.bin", "programs/sys/text_editor.g.bin", *own]

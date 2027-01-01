@@ -242,7 +242,7 @@ fn answer out ref Output, msg str -> bool = {
     return true
   }
   left = left - 1
-  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX || k == u32 gateway.MsgThreadFile && relaykind == u32 gateway.MsgThreadFiles && size >= 40 && size <= 40 + u32 gateway.THREAD_PIECE_MAX || k == u32 gateway.MsgThreadTest && relaykind == u32 gateway.MsgThreadTests && size >= 120 && size <= 120 + u32 (gateway.TEST_NAME_MAX + gateway.TEST_OUTPUT_MAX)) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
+  if whole && (k == u32 gateway.MsgThread && relaykind == u32 gateway.MsgThreads && size == 528 || k == u32 gateway.MsgThreadMessage && relaykind == u32 gateway.MsgThreadRead && size > 48 && size <= 48 + u32 gateway.THREAD_TEXT_MAX || k == u32 gateway.MsgThreadFile && relaykind == u32 gateway.MsgThreadFiles && size >= 40 && size <= 40 + u32 gateway.THREAD_PIECE_MAX || k == u32 gateway.MsgThreadTest && relaykind == u32 gateway.MsgThreadTests && size >= 128 && size <= 128 + u32 gateway.TEST_TEXTS) then emit out k msg[8..msg.len] else print "gateway: the home sent a thread answer of the wrong kind or size, dropped\n"
   true
 }
 
