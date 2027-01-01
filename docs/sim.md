@@ -435,8 +435,10 @@ Two runs of one build give the same.
   [its own tests](running.md#tests-by-subsystem).
 - **Accounts.** Devices are paired by an operator's grants. Membership, epochs
   and private contents are not here.
-- **The source of a copy.** The other project has no branches and nothing stops
-  it or changes it while it sends. Nothing is copied from a device to it.
+- **The source of a copy.** The other project has only Main, and nothing stops it
+  or changes it while it sends. Nothing is copied from a device to it.
+- **A filesystem without branches.** Each one here is a project. A copy into the
+  other kind has two checks of its own, which nothing here reaches.
 - **What a power cut leaves.** It can take the record of a save or copy and leave
   the contents, which nothing finds then.
 - **Two stories.** Nobody tells two devices different things under one name. On
