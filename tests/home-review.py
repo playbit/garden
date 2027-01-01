@@ -138,7 +138,7 @@ def scenario(shot):
     wait('"Saved"')
     select_window(garden, "My Garden")
     outline("Anna")
-    click("Review...")
+    click("Review Changes...")
     wait(f'"Weather   /   {RESULT}[^"]*"[\\s\\S]*"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=60)
     outline("Anna")
     click("Conversation")

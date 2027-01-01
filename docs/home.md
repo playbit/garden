@@ -2667,7 +2667,7 @@ says how many other runs at that revision did not pass and names the last of
 them, among the results that Home still has. Say `tests.edit.main` passed as
 run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
 page shows that one and **Another run at that version did not pass:
-tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
+tests.panel.main, Crashed**. **Review These Changes...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds
