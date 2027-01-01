@@ -306,8 +306,9 @@ let trustedLine = "cachekey=saved " + packaged + ordinaryLine
 let allowBuild = agentPath != nil && trustedLine.utf8.count < 2048
     && ProcessInfo.processInfo.environment["GARDEN_BUILD_PORT"] != "0"
 let compilerBoot = allowBuild ? CompilerBoot.prepare(kernel: kernelURL, initrd: initrdURL, line: args[3]) : nil
-// Garden.app by itself offers the device secret also without the key.
-let named = standalone != nil || compilerBoot?.lasting == true
+// Garden.app by itself names its root in every start, also without the key.
+let keyed = compilerBoot?.lasting == true
+let named = standalone != nil || keyed
 let commandLine = (compilerBoot == nil ? "" : "cachekey=saved ") + (named ? packaged : "") + ordinaryLine
 let bootLoader = VZLinuxBootLoader(kernelURL: compilerBoot?.kernel ?? kernelURL)
 bootLoader.initialRamdiskURL = compilerBoot?.initrd ?? initrdURL
@@ -518,7 +519,7 @@ do {
         unlock.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: secret.fileHandleForReading,
                                                              fileHandleForWriting: FileHandle(forWritingAtPath: "/dev/null"))
         consoleDevice.ports[9] = unlock
-        startVaultUnlock(secret.fileHandleForWriting, account: standalone.vaultAccount)
+        startVaultUnlock(secret.fileHandleForWriting, account: standalone.vaultAccount, keyed: keyed)
     } else if let path = vaultPath {
         let bridge = PortBridge(label: "vault", path: path)
         consoleDevice.ports[9] = bridge.port("garden-vault")

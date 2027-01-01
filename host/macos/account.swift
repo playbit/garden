@@ -58,7 +58,16 @@ private let vaultQueue = DispatchQueue(label: "Garden vault unlock")
 // repeats and the secret (src/sys/vault.g, host). With no secret the
 // record has none either, which tells the vault to stay locked: a vault
 // that hears nothing holds every request, and Home would never open.
-func startVaultUnlock(_ output: FileHandle, account: String?) {
+// A start that lacks the installation key never asks the Keychain: a
+// source root may then run its own Bedrock, which reads this port
+// (docs/system.md, "Approving a system on one instance").
+func startVaultUnlock(_ output: FileHandle, account: String?, keyed: Bool) {
+    let locked = Data([0, 5, 1, 0, 0, 0, 0])
+    guard keyed else {
+        FileHandle.standardError.write(Data("Garden device secret withheld (no installation key): the vault stays locked\n".utf8))
+        try? output.write(contentsOf: locked)
+        return
+    }
     vaultQueue.async {
         do throws(DeviceSecretError) {
             let secret = try deviceSecret(account: account)
@@ -67,7 +76,7 @@ func startVaultUnlock(_ output: FileHandle, account: String?) {
             let status = error.status
             let reason = SecCopyErrorMessageString(status, nil) as String? ?? "unknown error"
             FileHandle.standardError.write(Data("Garden device secret unavailable (\(status), \(reason)): the vault stays locked\n".utf8))
-            try? output.write(contentsOf: Data([0, 5, 1, 0, 0, 0, 0]))
+            try? output.write(contentsOf: locked)
         }
     }
 }
