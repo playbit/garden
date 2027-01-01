@@ -1,4 +1,4 @@
-# Raspberry Pi 5 shared foundation cold rollback
+# 2026-12-27, Raspberry Pi 5 shared foundation cold rollback
 
 Dec 27, 2026. G4, physical 8 GiB Pi 5, 4 KiB pages, Touch Display 2,
 paired Ethernet and USB KVM, EEPROM 086b83e3, Linux 7.3.10 on the

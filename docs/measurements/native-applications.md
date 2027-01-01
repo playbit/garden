@@ -1,4 +1,4 @@
-# N8.5 and N8.6 · Application builds from frozen source
+# 2026-12-22, N8.5 and N8.6, application builds from frozen source
 
 At `3db85d922`, the third stock compiler generated 42 Garden binaries
 from frozen source. Run `python3 -Bu tests/compiler/applications.py`

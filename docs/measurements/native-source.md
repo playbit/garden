@@ -1,4 +1,4 @@
-# 2026-12-22 · G compiler from stored source
+# 2026-12-22, G compiler from stored source
 
 At `018e6ca58` the compiler built from G source reproduced itself and
 compiled Home in an offline test instance with the full graph loaded.
