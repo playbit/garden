@@ -422,6 +422,7 @@ static bool tree_hold(struct tree* t, struct checker* ck) {
     }
     if (t->use_count == 0) {
         t->use_count = 1;
+        ck->executable = 0; /* as step 1 walks it, so the uses are the same after any pass */
         for (uint32_t d = 1; d < ck->def_count; d++) {
             ck->defs[d].resolved = 0;
         }
