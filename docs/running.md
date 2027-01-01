@@ -3354,7 +3354,8 @@ each vault as Garden.app does.
 [`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
 a port of its own. It loses the last message of a pairing, changes bytes on the way,
 makes many calls at once, ends a meeting to put another in its place, and has a vault
-that is slow, keeps nothing or cannot forget.
+that is slow, keeps nothing or cannot forget. Two projects also send each other a large
+save at once over a wire that stalls, and no transport may end or start over.
 
 ```sh
 ./run.sh incognito=1 _build/tests/home_link.g.bin
