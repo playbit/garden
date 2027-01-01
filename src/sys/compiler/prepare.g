@@ -58,8 +58,12 @@ type Counts = rec
 
 -- A refused file keeps its report for every root that consults it. full
 -- says that a limit of the unit was met. A fresh tree may have the room.
+-- Without frames the caller has the directory. A closure that needs more of
+-- it returns 0 with wanted, a namespace to list or to give the file of.
 type Tree = rec
   source str,
+  framed bool,
+  wanted int,
   base str,
   unit ref lex.Unit,
   text ref buffer byte,
@@ -178,17 +182,19 @@ fn supply t ref Tree, out ref buffer byte -> bool = {
   let s = t.snapshot
   let id = s.need
   s.need = 0
+  if !t.framed && (s.listing || s.spaces[id].flags & snapshot.WAITING != 0) then {
+    t.wanted = id
+    return false
+  }
   if s.spaces[id].flags & snapshot.LISTED == 0 then {
     s.spaces[id].flags = s.spaces[id].flags | snapshot.LISTED
     t.counts.listed = t.counts.listed + 1
   }
   if s.listing then return true
   if s.spaces[id].flags & snapshot.WAITING != 0 then {
-    let report = t.reports.len
-    declare t id
-    s.spaces[id].flags = snapshot.LISTED | (if t.reports.len == report then snapshot.DECLARED else snapshot.REFUSED)
-    s.spaces[id].report = report
-    if t.reports.len != report then push t.reports 0
+    let path = s.spaces[id].frame + FRAME
+    let stop = path + int (load u32 t.source (path - FRAME))
+    give t id t.source[path..stop] t.source[stop..stop + int (load u32 t.source (path - FRAME + 4))]
   }
   if s.spaces[id].flags & snapshot.REFUSED == 0 then return true
   var i = s.spaces[id].report
@@ -199,25 +205,67 @@ fn supply t ref Tree, out ref buffer byte -> bool = {
   false
 }
 
+-- The file of a namespace that is wanted, by its path in the directory.
+fn give t ref Tree, id int, path str, body str = {
+  let s = t.snapshot
+  let report = t.reports.len
+  declare t id path body
+  s.spaces[id].flags = s.spaces[id].flags & snapshot.LISTED | (if t.reports.len == report then snapshot.DECLARED else snapshot.REFUSED)
+  s.spaces[id].report = report
+  if t.reports.len != report then push t.reports 0
+}
+
+-- Whether the wanted namespace is to be listed. The caller enters what its
+-- directory holds and says so, or gives the file if this is false.
+fn listing t ref Tree -> bool = t.snapshot.listing
+
+fn listed t ref Tree = {
+  let ns = ref t.snapshot.spaces[t.wanted]
+  ns.flags = ns.flags | snapshot.LISTED
+  t.counts.listed = t.counts.listed + 1
+}
+
+-- One entry of a listed directory by its path, which for a directory ends as
+-- a file's does. What names no namespace is passed over, as no name can
+-- consult it. False if there is no more room.
+fn enter t ref Tree, path str, directory bool -> bool = {
+  let s = t.snapshot
+  if path.len < 3 || !lex.same path[path.len - 2..path.len] ".g" then return true
+  var id = 1
+  if directory || !lex.same path "prelude.g" then {
+    let start = t.text.len
+    if !namespace path t.text then return true
+    let all = t.text[0..t.text.len]
+    let word = all[start..all.len - 1]
+    id = snapshot.find s all word
+    if id == 0 then {
+      if s.space_count == s.spaces.len then return false
+      id = s.space_count
+      let parent = snapshot.find s all word[0..snapshot.above word]
+      snapshot.enter s all snapshot.Namespace { start = start, end = all.len, depth = s.spaces[parent].depth + 1, parent = parent, flags = snapshot.LISTED }
+    }
+  }
+  let ns = ref s.spaces[id]
+  ns.flags = if directory then ns.flags & (snapshot.WAITING | snapshot.DECLARED | snapshot.REFUSED) else ns.flags | snapshot.WAITING
+  true
+}
+
 -- Parse a file and declare its definitions after those of the files before
 -- it. Every token, node and definition keeps its number. What a refused
 -- file leaves is never looked up.
-fn declare t ref Tree, id int = {
+fn declare t ref Tree, id int, path str, body str = {
   let s = t.snapshot
   let u = t.unit
   let p = t.parser
   let ns = s.spaces[id]
-  let path = ns.frame + FRAME
-  let stop = path + int (load u32 t.source ns.frame)
-  let size = int (load u32 t.source (ns.frame + 4))
   let start = t.text.len
   let token = u.tokens.len
   let node = p.nodes.len
   let first = s.definitions.len
   t.counts.files = t.counts.files + 1
-  t.counts.bytes = t.counts.bytes + size
-  parse.put t.text t.source[stop..stop + size]
-  let issue = lex.scan_at u t.source[stop..stop + size] start
+  t.counts.bytes = t.counts.bytes + body.len
+  parse.put t.text body
+  let issue = lex.scan_at u body start
   if issue.len != 0 then {
     t.full = true
     parse.put t.reports issue
@@ -231,10 +279,10 @@ fn declare t ref Tree, id int = {
   p.stmt = 0
   var name = buffer byte
   parse.put name t.base
-  parse.put name t.source[path..stop]
+  parse.put name path
   let report = t.reports.len
   var parsed = parse.Input { t.text[0..t.text.len], t.unit.tokens[0..t.unit.tokens.len] }
-  let status = unit.file s parsed unit.File { ns.start, ns.end, path, stop, start, token } t.counts.files false name[0..name.len] p t.text t.reports
+  let status = unit.file s parsed unit.File { ns.start, ns.end, 0, 0, start, token } t.counts.files false name[0..name.len] p t.text t.reports
   var named = parse.Input { t.text[0..t.text.len], t.unit.tokens[0..t.unit.tokens.len] }
   for i in first..s.definitions.len {
     s.definitions[i].ns = id
@@ -254,9 +302,17 @@ fn declare t ref Tree, id int = {
 
 -- Name the files of a directory and give it to use. False when that or
 -- the prelude is refused, with the reason.
+fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = opened data true base out { tree => use_tree tree }
+
+-- Give a directory to use that the caller has, and nothing of it is known.
+fn unread base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = opened "" false base out { tree => use_tree tree }
+
+-- The namespaces of a directory whose size is not known.
+const SPACES int = 16384
+
 -- The walk notes what a builtin expects of its arguments in the types.
-fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = {
-  let count = frames data
+fn opened data str, framed bool, base str, out ref buffer byte, use_tree (fn ref Tree) -> bool = {
+  let count = if framed then frames data else SPACES
   var s = snapshot.create (count + 2) (2 * count + 1)
   var u = lex.Unit { }
   var p = parse.Parser { }
@@ -303,7 +359,7 @@ fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree) -> 
   var work = resolve.Work { }
   var output = render.Output { }
   var stack = render.Stack { }
-  var tree = Tree { source = data, base = base, unit = ref u, text = ref text, owners = owners, names = ref quiet, pending = ref waiting, reports = ref reports, scope = ref scope, bindings = ref b, snapshot = ref s, parser = ref p, types = ref table, work = ref work, output = ref output, stack = ref stack, nodes = ref nodes, edges = ref edges, objects = ref objects, data = ref bytes, members = ref members, texts = ref known, order = ref order }
+  var tree = Tree { source = data, framed = framed, base = base, unit = ref u, text = ref text, owners = owners, names = ref quiet, pending = ref waiting, reports = ref reports, scope = ref scope, bindings = ref b, snapshot = ref s, parser = ref p, types = ref table, work = ref work, output = ref output, stack = ref stack, nodes = ref nodes, edges = ref edges, objects = ref objects, data = ref bytes, members = ref members, texts = ref known, order = ref order }
   if s.spaces[1].flags & snapshot.WAITING != 0 then {
     s.need = 1
     s.listing = false
@@ -715,9 +771,17 @@ fn take t ref Tree, id u32, out ref buffer byte -> bool = {
 }
 
 -- Take the closure of a definition by its full name, for write. Returns
--- the bytes of its root and records or 0, with the reason. Records are in
+-- the bytes of its root and records or 0, with the reason or with wanted,
+-- after which to call this again. Records are in
 -- the order in which Source freezes them (lang/share.c).
 fn closure t ref Tree, root str, out ref buffer byte -> int = {
+  t.wanted = 0
+  let top = t.snapshot.spaces[1].flags
+  if !t.framed && (top & snapshot.LISTED == 0 || top & (snapshot.WAITING | snapshot.REFUSED) != 0) then {
+    t.snapshot.need = 1
+    t.snapshot.listing = top & snapshot.LISTED == 0
+    if !supply t out then return 0
+  }
   var sym = bind.Symbol { }
   loop {
     t.snapshot.need = 0

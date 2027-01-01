@@ -56,6 +56,10 @@ global folders buffer Folder
 
 global names buffer byte
 
+-- Paths that a listing showed two branches to have made. One of the files
+-- keeps the name, and the filesystem says so nowhere but in the other's.
+global rivals buffer Folder
+
 -- A session on one folder of one revision. It takes the project's root, so
 -- only who may choose a revision can call it. What it returns reaches neither
 -- another revision nor anything beside the folder.
@@ -74,6 +78,7 @@ fn grant root ref std.fs.Root, revision std.fs.Digest, folder str -> std.fs.Stat
 fn reader s std.fs.Session -> Reader = {
   trim folders
   trim names
+  trim rivals
   Reader { s = s }
 }
 
@@ -112,6 +117,35 @@ fn way r ref Reader, path str -> std.fs.Status = {
   fs.Ok
 }
 
+-- What the filesystem puts in the name of a file that lost it
+-- (sys.fs.resolver.names.conflict).
+const MARK str = " [conflict: "
+
+-- Note the path whose name this entry of the folder lost to another.
+fn rival folder str, name str = {
+  var at_ = 0
+  while at_ + MARK.len < name.len && !std.ap.equal name[at_..at_ + MARK.len] MARK { at_ = at_ + 1 }
+  if at_ + MARK.len >= name.len then return
+  var end = name.len
+  while end > 0 && name[end - 1] != 93 { end = end - 1 }
+  if end < at_ + MARK.len then return
+  let start = names.len
+  for b in folder { push names b }
+  if folder.len > 0 then push names 47
+  for b in name[0..at_] { push names b }
+  for b in name[end..name.len] { push names b }
+  push rivals Folder { start, names.len, std.fs.Conflict }
+}
+
+-- A path is contested with everything beneath it.
+fn contested path str -> bool = {
+  for c in rivals {
+    let n = c.end - c.start
+    if n <= path.len && std.ap.equal names[c.start..c.end] path[0..n] && (n == path.len || path[n] == 47) then return true
+  }
+  false
+}
+
 -- Saves that nobody merged leave a file several bodies. An ordinary read shows
 -- the last one. Equal bytes are no conflict.
 fn settled r ref Reader, file std.fs.Token, digest std.fs.Digest -> std.fs.Status = {
@@ -136,7 +170,7 @@ fn settled r ref Reader, file std.fs.Token, digest std.fs.Digest -> std.fs.Statu
 fn answer r ref Reader, q ref Ask -> Answer = {
   use std.fs
   if q.want == List then return list r q
-  let along = way r q.path
+  let along = if contested q.path then fs.Conflict else way r q.path
   if q.want == Look then r.counts.looks = r.counts.looks + 1 else r.counts.reads = r.counts.reads + 1
   if along != fs.Ok then {
     if along == fs.Missing then r.counts.absent = r.counts.absent + 1
@@ -167,6 +201,11 @@ fn answer r ref Reader, q ref Ask -> Answer = {
   a
 }
 
+fn asked r ref Reader, q Ask -> Answer = {
+  var question = q
+  answer r (ref question)
+}
+
 -- A page of a folder. The next page goes on where this one ended.
 fn list r ref Reader, q ref Ask -> Answer = {
   use std.fs
@@ -178,7 +217,7 @@ fn list r ref Reader, q ref Ask -> Answer = {
     trim r.listed
     if q.path.len > 1024 then return Answer { status = fs.Invalid }
     for b in q.path { push r.listed b }
-    let along = way r q.path
+    let along = if contested q.path then fs.Conflict else way r q.path
     if along != fs.Ok then return Answer { status = along }
     var parent = fs.any ()
     if q.path.len > 0 then {
@@ -204,6 +243,7 @@ fn list r ref Reader, q ref Ask -> Answer = {
     push page (if fs.hasblob row.info then 1 else 0)
     push page (byte row.count)
     for b in row.data[0..row.count] { push page b }
+    rival r.listed row.data[0..row.count]
     release r row.file
     n = n + 1
   }

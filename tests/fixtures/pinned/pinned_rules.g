@@ -248,6 +248,8 @@ fn conflicts s ref std.fs.Session = {
     if n > 6 && std.ap.equal name[0..6] "both [" then rivals = rivals + 1
     pos = pos + 2 + n
   }
+  let known = ask (ref l) pinned_reads.Look "both.g" 0
+  assert known.status == fs.Conflict
   print "pinned: a contested name gave " (int (u32 won.status)) " to a look, and its folder lists " rivals " rival\n"
   assert won.status == fs.Ok && rivals == 1
   let _ = finish l
@@ -342,6 +344,87 @@ fn literal s ref std.fs.Session = {
   print "pinned: a literal Blob ID is no path, and a path gives its ID without the bytes\n"
 }
 
+-- ---- with the preparer ----
+
+-- Home's own preparer on a second folder (pinned_prepare). Its program is
+-- games.pong.main, which names physics, a shader by path and another by ID.
+fn program id std.fs.Digest -> buffer 512 byte = {
+  var out = buffer 512 byte
+  for b in "const SHADE str = blob \"./art/shade.wgsl\"\n\nconst FIXED str = blob \"" { push out b }
+  for b in std.base58.encode id { push out b }
+  for b in "\"\n\nfn main = { print (physics.speed ()) SHADE.len FIXED.len \"\\n\" }\n" { push out b }
+  out
+}
+
+fn prepared revision std.fs.Digest, root str -> pinned_prepare.Outcome = pinned_prepare.pinned (granted revision "lab") root
+
+fn alike a pinned_prepare.Outcome, b pinned_prepare.Outcome, records bool, inputs bool = {
+  assert a.ok && b.ok
+  assert same a.root b.root == records && same a.inputs b.inputs == inputs
+}
+
+fn refused revision std.fs.Digest, root str, status std.fs.Status, path str = {
+  let o = prepared revision root
+  if o.ok || o.status != status || !std.ap.equal o.why path then {
+    print "pinned: " root " gave " (int (u32 o.status)) " at " o.why "\n"
+    panic "pinned: another refusal"
+  }
+}
+
+fn prepares s ref std.fs.Session, trunk ref std.fs.Session = {
+  use std.fs
+  let text = program (identity SHADE)
+  fs_client.save trunk "lab/bindings" "G1\n" 100
+  fs_client.save trunk "lab/games/pong.g" text 101
+  fs_client.save trunk "lab/physics.g" "fn speed -> int = 1\n" 102
+  fs_client.save trunk "lab/art/shade.wgsl" SHADE 103
+  fs_client.save trunk "lab/broken.g" "fn (((\n" 104
+  fs_client.save trunk "lab/uses.g" "fn main = { print (broken.x ()) \"\\n\" }\n" 105
+  let base = keep s "Lab" trunk 106
+  let was = prepared base "games.pong.main"
+  if !was.ok then print "pinned: " was.why "\n"
+  assert was.ok && was.assets == 1
+  print "pinned: prepared from " was.files " files and " was.listed " listings, " was.bytes " bytes\n"
+  -- A file that the program does not consult cannot stop it.
+  let worse = prepared base "uses.main"
+  assert !worse.ok && worse.why.len > 0
+  fs_client.save trunk "lab/art/shade.wgsl" SHADE2 107
+  alike was (prepared (keep s "Lab shader" trunk 108) "games.pong.main") false false
+  fs_client.save trunk "lab/art/shade.wgsl" SHADE 109
+  alike was (prepared (keep s "Lab back" trunk 110) "games.pong.main") true true
+  fs_client.save trunk "lab/bindings" "G1\nsys.far 00\n" 111
+  alike was (prepared (keep s "Lab bindings" trunk 112) "games.pong.main") true false
+  fs_client.save trunk "lab/bindings" "G1\n" 113
+  fs_client.save trunk "lab/games/physics.g" "fn speed -> int = 9\n" 114
+  alike was (prepared (keep s "Lab nearer" trunk 115) "games.pong.main") false false
+  alike was (prepared base "games.pong.main") true true
+  print "pinned: a shader, bindings and a nearer name each changed the next preparation alone\n"
+}
+
+-- Two branches of the same folder that nobody merged.
+fn disputed s ref std.fs.Session = {
+  use std.fs
+  var lab = fs_project_branches.view (fs_project_branches.entry s "Lab").file
+  let start = fs_project_branches.selected (ref lab)
+  let hers = fs_project_branches.fork s "Lab hers" start 120
+  let his = fs_project_branches.fork s "Lab his" start 121
+  var a = fs_project_branches.view hers.file
+  var b = fs_project_branches.view his.file
+  fs_client.save (ref a) "lab/both.g" "fn x -> int = 1\n" 122
+  fs_client.save (ref b) "lab/both.g" "fn x -> int = 2\n" 123
+  fs_client.save (ref a) "lab/names.g" "fn main = { print (both.x ()) \"\\n\" }\n" 124
+  let quiet = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
+  var named = fs_branch_merge.fork2 s "Lab named" quiet 125
+  refused (digest (ref named)) "names.main" fs.Conflict "both.g"
+  alike (prepared (kept s "Lab") "games.pong.main") (prepared (digest (ref named)) "games.pong.main") true true
+  fs_client.save (ref a) "lab/physics.g" "fn speed -> int = 3\n" 126
+  fs_client.save (ref b) "lab/physics.g" "fn speed -> int = 4\n" 127
+  let loud = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
+  var bodies = fs_branch_merge.fork2 s "Lab bodies" loud 128
+  refused (digest (ref bodies)) "games.pong.main" fs.Conflict "physics.g"
+  print "pinned: a contested name and a contested body stop only who consults them\n"
+}
+
 fn first s ref std.fs.Session = {
   let main = fs_project_branches.entry s "Main"
   var trunk = fs_project_branches.view main.file
@@ -352,6 +435,8 @@ fn first s ref std.fs.Session = {
   narrow s (ref trunk)
   canceled s
   literal s
+  prepares s (ref trunk)
+  disputed s
   fs_client.save s "done" "" 99
 }
 
@@ -368,5 +453,6 @@ fn main port wchan std.fs.Attach = {
   let _ = asked "restarted" (kept (ref s) "One")
   conflicts (ref s)
   literal (ref s)
+  assert (prepared (kept (ref s) "Lab nearer") "games.pong.main").ok
   print "pinned: second boot done\n"
 }
