@@ -2,6 +2,12 @@
 
 ## Raspberry Pi 5
 
+With the same experimental banks and a smaller shader module, the
+warm median from opening the shared desktop to first flip fell from
+1,329 to 1,209 ms. One cold boot reached the header at 7.816 s,
+Home at 8.906 s and the shortcut response at 9.119 s.
+[Jan 1, first paint](../pi5-first-paint.md)
+
 With a compressed kernel in the independent loader, one physical
 cold boot reached Garden Linux at 6.859 s and responded to Alt-Space
 at 9.537 s. Two alternating warm pairs saved 153–154 ms in firmware

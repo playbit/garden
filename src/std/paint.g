@@ -56,7 +56,11 @@
 -- Gauss-Legendre over up to three intervals, cut where the pixel is and
 -- where the curve meets the diagonal, within three and a half deviations
 -- of the pixel. A radius is cut as cover cuts it (tests.canvas).
-const SHADER str = blob "5szikx1xwSVom4nXkaNPeSUjZET7KS6LMQtyxUBx198p"
+const SHADER str = blob "HLDWrTVAkN7HjdNuK6faTBJfMrf9GE9mSW5DGz2ADSoV"
+
+-- Vertex translation and straight pixel transfers need none of the
+-- shape, shadow or outline code. Give them a small module of their own.
+const BASE str = blob "ueSyavBZGcg8Axvf9nQwTmQgvYERgmr8PbYe3TQmXPd"
 
 -- An instance as the vertex buffer holds it.
 type Instance = rec
@@ -153,6 +157,7 @@ global batch Batch
 type Renderer = rec
   device wgpu.Device,
   queue wgpu.Queue,
+  base wgpu.ShaderModule,
   pipeline wgpu.RenderPipeline,
   canvaspixel wgpu.RenderPipeline,
   solidbox wgpu.RenderPipeline,
@@ -202,12 +207,13 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
   layouts[0] = wgpu.device.createbindgrouplayout g device entries[0..2]
   let screen = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 UNIFORM, wgpu.BUFFER_UNIFORM + wgpu.BUFFER_COPY_DST }
   renderer = Renderer { format = format, device = device, queue = queue, layout = layouts[0], plan = wgpu.device.createpipelinelayout g device layouts[0..1], screen = screen, instances = wgpu.device.createbuffer g device wgpu.BufferDescriptor { u64 STAGED, wgpu.BUFFER_VERTEX + wgpu.BUFFER_COPY_DST } }
+  renderer.base = wgpu.device.createshadermodule g device BASE
   if outline.gpu.compact g then {
     renderer.pipeline = pipeline g "" "imageBox"
-    renderer.canvaspixel = pipeline g "" "canvasPixel"
+    renderer.canvaspixel = stages g renderer.base "vs" "canvasPixel" false
     renderer.contours = pipeline g "" "outlineInk"
     renderer.solidbox = pipeline g "" "solidBox"
-    renderer.interior = makepipeline g "" "fillVertex" "fillInterior" false
+    renderer.interior = stages g renderer.base "fillVertex" "fillInterior" false
   } else renderer.pipeline = pipeline g "" "fs"
   var texel = arr 8 byte
   blank = picture g 1 1 wgpu.FORMAT_RGBA16FLOAT texel
@@ -220,13 +226,20 @@ fn start g ref wgpu.Gpu, device wgpu.Device, queue wgpu.Queue, format u32 = {
 -- to the shader's shaded, which makes of it what fs makes of an
 -- instance's color: so every shape, clip, fade and border is that
 -- pipeline's too.
-fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = makepipeline g more "vs" entry false
+fn pipeline g ref wgpu.Gpu, more str, entry str -> wgpu.RenderPipeline = makepipeline g more entry false
 
-fn makepipeline g ref wgpu.Gpu, more str, vertex str, entry str, replace bool -> wgpu.RenderPipeline = {
+fn makepipeline g ref wgpu.Gpu, more str, entry str, replace bool -> wgpu.RenderPipeline = {
   var code = buffer byte
+  for c in BASE { push code c }
   for c in SHADER { push code c }
   for c in more { push code c }
   let module = outline.gpu.module g renderer.device code[0..code.len]
+  let made = stages g module "vs" entry replace
+  wgpu.shader_module.release g module
+  made
+}
+
+fn stages g ref wgpu.Gpu, module wgpu.ShaderModule, vertex str, entry str, replace bool -> wgpu.RenderPipeline = {
   var buffers = arr 1 wgpu.VertexBufferLayout
   buffers[0] = wgpu.VertexBufferLayout { u64 INSTANCE, wgpu.STEP_INSTANCE, 8 }
   var attributes = arr 8 wgpu.VertexAttribute
@@ -248,9 +261,8 @@ fn makepipeline g ref wgpu.Gpu, more str, vertex str, entry str, replace bool ->
   let over = wgpu.BlendComponent { wgpu.BLENDOP_ADD, wgpu.BLEND_ONE, wgpu.BLEND_ONE_MINUS_SRC_ALPHA }
   var targets = arr 1 wgpu.ColorTargetState
   targets[0] = wgpu.ColorTargetState { renderer.format, wgpu.COLOR_WRITE_ALL, (if replace then wgpu.BlendState { } else wgpu.BlendState { over, over }) }
-  let made = wgpu.device.createrenderpipeline g renderer.device { layout = plan, vertex = module, fragment = module } vertex buffers[0..1] attributes[0..8] entry targets[0..1]
+  let made = wgpu.device.createrenderpipeline g renderer.device { layout = plan, vertex = renderer.base, fragment = module } vertex buffers[0..1] attributes[0..8] entry targets[0..1]
   if replace then wgpu.pipeline_layout.release g plan
-  wgpu.shader_module.release g module
   made
 }
 
@@ -304,7 +316,7 @@ fn shade p wgpu.RenderPipeline, numbers arr 4 f32 = {
 -- Resolve an encoded frame into a linear display, capture or shared
 -- texture. All draws, including the pointer, are already on source.
 fn present g ref wgpu.Gpu, source Texture, view wgpu.TextureView = {
-  if renderer.present.id == 0 then renderer.present = pipeline g "" "present"
+  if renderer.present.id == 0 then renderer.present = stages g renderer.base "vs" "present" false
   let w = batch.screen.w / batch.screen.scale
   let h = batch.screen.h / batch.screen.scale
   assert batch.count == 0
@@ -514,6 +526,10 @@ fn image k Clip, b Box, source Source, group wgpu.BindGroup, dim u32 = {
 
 const BLEND str = blob "4JsamxegggCrrLSNeJMFNHJfmwBtVfWFYRo3bpcXpGDx"
 
+fn preparecopy g ref wgpu.Gpu = {
+  if renderer.copypatch.id == 0 then renderer.copypatch = stages g renderer.base "vs" "copyPatch" false
+}
+
 fn patchbounds k Clip, b Box, s Screen, x f32, y f32 -> int, int, int, int = {
   let area = cut k (edges b s.scale) s.scale 0
   if area.x1 <= area.x0 || area.y1 <= area.y0 then return 0, 0, 0, 0
@@ -538,7 +554,7 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
   let gone = batch.fade
   let left, top, width, height = patchbounds k b s x y
   if width <= 0 || height <= 0 then return
-  if renderer.copypatch.id == 0 then renderer.copypatch = pipeline g "" "copyPatch"
+  preparecopy g
   part g under.view
   let patch = target g (u32 width) (u32 height)
   let w = f32 width
@@ -557,7 +573,7 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
     q.kind = u32 BoxQuad | dim
     q.radii = b.radii
     q.border = fill
-    if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "vs" "compositeBox" true
+    if renderer.compositebox.id == 0 then renderer.compositebox = makepipeline g BLEND "compositeBox" true
     pipe = renderer.compositebox
   } else {
     q.kind = u32 ImageQuad | FLAG_ENCODED
@@ -565,14 +581,14 @@ fn blend g ref wgpu.Gpu, under Texture, k Clip, b Box, src Source, group wgpu.Bi
     let aligned = b.w == src.w && b.h == src.h && b.x == f32 (int b.x) && b.y == f32 (int b.y)
     if outline.gpu.compact g && native && aligned then {
       clip = cut k (edges b 1) 1 0
-      if renderer.compositepixel.id == 0 then renderer.compositepixel = makepipeline g BLEND "vs" "compositePixel" true
+      if renderer.compositepixel.id == 0 then renderer.compositepixel = makepipeline g BLEND "compositePixel" true
       pipe = renderer.compositepixel
     } else {
       q.stepx = src.w / b.w
       q.stepy = src.h / b.h
       q.limx1 = src.w
       q.limy1 = src.h
-      if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "vs" "composite" true
+      if renderer.composite.id == 0 then renderer.composite = makepipeline g BLEND "composite" true
       pipe = renderer.composite
     }
   }
