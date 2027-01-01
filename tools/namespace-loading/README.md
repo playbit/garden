@@ -7,7 +7,7 @@ Drop this directory if the change lands.
 | Name | Commit | What it is |
 |---|---|---|
 | base | `c53e96d40` | Main before the change. Its `src/` is the workload for both |
-| next | `f46b594a0` | The prototype |
+| next | `3981338c2` | The prototype, before main was merged into it |
 
 Both were built by the native compiler of `c53e96d40`, and both build
 with the same object bundle. Each has two images in `_build/exp/NAME/`:
