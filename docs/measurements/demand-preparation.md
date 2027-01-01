@@ -145,6 +145,9 @@ stress run found the first and a review the others.
   The whole-tree reader refused every program.
 - A directory whose `.g` files are all empty is a namespace, as in C. The
   whole-tree reader missed it.
+- In `type Q A B = cap Memory B`, B is the type's own parameter, as in C. The
+  whole-tree reader took an outer type `B` for it. No program in `src/` does
+  this.
 
 ## Ceilings left
 
