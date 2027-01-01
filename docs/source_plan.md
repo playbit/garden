@@ -437,7 +437,8 @@ it, renaming a function and asking who calls it keep working on a 2 GiB
 machine. The tree is never too large because of the code in its functions.
 
 [Loading on demand](source-build.md#load-namespaces-on-demand) lets one
-program run from a tree of any size, and [a prototype does it](#g-preparation-measured).
+program run from a tree of any size. [The G preparer](source-build.md#preparing-source-in-g)
+does it for builds outside Garden.
 Some operations must still visit every file: an import, an edit,
 `find --refs`, a merge, a whole check. Today each of them [holds the whole tree at once](source.md#a-write-is-an-import) as
 tokens and syntax, which is what the [tree limits](source.md#4-the-graph)
@@ -535,11 +536,11 @@ each step, with their peak memory, on `src/` and on the four copies. An
 import parses every file twice. Accept that cost if the time an edit takes
 goes down.
 
-Share the first pass with [loading on demand](#g-preparation-measured) where
-it fits. That prototype keeps each file it reads whole, bodies included, which
-is 603,949 tokens for Home and all 1.7 million for a batch. The
-[G reader](source-build.md#preparing-source-in-g) holds the whole tree too,
-so the build outside Garden needs step 1 as well.
+Share the first pass with [loading on demand](source-build.md#load-namespaces-on-demand)
+where it fits. The [G preparer](source-build.md#preparing-source-in-g) keeps each
+file it reads whole, bodies included, which is 603,949 tokens for Home. Its
+limits hold for what one program consults, since a batch starts a fresh unit
+when one is full. The framed capture of the tree still has to fit.
 
 **To decide before step 1.** Source reads with the C front end and the
 build with the G one. Building step 1 in both keeps one behavior and costs
