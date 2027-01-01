@@ -477,12 +477,14 @@ fn edit pane ref Browser, action Action, name str = {
   std.ui.again ()
 }
 
--- A paste into the prompt goes in whole or, when it is too large, not at all.
+-- A paste into the prompt goes in whole or not at all. The field drops line
+-- ends, so they take no room.
 fn pasted pane ref Browser, text str, large bool = {
   let f = ref pane.field
-  let selected = look.max f.anchor f.caret - look.min f.anchor f.caret
+  var n = f.len - (look.max f.anchor f.caret - look.min f.anchor f.caret)
+  for b in text { if b != 10 && b != 13 then n = n + 1 }
   trim pane.note
-  if large || text.len > pane.input.len - 1 - f.len + selected || !std.ui.paste f pane.input text then data.add128 (ref pane.note) (if pane.editing == NewTalk then "That is too long for the first message. Start with less, and add the rest in the conversation." else "That is too long to paste here.")
+  if large || n > pane.input.len - 1 then data.add128 (ref pane.note) (if pane.editing == NewTalk then "That is too long for the first message. Start with less, and add the rest in the conversation." else "That is too long to paste here.") else if !std.ui.paste f pane.input text then data.add128 (ref pane.note) "This text has characters that cannot be pasted here."
   std.ui.again ()
 }
 

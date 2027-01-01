@@ -930,7 +930,7 @@ fn busy v int -> bool = {
 }
 
 fn warning action files.Action, v int -> str = match action {
-  files.NewTalk => if !local v then "It gets a branch of its own, named after your first words. Everyone who has this project sees that name." else if unsaved v then "It gets a branch of its own, from the last save here. Text not saved yet stays in its window." else "It gets a branch of its own, so what is here stays as it is until a review puts the change in."
+  files.NewTalk => if !local v && unsaved v then "It gets a branch of its own, named after your first words. Everyone who has this project sees that name. Text not saved yet stays in its window." else if !local v then "It gets a branch of its own, named after your first words. Everyone who has this project sees that name." else if unsaved v then "It gets a branch of its own, from the last save here. Text not saved yet stays in its window." else "It gets a branch of its own, so what is here stays as it is until a review puts the change in."
   files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
   files.KeepVersion => if local v then "It becomes this file's text. The other versions stay in the project's history." else "It becomes this file for everyone who has this project. The other versions stay in the project's history."
   files.ShareProject => "That Garden can then have this whole project with its history, and change everything in it."
@@ -1074,10 +1074,14 @@ fn answered i int, status std.fs.Status, made int = {
   ui.again ()
   let waited = pane.ticket == p.ticket && pane.editing != files.Browse
   let words = p.words
+  trim p.words
   let v = if made == 0 then -1 else views.find { filesystem = p.filesystem, branch = made }
   if words.len > 0 && status == fs.Ok && v > 0 then home.work.begin v words waited
-  if !waited then return
-  if words.len > 0 && status == fs.Occupied then return tell pane "Another branch got this name first. Press Start again."
+  if !waited then {
+    if words.len > 0 && status == fs.Ok && v < 0 then launch.note p.window "The branch was made, but its first message was not kept."
+    return
+  }
+  if words.len > 0 && status == fs.Occupied then return tell pane "This project has that name already. Press Start again, or begin with other words."
   if status == fs.Full && made != 0 && (pane.editing == files.NewBranch || pane.editing == files.NewTalk) then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
   if status == fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
   let chose = pane.editing == files.KeepVersion

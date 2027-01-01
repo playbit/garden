@@ -85,7 +85,7 @@ fn says r ref Row -> buffer 128 byte = {
     Decide => data.add128 (ref out) "Asks you to review its changes"
     Finish => data.add128 (ref out) "Your review is not finished"
     Grant => data.add128 (ref out) "Your message waits. Agents cannot open this branch"
-    Nothing => if r.thread < 0 then data.add128 (ref out) "No messages yet" else if data.activity[r.thread].len > 0 then data.add128 (ref out) data.activity[r.thread] else if data.waiting r.thread > 0 then data.add128 (ref out) "Waiting for an agent" else if r.last >= 0 then {
+    Nothing => if r.thread < 0 then data.add128 (ref out) "No messages yet" else if data.activity[r.thread].len > 0 then data.add128 (ref out) data.activity[r.thread] else if data.waiting r.thread > 0 && agents.allowed r.view then data.add128 (ref out) "Waiting for an agent" else if r.last >= 0 then {
       data.add128 (ref out) (if data.messages[r.last].who == data.Person then "You" else data.messages[r.last].author)
       data.add128 (ref out) ": "
       let text = data.text r.last
