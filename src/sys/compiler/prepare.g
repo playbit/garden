@@ -463,7 +463,8 @@ fn parameter p ref parse.Parser, source ref parse.Input, decl parse.Node, n pars
 -- and through those the types they name. Bind them first. Names in a body
 -- wait for its own walk, which knows its use directives. A definition is
 -- seeded for good once nothing is unknown, and until then once in each
--- attempt.
+-- attempt. What an earlier attempt took a type for may have been a guess,
+-- so forget it first.
 fn seed t ref Tree, owner u32 = {
   let root = int owner - 1
   if t.nodes[root].seed < 0 || t.nodes[root].seed == t.seeding then return
@@ -499,7 +500,6 @@ fn seed t ref Tree, owner u32 = {
       if n.kind != parse.NamedType || int n.token >= limit then continue
       if id == kind && n.a == 0 && t.unit.tokens[int n.token - 1].kind != lex.Full then continue
       if first.kind == parse.Type && parameter p source first n then continue
-      -- An earlier attempt may have left a guess here.
       r.refs[int n.token] = 0
       t.owners[int n.token] = 0
       t.names.owner = 0
@@ -515,7 +515,9 @@ fn seed t ref Tree, owner u32 = {
   r.current = current
   r.count = count
   r.imports = imports
-  if t.snapshot.need == 0 then { for i in 0..top { t.nodes[int t.pending[i]].seed = -1 } } else if certain then t.stuck = owner
+  if t.snapshot.need == 0 then {
+    for i in 0..top { t.nodes[int t.pending[i]].seed = -1 }
+  } else if certain then t.stuck = owner
 }
 
 -- Write a definition once every name in it is known. A walk that wants
@@ -555,7 +557,7 @@ fn clean t ref Tree, i int = {
 
 -- Bind the names of one definition, then write its text and its edges. An
 -- unresolved name stays as written, for the compiler to judge.
--- The rest is a guess then, and nothing that it finds is kept.
+-- Once a namespace is wanted the rest of the walk only finds others.
 fn attempt t ref Tree, i int, out ref buffer byte -> bool = {
   if t.nodes[i].dirty then clean t i
   t.nodes[i].dirty = true
