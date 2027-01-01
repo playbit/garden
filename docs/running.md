@@ -170,6 +170,9 @@ already is waited for. [Time and CPU](measurements/current/many-worktrees.md)
   checks took ten times as long, and an equal check elsewhere waits for them. zsh
   adds 5 to what `&` starts. Put `unsetopt bg_nice` before the `&`, in each zsh
   script on the way.
+- To cancel a build, interrupt its `gmake` or send it a TERM. The replica checks
+  end with it, and an equal check that waited elsewhere then runs. After
+  `kill -9`, `lang/test.sh` goes on to its end.
 - To run a check again that has passed, remove its stamp and turn the
   [shared programs](source-build.md#programs-shared-between-worktrees) off:
   `rm _build/replicas.ok; GARDEN_PROGRAM_CACHE= gmake _build/replicas.ok`.

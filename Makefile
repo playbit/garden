@@ -380,8 +380,8 @@ $(B)/replicas.ok: $(wildcard tests/sim/replicas/*.txt)
 $(B)/replicas-small.ok: $(wildcard tests/sim/replicas/small/*.txt)
 $(REPLICAS:=.ok): %.ok: % tools/check-once.py tools/program_cache.py
 	@echo "test $<"
-	@python3 -B tools/check-once.py $< check $(filter %.txt,$^) > $<.log || { cat $<.log; exit 1; }
-	@python3 -B tools/check-once.py $< explore 1 1250 > $<.log || { cat $<.log; exit 1; }
+	@python3 -B tools/check-once.py $$PPID $< check $(filter %.txt,$^) > $<.log || { cat $<.log; exit 1; }
+	@python3 -B tools/check-once.py $$PPID $< explore 1 1250 > $<.log || { cat $<.log; exit 1; }
 	@touch $@
 
 $(B)/ostoretest.ok: $(B)/ostoretest

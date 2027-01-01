@@ -4020,8 +4020,13 @@ static void prologue(void) {
     }
 }
 
+/* The explorer that a worker belongs to. 0 in the explorer itself. */
+static pid_t explorer;
+
 /* With a maker the scenario is empty, and is made as it runs. */
 static bool execute(struct scenario* s, struct maker* m) {
+    if (explorer && getppid() != explorer)
+        _exit(1); /* it was killed, and nobody reads the rest */
     failure[0] = 0;
     plain = m ? (s->plain = m->plain) : s->plain;
     reset();
@@ -4287,9 +4292,10 @@ static int explore(struct share w) {
     mkdir(w.out, 0777);
     clock_gettime(CLOCK_MONOTONIC, &a);
     fflush(NULL); /* or each process says it again */
-    pid_t part[PARTS_MAX];
+    pid_t part[PARTS_MAX], self = getpid();
     for (w.part = 0; w.part < w.parts; w.part++)
         if ((part[w.part] = fork()) == 0) {
+            explorer = self;
             for (int i = 0; i <= OTHER; i++) /* stores of its own */
                 replica[i].d = mmap(
                     NULL,

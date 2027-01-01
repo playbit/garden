@@ -34,8 +34,8 @@ class Trees:
             (tree / "scenario").write_text("one")
         self.a, self.b = tmp / "a", tmp / "b"
 
-    def start(self, tree, *words, **env):
-        return subprocess.Popen([sys.executable, "-B", TOOL, "./program", *(words or ("check", "scenario"))], cwd=tree,
+    def start(self, tree, *words, build=os.getpid(), **env):
+        return subprocess.Popen([sys.executable, "-B", TOOL, str(build), "./program", *(words or ("check", "scenario"))], cwd=tree,
                                 env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
     def run(self, tree, *words, status=0, **env):
@@ -123,6 +123,33 @@ def stopped(t):
         shutil.rmtree(t.env["GARDEN_PROGRAM_CACHE"])
 
 
+def canceled(t):
+    """A check ends with its build, whether it runs or waits for another. The
+    shell between the two does not."""
+    builds = [subprocess.Popen(["sleep", "60"]) for _ in range(2)]
+    t.hold.touch()
+    first = t.start(t.a, build=builds[0].pid)
+    t.until(1)
+    second = t.start(t.b, build=builds[1].pid)
+    assert "waits" in second.stderr.readline()
+    for build, check in zip(reversed(builds), (second, first)):
+        assert check.poll() is None
+        build.kill()  # not reaped yet, as by a busy parent
+        check.wait(timeout=30)
+        assert check.returncode == 128 + signal.SIGTERM, check.returncode
+        build.wait()
+    try:
+        os.kill(int(t.ran.read_text()), 0)
+        raise AssertionError("the program outlived its build")
+    except ProcessLookupError:
+        pass
+    t.start(t.a, build=builds[0].pid).wait(timeout=30)  # a build that is gone
+    t.hold.unlink()
+    t.ran.unlink()
+    t.run(t.b)
+    assert t.runs() == 1, "a canceled check left a pass or its lock"
+
+
 def ignored(t):
     """A signal that the build was started to ignore ends nothing."""
     for end in (signal.SIGHUP, signal.SIGINT):
@@ -154,7 +181,7 @@ def edited(t):
 
 
 if __name__ == "__main__":
-    for case in (reused, failed, together, stopped, ignored, edited):
+    for case in (reused, failed, together, stopped, canceled, ignored, edited):
         with tempfile.TemporaryDirectory() as tmp:
             case(Trees(Path(tmp)))
     print("check-once: ok")
