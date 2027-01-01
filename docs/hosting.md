@@ -243,8 +243,8 @@ last lines, 8 KiB at most. It is kept for `retain` seconds after the end. **A
 completed launch without `OUTPUT` lost it.** One that printed nothing has an
 `OUTPUT` without text. The exit code is certain in both. An output is lost when
 
-- another cell gets the slot of the program before the output is read, which can
-  happen when several programs run or when one leaves a child that starts another,
+- others took the slot of the program and those of 32 more that ended, before
+  any of these logs was read,
 - the guest ends or does not answer in the 10 seconds after the program ended,
 - or nobody asked within `retain` seconds.
 
