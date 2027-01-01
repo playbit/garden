@@ -153,6 +153,10 @@ def regressions():
                          "fn c -> int = true\nfn main = { }", "", False),
         ("turn_named", "fn a -> int = { let _ = d 1; print K; true }\nfn b -> int = true\nconst K int = nope\n"
                        "fn d x Nope -> int = 1\nfn main = { }", "", False),
+        # An unresolved name in a body of one expression leaves the function to its own turn, not its caller's.
+        ("turn_own", "fn a -> int = nope\nfn b -> int = true\nfn c = print (a ())\nfn main = { }", "", False),
+        ("turn_global", "fn a = print nope\nglobal g int = a ()\nfn b -> int = true\nfn main = { }", "", False),
+        ("turn_unchecked", "fn a = nope (prog b)\nfn b = nope", "", False),
         # What is wrong in a definition is told whatever is wrong with its name, but not what follows from it.
         ("twice_body", "fn f = { }\nfn f -> int = true\nfn g -> int = true\nfn main = { }", "", False),
         ("no_body_type", "fn f x Missing\nfn g x (B int int) -> int\ntype B A = rec x A\nfn h -> int = true\nfn main = { }", "", False),
@@ -160,6 +164,10 @@ def regressions():
                         "type R = rec y int, y int\nfn h -> int = true\nfn main = { }", "", False),
         ("twice_parts_file", "fn f a int, a int -> int = nope\nfn g -> int = f 1 2\ntype P T T = rec x T, x Nope\n"
                              "type R = rec y int, y int\nfn h -> int = true\nfn main = { }", None, False),
+        ("twice_variant", "type E = enum A x int, x int | B\ntype J = rec a Nope\nfn g -> int = true\nfn main = { }", "", False),
+        ("twice_apart", "fn f x int, x int = { }\ntype P A A = rec x A\nfn main = { }", None, False),
+        ("constants_used", "const B int = nope\nconst C int = 5B\nconst G int = 5f\nconst S int = 5S\nglobal g9 arr B int\n"
+                           "fn f -> int = 5B\nfn g -> int = 5G + 5C\nfn h x int -> int = match x { B => 1; _ => 2 }\nfn main = { }", "", False),
         ("constants", "const A int = 1 + B\nconst B int = 1 + C\nconst C int = nope\nfn main = { print A }", "", False),
         # Roots say what storage and references do wrong, one at a time, also where a use follows from it.
         ("roots", "fn maybe -> opt wchan int = None\nfn a = { let v = match maybe () { None => 0; _ => 2 }; print v }\n"
@@ -167,6 +175,8 @@ def regressions():
         ("roots_main", "fn maybe -> opt wchan int = None\nfn a = { let v = match maybe () { None => 0; _ => 2 }; print v }\n"
                        "fn grab m cap Memory = { let n = m; let k = m; drop n; drop k }\nfn main m cap Memory = grab m", "", False),
         ("call_statement", "fn f = { let a = 1; print a; g () }\nfn g = f ()\nfn main = { }", "", False),
+        ("call_cell", "fn a w wchan int = { print 1; b w; let w2, r = channel int 1; let c = spawn cell b w2; print 1 }\n"
+                      "fn b w wchan int = a w\nfn main = { }", "", False),
         ("unused_result", "fn f -> int = { let a = 1; true }\nfn main = { }", "", False),
         ("builtin_unit", "fn f -> int = 5push\nfn g -> int = 5int\nfn h -> int = 5monotime\nfn main = { }", "", False),
         ("dotted", "", "", False),

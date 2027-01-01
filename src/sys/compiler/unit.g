@@ -2080,14 +2080,39 @@ fn caused diagnostics slice types.Issue, item types.Issue -> bool = {
   false
 }
 
+const REFUSED byte = 1
+const TAINTED byte = 2
+
+-- Mark each refused constant, and each definition that names one. A report
+-- that a value there is no constant follows from that.
+fn follow_constants diagnostics slice types.Issue, tree ref types.Source, marks ref buffer byte = {
+  var any = false
+  for item in diagnostics { if item.code == 10 || item.code == 8 then any = true }
+  if !any then return
+  for _ in tree.definitions { push marks 0 }
+  for item in diagnostics {
+    if item.member == types.NO_MEMBER then continue
+    if tree.nodes[int tree.definitions[int item.member].node].kind == parse.Constant then marks[int item.member] = REFUSED
+  }
+  for i in 0..tree.input.tokens.len {
+    let target = tree.refs[i]
+    if target == 0 || target >= 0x80000000 then continue
+    let named = types.member tree.definitions (target - 1)
+    if marks[named] & REFUSED == 0 then continue
+    let user = types.member tree.definitions (u32 i)
+    if user != named then marks[user] = marks[user] | TAINTED
+  }
+}
+
 -- Whether the report repeats another: on a body whose signature was refused,
--- on a use of what is defined twice, or on a constant made from a refused one.
-fn echoes diagnostics slice types.Issue, tree ref types.Source, item types.Issue -> bool = {
+-- on a use of what is defined twice, or on a use of a refused constant.
+fn echoes diagnostics slice types.Issue, tree ref types.Source, marks slice byte, item types.Issue -> bool = {
   if item.member == types.NO_MEMBER then return false
   let message = item.message[0..item.message.len]
-  if item.code != 0 && (lex.same message "duplicate parameter" || lex.same message "duplicate field name") then {
+  let parameter = lex.same message "duplicate parameter"
+  if item.code != 0 && (parameter || lex.same message "duplicate field name") then {
     for other in diagnostics {
-      if other.code == 0 && other.expected == 0 && other.statement == 0 then return true
+      if other.code == 0 && other.expected == 0 && other.statement == 0 && (parameter || other.member == item.member) then return true
     }
   }
   let d = tree.definitions[int item.member]
@@ -2097,15 +2122,14 @@ fn echoes diagnostics slice types.Issue, tree ref types.Source, item types.Issue
       if other.member == item.member && other.statement == 0 && (other.code == 0 || other.code == 5) then return true
     }
   }
-  if decl.kind != parse.Constant || !lex.same message "expected a scalar constant" && !lex.same message "expected an integer constant" && !(lex.same message "a unit must follow a number" && item.subject == 0) then return false
-  for other in diagnostics {
-    if other.member == item.member || other.member == types.NO_MEMBER then continue
-    let used = tree.definitions[int other.member]
-    if tree.nodes[int used.node].kind != parse.Constant then continue
-    for i in 0..tree.input.tokens.len {
-      if tree.refs[i] == u32 used.token + 1 && types.member tree.definitions (u32 i) == int item.member then return true
-    }
-  }
+  if item.code != 10 && item.code != 8 || marks.len == 0 then return false
+  if !lex.same message "expected a scalar constant" && !lex.same message "expected an integer constant" && !lex.same message "a unit must follow a number" && !lex.same message "expected a numeric unit" && !lex.same message "invalid count" then return false
+  if item.subject == 0 then return marks[int item.member] & TAINTED != 0
+  let target = tree.refs[int item.subject]
+  if target == 0 || target >= 0x80000000 then return false
+  let named = types.member tree.definitions (target - 1)
+  if named != int item.member then return marks[named] & REFUSED != 0
+  for other in diagnostics { if other.code == 17 && other.member == item.member then return true }
   false
 }
 
@@ -2150,10 +2174,12 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       turns[j] = now
     }
   }
+  var marks = buffer byte
+  follow_constants diagnostics[0..diagnostics.len] tree marks
   var cycle = buffer byte
   for i in 0..diagnostics.len {
     let item = diagnostics[i]
-    if caused diagnostics[0..diagnostics.len] item || echoes diagnostics[0..diagnostics.len] tree item then continue
+    if caused diagnostics[0..diagnostics.len] item || echoes diagnostics[0..diagnostics.len] tree marks[0..marks.len] item then continue
     if item.code == 0 then {
       parse.put out names.messages[int item.subject..int item.actual]
       continue
@@ -2350,9 +2376,16 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       if decl.kind == parse.Type then duplicate_parameters out tree d decl.b "parameter "
       if out.len > start && (mode == Whole || mode == Declarations) then covered[i] = false
       var twice = buffer byte
-      if decl.kind == parse.Function then duplicate_parameters twice tree d decl.a "parameter " else if p.nodes[int decl.a].kind == parse.Record then duplicate_parameters twice tree d p.nodes[int decl.a].a "field "
+      let body = if decl.kind == parse.Type then p.nodes[int decl.a] else parse.Node { }
+      if decl.kind == parse.Function then duplicate_parameters twice tree d decl.a "parameter " else if body.kind == parse.Record then duplicate_parameters twice tree d body.a "field " else if body.kind == parse.Enumeration then {
+        var variant = body.a
+        while variant != 0 {
+          duplicate_parameters twice tree d p.nodes[int variant].a "field "
+          variant = p.nodes[int variant].next
+        }
+      }
       if twice.len != 0 then {
-        if standalone then {
+        if standalone && (mode == Declarations || previous_errors == 0) then {
           let begin = names.messages.len
           parse.put names.messages twice[0..twice.len]
           let refusal = types.Issue { member = u32 i, subject = u32 begin, actual = u32 names.messages.len }
