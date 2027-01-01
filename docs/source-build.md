@@ -232,6 +232,46 @@ silence for a minute longer than a job's deadline. The driver checks only
 sizes. Its caller admits each binary against the checked program, as Source
 does.
 
+### Keeping the VM between builds
+
+With `GARDEN_KEEP_COMPILER=1`, [`tools/programs.py`](../tools/programs.py) leaves its VM
+up, and the next build with that setting compiles in it. This
+[saves the start of a VM](measurements/kept-compiler-vm.md) for each build after
+the first. Every batch still brings its whole source tree and target inputs, and
+every program compiles in a cell of its own. Nothing of one batch is left for the next.
+
+```sh
+export GARDEN_KEEP_COMPILER=1
+```
+
+```mermaid
+flowchart TD
+    B["Build"] --> L{"Is another build<br/>using the kept VM?"}
+    L -->|yes| O["A VM for this build alone"]
+    L -->|no| D{"Was it made of this<br/>image, kernel, runner,<br/>driver and size?"}
+    D -->|no, or it has ended| N["End it, start one"]
+    D -->|yes| S["Send the tree and the names"]
+    N --> S
+    S -->|"every program built"| K["Keep it, ten minutes at most"]
+    S -->|"one refused, a failure,<br/>or the build is killed"| E["It ends"]
+```
+
+- **There is one** for each person, which all worktrees use in turn. Its record is the file
+  `vm` in the directory of the [shared programs](#programs-shared-between-worktrees), so
+  there is none without that directory. A lock on the record is held by the build that
+  uses the VM.
+- **The compiler is this checkout's.** The record holds a digest of all that the VM
+  was started from. A VM with any other digest is ended and replaced. So two worktrees with
+  different compilers that build in turn gain nothing.
+- **A refusal ends the VM.** A cell that ran out of memory looks like one with a fault,
+  and only the console of a VM that has ended tells them apart.
+  `lang check` has refused most wrong programs before the VM sees them.
+- **A build that is killed** takes the VM with it, as without this setting.
+- **Left alone**, the VM ends ten minutes after its last batch. It holds half a GiB to one
+  GiB until then.
+
+`tools/native-build.py --keep FILE` does the same with a record of your own.
+
 ### What determines a result
 
 The same files under the tree and the same tools give the same bytes. The path

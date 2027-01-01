@@ -1,8 +1,9 @@
--- The first cell of the compiler image. One host connection sends the
--- target, the support objects and a source directory once, then the
--- names of the programs. One cell reads the directory and prepares the
--- records of each. Each program compiles in a fresh cell. One that fails,
--- faults or passes its deadline costs only its own answer.
+-- The first cell of the compiler image. The host sends the target, the
+-- support objects and a source directory once, then the names of the
+-- programs. One cell reads the directory and prepares the records of each.
+-- Each program compiles in a fresh cell. One that fails, faults or passes
+-- its deadline costs only its own answer. A host that keeps the machine can
+-- send another batch later, which shares nothing with the one before.
 type Input = rec rx rchan arr byte, pos int, pending arr byte
 
 -- The records of one program, and the target and objects that every
@@ -15,6 +16,13 @@ type Tree = rec input cap Memory, base int, length int
 -- The support is a native_request header (apps/source_native.h), then
 -- the page and objects whose sizes it gives.
 const HEADER int = 104
+
+-- What the host says after a batch: E to end, or K that it has another.
+const LAST byte = 69
+const NEXT byte = 75
+
+-- How long the machine waits for that. One that was kept ends by itself.
+const IDLE Duration = 600sec
 
 -- A program's full name is the first size bytes.
 type Name = rec id u32, size int, bytes arr 584 byte
@@ -193,9 +201,35 @@ fn writer answers rchan Answer, tx wchan arr byte = {
   put tx header
 }
 
+-- Whether the host has another batch. The runner drops what is still in the
+-- port when the machine stops, so this also waits until the host has read
+-- the last record.
+fn another p ref Input -> bool = {
+  if p.pos == p.pending.len then {
+    let said = select {
+      recv p.rx bytes => bytes
+      until (monotime () + IDLE) => None
+    }
+    if let bytes = said then p.pending = bytes else return false
+    p.pos = 0
+  }
+  var word = arr 1 byte
+  read p word
+  assert word[0] == LAST || word[0] == NEXT
+  word[0] == NEXT
+}
+
 fn main startup cap Mailbox = {
   let tx, rx = std.mailbox.split arr byte startup
   var stream = Input { rx = rx }
+  loop {
+    serve stream (clone tx)
+    if !another stream then break
+  }
+  print "batch: done\n"
+}
+
+fn serve stream ref Input, tx wchan arr byte = {
   try send tx (copy "S")
   var header = arr 20 byte
   read stream header
@@ -236,8 +270,4 @@ fn main startup cap Mailbox = {
   if let code = status then assert code == 0 else panic "the source reader failed"
   let _ = await forwarded
   let _ = await done
-  -- The runner drops what is still in the port when the machine stops.
-  -- Wait until the host has read the last record.
-  read stream header[0..1]
-  print "batch: done\n"
 }
