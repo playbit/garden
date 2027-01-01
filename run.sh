@@ -151,7 +151,7 @@ if [ -z "$roles" ]; then
             child=${row#*:/garden/}
             needs=$(_build/garden --binary-needs-resources "$child")
             [ "$needs" = 0 ] || {
-              echo "$0: $arg can start $child, which has blobs. Name a role, such as fs= (docs/running.md, Bare starts)" >&2
+              echo "$0: $arg can start $child, which has blobs. Name a role, such as fs=, and each worker the run starts with progN= (docs/running.md, Bare starts)" >&2
               exit 1
             }
           done
