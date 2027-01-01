@@ -1067,7 +1067,7 @@ same "prog: text of the holder" "$(text_of hash_prog_a app.starter)" "$(text_of 
 differ "prog: code of the program" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_b app.worker)"
 same "prog: a program a prog names or none" "$(code_of hash_prog_a app.worker)" "$(code_of hash_prog_a lib.worker)"
 
-"$lang" build lang/test/hash_prog_a app.starter "$OUT/starter.deps" > "$OUT/starter.c"
+"$lang" check lang/test/hash_prog_a app.starter "$OUT/starter.deps"
 same "prog: checked root" "$(code_of hash_prog_a app.starter)" "$(cut -d' ' -f1 "$OUT/starter.deps" | head -1)"
 same "prog: one direct requirement per definition" \
   "prog $(code_of hash_prog_a app.worker) app.worker
@@ -1084,7 +1084,7 @@ fn dynamic target prog int = {
   let _ = spawn prog target 17
 }
 EOF
-"$lang" build "$OUT/requirements" app.dynamic "$OUT/dynamic.deps" > /dev/null
+"$lang" check "$OUT/requirements" app.dynamic "$OUT/dynamic.deps"
 same "prog: helper and alias share one edge, dynamic opener adds none" \
   "prog $(code_of hash_prog_a app.worker) app.worker" "$(tail -n +2 "$OUT/dynamic.deps")"
 
@@ -1213,7 +1213,7 @@ done < lang/test/cursor.txt
 # The protocol: a text longer than a unit holds is refused and the next
 # request is answered; a line that is no length and a newline ends the
 # process with status 2.
-oversized=$(((12288 + 2 * 3072) * 1024 + 1)) # EDIT_BYTES_MAX + 1
+oversized=$(((24576 + 2 * 6144) * 1024 + 1)) # EDIT_BYTES_MAX + 1
 got=$({
   printf '8\nfn f = 1'
   printf '%s\n' "$oversized"

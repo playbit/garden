@@ -18,7 +18,8 @@ on one thread. For where a program lives, the mistakes to avoid and build comman
 - The unit of definition is a function, type, constant, global, persistent
   root. Definitions resolve independently of file order. The source graph
   stores their canonical text and resolved references.
-- G compiles to C11 against the cell runtime. The compiler specializes generic
+- The [native compiler](native_compiler_plan.md) turns G into machine code
+  against the cell runtime. The compiler specializes generic
   functions and types and checks the whole program. Function calls cannot recurse.
   Trailing blocks are statically bound. G has no closures or function pointers.
 - Storage consists of static data, a native call stack, data stacks for
@@ -1851,7 +1852,9 @@ cell. Native G runs the entry on the cell's machine stack. Each coroutine
 everything it calls. The stack of a coroutine that ended is kept for the
 next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
-stack or frame ends the cell.
+stack or frame ends the cell. The [native runtime plan](cells_plan.md#capacity-inside-one-cell)
+removes the fixed counts of task and Channel records while preserving
+declared queue depths and the separate limits on data stacks.
 
 ### Channels across cells
 
@@ -2531,7 +2534,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 3,145,728 tokens and 12 MiB of text, excluding
+A source unit holds up to 6,291,456 tokens and 24 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables

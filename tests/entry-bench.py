@@ -88,8 +88,9 @@ def compile_entry(root, tree, name, path):
     (root / path).mkdir(parents=True, exist_ok=True)
     source = path / "entry.c"
     with (root / source).open("wb") as out:
-        deps = [path / "app.deps"] if root == roots["C"] else []
-        subprocess.run(["_build/lang", "build", tree, name, *deps], stdout=out, check=True, cwd=root)
+        subprocess.run(["_build/lang", "build", tree, name], stdout=out, check=True, cwd=root)
+    if root == roots["C"]:
+        subprocess.run(["_build/lang", "check", tree, name, path / "app.deps"], check=True, cwd=root)
     subprocess.run(["_build/app-backend", "--direct", "_build/app.env", source, path],
                    cwd=root, check=True, stdout=subprocess.DEVNULL)
 

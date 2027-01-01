@@ -11,11 +11,16 @@ others go to tools/native-build.py in one batch, two batches at a time. A
 result is published, with its .g.deps, only if it is the program lang checked.
 Exit 1 if any root was refused, with its diagnostic. The files it had stay,
 out of date. Exit 2 if the VM failed or the source cannot be read. Nothing
-falls back to C.
+falls back to C. --children also builds what the roots can start, and reads
+"ROOT PATH" for every program of the tree from standard input.
 
 A binary is a development build's, wherever it came from. Its receipt gives no
 installed Garden a reason to run it. Set GARDEN_PROGRAM_CACHE to nothing to
 build from this tree alone.
+
+Set GARDEN_KEEP_COMPILER to 1 to leave the VM up for the next build, which then
+starts sooner. There is one for each person, and it ends after ten minutes
+without a build. Its record is in the directory of the shared programs.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -113,20 +118,31 @@ class Program:
         self.binary = build / path
         self.deps = self.binary.with_suffix(".deps")
         self.record = (build / "obj" / path).with_suffix(".native")
+        self.want = None  # its requirements, once lang has passed them
 
     def current(self, checker, origins):
         """Whether this lang passed this source and the pair is what it gave."""
         try:
             receipt = self.key and self.record.read_text()
-            return receipt and receipt in [self.receipt(checker, origin, self.binary.read_bytes(), self.deps.read_bytes()) for origin in origins]
+            image, deps = self.binary.read_bytes(), self.deps.read_bytes()
         except (OSError, ValueError):
             return False
+        if not receipt or receipt not in [self.receipt(checker, origin, image, deps) for origin in origins]:
+            return False
+        self.want = deps
+        return True
+
+    def children(self):
+        """The programs it can start, by name."""
+        rows = map(str.split, self.want.decode().splitlines()[1:]) if self.want is not None else ()
+        return [name for kind, _, name in rows if kind == "prog"]
 
     def receipt(self, checker, origin, image, deps):
         return " ".join((self.key, checker, origin, sha256(image).hexdigest(), sha256(deps).hexdigest())) + "\n"
 
     def admit(self, image):
-        """Why the compiled program is not the one lang checked, or None."""
+        """Why the compiled program is not the one lang checked, or None. A
+        table of named stores is not compared, since lang does not give it."""
         code, boot, writer = self.want.decode().splitlines()[0].split()
         trailer = image[-TRAILER:]
         if len(image) <= TRAILER or trailer[:8] != b"GRNPRG4\0":
@@ -183,8 +199,9 @@ def share(programs, cache, checker):
 def build(programs, args, tree, directory, cache, checker, steady):
     """Compile the programs in one VM. Return how many were not built."""
     print(f"native {programs[0].root}" if len(programs) == 1 else f"native {len(programs)} programs of {args.tree}", flush=True)
-    status = compile_batch(["--tree", tree, "--inputs", args.inputs, "--out", directory,
-                            "--jobs", str(min(jobs(), len(programs))), *(p.root for p in programs)])
+    keep = os.environ.get("GARDEN_KEEP_COMPILER") == "1" and cache.path
+    vm = ["--keep", cache.path / "vm", "--jobs", jobs()] if keep else ["--jobs", min(jobs(), len(programs))]
+    status = compile_batch(["--tree", tree, "--inputs", args.inputs, "--out", directory, *vm, *(p.root for p in programs)])
     if not steady():
         checker = None
     images, failed = {}, len(programs)
@@ -212,13 +229,15 @@ def run():
     parser.add_argument("--build", type=Path, default=Path("_build"))
     parser.add_argument("--tree", type=Path, default=Path("src"))
     parser.add_argument("--inputs", type=Path, help="target inputs, BUILD/native if not given")
+    parser.add_argument("--children", action="store_true", help="also build what the programs can start")
     parser.add_argument("program", nargs="+", metavar="ROOT=PATH")
     args = parser.parse_args()
     if not all("=" in text for text in args.program):
         parser.error("each program is ROOT=PATH")
     args.build.mkdir(parents=True, exist_ok=True)
     args.inputs = args.inputs or args.build / "native"
-    programs = [Program(args.build, *text.split("=", 1)) for text in args.program]
+    new = [Program(args.build, *text.split("=", 1)) for text in args.program]
+    paths = dict(line.split() for line in sys.stdin) if args.children else {}
     tools = toolchain(args.inputs)
 
     def steady():
@@ -231,12 +250,20 @@ def run():
     with tempfile.TemporaryDirectory(dir=args.build, prefix="programs.") as tmp:
         directory = Path(tmp)
         tree = freeze(args.tree, directory / "source")
-        for program, source in zip(programs, sources(tree, [p.root for p in programs])):
-            program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
-        with ThreadPoolExecutor(os.cpu_count()) as pool:
-            stale = [p for p, ok in zip(programs, pool.map(lambda p: p.current(checker, origins), programs)) if not ok]
+        programs, stale, reports = [], [], []
+        while new:
+            programs += new
+            for program, source in zip(new, sources(tree, [p.root for p in new])):
+                program.key = source and sha256(tools + bytes.fromhex(source)).hexdigest()
+            with ThreadPoolExecutor(os.cpu_count()) as pool:
+                old = [p for p, ok in zip(new, pool.map(lambda p: p.current(checker, origins), new)) if not ok]
+            stale += old
+            reports += check(old, tree, directory)
+            known = {p.root for p in programs}
+            found = dict.fromkeys(name for p in new for name in p.children())
+            new = [Program(args.build, name, paths[name]) for name in found if name in paths and name not in known]
         # An error in a file that many programs reach is one error.
-        for report in dict.fromkeys(check(stale, tree, directory)):
+        for report in dict.fromkeys(reports):
             print(report.rstrip().replace(str(tree), str(args.tree)), file=sys.stderr)
         checked = [p for p in stale if p.want is not None]
         failed = len(stale) - len(checked)

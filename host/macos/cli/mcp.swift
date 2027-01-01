@@ -203,8 +203,8 @@ let tools: [Tool] = [
              : "Build one app and the programs it can start: tools/build-app.sh, which writes _build/apps/<name>.bin from "
              + "apps/<name>.c, or _build/programs/rsms/pong.g.bin from the program rsms.pong.main in the app language, which is the function "
              + "main of src/rsms/pong.g and what it reaches in src/, and a test's under _build/tests from tests/<name>.c "
-             + "or tests.<name>.main the same way, with the whole build's flags and link, in a tenth "
-             + "to a third of a second, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
+             + "or tests.<name>.main the same way, with the whole build's flags and link, in about a "
+             + "second, a G program in a VM of its own, touching no instance, nor Bedrock, the initramfs, vzrun or garden: safe while instances "
              + "run and beside other builds of an app, of this one too. The result text names the binary; a build that failed is an error result "
              + "with the compiler's and the linker's lines. Then garden_load the binary, which is read from _build on "
              + "the Mac: no reboot. It builds neither the compiler nor the cell runtime. When the "
@@ -449,7 +449,9 @@ let tools: [Tool] = [
              + "network, so choose one that needs none and ends by itself. The result is of exactly that revision. Each call uses one of "
              + "the runs that the person allowed, also when the source does not build. Home runs one test at a time. In 'words:18 assert failed', "
              + "words is the function and 18 its 18th statement. Count only the outermost ones: no use line, and a loop, an if or a block "
-             + "with all that is in it as one.",
+             + "with all that is in it as one. A result can also name G files that are not in the standard layout, under unformatted. That "
+             + "is a note and no failure. Nothing formats them for you, and a reviewed version stays as it is, so save those that you changed "
+             + "in the standard layout and test again before you ask for a review.",
          properties: ["thread": prop("integer", "the thread's number"), "program": prop("string", "the program's full name, as tests.greeting.main"),
                       "revision": prop("string", "the branch's revision")],
          required: ["thread", "program", "revision"], readOnly: false),
@@ -1624,7 +1626,7 @@ let instructions = "Garden is an operating system in which each app runs as an E
     + "line a definition, its signature and the first sentence of its comment, _build/lang show src rsms.pong.<definition> "
     + "a definition and the comment and signature of everything it refers to, and _build/lang find src <name> the "
     + "definitions of that name. Add --refs to include references. Then garden_build that program ("
-    + "tools/build-app.sh for that one binary, a tenth to a third of a second, safe while instances run and beside "
+    + "tools/build-app.sh for that one binary, about a second, safe while instances run and beside "
     + "other builds of an app; the whole build, make, is for a change to Garden itself, outside src/, apps/ and tests/, and never for "
     + "one app), garden_load its binary, _build/programs/rsms/pong.g.bin, as a client, drive it with garden_input, read what "
     + "is on screen with garden_tree, which says what is there and where and is the first thing to read; look at it with "
