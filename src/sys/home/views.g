@@ -215,6 +215,11 @@ fn top v int -> int = {
   0
 }
 
+fn conversation v int -> int = {
+  for i in 0..nodes.len { if nodes[i].kind == Talk && nodes[i].view == v then return key i }
+  0
+}
+
 -- The row for a file, made when nothing has listed it. Until its folder
 -- is read it has the name it was opened by. The version's own row stands
 -- in when there is no room for one.
@@ -599,14 +604,22 @@ fn view pane ref files.Browser, w int = {
   let n = node id
   ui.box { row = true, w = ui.FILL, h = 40, padx = 20, across = ui.Center } {
     files.caption (location id) look.colors.quiet
+    if n.kind == Talk then tools pane n.view
   }
   files.rule ()
   projects.shown n.view
-  if n.kind == Talk then return work.conversation pane w (thread n.view)
+  if n.kind == Talk then {
+    ui.box { w = ui.FILL, padx = 20 } {
+      review.progress pane n.view
+      versions.runlist pane n.view
+    }
+    return work.conversation pane w (thread n.view)
+  }
   if n.kind == File then return file pane id w
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
+      launch.refusal pane.window
       review.standing pane n.view
       versions.runlist pane n.view
     }
@@ -623,6 +636,7 @@ fn view pane ref files.Browser, w int = {
       tests.list pane n.view
     }
     if n.kind == Project then {
+      launch.refusal pane.window
       projects.standing pane n.view
       projects.lates pane n.view
     }
@@ -646,6 +660,25 @@ fn view pane ref files.Browser, w int = {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
+}
+
+-- What a person does with the work that a conversation is about.
+fn tools pane ref files.Browser, v int = {
+  use std.ui
+  if pane.editing != files.Browse || !granted v then return
+  ui.box { row = true, gap = 6 } {
+    if versions.runs v && files.button 60 "Run" ui.icons.Play false && !versions.job.busy then versions.want v ""
+    if files.button 61 "Files" ui.icons.Folder false then files.reveal pane (top v)
+    if review.wanted v && files.button 62 "Review..." ui.icons.Checkmark false then review.want 0 v pane.window
+  }
+}
+
+-- Below the last message: what waits for the person's decision, the last test
+-- and the reviews that are not finished.
+fn outcome pane ref files.Browser, v int = {
+  tests.requests pane v
+  tests.latest pane v
+  review.unfinished pane v
 }
 
 fn spoken v int -> int = {
@@ -735,6 +768,7 @@ fn footer pane ref files.Browser = {
     }
     if n.kind == State then versions.button n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
+      if all[n.view].selector.branch == std.fs.MAIN && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
@@ -743,6 +777,7 @@ fn footer pane ref files.Browser = {
       }
     }
     if n.kind == Project then {
+      if granted n.view && !projects.busy n.view && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
       if files.button 51 "Open Link..." icons.Globe false then files.edit pane files.OpenLink ""
     }
     ui.rect { w = ui.FILL }

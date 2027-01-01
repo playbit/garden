@@ -2436,11 +2436,51 @@ since it started, or if the branch has a conversation, and otherwise gives
 only its number. It shows eight such branches of a project
 at a time.
 
+##### Work in progress
+
+My Garden begins with **Work**: up to five branches of the projects on this
+computer, each with one line that says how it stands. A press opens its
+conversation. Home stores nothing for this. It reads the conversations, the
+requests and the reviews that it keeps anyway, so a restart changes nothing.
+
+| The line says | When |
+|---|---|
+| Asks you to review its changes | An agent asked, and Main does not have that version |
+| Your review is not finished | A review of the branch was begun |
+| Your message waits. Agents cannot open this branch | Nobody let agents edit it |
+| What the agent does now | Agents may edit it and one says what it does |
+| Waiting for an agent | Agents may edit it and a message has no answer |
+| The last message, or "No messages yet" | Otherwise |
+
+They stand in this order, and within one line the branch that was written in
+last comes first. Main has a row only while it has a conversation, or when its
+project has no other branch.
+
+**New Conversation...** asks what to change. Home starts a branch from what Main
+has saved, names it after the first words, and puts the message into its
+conversation. A number tells two branches with the same words apart, and
+**Rename...** on the branch's page gives another name. Everyone who has a
+shared project sees the name, and the prompt says so. The message stays on this
+computer. If the prompt is canceled while the project makes the branch, the
+message waits unsent in its conversation. It lets no agent in. The
+button is in **Work**, where it means the project of the first row and says
+which, on a project's page and on Main's.
+
+```mermaid
+flowchart LR
+  B["Ben: draw a cloud"] --> N["New Conversation... in Weather"]
+  N -->|"Main at M7, name: Draw a cloud"| P["the project's cell"]
+  P -->|branch 4| H["Home"]
+  H -->|"draw a cloud"| T["the conversation of branch 4"]
+  T --> W["Work: Weather / Draw a cloud"]
+```
+
 ##### Agents in a project's branch
 
-**Let Agents Edit** on a branch's page lets agents list, read and save the
-files of that one branch. Main and an exact revision do not offer it. The
-page says what follows from it. Garden's agent service runs Claude Code
+**Let Agents Edit** lets agents list, read and save the files of one branch.
+It is on the branch's page and beside the message box of its conversation.
+Main and an exact revision do not offer it. Both places say what follows
+from it. Garden's agent service runs Claude Code
 on this Mac, which sends what it reads to Anthropic, as another agent
 sends it to its own maker. Before the grant no file of a project leaves
 Garden this way, and neither do the name and the messages of its
@@ -2493,6 +2533,14 @@ survives a rename and a restart. It ends when Home sees that the branch
 was closed, and a new branch with the same name does not have it. Home
 keeps 64.
 
+The conversation has the rest of the work within reach. **Run**, **Files** and
+**Review...** are above it. After the last message come what an agent asked
+a person to review, the newest test result, and the branch's reviews that
+are not finished. All of it is the state that the branch's page shows, and
+survives a restart. An agent names itself, so that name has a line
+of its own there and is never in what Home says. What an agent writes scrolls
+above the message box, so it cannot move **Stop Agents** or **Stop Tests**.
+
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
 read, and with none it makes a new file. A new name of a G file that Source
@@ -2520,8 +2568,8 @@ A read, also of a part, a save and an edit give the whole file's
 without a word. The agent finds the old ID there and puts the new one in
 its place. A constant that names a path needs no change.
 
-**Let Agents Run Tests** is a permission of its own. The page offers it once
-agents may edit the branch, and takes it only from a person. It lets an
+**Let Agents Run Tests** is a permission of its own. The same two places offer
+it once agents may edit the branch, and take it only from a person. It lets an
 agent build the branch and run one program from it, 20 times in all. The
 page shows how many are left, and a person can allow 20 more when none are.
 A run gets one minute, 256 MiB of memory and storage that is thrown away.

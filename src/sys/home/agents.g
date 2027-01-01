@@ -155,15 +155,52 @@ fn view v int = {
         stop v
         ui.again ()
       }
-    } else if granted.len == LIMIT then ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet else {
-      let p = look.pushed 58 "Let Agents Edit" false
-      if p.clicked then {
-        if p.written then print "home: only a person can press Let Agents Edit\n" else {
-          allow v
-          ui.again ()
-        }
+    } else offer v
+  }
+}
+
+fn offer v int = {
+  if granted.len == LIMIT then return std.ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet
+  if tests.person 58 "Let Agents Edit" then {
+    allow v
+    std.ui.again ()
+  }
+}
+
+-- Over the composer of the branch's conversation: who gets what is written
+-- there, what an agent may do, and the same buttons as on the branch's page.
+-- The agent chose its name itself, so it has a line of its own.
+fn permits v int = {
+  use std.ui
+  if !offered v then return
+  let held = allowed v
+  let t = views.thread v
+  var text = buffer 512 byte
+  if held then {
+    data.addtext (ref text) "Agents can open and save the files of "
+    data.addtext (ref text) views.all[v].name
+    data.addtext (ref text) (tests.left v)
+  } else {
+    if t >= 0 && data.waiting t > 0 then data.addtext (ref text) "No agent has answered this. "
+    data.addtext (ref text) "Agents cannot open this branch. If you let them edit, they get this conversation and the files of "
+    data.addtext (ref text) views.all[v].name
+    data.addtext (ref text) ", and send what they read to their makers."
+  }
+  ui.para text look.colors.quiet
+  if data.agent.len > 0 && !data.same data.agent llm.AGENT then {
+    var name = buffer 64 byte
+    data.add (ref name) "Connected: "
+    data.add (ref name) data.agent
+    ui.para name look.colors.quiet
+  }
+  ui.box { row = true, w = ui.FILL, gap = 8 } {
+    if held then {
+      if look.button 57 "Stop Agents" false then {
+        stop v
+        ui.again ()
       }
-    }
+      tests.buttons v
+    } else offer v
   }
 }
 
