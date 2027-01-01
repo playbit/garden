@@ -576,9 +576,10 @@ fn receive_packet f ref Func, s ref Builder, symbol int, size int, offset int ->
 }
 
 -- The count and whether there is a default are on the operand stack. The
--- cases lie in this frame, which outlives every wait and retry.
+-- cases lie in this frame, which outlives every wait and retry. A default
+-- alone has none, and a frame has no empty slot.
 fn choose f ref Func, s ref Builder, symbol int, count int -> bool = {
-  put s (aggregate.slot f s (count * input.tasks.OFFER))
+  put s (if count == 0 then aggregate.literal f s 0 else aggregate.slot f s (count * input.tasks.OFFER))
   invoke f s symbol 3 input.UNIT
 }
 
