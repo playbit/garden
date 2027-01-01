@@ -74,7 +74,9 @@ macOS. A busy runner is online. A run already queued stays with its pool:
 cancel it and choose **Re-run all jobs**, which plans again. `plan` lists the
 runners with the secret `CI_RUNNERS_TOKEN`, a fine-grained token with
 **Administration: read** on this repository. Without it, or once it has
-expired, `plan` warns and uses `playbit-mac`. Pull requests
+expired, the tests run on `playbit-mac` and `plan` fails, so the run is red
+until someone creates a new token and stores it with
+`gh secret set CI_RUNNERS_TOKEN --repo playbit/garden`. Pull requests
 from forks use GitHub-hosted macOS and the Homebrew toolchain cache.
 GitHub-hosted runs skip the minimal compiler VM, which needs virtualization.
 A new commit on a pull request cancels the run of the one before it.
