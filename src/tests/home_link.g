@@ -423,7 +423,6 @@ type Store = rec
 global stores arr PEOPLE Store
 
 fn savesize slot int -> int = if slot == SAVES / 2 then LARGE else 200
-
 fn text slot int, offset int -> byte = byte (u64 (slot + offset) & 255)
 
 -- The project's own cell, as far as its transport sees it. Its saves are in the
@@ -441,7 +440,8 @@ fn project who int, links rchan sys.fs.peer.Ends = {
 }
 
 fn reply who int, me ref Store, q sys.fs.peer.Frame -> sys.fs.peer.Frame = {
-  var r = sys.fs.peer.Frame { }
+  use sys.fs.peer
+  var r = peer.Frame { }
   match q.op {
     0 => {
       r.data[0] = byte (who + 1)
@@ -457,7 +457,7 @@ fn reply who int, me ref Store, q sys.fs.peer.Frame -> sys.fs.peer.Frame = {
     } else r.index = -1
     2 => {
       let left = savesize q.index - q.offset
-      r.size = if left < sys.fs.peer.PART then left else sys.fs.peer.PART
+      r.size = if left < peer.PART then left else peer.PART
       for i in 0..r.size { r.data[i] = text q.index (q.offset + i) }
     }
     3 => {
