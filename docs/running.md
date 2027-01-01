@@ -2310,7 +2310,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Persistent G object fields | After `gmake full` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
 | Persistent G slices | After `gmake full`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake full`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
-| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
+| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `poolroom` with 2,048 MiB for block 0, pins and edits beside a full pool. It tested that only if the report at halt says there was no room for a unit of the block pool. Boot it eight times, since one boot can find room for block 0 by chance. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
 | A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
@@ -3756,8 +3756,13 @@ The canvas test draws three weights at two sizes from one bind group. It
 checks that pending quads keep their pixels across both the per-glyph weight
 limit and atlas wraparound, and that a change of the whole alphabet's weight
 fits in one submission. The panel test opens the
-sign-in dialog over a history with thousands of lines. Its emoji cases use
-the [offline font origin](#installed-ranges-with-an-offline-origin). The Home check above
+sign-in dialog over a history with thousands of lines. Its emoji cases need
+the color font from an [offline origin](#installed-ranges-with-an-offline-origin):
+place [the original](../tests/noto/README.md#run) at `_build/noto/Noto-COLRv1.ttf`,
+from which the last recipe builds the origin. With a filesystem that has no origin,
+the test stops with `no color font`.
+The panel test ends with `a trial and its private base are both visible` and
+`cell 0: exit 0`. `run.sh` returns 0 even when a cell faults, so read both. The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
 checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
 [two-font renderer test](../tests/noto/README.md#runtime-cache) reads back
@@ -3767,6 +3772,8 @@ GPU pixels and checks glyph reuse across sizes.
 ./run.sh incognito=1 _build/tests/weight.g.bin > /tmp/garden-weight.log
 python3 tests/text_weight.py /tmp/garden-weight.log
 ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin
+tools/build-app.sh tests.home_panel.main
+python3 tests/installed-blobs/build.py _build/installed-blobs _build/noto/Noto-COLRv1.ttf
 ./run.sh incognito=1 fs=1 fsclient=2 _build/tests/home_panel.g.bin \
     _build/installed-blobs/fs.g.bin _build/installed-blobs/done.bin
 ```
