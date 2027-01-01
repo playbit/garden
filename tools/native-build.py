@@ -20,6 +20,7 @@ console tells a cell that ran out of memory from one with a fault.
 --keep leaves the VM up for the next build that names the same FILE, which
 records it. A VM made of anything else than this build's image, kernel, runner
 and options is replaced, and one that another build is using is left alone.
+Where FILE cannot be written, this build has a VM of its own.
 One with a job refused or failed ends with its batch, and any other after ten
 minutes without one.
 """
@@ -343,12 +344,12 @@ class Batch:
         """The VM that a build before this one left, or one to leave. The lock
         on the record is held for as long as the VM is in use. The record then
         fits no build, so one that dies leaves nothing to take over."""
-        record = os.open(self.args.keep, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        home, peer, kept = "", None, False
+        record, home, peer, kept = None, "", None, False
         try:
             try:
+                record = os.open(self.args.keep, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
                 flock(record, LOCK_EX | LOCK_NB)
-            except BlockingIOError:
+            except OSError:  # in use, or there is no place for a record
                 self.args.jobs = min(self.args.jobs, len(self.roots))
                 return self.once()
             want = self.made_of()
@@ -369,6 +370,7 @@ class Batch:
                         want = want if self.made_of() == want else None
                     self.exchange(peer)
                     if want and not self.refused:
+                        self.release()
                         os.pwrite(record, want.encode(), 0)
                         kept = True
                     else:
@@ -379,12 +381,11 @@ class Batch:
         finally:
             if peer:
                 peer.close()
-            if kept:
-                self.release()
-            else:
+            if not kept:
                 self.release(b"")  # ends the VM
                 retire(home)
-            os.close(record)
+            if record is not None:
+                os.close(record)
 
     def run(self):
         if self.args.connect:

@@ -267,8 +267,9 @@ flowchart TD
   and only the console of a VM that has ended tells them apart.
   `lang check` has refused most wrong programs before the VM sees them.
 - **A build that is killed** takes the VM with it, as without this setting.
-- **Left alone**, the VM ends ten minutes after its last batch. It holds half a GiB to one
-  GiB until then.
+- **Left alone**, the VM ends ten minutes after its last batch, and in any case a day after
+  it started. It holds half a GiB to one GiB until then. Its directory in `/tmp`, one
+  or two MiB, stays until the next build with this setting.
 
 `tools/native-build.py --keep FILE` does the same with a record of your own.
 

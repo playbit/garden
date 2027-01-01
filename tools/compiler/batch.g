@@ -21,7 +21,8 @@ const HEADER int = 104
 const LAST byte = 69
 const NEXT byte = 75
 
--- How long the machine waits for that. One that was kept ends by itself.
+-- How long the machine waits for anything from the host. One that was kept,
+-- or whose host is gone, ends by itself.
 const IDLE Duration = 600sec
 
 -- A program's full name is the first size bytes.
@@ -36,14 +37,22 @@ const DIAGNOSTIC u32 = 1
 const END u32 = 2
 type Answer = rec id u32, kind u32, size int, output cap Memory
 
+-- Wait for more from the host. False if none came in time.
+fn refill p ref Input -> bool = {
+  let said = select {
+    recv p.rx bytes => bytes
+    until (monotime () + IDLE) => None
+  }
+  if let bytes = said then p.pending = bytes else return false
+  p.pos = 0
+  true
+}
+
 -- The port can split a frame or coalesce several in one message.
 fn read p ref Input, dst view byte = {
   var n = 0
   while n < dst.len {
-    if p.pos == p.pending.len then {
-      p.pending = try recv p.rx
-      p.pos = 0
-    }
+    if p.pos == p.pending.len then { if !refill p then panic "the host went away" }
     var take = p.pending.len - p.pos
     if take > dst.len - n then take = dst.len - n
     std.blit dst[n..n + take] p.pending[p.pos..p.pos + take]
@@ -205,14 +214,7 @@ fn writer answers rchan Answer, tx wchan arr byte = {
 -- port when the machine stops, so this also waits until the host has read
 -- the last record.
 fn another p ref Input -> bool = {
-  if p.pos == p.pending.len then {
-    let said = select {
-      recv p.rx bytes => bytes
-      until (monotime () + IDLE) => None
-    }
-    if let bytes = said then p.pending = bytes else return false
-    p.pos = 0
-  }
+  if p.pos == p.pending.len then { if !refill p then return false }
   var word = arr 1 byte
   read p word
   assert word[0] == LAST || word[0] == NEXT

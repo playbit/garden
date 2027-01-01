@@ -187,7 +187,7 @@ def share(programs, cache, checker):
 def build(programs, args, tree, directory, cache, checker, steady):
     """Compile the programs in one VM. Return how many were not built."""
     print(f"native {programs[0].root}" if len(programs) == 1 else f"native {len(programs)} programs of {args.tree}", flush=True)
-    keep = os.environ.get("GARDEN_KEEP_COMPILER") and cache.path
+    keep = os.environ.get("GARDEN_KEEP_COMPILER") == "1" and cache.path
     vm = ["--keep", cache.path / "vm", "--jobs", jobs()] if keep else ["--jobs", min(jobs(), len(programs))]
     status = compile_batch(["--tree", tree, "--inputs", args.inputs, "--out", directory, *vm, *(p.root for p in programs)])
     if not steady():

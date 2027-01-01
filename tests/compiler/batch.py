@@ -9,6 +9,7 @@ stale result. A VM that is kept serves the next batch, unless it has another
 compiler, is in use, had a job refused or lost its driver.
 """
 from concurrent.futures import ThreadPoolExecutor
+import importlib.util
 from pathlib import Path
 import re
 import shutil
@@ -168,19 +169,20 @@ def killed(tmp, tree, cpio, victim):
 
 
 def up(record):
-    """The process of the VM that a record names, or None."""
+    """The process and directory of the VM that a record names, or None."""
     home = record.read_text().split()[1]
     found = subprocess.run(["pgrep", "-f", f"peer={home}/peer "], capture_output=True, text=True).stdout.split()
     assert len(found) < 2, found
-    return found[0] if found else None
+    return (found[0], Path(home)) if found else None
 
 
-def gone(vm, record):
-    """The VM ended and left no files."""
+def gone(vm, files=False):
+    """The VM ended, and left files only if nobody was there to remove them."""
     deadline = time.monotonic() + 30
-    while subprocess.run(["kill", "-0", vm], capture_output=True).returncode == 0:
+    while subprocess.run(["kill", "-0", vm[0]], capture_output=True).returncode == 0:
         assert time.monotonic() < deadline, "the kept VM is still there"
         time.sleep(.05)
+    assert vm[1].exists() == files, vm
 
 
 def kept(tmp, tree, cpio):
@@ -206,16 +208,16 @@ def kept(tmp, tree, cpio):
     (vm,) = vms
     stock = ("--jobs", "2", "--keep", record)
     assert list(build(tmp / "kept-stock", ["cases.fault"], *stock, tree=tree)) == ["cases.fault.bin"]
-    gone(vm, record)
+    gone(vm)
     vm = up(record)
     assert vm
     assert list(build(tmp / "kept-plant", ["cases.fault"], *options, status=1, tree=tree)) == ["cases.fault.err"]
-    gone(vm, record)
+    gone(vm)
     # One of another size is another VM as well.
     build(tmp / "kept", ["cases.good"], *options, tree=tree)
     vm = up(record)
     build(tmp / "kept", ["cases.good"], "--image", cpio, "--jobs", "1", "--keep", record, tree=tree)
-    gone(vm, record)
+    gone(vm)
     assert up(record)
     build(tmp / "kept", ["cases.missing"], "--image", cpio, "--jobs", "1", "--keep", record, status=1, tree=tree)
     assert up(record) is None
@@ -232,7 +234,7 @@ def kept_ends(tmp, tree, cpio):
     out = stale(tmp / "ends-hoard", ["cases.hoard"])
     run = subprocess.run(command(out, ["cases.hoard"], *options, tree=tree), capture_output=True, text=True, timeout=300)
     assert run.returncode == 2 and "native-build: a cell ran out of memory" in run.stderr and not results(out), run
-    gone(vm, record)
+    gone(vm)
     for victim, end in (("driver", "-KILL"), ("driver", "-TERM"), ("vm", "-KILL")):
         vm = good()
         assert vm
@@ -248,37 +250,43 @@ def kept_ends(tmp, tree, cpio):
             # Somebody else gets a VM of their own meanwhile.
             build(tmp / f"ends-beside{end}", ["cases.good"], *options, tree=tree)
             assert driver.poll() is None and up(record) == vm
-            subprocess.run(["kill", end, vm if victim == "vm" else str(driver.pid)], check=True)
+            subprocess.run(["kill", end, vm[0] if victim == "vm" else str(driver.pid)], check=True)
             _, error = driver.communicate(timeout=60)
         assert victim == "driver" or driver.returncode == 2 and "native-build: " in error, error
-        gone(vm, record)
+        gone(vm, files=end == "-KILL" and victim == "driver")
         assert list(results(out)) == ["cases.last.bin"], list(results(out))
     # One that is killed while nobody uses it costs the next build nothing.
     vm = good()
-    subprocess.run(["kill", "-9", vm], check=True)
-    gone(vm, record)
-    assert good() not in (None, vm)
+    subprocess.run(["kill", "-9", vm[0]], check=True)
+    gone(vm, files=True)
+    assert good() not in (None, vm) and not vm[1].exists()
     build(tmp / "ends", ["cases.missing"], *options, status=1, tree=tree)
     assert up(record) is None
 
 
 def idle(tmp, tree, cpio):
-    """A kept VM without a batch ends by itself."""
+    """A VM that hears nothing ends by itself, after a batch and before one."""
     source = tmp / "idle.src"
     shutil.copytree(tree, source)
     text = (source / "batch.g").read_text()
     assert text.count("IDLE Duration = 600sec") == 1
-    (source / "batch.g").write_text(text.replace("IDLE Duration = 600sec", "IDLE Duration = 2sec"))
+    (source / "batch.g").write_text(text.replace("IDLE Duration = 600sec", "IDLE Duration = 5sec"))
     build(tmp / "idle", ["batch.main"], tree=source)
     short, record = image(tmp / "idle.cpio", tmp / "idle/batch.main.bin"), tmp / "idle.vm"
-    for _ in range(2):
-        build(tmp / "idle", ["cases.good"], "--image", short, "--jobs", "1", "--keep", record, tree=tree)
-        home = Path(record.read_text().split()[1])
-        deadline = time.monotonic() + 30
-        while up(record):
-            assert time.monotonic() < deadline, "the kept VM does not end"
-            time.sleep(.1)
-        assert "batch: done" in (home / "log").read_text()
+    build(tmp / "idle", ["cases.good"], "--image", short, "--jobs", "1", "--keep", record, tree=tree)
+    vm = up(record)
+    spec = importlib.util.spec_from_file_location("driver", "tools/native-build.py")
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    with (tmp / "silent").open("wb") as disk, tempfile.TemporaryDirectory(dir="/tmp", prefix="gbuild-") as home:
+        disk.truncate(1 << 30)
+        silent = subprocess.run([driver.SEED / "vzrun", driver.KERNEL, short, driver.LINE, "1024", "1", f"disk={disk.name}",
+                                 f"peer={home}/peer", "timeout=90"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert "the host went away" in silent.stdout, silent
+    if vm:
+        gone(vm, files=True)
+    home = Path(record.read_text().split()[1])
+    assert "batch: done" in (home / "log").read_text()
     shutil.rmtree(home)
 
 
