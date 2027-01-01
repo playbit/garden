@@ -70,7 +70,7 @@ class Desktop:
 
     def boot(self, *extra):
         self("boot", *OPTIONS, MEMORY, *extra)
-        self.see('"Your first drawing"')
+        self.see('"New Drawing[.]{3}"')
 
     def halt(self):
         self("halt")

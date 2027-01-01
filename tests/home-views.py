@@ -83,7 +83,7 @@ def prepare(tmp):
     garden("src", "import", tmp / "src")
     garden("halt")
     home.boot()
-    wait('"Your first drawing"')
+    wait('"New Drawing[.]{3}"')
     home.name("New Drawing", "Sketchpad")
     canvases()
     garden("halt")
