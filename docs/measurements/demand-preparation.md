@@ -1,8 +1,8 @@
 # 2026-12-31, preparing a program from the files it consults, milliseconds and MiB
 
-**Preparing Hello took 3.3 ms where reading the whole tree took 375 ms, with
-the same records. Home took 346 ms against 762 ms. A batch of all 381
-programs takes as long as before and gives the same results.** A prototype
+**Preparing Hello took 2.7 ms where reading the whole tree took 377 ms, with
+the same records. Home took 336 ms against 780 ms. A batch of all 381
+programs takes about as long as before and gives the same results.** A prototype
 did this, on a branch of its own. Main still reads the whole tree.
 
 ## Setup
@@ -10,7 +10,7 @@ did this, on a branch of its own. Main still reads the whole tree.
 | | Commit | What it does |
 |---|---|---|
 | Before | `c53e96d40` | Parses and declares every file, then binds what a root reaches |
-| Prototype | `f46b594a0` | Lists a directory or parses a file when a lookup consults it |
+| Prototype | `3981338c2` | Lists a directory or parses a file when a lookup consults it |
 
 The prototype is on
 [`claude/garden-pr-1073-experiment-a-61f272`](https://github.com/playbit/garden/compare/c53e96d40...claude/garden-pr-1073-experiment-a-61f272),
@@ -40,20 +40,19 @@ Every token that is read stays until the batch ends, so these are peaks too.
 ## Time to prepare
 
 In the guest, from the framed tree to the finished records. Five requests
-of each kind in one VM, each from the start, at a load average of 23 to 29.
+of each kind in one VM, each from the start, at a load average of 20 to 39.
 Medians and ranges in ms.
 
 | Program | Before | Prototype | First request, before | First, prototype |
 |---|---:|---:|---:|---:|
-| Hello | 375 (363–385) | 3.3 (2.9–4.2) | 376 | 3.8 |
-| Sketch | 397 (385–409) | 39 (38–40) | 391 | 40 |
-| The compiler | 684 (661–717) | 270 (263–293) | 678 | 315 |
-| Home | 762 (759–779) | 346 (338–368) | 777 | 351 |
+| Hello | 377 (359–389) | 2.7 (2.5–3.5) | 382 | 4.4 |
+| Sketch | 405 (384–415) | 36 (36–39) | 384 | 39 |
+| The compiler | 664 (653–714) | 264 (253–274) | 668 | 257 |
+| Home | 780 (773–792) | 336 (318–338) | 750 | 330 |
 
 Nothing is kept between requests, so an unchanged tree costs the same.
-So does an edit in the program's own file: 373, 404, 678 and 794 ms before,
-3.4, 45, 272 and 349 ms with the prototype. An earlier run at a load of 61
-to 68 had the same ratios with wider ranges.
+So does an edit in the program's own file: 381, 399, 675 and 785 ms before,
+2.8, 37, 266 and 327 ms with the prototype.
 
 These leave out the capture of the folder on the Mac, 39 to 168 ms, and its
 trip to the VM, about 33 ms.
@@ -61,23 +60,25 @@ trip to the VM, about 33 ms.
 ## Whole command
 
 `python3 tools/native-build.py --jobs 1`, from start to finished binary,
-five pairs at a load of 49 to 69. Medians and ranges in ms. Each pair gave
+five pairs at a load of 17 to 31. Medians and ranges in ms. Each pair gave
 the same bytes.
 
 | Program | Before | Prototype | Pairs won |
 |---|---:|---:|---:|
-| Hello | 946 (894–1,036) | 474 (459–486) | 5 of 5 |
-| Sketch | 1,292 (1,237–3,266) | 821 (814–997) | 5 of 5 |
-| The compiler | 3,214 (3,176–4,213) | 2,798 (2,678–8,372) | 3 of 5 |
-| Home | 4,098 (4,054–4,410) | 3,533 (3,492–3,790) | 5 of 5 |
-| All 381, six jobs, three pairs | 19,650 (19,590–26,530) | 18,170 (17,570–34,260) | 2 of 3 |
+| Hello | 812 (744–882) | 405 (326–603) | 5 of 5 |
+| Sketch | 1,011 (914–1,119) | 604 (549–630) | 5 of 5 |
+| The compiler | 2,414 (2,275–2,467) | 1,970 (1,920–2,264) | 5 of 5 |
+| Home | 3,028 (3,005–3,165) | 2,536 (2,481–2,720) | 5 of 5 |
+| All 381, six jobs, three pairs | 15,980 (15,650–16,400) | 15,350 (15,290–15,400) | 3 of 3 |
 
-The compiler cell dominates all but the small programs. The full batch is
-within the noise, since it reads every file either way.
+The compiler cell dominates all but the small programs. The full batch reads
+every file either way. Its 4% came out within the noise of an earlier, busier
+run, so do not count on it.
 
 ## Memory
 
 The least VM in which the test cell prepares the program, in steps of 16 MiB.
+Two runs gave the same.
 
 | Tree and program | Before | Prototype |
 |---|---:|---:|
@@ -93,15 +94,15 @@ of a unit, and the whole-tree reader for the project.
 
 ## With files that the program does not use
 
-Three rounds at a load of 29 to 39. Medians in ms, in the guest and then
+Three rounds at a load of 18 to 35. Medians in ms, in the guest and then
 from sending the tree to receiving the records.
 
 | Tree | Before | Hello, prototype | Home, prototype |
 |---|---|---:|---:|
-| `src/`, 7.8 MB | Hello 365 · 391, Home 765 · 795 | 3.5 · 32 | 351 · 385 |
-| 1.9 MB more | `more than 3145728 tokens` | 4.3 · 37 | 350 · 389 |
-| 6.1 MB more | The same | 4.9 · 54 | 351 · 402 |
-| 12.2 MB more | The same | 6.2 · 74 | 363 · 438 |
+| `src/`, 7.8 MB | Hello 384 · 412, Home 800 · 838 | 3.7 · 43 | 355 · 395 |
+| 1.9 MB more | `more than 3145728 tokens` | 5.3 · 61 | 353 · 407 |
+| 6.1 MB more | The same | 6.1 · 75 | 367 · 439 |
+| 12.2 MB more | The same | 7.9 · 99 | 364 · 473 |
 
 What still grows is the trip of the frames and the index of their paths.
 
@@ -121,9 +122,36 @@ So one unit now does not rule out kept syntax later. Separate numbers would
 touch about 490 places that index tokens or nodes, and would save time only
 in a cell that outlives a request.
 
+## Walking again
+
+A definition is walked again when it led to unread files. Made for the worst
+case, one of each. Medians of five in ms from sending the tree
+to receiving the records.
+
+| `main` | Before | One file at a time | Prototype |
+|---|---:|---:|---:|
+| Names 1,000 files | 31 | 16,360 | 24 |
+| 8,000 calls, whose type is an alias through 200 files | 18 | 5,785 | 47 |
+| 4,000 calls, whose type leads to 1,000 types and ten files | 13 | 31,200 | 33 |
+
+The middle column is single runs of earlier commits of the prototype. A
+stress run found the first and a review the others.
+
+## What a person sees differently
+
+- A file that the program does not consult can be broken. Nothing says so.
+- Of several broken files, the program reports the first that it consults.
+- A `.g` path that is no namespace, such as `my-game.g`, is passed over.
+  The whole-tree reader refused every program.
+- A directory whose `.g` files are all empty is a namespace, as in C. The
+  whole-tree reader missed it.
+
 ## Ceilings left
 
 - The capture: 20 MiB of framed source, and a copy of all of it.
+- A one-field literal such as `{ size = 1 }` may be an assignment until its
+  type is known, so `size` is looked up. A broken file around it then refuses
+  the program.
 - One unit, for what a batch reads: 3,145,728 tokens, 12 MiB of source and
   65,535 definitions with variants. `/batch` starts a new one for a program
   that does not fit in the rest. One program past it is refused.

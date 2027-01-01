@@ -396,6 +396,10 @@ flowchart LR
     W -->|"nothing queued"| R["Write its record"]
 ```
 
+What a walk finds after its first unknown name is a guess. It may queue a
+file, and binds and refuses nothing. A chain of types is followed to its end
+before the next walk, so that a long body is not walked once for each file.
+
 A lookup asks for a directory's names or one file's bytes, and nothing else.
 It asks before it can take a name for absent, so it never reaches an outer
 name past a namespace that is unread or refused. A caller that reads one
@@ -408,8 +412,8 @@ artwork would otherwise hide an outer name.
 |---|---|
 | Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, and the fresh unit in `tools/compiler/batch.g` |
 | Remove | The pass that parses, declares and types the whole tree before the first root, and its tables with an entry for each token of the project |
-| Size | 620 lines added and 215 removed in the compiler and `/batch`, without tests |
-| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file |
+| Size | 663 lines added and 218 removed in the compiler and `/batch`, without tests |
+| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? A reference to it is. The requested name itself does not read `shop.g` |
 | Fix first | An empty program needs 192 MiB and not 144, since the tables are sized for the limits |
 | Leave | The framed capture and its 20 MiB, until project reads replace it |
 
