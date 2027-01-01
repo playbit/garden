@@ -217,9 +217,8 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
         char              name[DEF_STR_MAX];
         enum share_result walked =
             graph_begin(g) ? share_walk(g, root, &closure, name) : SHARE_ERROR;
-        bool alone =
-            walked == SHARE_OK && !closure.assets.count
-                     && !program_requirements(g->ck, NULL, 0) && !g->ck->defs[g->ck->root].bedrock;
+        bool alone = walked == SHARE_OK && !closure.assets.count
+                  && !program_requirements(g->ck, NULL, 0) && !g->ck->defs[g->ck->root].bedrock;
         graph_end(g, 0);
         if (walked == SHARE_OK && program == SOURCE_BINARY) {
             if (alone)

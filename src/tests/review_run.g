@@ -126,7 +126,7 @@ fn revisions bindings str = {
 -- come after what Source says of the layout, and nothing starts. One that
 -- needs artwork, another program or one Bedrock has no such bytes.
 fn binaries g ref std.gateway.Gateway, set str, large str = {
-  use std.gateway sys.review
+  use sys.review std.gateway
   var first = arr 32 byte
   for i in 0..2 {
     let files = if i == 0 then set else large
@@ -155,7 +155,6 @@ fn binaries g ref std.gateway.Gateway, set str, large str = {
 }
 
 const ALONE str = "fn main = { print \"alone: here\\n\" }\n"
-
 const SYSTEM str = "fn main = {\n  bedrock \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n  print \"system: here\\n\"\n}\n"
 
 -- What Home may not ask for, and a selection that is not what it says.
