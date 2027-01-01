@@ -425,8 +425,9 @@ static void capacity(int64_t service, struct endpoint conn) {
         if (counts[c] == ENDPOINTS) {
             EXPECT(command(conn, QUIC_OPEN, 0) == QUIC_AGAIN, "one stream too many");
             finish_echo(open[0], 0, QUIC_DATA_MAX);
-            EXPECT(command(conn, QUIC_OPEN, 0) == QUIC_OK, "a closed stream makes room");
-            open[0] = received;
+            /* The provider can read the next request before it learns that
+             * the last handle of the stream is gone. */
+            open[0] = stream(conn, QUIC_OPEN);
             EXPECT(write_bytes(open[0], 0, QUIC_DATA_MAX) == QUIC_OK, "write on its successor");
         }
         for (uint32_t i = counts[c]; i-- > 0;)
