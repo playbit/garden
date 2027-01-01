@@ -455,6 +455,9 @@ def shared(tmp):
     print("a refused program, an unreadable tree and a lost cache: the rest is built, an error is said once")
 
     # A VM that is kept gives the same programs, to another tree as well.
+    os.environ["GARDEN_KEEP_COMPILER"] = "0"
+    one.write("plain", text % "not kept")
+    assert one.build("plain") == 1 and not (cache.path / "vm").exists()
     os.environ["GARDEN_KEEP_COMPILER"] = "1"
     vms = set()
     for tree, word in ((one, "kept"), (two, "again"), (one, "once more")):

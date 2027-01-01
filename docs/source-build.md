@@ -269,7 +269,9 @@ flowchart TD
 - **A build that is killed** takes the VM with it, as without this setting.
 - **Left alone**, the VM ends ten minutes after its last batch, and in any case a day after
   it started. It holds half a GiB to one GiB until then. Its directory in `/tmp`, one
-  or two MiB, stays until the next build with this setting.
+  or two MiB, stays until the next build with this setting. If the directory of the
+  shared programs is deleted, no build finds that VM again. It still ends by itself, but
+  its directory stays.
 
 `tools/native-build.py --keep FILE` does the same with a record of your own.
 
