@@ -227,9 +227,10 @@ still need admission control.
    owners, with a cursor to its next value. The list is empty before another
    coroutine runs. The order is depth first: the newest message first, its
    fields in order, all that one holds before the next, and the owner's own
-   end last. No record is reused before it leaves the list: a task there is
-   not free, and a Channel there still counts a queued message. A writer may
-   still own the Channel. A canceled task that still owes a completion is
+   end last. A Channel in the list can have no readers and no writers, which
+   is all that makes a record free. So nothing may allocate a record or its
+   storage until the list is empty, and the release loop doesn't. A writer
+   may still own the Channel. A canceled task that still owes a completion is
    released when it ends.
 2. **Keep offers with the operation.** A plain send or receive needs one.
    A `select` needs space for its own cases in a frame live through the

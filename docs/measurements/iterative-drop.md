@@ -58,8 +58,10 @@ drops a boot reports the least of 40 rounds.
 | A round trip in `tests.ping_pong`, built natively | 50.7 (49.5–65.7) | 50.8 (48.8–52.0) | 5 |
 | A round trip in `tests.ping`, built natively | 2,911 (2,745–3,139) | 2,898 (2,800–3,043) | 4 |
 
-A drop that owns nothing else costs 2 to 3 ns more. A chain costs 3 ns less
-for each level. Messages and switches cost the same.
+A drop that owns nothing else costs 2 to 3 ns more. Filling a queue with 16
+numbers and dropping it costs 15 ns more, 8%. The two drops account for about
+5 of those, and the cause of the rest was not looked for. A chain costs 3 ns
+less for each level. A round trip between coroutines or cells costs the same.
 
 ### tests/hello
 
