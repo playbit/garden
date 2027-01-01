@@ -666,6 +666,14 @@ class Service:
             await asyncio.sleep(3600)
 
 
+def check(config):
+    """Refuse a limit that would else be missed at the account's first request."""
+    for account, limits in config["accounts"].items():
+        for name in ("workers", "daily", "seconds"):
+            if not isinstance(limits.get(name), int):
+                raise ValueError(f"account {account} needs a number as {name}")
+
+
 async def main(home, config, path):
     os.umask(0o077)
     service = Service(home, config)
@@ -692,4 +700,9 @@ if __name__ == "__main__":
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit(f"service.py: {home} has a service")  # two would both hold its watches
-    asyncio.run(main(home, json.loads(Path(sys.argv[2]).read_text()), sys.argv[3]))
+    config = json.loads(Path(sys.argv[2]).read_text())
+    try:
+        check(config)
+    except ValueError as e:
+        sys.exit(f"service.py: {sys.argv[2]}: {e}")
+    asyncio.run(main(home, config, sys.argv[3]))

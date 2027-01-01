@@ -114,6 +114,12 @@ Every allocation of the last 24 hours counts, also one that failed or was
 released at once. Asking again with the same request ID does not, nor does a
 request that is refused.
 
+An ended worker leaves less than 1 MB, for `retain` seconds and up to an hour
+more. So those of one account take at most `daily` MB for each day or part of
+one in `retain` + `seconds` + 1 hour: with 100 a day, one day of `retain` and
+ten minutes of `seconds`, 200 MB. Running ones come on top. The ledger keeps
+less than 1 KB for each allocation for good.
+
 **Usage** is the reservation from ready to the end of service: vCPU-milliseconds
 and memory byte-seconds. The time a worker takes to start and to stop is not
 counted, nor is any after the deadline. A worker that never was ready used nothing.
@@ -202,6 +208,6 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 | `vcpus`, `memory` | what all workers together may hold, in vCPUs and bytes |
 | `sizes` | name: `vcpus` and `memory` |
 | `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer` |
-| `accounts` | account in hex: `workers` at once, `daily` in any 24 hours and `seconds` at most. All are needed. |
-| `retain` | seconds to keep outputs, and the last 64 KiB of a console. With `daily` it sets how much disk to have. |
+| `accounts` | account in hex: `workers` at once, `daily` in any 24 hours and `seconds` at most. Without one of them the service does not start. |
+| `retain` | seconds to keep outputs, and the last 64 KiB of a console. With `daily` it sets [how much disk](#an-allocation) to have. |
 | `run` | more words for run.py |

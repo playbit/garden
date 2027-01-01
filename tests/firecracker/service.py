@@ -212,6 +212,13 @@ class Bench:
             time.sleep(.02)
         sys.exit("FAIL the service does not listen")
 
+    def refused(self):
+        """What a service says that does not start with this configuration."""
+        (self.home.parent / "config").write_text(json.dumps(self.config))
+        end = subprocess.run([sys.executable, self.args.bundle / "service.py", self.home, self.home.parent / "config", self.path],
+                             env=self.env, capture_output=True, text=True, timeout=30)
+        return end.stderr if end.returncode == 1 else ""
+
     def kill(self):
         self.service.kill()
         self.service.wait()
@@ -384,9 +391,12 @@ def crowd(bench):
 
 def daily(bench):
     """An account has so many workers in 24 hours, whatever became of them."""
+    bench.kill()
+    del bench.config["accounts"][BOB.hex()]["daily"]
+    said = bench.refused()
+    check("a service without the limit of an account does not start", f"{BOB.hex()} needs a number as daily" in said, said)
     for account in bench.config["accounts"].values():
         account["daily"] = 3
-    bench.kill()
     bench.start()
     c, one = Client(bench), request()
     a = c.acquire(one)[1]
