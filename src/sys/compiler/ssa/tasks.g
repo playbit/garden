@@ -322,7 +322,7 @@ fn admit f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   admission f s p.builtin[op.id] p.unpack prepared n size slots p.desc (if item.shape == 2 then ty else 0)
 }
 
-fn admission f ref Func, s ref Builder, symbol int, unpack int, prepared bool, n int, size int, slots ref arr input.MESSAGE_FIELDS int, desc int, ty int -> bool = {
+fn admission f ref Func, s ref Builder, symbol int, unpack bool, prepared bool, n int, size int, slots ref arr input.MESSAGE_FIELDS int, desc int, ty int -> bool = {
   let hash = take s
   let bytes = s.extra[s.count]
   let base = s.count - n
@@ -537,7 +537,7 @@ fn receive_bytes f ref Func, s ref Builder, symbol int, stack int, home int, off
 
 -- A mailbox submission borrows the byte payload for the call.
 -- A short string from a record may still be packed into two words.
-fn mailbox f ref Func, s ref Builder, symbol int, unpack int, op int -> bool = {
+fn mailbox f ref Func, s ref Builder, symbol int, unpack bool, op int -> bool = {
   if op == input.MAIL_VALID then return invoke f s symbol 1 BOOL
   if op == input.MAIL_PREFETCH then return invoke f s symbol 2 BOOL
   let count = if op == input.MAIL_MANY then 4 else if op == input.MAIL_SHARE then 3 else 2
@@ -692,7 +692,7 @@ fn word_result f ref Func, s ref Builder, symbol int, id int, imm int, width int
   true
 }
 
-fn send_raw f ref Func, s ref Builder, symbol int, unpack int, how int -> bool = {
+fn send_raw f ref Func, s ref Builder, symbol int, unpack bool, how int -> bool = {
   if !holder.unpack_with f s unpack (s.count - 1) then return false
   put s (aggregate.literal f s how)
   invoke f s symbol 4 BOOL

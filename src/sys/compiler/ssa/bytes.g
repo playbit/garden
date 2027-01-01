@@ -1,10 +1,10 @@
 -- Read-only byte arguments can use the packed slice representation.
 -- Writable views already carry a data pointer and element count.
-fn unpack_args f ref Func, s ref Builder, symbol int, id int -> bool = {
-  if symbol == 0 then return true
+fn unpack_args f ref Func, s ref Builder, packed bool, id int -> bool = {
+  if !packed then return true
   if id == input.READ_BYTES || id == input.ATOMIC_LOAD || id == input.BLIT || id == input.SHA || id == input.AES then {
-    if !holder.unpack_with f s symbol (s.count - 1) then return false
-    if id == input.AES && !holder.unpack_with f s symbol (s.count - 2) then return false
+    if !holder.unpack_with f s packed (s.count - 1) then return false
+    if id == input.AES && !holder.unpack_with f s packed (s.count - 2) then return false
   }
   true
 }
@@ -95,7 +95,8 @@ fn valid f ref Func, v Value -> bool = {
   if f.entry != 0 || f.values[v.d].ty != MEM then return false
   if v.op == BARRIER then return v.ty == MEM && v.a == 0 && v.b == 0 && v.c == 0
   let ptr = f.values[v.a]
-  if ptr.op != BYTEADDR || !input.integer v.imm || ptr.imm != input.width v.imm / 8 then return false
+  if ptr.ty != PTR || !input.integer v.imm then return false
+  if !f.proven && (ptr.op != BYTEADDR || ptr.imm != input.width v.imm / 8) then return false
   if v.op == ALOAD then return v.ty == v.imm && v.b == 0 && v.c == 0
   if f.values[v.b].ty != v.imm then return false
   if v.op == ACAS then return v.ty == BOOL && f.values[v.c].ty == v.imm

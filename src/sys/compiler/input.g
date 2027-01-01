@@ -361,6 +361,7 @@ type Global = rec
   space int,
   slot int
 
+-- unpack says whether the program has slices packed in two words.
 type Program = rec
   scrub_call int,
   catalog int,
@@ -391,7 +392,7 @@ type Program = rec
   place int,
   assign int,
   reset int,
-  unpack int,
+  unpack bool,
   keep int,
   borrow int,
   range int,

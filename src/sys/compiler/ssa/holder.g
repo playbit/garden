@@ -4,16 +4,14 @@ fn unpack f ref Func, s ref Builder, p ref input.Program, i int -> bool = {
   unpack_with f s p.unpack i
 }
 
-fn unpack_with f ref Func, s ref Builder, symbol int, i int -> bool = {
-  if symbol == 0 then return true
+fn unpack_with f ref Func, s ref Builder, packed bool, i int -> bool = {
+  if !packed then return true
   if i < 0 || i >= s.count || s.extra[i] == 0 then return false
-  putwide s s.stack[i] s.extra[i]
-  put s (aggregate.slot f s 16)
-  if !invoke f s symbol 2 input.STR then return false
-  let ptr = take s
-  s.stack[i] = ptr
-  s.extra[i] = s.extra[s.count]
-  true
+  let length = s.extra[i]
+  let place = aggregate.slot f s 16
+  s.stack[i] = emit f s { op = ELEMENTS, ty = PTR, a = s.stack[i], b = length, c = place }
+  s.extra[i] = emit f s { op = COUNT, ty = INT, a = length }
+  s.failed == 0
 }
 
 fn descriptor f ref Func, s ref Builder, p ref input.Program, ty int = {
@@ -122,8 +120,8 @@ fn copy_slice f ref Func, s ref Builder, p ref input.Program, addr int, ty int -
   copy_tail f s p.unpack p.stackcopy addr p.table.types[layout.element p.table ty].size
 }
 
-fn copy_tail f ref Func, s ref Builder, unpack_symbol int, stackcopy int, addr int, stride int -> bool = {
-  if stride <= 0 || !unpack_with f s unpack_symbol (s.count - 1) then return false
+fn copy_tail f ref Func, s ref Builder, unpack bool, stackcopy int, addr int, stride int -> bool = {
+  if stride <= 0 || !unpack_with f s unpack (s.count - 1) then return false
   let src = take s
   let n = s.extra[s.count]
   put s addr

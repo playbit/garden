@@ -9,14 +9,19 @@ const VALUES int = 8192
 const SLOTS int = VALUES + 1
 const BOUNDS int = SLOTS + 1
 
+-- counted holds the arguments that are the length of a view, which is
+-- never packed.
 type Func = rec
   entry int,
   separate bool,
+  proven bool,
   result int,
   storage int,
   name int,
   length int,
   move int,
+  clear int,
+  counted u64,
   reasons arr LABELS int,
   origins arr LABELS int,
   lengths arr LABELS int,
@@ -115,6 +120,18 @@ const ASWAP int = 108
 const ACAS int = 109
 const GLOBAL int = 41
 const ENTRY int = 110
+
+-- The address of a slice's elements and their number. A short slice is its
+-- two words, which the first puts in a place of its own in the frame.
+const ELEMENTS int = 42
+
+const COUNT int = 43
+
+-- Copy or clear a few bytes. imm packs the size with the offsets of the
+-- destination and the source from their bases.
+const MOVE int = 44
+
+const WIPE int = 45
 const PATHS int = 2 * input.LOCALS + 1
 
 -- Slot zero is the current memory definition. Bindings that survive
@@ -457,11 +474,11 @@ fn simplify f ref Func = {
     }
     if !change then break
   }
-  compact f alias
+  compact f alias[0..alias.len]
 }
 
 -- A zero alias discards a dead value, a different ID replaces all uses.
-fn compact f ref Func, alias ref arr SLOTS int = {
+fn compact f ref Func, alias view int = {
   var before = arr BOUNDS int
   var n = 0
   for id in 1..f.nv + 1 {
@@ -667,7 +684,7 @@ fn builtin f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool =
   if id >= input.SEND_BYTES && id <= input.SEND_RAW then return tasks.wire_bytes f s p op
   if id == input.POST_RECORD || id == input.SELECT_RECORD || id == input.SEND_RECORD || id == input.RECV_RECORD || id >= input.RECV_FLAT && id <= input.SEND_PACKED then return tasks.message f s p op
   if id >= input.SELECT_CELL && id <= input.SELECT_CAP || id == input.SELECT_EXPECT || id == input.SPLIT_MAILBOX || id == input.WAIT_CELL || id == input.PACKED_CHANNEL || id == input.SIZED_CHANNEL || id == input.ARRAY_CHANNEL || id == input.FIXED_CHANNEL || id == input.WIRE_CHANNEL || id >= input.YIELD_TASK && id <= input.RECV_WORD || id >= input.SELECT_START && id <= input.SELECT_TYPED then return tasks.lower f s p op
-  if p.unpack != 0 then {
+  if p.unpack then {
     let read = id == input.OUT || id == input.PANIC || id == input.PUSHWRITE || id == input.APPEND && op.imm == input.STR || id == input.MEM_WRITE
     if read && !holder.unpack f s p (s.count - 1) then return false
   }
@@ -755,7 +772,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
   }
   if entry < 1 || entry > p.count || p.functions[entry].imported then return "invalid function"
   let app = p.general || p.output != 0
-  f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result, move = p.move }
+  f = Func { entry = (if app then 0 else entry), separate = separate, result = p.functions[entry].result, move = p.move, clear = p.clear }
   push f.values Value { }
   let n = input.count data
   var i = p.functions[entry].start
@@ -802,6 +819,7 @@ fn lower f ref Func, data str, p ref input.Program, pool ref Pool, entry int, se
       slot = slot + 1
       if ty == input.PAIR || layout.wide p.table ty then {
         s.path.slots[j + 1 + input.LOCALS] = emit f s { op = ARG, ty = INT, imm = slot }
+        if p.table.types[ty].kind == layout.VIEW && slot < 64 then f.counted = f.counted | u64 1 << u64 slot
         slot = slot + 1
       }
     }
@@ -1163,12 +1181,21 @@ fn validtype f ref Func, v Value -> bool = {
   let y = f.values[v.b].ty
   let t = v.ty
   let k = v.op
+  if f.proven && (k == READ || k == UPDATE) then {
+    let index = if k == READ then v.b else v.c
+    if x != PTR || v.imm < 0 || index != 0 && f.values[index].ty != INT then return false
+    return if k == READ then f.values[v.c].ty == MEM && (input.wordvalue t || t == PTR) else t == MEM && (input.wordvalue y || y == PTR)
+  }
+  if f.proven && k == FRAME then return t == PTR && v.imm >= 0 && v.imm < f.storage
   if k == FRAME then return f.entry == 0 && t == PTR && v.imm >= 0 && v.imm < f.storage && v.imm % 8 == 0
   if k == OFFSET then return f.entry == 0 && t == PTR && x == PTR && v.imm >= 0
-  if k == NEXT then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0 && f.values[v.b].op == READ
+  if k == NEXT then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0 && (f.proven || f.values[v.b].op == READ)
   if k == ELEMENT || k == SPAN then return f.entry == 0 && t == PTR && x == PTR && y == INT && v.imm > 0
   if k == READ then return f.entry == 0 && x == PTR && f.values[v.c].ty == MEM && (input.wordvalue t || t == PTR)
   if k == UPDATE then return f.entry == 0 && x == PTR && (input.wordvalue y || y == PTR) && f.values[v.d].ty == MEM && t == MEM
+  if k == ELEMENTS then return f.entry == 0 && t == PTR && x == PTR && y == INT && f.values[v.c].op == FRAME
+  if k == MOVE || k == WIPE then return f.entry == 0 && t == MEM && x == PTR && (if k == MOVE then y == PTR else v.b == 0) && v.imm % 256 > 0 && f.values[v.d].ty == MEM
+  if k == COUNT then return f.entry == 0 && t == INT && x == INT && y == 0
   if k == ENTRY then return f.entry == 0 && t == PTR && v.imm > 1
   if k == GLOBAL then return f.entry == 0 && t == PTR && v.imm >= 0
   if k == DATA then return f.entry == 0 && t == PTR && v.imm >= 0
@@ -1205,6 +1232,7 @@ fn validtype f ref Func, v Value -> bool = {
 
 fn validguard f ref Func, dom ref Dom, b Block, id int -> bool = {
   let v = f.values[id]
+  if f.proven then return v.op != OVERFLOW || v.a == id - 1 && f.values[v.a].block == v.block
   if v.op == BYTEADDR || bytes.atomic v.op then {
     let p = f.blocks[b.p]
     let test = f.values[p.ctrl]
@@ -1299,7 +1327,7 @@ fn verify f ref Func -> str = {
       if v.op == INIT then {
         if mem != 0 then return "duplicate initial memory"
         mem = id
-      } else if (v.op == LOAD || v.op == READ) && v.c != mem then return "stale load" else if v.op == STORE || v.op == UPDATE then {
+      } else if (v.op == LOAD || v.op == READ) && v.c != mem then return "stale load" else if v.op == STORE || v.op == UPDATE || v.op == MOVE || v.op == WIPE then {
         if v.d != mem then return "stale store"
         mem = id
       }
@@ -1390,6 +1418,9 @@ fn compare op int, x int, y int -> bool = {
   x >= y
 }
 
+-- Whether v is how many elements something has, which is never negative.
+fn is_length f ref Func, v Value -> bool = v.op == COUNT || v.op == ARG && v.ty == INT && v.imm < 64 && f.counted >> u64 v.imm & 1 != 0
+
 -- A nonnegative initial index and a unit step. The caller must also
 -- establish that the step is only reached on the true edge of i < limit.
 fn unit_index f ref Func, i int -> bool = {
@@ -1476,6 +1507,9 @@ fn reachable f ref Func = {
       }
     }
     f.blocks[number[i]] = b
+    f.reasons[number[i]] = f.reasons[i]
+    f.origins[number[i]] = f.origins[i]
+    f.lengths[number[i]] = f.lengths[i]
   }
   f.nb = n
 }
@@ -1484,32 +1518,37 @@ fn reachable f ref Func = {
 -- cannot discard faults because the failure branches are roots too.
 fn sweep f ref Func = {
   var live = arr SLOTS int
+  var work = arr SLOTS int
+  var n = 0
   for i in 1..f.nb + 1 {
     let b = f.blocks[i]
-    live[b.ctrl] = b.ctrl
-    live[b.mem] = b.mem
+    n = keep live work n b.ctrl
+    n = keep live work n b.mem
+    n = keep live work n f.lengths[i]
   }
-  for _ in 0..f.nv {
-    var again = false
-    var id = f.nv
-    while id > 0 {
-      if live[id] != 0 then {
-        let v = f.values[id]
-        if live[v.a] != v.a || live[v.b] != v.b then again = true
-        live[v.a] = v.a
-        live[v.b] = v.b
-        if v.op != PHI then {
-          if live[v.c] != v.c || live[v.d] != v.d then again = true
-          live[v.c] = v.c
-          live[v.d] = v.d
-        }
-      }
-      id = id - 1
+  while n > 0 {
+    n = n - 1
+    let v = f.values[work[n]]
+    if v.op == CALL then {
+      for k in v.a..v.a + v.b { n = keep live work n f.args[k] }
+      n = keep live work n v.d
+      continue
     }
-    if !again then break
+    n = keep live work n v.a
+    n = keep live work n v.b
+    if v.op == PHI then continue
+    n = keep live work n v.c
+    n = keep live work n v.d
   }
-  compact f live
+  compact f live[0..live.len]
   simplify f
+}
+
+fn keep live ref arr SLOTS int, work ref arr SLOTS int, n int, id int -> int = {
+  if id == 0 || live[id] != 0 then return n
+  live[id] = id
+  work[n] = id
+  n + 1
 }
 
 fn literal v ref Value, n int = {
@@ -1568,6 +1607,9 @@ fn merge f ref Func -> bool = {
     b.ctrl = next.ctrl
     b.mem = next.mem
     b.site = next.site
+    f.lengths[i] = f.lengths[id]
+    f.reasons[i] = f.reasons[id]
+    f.origins[i] = f.origins[id]
     if b.yes != 0 then {
       let out = ref f.blocks[b.yes]
       if out.p == id then out.p = i else out.q = i
@@ -1594,7 +1636,7 @@ fn rewrite f ref Func, level int -> bool = {
   }
   let nv = f.nv
   let nb = f.nb
-  compact f alias
+  compact f alias[0..alias.len]
   var changed = false
   for i in 1..f.nb + 1 {
     let b = ref f.blocks[i]

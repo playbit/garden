@@ -19,7 +19,7 @@ fn lower f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool = {
   access f s p.builtin[op.id] op.id op.imm p.unpack p.clear p.move size offset payload
 }
 
-fn access f ref Func, s ref Builder, fnid int, id int, n int, unpack int, clear int, move int, size int, field int, payload int -> bool = {
+fn access f ref Func, s ref Builder, fnid int, id int, n int, unpack bool, clear int, move int, size int, field int, payload int -> bool = {
   if id == input.RECORD_WRITE || id == input.RECORD_EDIT || id == input.RECORD_FINISH || id == input.RECORD_PUBLISH || id == input.RECORD_DROP || id == input.RECORD_GRANT || id == input.MAIL_OFFER then {
     if !holder.unpack_with f s unpack (s.count - 1) then return false
   } else if id == input.RECORD_READ || id == input.RECORD_HASH || id == input.RECORD_HASH_STEP then {
@@ -64,7 +64,7 @@ fn access f ref Func, s ref Builder, fnid int, id int, n int, unpack int, clear 
 -- second word through an out pointer.
 fn replica_op id int -> bool = id >= input.REPLICA_LIMITS && id <= input.REPLICA_ROOT || id >= input.REPLICA_ADAPT && id <= input.REPLICA_UNWATCH
 
-fn replica f ref Func, s ref Builder, symbol int, id int, count int, unpack int -> bool = {
+fn replica f ref Func, s ref Builder, symbol int, id int, count int, unpack bool -> bool = {
   if id == input.REPLICA_FLUSH then return invoke f s symbol 0 INT
   if id != input.REPLICA_PUBLISH && !holder.unpack_with f s unpack (s.count - count) then return false
   if id == input.REPLICA_WRITE || id == input.REPLICA_PUBLISH then {
@@ -93,7 +93,7 @@ fn pair f ref Func, s ref Builder, symbol int, first int, size int, offset int, 
 
 fn inventory_op id int -> bool = id >= input.KVTS_RESET && id <= input.KVTS_FEED || id == input.KVTS_CANCEL
 
-fn inventory f ref Func, s ref Builder, symbol int, id int, count int, unpack int, clear int, move int -> bool = {
+fn inventory f ref Func, s ref Builder, symbol int, id int, count int, unpack bool, clear int, move int -> bool = {
   if id == input.KVTS_CANCEL then return invoke f s symbol 0 input.UNIT
   if id == input.KVTS_NEXT then return pair f s symbol INT 16 8 clear move
   if id == input.KVTS_SELECTED then {

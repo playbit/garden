@@ -2119,16 +2119,13 @@ def qualify(model_dir, scanners):
         frozen("src." + program, Path("src"), program)
         frozen("model." + program, fixture, program)
 
-    # These outstanding arguments make a long chain exceed the cell
-    # stack. Splitting it at an unconditional return drops a relocation
+    # An array in each frame makes a long chain exceed the cell stack.
+    # Splitting it at an unconditional return drops a relocation
     # but the checked stack budget still includes the call in the tail.
-    params = ", ".join(f"x{i} int" for i in range(16))
-    args = " ".join(str(i) for i in range(1, 16))
-    inner = " ".join(str(i) for i in range(16, 31))
-    chain = [f"fn hold {params} -> int = x15", "fn f0 -> int = 1"]
+    chain = ["type Row = rec v arr 40 int", "fn keep a ref Row, n int -> int = {\n  a.v[0] = n\n  n\n}", "fn f0 -> int = 1"]
     for i in range(1, 3300):
         call = f"f{i - 1} ()"
-        body = f"hold {args} (hold {inner} ({call}))" if i != 1650 else f"{{ return 1; {call} }}"
+        body = f"{{ var a = Row {{ }}; keep a ({call}) }}" if i != 1650 else f"{{ return 1; {call} }}"
         chain.append(f"fn f{i} -> int = {body}")
     # A direct call to a function named arr still counts after return.
     chain.extend(["global g arr 3 int", "fn arr -> arr 3 int = { let _ = f3299 (); g }",
@@ -2598,6 +2595,13 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("child_objects", Path("tests/compiler/child_objects.g").read_text()),
         ("replaced_arrays", Path("tests/compiler/replaced_arrays.g").read_text()),
         ("branch_encodes", Path("tests/compiler/branch_encodes.g").read_text()),
+        ("refined", Path("tests/compiler/refined.g").read_text()),
+        # Checks that always fail where they stand, and what follows from them.
+        ("certain_assert", "fn f n int -> int = { if n > 3 then { assert n < 3 }; n }\nfn main = { print (f 7) }"),
+        ("certain_range", "fn f n i32 -> u16 = u16 (n % 4 - 10) >> 1\nfn main = { print (f 7) }"),
+        ("certain_index", "fn f n int -> int = { var a = arr 4 int; a[1] = n; let k = 7; a[k] }\nfn main = { print (f 5) }"),
+        ("certain_step", "fn f n u64 -> u64 = { let v = n % 1 - 0x7fffffffffffffff; if n < v then { var i = u64 0; while i < 100 { i = i + n }; return i }; v }\nfn main = { print (f 7) }"),
+        ("certain_overflow", "fn f n byte -> u64 = { let v = u64 (n % 100) - 256; v ^ 1 }\nfn main = { print (f 7) }"),
         ("inlined_values", Path("tests/compiler/inlined_values.g").read_text()),
         ("deep_arrays", Path("tests/compiler/deep_arrays.g").read_text()),
         ("operand_owners", Path("tests/compiler/operand_owners.g").read_text()),
@@ -2705,7 +2709,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     # or for deep_arrays.
     controls = {}
     for name in ("packet_channel", "child_records", "closed_readers", "held_arrays", "held_links", "startup_tasks", "entry_again",
-                 "block_results", "branch_encodes",
+                 "block_results", "branch_encodes", "refined",
                  "global_sequences", "taken_elements", "child_objects",
                  "replaced_arrays", "rebuilt_records", "deep_arrays", "operand_owners", "field_order",
                  "held_references", "followed_links", "borrowed_arrays"):
@@ -3011,6 +3015,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "counted_full": b"buffer full",
                           "badindex": b"index out of bounds", "badspan": b"slice out of bounds",
                           "nan": b"int out of range", "zero": b"division by zero", "narrow": b"i8 out of range",
+                          "certain_assert": b"assert failed", "certain_range": b"u16 out of range", "certain_overflow": b"overflow", "certain_step": b"overflow",
+                          "certain_index": b"index out of bounds",
                           "shift": b"shift by the width or more"}
                 runs = [*cases, "large", *source_cases]
                 for name in runs:
@@ -3021,6 +3027,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         assert "faulted" in result, (name, result)
                         prefix = {"enum_init": b"current:1 ", "asset_fault": b"init:1 ", "global_fault": b"init:1 ", "global_panic": b"",
                                   "splitbuf_nested": b"main:1 ", "fill_bounds": b"fill:1 ",
+                                  "certain_assert": b"f:1 ", "certain_range": b"f:1 ", "certain_overflow": b"f:1 ", "certain_step": b"f:1 ", "certain_index": b"f:4 ",
                                   "closed": b"main:4 ", "channel_closed": b"main:3 ",
                                   "memory_create": b"main:1 ", "memory_atomic": b"main:27 ",
                                   "option_fail": b"main:3 ", "try_fail": b"main:1 ",

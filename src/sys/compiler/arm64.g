@@ -79,14 +79,19 @@ fn constant p ref Buffer, dst int, n int = {
   }
   let neg = n < 0
   var bits = u64 (if neg then -(n + 1) else n)
+  if bits >> 16 != 0 && ones n != 0 then {
+    word p (0xb20003e0 | ones n | u32 dst)
+    return
+  }
   let base = if neg then u32 0x92800000 else u32 0xd2800000
-  word p (base | u32 (bits & 65535) << 5 | u32 dst)
-  for i in 1..4 {
+  var op = base
+  for i in 0..4 {
+    let half = bits & 65535
     bits = bits >> 16
-    if bits & 65535 != 0 then {
-      let part = if neg then bits ^ 65535 else bits
-      word p (0xf2800000 | u32 i << 21 | u32 (part & 65535) << 5 | u32 dst)
-    }
+    if half == 0 && (op != base || bits != 0) then continue
+    let part = if neg && op != base then half ^ 65535 else half
+    word p (op | u32 i << 21 | u32 part << 5 | u32 dst)
+    op = 0xf2800000
   }
 }
 
@@ -100,12 +105,6 @@ fn branch bytes int -> u32 = {
   let rel = displacement bytes 26
   if rel == 0xffffffff then return 0
   0x14000000 | rel
-}
-
-fn zero r int, bytes int -> u32 = {
-  let rel = displacement bytes 19
-  if rel == 0xffffffff || !valid r then return 0
-  0xb4000000 | rel << 5 | u32 r
 }
 
 fn cmp a int, b int -> u32 = {
@@ -208,11 +207,15 @@ type Layout = rec
   saved u64,
   restore int,
   optimize bool,
-  fold arr reg.SLOTS bool,
   flags arr reg.SLOTS bool,
   refs buffer Relocation
 
+-- A branch to a block whose place is not known yet. cond is -1 for a plain
+-- branch, a condition of the flags, or HELD + 2 * r for a branch taken while
+-- register r is zero. An odd cond is the opposite of the even one below it.
 type Fix = rec pos int, target int, cond int
+
+const HELD int = 32
 
 fn immediate op u32, dst int, a int, imm int -> u32 = {
   if !valid dst || !valid a || imm < 0 || imm > 4095 then return 0
@@ -221,6 +224,7 @@ fn immediate op u32, dst int, a int, imm int -> u32 = {
 
 fn conditional cond int, bytes int -> u32 = {
   let rel = displacement bytes 19
+  if cond >= HELD && rel != 0xffffffff && valid ((cond - HELD) / 2) then return 0xb4000000 | u32 (cond % 2) << 24 | rel << 5 | u32 ((cond - HELD) / 2)
   if rel == 0xffffffff || cond < 0 || cond > 13 then return 0
   0x54000000 | rel << 5 | u32 cond
 }
@@ -236,52 +240,104 @@ fn materialize p ref Buffer, l ref Layout, v ssa.Value, dst int = {
   } else if v.op == ssa.ENTRY then relocation p l FUNCTION v.imm dst else relocation p l (if v.op == ssa.GLOBAL then GLOBALS else 0) v.imm dst
 }
 
--- Suppress a constant only when its sole consumer has a matching
--- immediate form. A final single-use comparison can stay in NZCV.
--- The base stays valid across an immediately following access
--- in this block. A later one could reuse its physical register.
+-- A run of ones, which may wrap around, as the immediate of AND, ORR, EOR
+-- and TST (Arm ARM, DecodeBitMasks). Zero if n is not one.
+fn run start int, len int -> u32 = 0x400000 | u32 ((64 - start) % 64) << 16 | u32 (len - 1) << 10
+
+fn ones n int -> u32 = {
+  if n == 0 || n == -1 then return 0
+  var bits = u64 (if n < 0 then -(n + 1) else n)
+  var start = 0
+  while bits & 1 == 0 {
+    bits = bits >> 1
+    start = start + 1
+  }
+  var len = 0
+  while bits & 1 != 0 {
+    bits = bits >> 1
+    len = len + 1
+  }
+  if bits != 0 then return 0
+  if n < 0 then run ((start + len) % 64) (64 - len) else run start len
+}
+
+-- Whether the instruction for v takes its second operand as an immediate.
+fn takes f ref ssa.Func, v ssa.Value -> bool = {
+  let rhs = f.values[v.b]
+  if rhs.op != ssa.CONST || input.floating rhs.ty then return false
+  let small = rhs.imm >= 0 && rhs.imm <= 4095
+  if v.op == ssa.ADD || v.op == ssa.SUB then return small
+  if v.op >= ssa.BITAND && v.op <= ssa.BITXOR then return ones rhs.imm != 0
+  if v.op == ssa.SHL || v.op == ssa.SHR then return small && rhs.imm < input.width v.ty
+  if v.op == ssa.DIV || v.op == ssa.REM then return v.imm == 1 && rhs.imm > 1 && power rhs.imm >= 0
+  v.op >= ssa.LOAD && v.op <= ssa.INBOUNDS && small
+}
+
+-- A constant or an address needs no register if each of its uses can make
+-- it or hold it in the instruction. A final single-use comparison can stay
+-- in NZCV.
 fn selectops f ref ssa.Func, l ref Layout = {
   var uses = arr reg.SLOTS int
+  var made = arr reg.SLOTS int
   for i in 1..f.nv + 1 {
     let v = f.values[i]
     if v.op == ssa.CALL then {
       for j in 0..v.b {
-        let arg = f.args[v.a + j]
-        uses[arg] = uses[arg] + 1
+        let id = f.args[v.a + j]
+        uses[id] = uses[id] + 1
+        if j < 8 then made[id] = made[id] + 1
       }
       continue
     }
     uses[v.a] = uses[v.a] + 1
     uses[v.b] = uses[v.b] + 1
-    if v.op == ssa.STORE || v.op == ssa.ACAS then uses[v.c] = uses[v.c] + 1
+    if v.op == ssa.PHI then {
+      made[v.a] = made[v.a] + 1
+      made[v.b] = made[v.b] + 1
+      continue
+    }
+    if reg.third v.op then uses[v.c] = uses[v.c] + 1
+    if takes f v then made[v.b] = made[v.b] + 1
+    if v.op == ssa.ELEMENTS then made[v.c] = made[v.c] + 1
+    if v.op == ssa.MOVE || v.op == ssa.WIPE then {
+      if f.values[v.a].op == ssa.FRAME then made[v.a] = made[v.a] + 1
+      if f.values[v.b].op == ssa.FRAME then made[v.b] = made[v.b] + 1
+    }
+    if v.op == ssa.READ || v.op == ssa.UPDATE then {
+      let indexed = if v.op == ssa.READ then v.b else v.c
+      if indexed == 0 && f.values[v.a].op == ssa.FRAME then made[v.a] = made[v.a] + 1
+      if v.op == ssa.UPDATE && nothing f.values[v.b] then made[v.b] = made[v.b] + 1
+    }
   }
   for i in 1..f.nb + 1 {
     let ctrl = f.blocks[i].ctrl
-    uses[ctrl] = uses[ctrl] + 1
     let len = f.lengths[i]
+    uses[ctrl] = uses[ctrl] + 1
     uses[len] = uses[len] + 1
+    if f.blocks[i].term == ssa.RETURN then {
+      made[ctrl] = made[ctrl] + 1
+      made[len] = made[len] + 1
+    }
   }
   for i in 1..f.nv + 1 {
     let v = f.values[i]
     let b = f.blocks[v.block]
-    if v.op == ssa.CALL then {
-      for j in 0..v.b {
-        let id = f.args[v.a + j]
-        if j < 8 && uses[id] == 1 && immediate_value f.values[id].op then l.fold[id] = true
-      }
-      continue
-    }
-    if (v.op == ssa.READ || v.op == ssa.UPDATE) && v.a == i - 1 && uses[v.a] == 1 then {
-      let addr = f.values[v.a]
-      if addr.op == ssa.OFFSET && addr.block == v.block then {
-        let scale = width (if v.op == ssa.READ then v.ty else f.values[v.b].ty)
-        if addr.imm % scale == 0 && addr.imm / scale < 4096 then l.fold[v.a] = true
-      }
-    }
-    let rhs = f.values[v.b]
-    if !input.floating rhs.ty && v.op != ssa.PHI && v.op >= ssa.LOAD && v.op <= ssa.ADD && (v.op != ssa.ADD || input.width v.ty == 64) && uses[v.b] == 1 && rhs.op == ssa.CONST && rhs.imm >= 0 && rhs.imm <= 4095 then l.fold[v.b] = true
+    if immediate_value v.op && uses[i] == made[i] then l.plan.folded[i] = true
     if b.term == ssa.BRANCH && b.ctrl == i && uses[i] == 1 && i + 1 == b.end && condition v.op >= 0 then l.flags[i] = true
   }
+}
+
+fn nothing v ssa.Value -> bool = v.op == ssa.CONST && v.imm == 0
+
+-- Put a value where a call, a return or the other side of an edge needs it.
+fn deliver p ref Buffer, f ref ssa.Func, l ref Layout, dst int, id int = {
+  if !l.plan.folded[id] then {
+    transfer p l dst l.plan.loc[id]
+    return
+  }
+  let r = if dst >= reg.FIRST_SLOT then 17 else dst
+  materialize p l f.values[id] r
+  if r != dst then transfer p l dst r
 }
 
 fn fixup p ref Buffer, l ref Layout, target int, cond int = {
@@ -301,6 +357,21 @@ fn can_rotate f ref ssa.Func, l ref Layout, pred int, head ssa.Block -> bool = {
   true
 }
 
+-- Whether a branch can go straight to the target, with nothing to move.
+fn plain f ref ssa.Func, l ref Layout, pred int, target int -> bool = {
+  let block = f.blocks[target]
+  if block.q == 0 then return true
+  if target <= pred && can_rotate f l pred block then return false
+  for i in block.first..block.end {
+    let v = f.values[i]
+    if v.op != ssa.PHI then break
+    if v.ty == ssa.MEM then continue
+    let src = if block.p == pred then v.a else v.b
+    if l.plan.folded[src] || l.plan.loc[src] != l.plan.loc[i] then return false
+  }
+  true
+}
+
 fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall bool = {
   let block = f.blocks[target]
   var c = Copies { }
@@ -309,9 +380,15 @@ fn edge p ref Buffer, f ref ssa.Func, l ref Layout, pred int, target int, fall b
     if v.op != ssa.PHI then break
     if v.ty == ssa.MEM then continue
     let src = if block.p == pred then v.a else v.b
-    assign c l.plan.loc[i] l.plan.loc[src]
+    if !l.plan.folded[src] then assign c l.plan.loc[i] l.plan.loc[src]
   }
   moves p l c
+  for i in block.first..block.end {
+    let v = f.values[i]
+    if v.op != ssa.PHI then break
+    let src = if block.p == pred then v.a else v.b
+    if v.ty != ssa.MEM && l.plan.folded[src] then deliver p f l l.plan.loc[i] src
+  }
   if l.optimize && target < pred && can_rotate f l pred block then {
     value p f l block.ctrl
     fixup p l block.yes (scalar.predicate f block.ctrl)
@@ -333,7 +410,7 @@ fn access ty int, loadop bool -> u32 = {
 -- Keep the null pointer or null displacement at zero.
 fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
   let v = f.values[i]
-  if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT || l.fold[i] then return
+  if v.op == ssa.INIT || v.op == ssa.PHI || v.op == ssa.MEMRESULT || l.plan.folded[i] then return
   let dst = if l.plan.loc[i] >= reg.FIRST_SLOT then 14 else l.plan.loc[i]
   if v.op == ssa.ARG then {
     if l.app then argument p l v dst
@@ -352,20 +429,28 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
     return
   }
   if v.op == ssa.READ || v.op == ssa.UPDATE then {
-    let read = v.op == ssa.READ
-    let ty = if read then v.ty else f.values[v.b].ty
-    let addr = f.values[v.a]
-    let base = if l.fold[v.a] then addr.a else v.a
-    let offset = if l.fold[v.a] then addr.imm / width ty else 0
-    let r = reload p l l.plan.loc[base] 14
-    let target = if read then dst else reload p l l.plan.loc[v.b] 15
-    word p (access ty read | u32 offset << 10 | u32 r << 5 | u32 target)
+    memory p f l v dst
     return
   }
+  if v.op == ssa.MOVE || v.op == ssa.WIPE then {
+    brief p f l v
+    return
+  }
+  let checked = i < f.nv && f.values[i + 1].op == ssa.OVERFLOW
   let a = if v.op == ssa.OVERFLOW then 0 else reload p l l.plan.loc[v.a] 14
-  let b = if l.fold[v.b] then 0 else reload p l l.plan.loc[v.b] 15
+  let b = if l.plan.folded[v.b] then 0 else reload p l l.plan.loc[v.b] 15
   let imm = f.values[v.b].imm
-  if v.op == ssa.FITS then atomic.fits p v.imm dst a b else if v.op == ssa.BYTEADDR then word p (triple 0x8b000000 dst a b) else if v.op == ssa.ALIGNED then {
+  if v.op == ssa.ELEMENTS then {
+    let place = l.outgoing + 8 * l.plan.slots + f.values[v.c].imm
+    framepair p place a b false
+    relative p 16 place false
+    word p (immediate 0xf100001f 0 b 0)
+    word p (csel dst 16 a)
+  } else if v.op == ssa.COUNT then {
+    word p (0xd378f810 | u32 a << 5)
+    word p (immediate 0xf100001f 0 a 0)
+    word p (csel dst 16 a)
+  } else if v.op == ssa.FITS then atomic.fits p v.imm dst a b else if v.op == ssa.BYTEADDR then word p (triple 0x8b000000 dst a b) else if v.op == ssa.ALIGNED then {
     word p (0xf240001f | atomic.scale (8 * v.imm) - 1 << 10 | u32 a << 5)
     word p (cset dst 0)
   } else if v.op == ssa.BARRIER then word p 0xd5033bbf else if ssa.bytes.atomic v.op then {
@@ -381,7 +466,8 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
       word p (triple 0x8b000000 dst a 16)
     }
   } else if v.op == ssa.ELEMENT || v.op == ssa.SPAN || v.op == ssa.NEXT then {
-    if v.imm == 1 then word p (triple 0x8b000000 dst a b) else {
+    let shift = power v.imm
+    if shift >= 0 then word p (triple (0x8b000000 | u32 shift << 10) dst a b) else {
       constant p 16 v.imm
       word p (triple (0x9b000000 | u32 a << 10) dst b 16)
     }
@@ -389,36 +475,74 @@ fn value p ref Buffer, f ref ssa.Func, l ref Layout, i int = {
     extend p f.values[v.a].ty dst a
   } else if v.op == ssa.CONVERT then {
     let source = f.values[v.a].ty
-    if input.floating source || input.floating v.ty then fp.convert p v.ty source dst a else scalar.convert p v.ty source dst a
+    if input.floating source || input.floating v.ty then fp.convert p v.ty source dst a else scalar.convert p v.ty source dst a checked
   } else if input.floating v.ty then {
     fp.math p v dst a b
-  } else if v.op >= ssa.SUB && v.op <= ssa.REM || v.op == ssa.ADD && input.width v.ty < 64 then {
-    scalar.math p v dst a b
+  } else if v.op == ssa.ADD || v.op >= ssa.SUB && v.op <= ssa.REM then {
+    scalar.math p v dst a b (if l.plan.folded[v.b] then imm else -1) checked
   } else if v.op >= ssa.BITAND && v.op <= ssa.NOT then {
-    scalar.bitwise p v dst a b
-  } else if v.op == ssa.ADD then {
-    let checked = i < f.nv && f.values[i + 1].op == ssa.OVERFLOW
-    let flags = if checked then u32 0x20000000 else u32 0
-    if l.fold[v.b] then word p (immediate (0x91000000 | flags) dst a imm) else word p (triple (0x8b000000 | flags) dst a b)
+    scalar.bitwise p v dst a b imm l.plan.folded[v.b]
   } else if v.op == ssa.LOAD then {
-    if l.fold[v.b] then word p (immediate 0x39400000 dst a imm) else word p (triple 0x38606800 dst a b)
+    if l.plan.folded[v.b] then word p (immediate 0x39400000 dst a imm) else word p (triple 0x38606800 dst a b)
   } else if v.op == ssa.STORE then {
     let src = reload p l l.plan.loc[v.c] 17
-    if l.fold[v.b] then word p (immediate 0x39000000 src a imm) else word p (triple 0x38206800 src a b)
+    if l.plan.folded[v.b] then word p (immediate 0x39000000 src a imm) else word p (triple 0x38206800 src a b)
   } else {
     if v.op == ssa.OVERFLOW then {
       if v.a != i - 1 || f.values[v.a].block != v.block || !ssa.checked f.values[v.a] then {
         let _ = fail p BAD_FUNCTION
         return
       }
-    } else if input.floating f.values[v.a].ty then fp.compare p f.values[v.a].ty a b else if l.fold[v.b] then word p (immediate 0xf100001f 0 a imm) else word p (cmp a b)
+    } else if input.floating f.values[v.a].ty then fp.compare p f.values[v.a].ty a b else if l.plan.folded[v.b] then word p (immediate 0xf100001f 0 a imm) else word p (cmp a b)
     if !l.flags[i] then word p (cset dst (scalar.predicate f i))
   }
 }
 
+-- Take yes if the comparison before found a negative number.
+fn csel dst int, yes int, no int -> u32 = 0x9a80b000 | u32 no << 16 | u32 yes << 5 | u32 dst
+
+-- The exponent of a power of two, or -1.
+fn power n int -> int = {
+  for k in 0..63 { if n == int (u64 1 << u64 k) then return k }
+  -1
+}
+
+-- An access names a base and either a byte offset or an index, which the
+-- instruction scales by the size of the access or by one.
+fn memory p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
+  let read = v.op == ssa.READ
+  let ty = if read then v.ty else f.values[v.b].ty
+  let index = if read then v.b else v.c
+  let target = if read then dst else if l.plan.folded[v.b] then 31 else reload p l l.plan.loc[v.b] 15
+  let op = access ty read
+  if index != 0 then {
+    let base = reload p l l.plan.loc[v.a] 14
+    let i = reload p l l.plan.loc[index] 17
+    let scaled = if v.imm > 1 then u32 0x1000 else u32 0
+    word p (op - 0x01000000 + 0x00206800 | scaled | u32 i << 16 | u32 base << 5 | u32 target)
+    return
+  }
+  var base = 31
+  var offset = v.imm
+  if l.plan.folded[v.a] then offset = offset + l.outgoing + 8 * l.plan.slots + f.values[v.a].imm else base = reload p l l.plan.loc[v.a] 14
+  let size = width ty
+  if offset % size != 0 || offset / size > 4095 then {
+    if base == 31 then relative p 14 offset false else {
+      constant p 16 offset
+      word p (triple 0x8b000000 14 base 16)
+    }
+    base = 14
+    offset = 0
+  }
+  word p (op | u32 (offset / size) << 10 | u32 base << 5 | u32 target)
+}
+
 -- Walk one iteration from the true edge to the backedge. The only
--- effect must be a byte store indexed by the induction variable.
--- A bounds check can be bypassed only for the very same length.
+-- effect must be a byte store indexed by the induction variable, in one
+-- value or with its address in the value before.
+-- A bounds check can be bypassed only for the very same length. Without
+-- one the limit can be any number, and the distance to it from a start
+-- above zero could wrap.
 fn fill_operands f ref ssa.Func, head ssa.Block, test ssa.Value -> int, int = {
   let step = f.values[test.a].b
   let body_id = f.values[step].block
@@ -430,6 +554,9 @@ fn fill_operands f ref ssa.Func, head ssa.Block, test ssa.Value -> int, int = {
     let check = f.values[guard.ctrl]
     if check.op != ssa.INBOUNDS || check.a != test.a || check.b != test.b then return 0, 0
     for id in guard.first..guard.ctrl { if f.values[id].op != ssa.CONST then return 0, 0 }
+  } else if f.values[f.values[test.a].a].imm != 0 then {
+    let limit = f.values[test.b]
+    if !ssa.is_length f limit && (limit.op != ssa.CONST || limit.imm < 0) then return 0, 0
   }
   if body_id == head.q then {
     if body.term != ssa.JUMP || body.end != step + 1 then return 0, 0
@@ -443,14 +570,14 @@ fn fill_operands f ref ssa.Func, head ssa.Block, test ssa.Value -> int, int = {
   var id = body.first
   while id < step && f.values[id].op == ssa.CONST { id = id + 1 }
   let access = f.values[id]
-  if access.b != test.a then return 0, 0
-  var source = access.c
+  if (if access.op == ssa.UPDATE then access.c else access.b) != test.a then return 0, 0
+  var source = if access.op == ssa.UPDATE then access.b else access.c
   if access.op == ssa.ELEMENT && access.imm == 1 then {
     let put = f.values[id + 1]
-    if put.op != ssa.UPDATE || put.a != id then return 0, 0
+    if put.op != ssa.UPDATE || put.a != id || put.c != 0 || put.imm != 0 then return 0, 0
     source = put.b
     id = id + 1
-  } else if access.op != ssa.STORE then return 0, 0
+  } else if access.op != ssa.STORE && access.op != ssa.UPDATE then return 0, 0
   let base = f.values[access.a]
   if base.block == body_id || base.block == head.yes then return 0, 0
   for k in id + 1..step { if f.values[k].op != ssa.CONST then return 0, 0 }
@@ -467,21 +594,24 @@ fn unroll_fill p ref Buffer, f ref ssa.Func, l ref Layout, head ssa.Block = {
   if test.op != ssa.LT || test.a != head.first + 1 || !ssa.unit_index f test.a then return
   if f.values[head.first].ty != ssa.MEM then return
   let base, source = fill_operands f head test
-  if base == 0 || l.fold[base] || l.fold[test.b] then return
+  if base == 0 || l.plan.folded[base] then return
   let batch = 8
   let i = l.plan.loc[test.a]
   let n = l.plan.loc[test.b]
   let dst = l.plan.loc[base]
-  let byte_reg = l.plan.loc[source]
+  let byte_reg = if l.plan.folded[source] then 31 else l.plan.loc[source]
   if i >= reg.FIRST_SLOT || n >= reg.FIRST_SLOT || dst >= reg.FIRST_SLOT || byte_reg >= reg.FIRST_SLOT then return
   let start = p.size
-  word p (triple 0xcb000000 16 n i)
+  if l.plan.folded[test.b] then {
+    constant p 16 f.values[test.b].imm
+    word p (triple 0xcb000000 16 16 i)
+  } else word p (triple 0xcb000000 16 n i)
   word p (immediate 0xf100001f 0 16 batch)
   let tail = p.size
   word p (branch 0)
-  if f.values[source].op == ssa.CONST then constant p byte_reg f.values[source].imm
+  if f.values[source].op == ssa.CONST && byte_reg != 31 then constant p byte_reg f.values[source].imm
   word p (triple 0x8b000000 16 dst i)
-  for k in 0..batch { word p (immediate 0x39000000 byte_reg 16 k) }
+  for k in 0..batch { word p (0x39000200 | u32 byte_reg | u32 k << 10) }
   word p (immediate 0x91000000 i i batch)
   word p (branch (start - p.size))
   if p.error == 0 then store p.bytes tail (conditional (condition ssa.LT) (p.size - tail))
@@ -498,31 +628,32 @@ fn block p ref Buffer, f ref ssa.Func, l ref Layout, id int = {
   if l.optimize then unroll_fill p f l b
   for i in b.first..b.end {
     value p f l i
-    if f.values[i].op != ssa.PHI && l.plan.loc[i] >= reg.FIRST_SLOT && !l.fold[i] && !l.flags[i] then transfer p l l.plan.loc[i] 14
+    if f.values[i].op != ssa.PHI && l.plan.loc[i] >= reg.FIRST_SLOT && !l.plan.folded[i] && !l.flags[i] then transfer p l l.plan.loc[i] 14
   }
   if p.error != 0 then return
   if b.term == ssa.JUMP then edge p f l id b.yes true else if b.term == ssa.BRANCH then {
-    let cond = scalar.predicate f b.ctrl
-    if l.flags[b.ctrl] && f.blocks[b.no].q == 0 && (b.no != l.next || f.blocks[b.yes].q != 0) then {
+    let short = l.flags[b.ctrl] || l.optimize
+    let cond = if l.flags[b.ctrl] then scalar.predicate f b.ctrl else HELD + 2 * reload p l l.plan.loc[b.ctrl] 14 + 1
+    let no = short && plain f l id b.no
+    let yes = short && plain f l id b.yes
+    if no && (b.no != l.next || !yes) then {
       fixup p l b.no (int (u32 cond ^ 1))
       edge p f l id b.yes true
-    } else if l.flags[b.ctrl] && f.blocks[b.yes].q == 0 then {
+    } else if yes then {
       fixup p l b.yes cond
       edge p f l id b.no true
     } else {
-      let r = if l.flags[b.ctrl] then 0 else reload p l l.plan.loc[b.ctrl] 14
       let pos = p.size
       word p (branch 0)
       edge p f l id b.yes false
       if p.error != 0 then return
       let delta = p.size - pos
-      let skip = if l.flags[b.ctrl] then conditional (int (u32 cond ^ 1)) delta else zero r delta
-      store p.bytes pos skip
+      store p.bytes pos (conditional (int (u32 cond ^ 1)) delta)
       edge p f l id b.no true
     }
   } else if b.term == ssa.RETURN then {
-    if b.ctrl != 0 then transfer p l 0 l.plan.loc[b.ctrl]
-    if f.lengths[id] != 0 then transfer p l 1 l.plan.loc[f.lengths[id]]
+    if b.ctrl != 0 then deliver p f l 0 b.ctrl
+    if f.lengths[id] != 0 then deliver p f l 1 f.lengths[id]
     if l.app then {
       if l.restore != 0 then {
         word p (branch (l.restore - p.size))
@@ -695,45 +826,66 @@ fn argument p ref Buffer, l ref Layout, v ssa.Value, dst int = {
   }
 }
 
--- The size of a memmove that takes fewer instructions than its call would
--- run, or zero. The registers of a call are free here.
-fn small_move f ref ssa.Func, v ssa.Value -> int = {
-  if v.c != f.move || v.b != 3 then return 0
-  let size = f.values[f.args[v.a + 2]]
-  if size.op == ssa.CONST && (size.imm == 8 || size.imm >= 16 && size.imm <= 64) then size.imm else 0
+-- The base register of a few bytes and their offset from it, both within
+-- reach of the instructions below.
+fn anchor p ref Buffer, f ref ssa.Func, l ref Layout, id int, past int, size int, scratch int -> int, int = {
+  let inside = l.plan.folded[id]
+  let base = if inside then 31 else reload p l l.plan.loc[id] scratch
+  let offset = if inside then past + l.outgoing + 8 * l.plan.slots + f.values[id].imm else past
+  if offset <= 192 || offset % 16 == 0 && size % 16 == 0 && offset <= 65280 then return base, offset
+  if inside then relative p scratch offset false else {
+    constant p 16 offset
+    word p (triple 0x8b000000 scratch base 16)
+  }
+  return scratch, 0
 }
 
--- LDUR and STUR from x1 to x0. Every load precedes the first store, since
--- the ranges may overlap. The last 16 bytes can repeat some of those before.
-fn inline_move p ref Buffer, size int = {
-  if size == 8 then {
-    word p 0xf8400022
-    word p 0xf8000002
-    return
+fn piece p ref Buffer, unit int, r int, base int, offset int, loadop bool = {
+  let near = offset <= 255
+  let op = match unit {
+    16 => if near then u32 0x3c800000 else u32 0x3d800000
+    8 => if near then u32 0xf8000000 else u32 0xf9000000
+    4 => if near then u32 0xb8000000 else u32 0xb9000000
+    2 => if near then u32 0x78000000 else u32 0x79000000
+    _ => if near then u32 0x38000000 else u32 0x39000000
   }
-  for store in 0..2 {
-    for r in 0..(size + 15) / 16 {
-      let offset = if 16 * r > size - 16 then size - 16 else 16 * r
-      word p ((if store == 0 then u32 0x3cc00020 else u32 0x3c800000) | u32 offset << 12 | u32 r)
+  let reach = if near then u32 offset << 12 else u32 (offset / unit) << 10
+  word p (op | (if loadop then u32 0x400000 else u32 0) | reach | u32 base << 5 | u32 r)
+}
+
+-- Every load precedes the first store, since the ranges may overlap. The
+-- last piece can repeat some bytes of the one before.
+fn brief p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value = {
+  let size = v.imm % 256
+  let clears = v.op == ssa.WIPE
+  let to, to_offset = anchor p f l v.a (v.imm / 256 % 32768) size 14
+  var unit = 16
+  while unit > size { unit = unit / 2 }
+  let n = (size + unit - 1) / unit
+  let first = if unit == 16 then 0 else if clears then 31 else 16
+  if clears then {
+    if unit == 16 then word p 0x6f00e400
+  } else {
+    let source, offset = anchor p f l v.b (v.imm / 8388608) size 15
+    for k in 0..n {
+      piece p unit (first + k) source (offset + (if (k + 1) * unit > size then size - unit else k * unit)) true
     }
+  }
+  for k in 0..n {
+    piece p unit (if clears then first else first + k) to (to_offset + (if (k + 1) * unit > size then size - unit else k * unit)) false
   }
 }
 
 -- A call that can take a data stack also gets the function's name and
 -- its statement, packed as app_stack in lang/native/stack.c reads them.
 fn call p ref Buffer, f ref ssa.Func, l ref Layout, v ssa.Value, dst int = {
-  let size = small_move f v
-  for j in 0..(if size != 0 then 2 else v.b) {
+  for j in 0..v.b {
     let id = f.args[v.a + j]
     let src = l.plan.loc[id]
-    if l.fold[id] then materialize p l f.values[id] j else if j < 8 then transfer p l j src else {
+    if l.plan.folded[id] then materialize p l f.values[id] j else if j < 8 then transfer p l j src else {
       let r = reload p l src 14
       word p (stack (8 * (j - 8)) r false)
     }
-  }
-  if size != 0 then {
-    inline_move p size
-    return
   }
   if v.imm != 0 then {
     relocation p l 0 (if v.imm == 1 then f.name else v.imm / 256) v.b
@@ -760,20 +912,30 @@ fn frameword p ref Buffer, offset int, r int, loadop bool = {
   }
 }
 
+fn framepair p ref Buffer, offset int, r int, second int, loadop bool = {
+  if offset <= 504 then word p ((if loadop then u32 0xa94003e0 else u32 0xa90003e0) | u32 (offset / 8) << 15 | u32 second << 10 | u32 r) else {
+    frameword p offset r loadop
+    frameword p (offset + 8) second loadop
+  }
+}
+
 -- Outgoing arguments, spills, inline aggregates, saved registers,
 -- padding and frame record.
 -- The record at x29 holds the caller's FP and LR in that order.
 fn frame p ref Buffer, l ref Layout, leave bool = {
   if !leave then relative p 31 l.frame true
   var offset = l.outgoing + 8 * l.plan.slots + l.storage
+  var held = 0
   for r in 19..29 {
-    if l.saved & reg.bit r != 0 then {
-      frameword p offset r leave
-      offset = offset + 8
-    }
+    if l.saved & reg.bit r == 0 then continue
+    if held != 0 then {
+      framepair p offset held r leave
+      offset = offset + 16
+      held = 0
+    } else held = r
   }
-  frameword p (l.frame - 16) 29 leave
-  frameword p (l.frame - 8) 30 leave
+  if held != 0 then frameword p offset held leave
+  framepair p (l.frame - 16) 29 30 leave
   if leave then relative p 31 l.frame false else relative p 29 (l.frame - 16) false
 }
 
@@ -794,7 +956,9 @@ fn app p ref Buffer, f ref ssa.Func, l ref Layout -> bool = {
     if f.blocks[i].term == ssa.TRAP && l.trap == 0 then return fail p BAD_FUNCTION
   }
   selectops f l
-  l.plan = reg.Plan { available = VOLATILE | PRESERVED, clobber = VOLATILE, spill = true }
+  l.plan.available = VOLATILE | PRESERVED
+  l.plan.clobber = VOLATILE
+  l.plan.spill = true
   if !reg.allocate f l.plan then return fail p PRESSURE
   l.storage = f.storage
   var used = l.outgoing + 8 * l.plan.slots + f.storage

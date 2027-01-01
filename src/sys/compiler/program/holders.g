@@ -17,7 +17,7 @@ fn prepare obj ref arm64.object.File, p ref input.Program, pool ref ssa.Pool -> 
   if !needed then return true
   p.place = object.symbol obj "app_place"
   p.assign = object.symbol obj "app_assign"
-  p.unpack = object.symbol obj "app_unpack"
+  p.unpack = true
   p.keep = object.symbol obj "app_keep"
   p.borrow = object.symbol obj "app_borrow"
   p.range = object.symbol obj "app_range"
