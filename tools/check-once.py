@@ -40,16 +40,41 @@ def key(command):
     return digest.hexdigest()
 
 
+ended = 0  # the signal that ended this process
+starting = False  # a program that may run already and has no name here yet
+
+
+def end(number, _):
+    """Once, so that another signal does not end the killing of the program."""
+    global ended
+    if not ended:
+        ended = number
+        if not starting:
+            sys.exit(128 + number)
+
+
 def run(command):
     """The command's status. It gets the keyboard's interrupt itself."""
-    status = subprocess.run(command).returncode
+    global starting
+    starting = True
+    program = subprocess.Popen(command)
+    try:
+        starting = False
+        if ended:
+            sys.exit(128 + ended)
+        status = program.wait()
+    except SystemExit:
+        program.kill()
+        program.wait()
+        raise
     return status if status >= 0 else 128 - status
 
 
 def end_with(build):
     """Ends this process as SIGTERM does once the build is gone."""
-    # This waits. For one that is gone already it gives an error's event at once.
-    select.kqueue().control([select.kevent(build, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 1)
+    if build != 1:  # as the shell says of a make that was gone before it
+        # This waits. For one that is gone already it gives an error's event at once.
+        select.kqueue().control([select.kevent(build, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 1)
     while True:  # one may come just before a call that blocks
         signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
         time.sleep(1)
@@ -93,8 +118,8 @@ def main(command):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         sys.exit(__doc__)
-    for end in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        if signal.getsignal(end) != signal.SIG_IGN:  # as under nohup
-            signal.signal(end, signal.SIG_DFL if end == signal.SIGINT else lambda number, _: sys.exit(128 + number))
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:  # as under nohup
+            signal.signal(number, signal.SIG_DFL if number == signal.SIGINT else end)
     threading.Thread(target=end_with, args=(int(sys.argv[1]),), daemon=True).start()
     sys.exit(main(sys.argv[2:]))

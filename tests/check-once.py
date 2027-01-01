@@ -21,6 +21,22 @@ cat "$2" > /dev/null 2>&1
 """
 
 
+# The tool, but a TERM comes when the program runs and Popen has not returned.
+EARLY = """
+import os, runpy, signal, subprocess, sys
+start = subprocess.Popen._execute_child
+def early(self, *words, **named):
+    start(self, *words, **named)
+    print(self.pid, flush=True)
+    os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.SIGTERM)
+subprocess.Popen._execute_child = early
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 class Trees:
     """Two directories with the same program and scenario, and one cache."""
 
@@ -146,9 +162,14 @@ def canceled(t):
         assert check.returncode == 128 + signal.SIGTERM, check.returncode
         build.wait()
     gone(int(t.ran.read_text()))
-    t.start(t.a, build=builds[0].pid).wait(timeout=30)  # a build that is gone
+    for build in (builds[0].pid, 1):  # gone already
+        t.start(t.a, build=build).wait(timeout=30)
+    early = subprocess.run([sys.executable, "-B", "-c", EARLY, TOOL, str(os.getpid()), "./program", "check", "scenario"], cwd=t.a,
+                           env=t.env, stdout=subprocess.PIPE, text=True, timeout=30)
+    assert early.returncode == 128 + signal.SIGTERM, early.returncode
+    gone(int(early.stdout))
     t.hold.unlink()
-    t.ran.unlink()
+    t.ran.unlink(missing_ok=True)
     t.run(t.b)
     assert t.runs() == 1, "a canceled check left a pass or its lock"
 
