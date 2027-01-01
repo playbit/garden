@@ -271,8 +271,9 @@ fn breakmap s str -> buffer byte = {
 
 -- Glyph range first..end is shown, and next starts the following row.
 -- Take the last legal break that fits both a shaping cluster and a
--- grapheme boundary. The separating ASCII spaces before a break may
--- hang off the edge, and the row ends before the first of them.
+-- grapheme boundary. ASCII spaces may hang off the edge: a row with
+-- spaces at its end stops before the first that does not fit, or before
+-- the last when all fit, and the next row starts after them.
 -- If an unbreakable run is wider than an empty row, split it at the
 -- last cluster and grapheme boundary that fits, or show one whole.
 fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
@@ -282,7 +283,6 @@ fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
   let room = width * 64 * text.face.units
   var last = -1
   var next = -1
-  var gap = -1
   var over = -1
   var stop = r.glyphs[first].cluster
   var i = first
@@ -299,22 +299,20 @@ fn wrap r ref std.text.Run, marks str, first int, width int -> int, int = {
     let mark = marks[edge]
     if mark == text.line_break.MUST then {
       let cp, _ = text.codepoint r.source g.cluster
-      if text.line_break.hard cp then return i, j
+      if text.line_break.hard cp then return (if over >= 0 then over else i), j
     }
     let right = if j == r.glyphs.len then r.advance else r.glyphs[j].pen
     let fits = (right - origin) * SIZE64 <= room
     let space = i > first && edge == g.cluster + 1 && r.source[g.cluster] == 32
-    if !space then gap = -1 else if gap < 0 then gap = i
+    if !fits && space && over < 0 then over = i
     if mark != 0 && (fits || space) then {
-      last = if space then gap else j
+      last = if !space then j else if over >= 0 then over else i
       next = j
     }
-    if !fits && space && mark == 0 then {
-      if over < 0 then over = i
-    } else if !fits then {
+    if !fits && (mark != 0 || !space) then {
       if last >= 0 then return last, next
       if i == first then return j, j
-      if over >= 0 then return over, over
+      if over >= 0 then return over, i
       return i, i
     }
     i = j

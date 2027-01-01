@@ -1192,7 +1192,7 @@ and a grapheme boundary. A row can end after a hyphen or a slash. A numeric
 expression, an emoji sequence and text joined by a no-break space stay
 together while they fit. When an unbreakable span is wider than an empty row,
 the kit takes the last cluster and grapheme boundary that fits, or one whole
-cluster if none fits. A separating ASCII space can hang off the edge.
+cluster if none fits. The ASCII spaces that separate two rows can hang off the edge.
 Thai, Lao, Khmer and Burmese use grapheme boundaries within their runs.
 A soft hyphen is left unbroken until the kit can draw the discretionary
 hyphen. Mandatory line separators end a paragraph before shaping. CR followed
