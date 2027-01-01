@@ -46,8 +46,8 @@ Home's goes from 577,824 to 579,696 bytes.
 | Two cases, `select_frames.report` | 160 | 256 |
 | 32 cases, `select_frames.wide` | 2,416 | 3,952 |
 
-The deepest chain of calls in the runtime itself stays at 45,248 bytes of
-the 48 KiB reserved for it. `park` and `app_wait_until` are not on it.
+The deepest chain of calls in the runtime itself goes from 45,248 to 45,264
+bytes of the 49,152 reserved for it.
 
 ## Time
 
