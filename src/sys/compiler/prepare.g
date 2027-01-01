@@ -283,6 +283,8 @@ fn declare t ref Tree, refs ref resolve.Refs, id int = {
 -- Name the files of a directory and give it to use. False when that or
 -- the prelude is refused, with the reason.
 -- The walk notes what a builtin expects of its arguments in the types.
+-- refs is declared last, as a file can replace it and nothing may hold a
+-- reference then.
 fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree, ref resolve.Refs) -> bool = {
   let count = frames data
   var s = snapshot.create (count + 2) (2 * count + 1)
@@ -329,7 +331,6 @@ fn directory data str, base str, out ref buffer byte, use_tree (fn ref Tree, ref
   var output = render.Output { }
   var stack = render.Stack { }
   var tree = Tree { source = data, base = base, unit = ref u, text = ref text, owners = ref owners, names = ref quiet, pending = ref waiting, reports = ref reports, bindings = ref b, snapshot = ref s, parser = ref p, types = ref table, work = ref work, output = ref output, stack = ref stack, nodes = ref nodes, edges = ref edges, objects = ref objects, data = ref bytes, members = ref members, texts = ref known, order = ref order }
-  -- What is replaced comes after all that holds a reference.
   var refs = resolve.create 2048
   if s.spaces[1].flags & snapshot.WAITING != 0 then {
     snapshot.want s 1 snapshot.READ
