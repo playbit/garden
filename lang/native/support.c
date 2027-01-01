@@ -392,9 +392,12 @@ int64_t app_cap_clone(int64_t h) {
     return copy > 0 ? copy : 0;
 }
 
-int64_t app_cap_drop(int64_t h) {
-    if (h < 0)
-        return app_local_drop(h);
+/* A capability of Bedrock's, or 0 for none. */
+int64_t app_object_drop(int64_t h) {
     app_forget_cell((uint64_t)h);
     return h == 0 || cell_cap_drop(h) == 0;
+}
+
+int64_t app_cap_drop(int64_t h) {
+    return h < 0 ? app_local_drop(h) : app_object_drop(h);
 }

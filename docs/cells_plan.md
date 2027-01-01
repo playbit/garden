@@ -206,14 +206,12 @@ should cost the resources that project uses. A pair of coroutines passing
 an integer should do the same work with a thousand unrelated readers
 as with none, including after those readers go away.
 
-Today the [native scheduler](../lang/native/coro.c) holds its records to
-the [current limits](lang.md#channels). A higher Channel limit can cost
-stack space in *every* coroutine. Dropping the last reader can drop a queued
-reader, which drops its own messages. Dropping a finished task can do the
-same through its result. The [stack check](../tools/native-stack.py) uses
-both counts to bound this recursion. A temporary increase to keep
-[Home running](https://github.com/playbit/garden/pull/1101) must still fit
-that proof.
+The [native scheduler](../lang/native/coro.c) has no limit on the number of
+coroutines or Channels, only the cell's memory. Dropping the last reader can drop a queued reader,
+which drops its own messages, and dropping a finished task can do the same
+through its result. That [takes no stack](../lang/native/coro.c) for each
+level, and the [stack check](../tools/native-stack.py) refuses such a
+recursion.
 
 Keep the G operations, [placement](#3-channel-placement), ownership and
 failure rules. Allocate records against the cell's memory budget. A real
@@ -223,31 +221,29 @@ still need admission control.
 
 ### Four changes
 
-1. **Release owned values iteratively.** Mark the last reader closed
-   immediately. Use the retiring Channel or completed task itself to link
-   pending cleanup. Drain before another coroutine runs, without allocating
-   or recursing down the ownership chain. Keep a cursor in the owner where
-   release order matters. Release each value once, including unread grants.
-   A writer may still own the Channel. A canceled task can still owe a
-   completion. Recycle only after all such obligations end. Remove both
-   count-based recursion allowances and [prove the new reserve](native_compiler_plan.md#4-account-for-coroutine-memory)
-   before removing either limit.
+1. **Release owned values iteratively.** Done. The last reader closes at
+   once. The retiring Channel or completed task links itself into a list of
+   owners, with a cursor to its next value. The list is empty before another
+   coroutine runs. The order is depth first: the newest message first, its
+   fields in order, all that one holds before the next, and the owner's own
+   end last. No record is reused before it leaves the list: a task there is
+   not free, and a Channel there still counts a queued message. A writer
+   may still own the Channel. A canceled task that still owes a completion is
+   released when it ends.
 2. **Offers lie with the operation.** Done for native G. A plain send or
    receive keeps one in its runtime frame. A `select` has one for each of
    its cases in the frame of the function that runs it, through the wait,
    retries and the final transfer or discard. A task holds only a pointer
    to them while the operation lasts. [Sizes](measurements/select-storage.md)
-3. **Register waits at the resource.** Keep the runnable FIFO. Link pending
+3. **Waits lie at the resource.** Done. Keep the runnable FIFO. Link pending
    sends and receives in arrival order at their Channel, separately from
    buffered values. Keep deadlines ordered among active timers and route
    [external completions](lang_plan.md#completion-dispatch) to their waits.
    Delete global matching and unlink searches. A diagnostic can still
    enumerate live records.
-4. **Delete the native counts.** Task and Channel records are in
+4. **No native counts.** Done. Task and Channel records are in
    [tables that grow](../lang/native/table.h), with saved deliveries and
-   selected values in their owners. After 1–3, delete the native frame and
-   Channel count constants and the scratch arrays of their size. Keep the
-   proven bounds until then.
+   selected values in their owners. [Measurements](measurements/native-capacity.md)
 
 A cell keeps the pages of its records for reuse. Measure both live storage
 and retained peaks. Returning whole pages, replacing the two buffer arenas
@@ -288,8 +284,9 @@ report deadlock while an external completion can make progress.
 
 ### Acceptance
 
-- Run [nested drops](../tests/compiler/nested_drop.g) and chains mixing
-  queued endpoints and task results beside a parked task. Check one
+- Run [nested drops](../tests/compiler/nested_drop.g), chains that
+  [mix queued endpoints and task results](../tests/compiler/mixed_drop.g)
+  beside a parked task, and the [release order](../tests/compiler/release_order.g). Check one
   release per owner, stale handles, delayed completion, reuse and real
   exhaustion. Include [cancellation](../src/tests/channel_cancel.g),
   simultaneous readiness, moves, a full ring and late deliveries.
