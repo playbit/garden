@@ -1,14 +1,14 @@
 # 2027-01-01, replica checks shared between worktrees, CPU seconds, seconds and processes
 
 **A second worktree takes the two replica checks from the first for 0.2 s of CPU,
-in place of 1,768 s.** They were 80 % of the CPU of `gmake test-host`, and each
+in place of 1,768 s.** They were four fifths of the CPU of `gmake test-host`, and each
 worktree ran them in up to 16 processes that make's `-j` does not count.
 
 ## Setup
 
 M5 Max (Mac17,7, 18 CPUs, 128 GiB, macOS 27.3, 16 KiB pages), GNU make 4.4.1. About a
-dozen agents worked on the same Mac. Their load average was 85 to 155, so read wall times
-as ranges. Nothing of ours ran on an idle Mac. At most ten jobs of this measurement
+dozen agents worked on the same Mac. Their load average was 85 to 155, and 63 to 95 after the
+merge below, so read wall times as ranges. Nothing of ours ran on an idle Mac. At most ten jobs of this measurement
 ran at once. Main `82adc8abd`. No guest code changed.
 
 ## What ran at once
@@ -51,7 +51,7 @@ At another moment three worktrees ran it.
 | of it `garden` and `GardenVM` in Swift | 49 |
 | of it `_build/lang` | 11 |
 | the two replica checks | 1,768 |
-| all other host tests, with their builds, `-j2` and `GARDEN_TEST_JOBS=2` | 443 |
+| all other host tests, with their builds, `-j2` and `GARDEN_TEST_JOBS=2` | about 450 |
 
 18 worktrees had built the explorer, from five different sources. 11 had the same one.
 
@@ -89,14 +89,16 @@ nothing built. CPU seconds of each step, at `nice` 5 and a load of 100 to 145.
 Both were done after 1,238 s. Both explorers had the same bytes in the two trees. A check that
 has passed answers in 0.06 s.
 
+After a merge of main `cd2a74b4c`, which changed the explorer and has 1,250 seeds, the clone ran all
+four alone at normal priority for 1,995 s of CPU: 1,283, 77, 533 and 102. The first took 220 s. The
+load was lower too, so this does not say what the priority did.
+
 Each explorer process needs 12 MiB. Memory was not short, with 91 % free.
 
 ## Priority
 
 The same scenarios, `copy_arrives` and `copied_apart`, took 1.1 and 1.6 s at normal priority, and
-12.7 and 25.2 s at `nice` 15, at a load of 126 to 146. After a merge of main
-(`cd2a74b4c`) the whole `replicas check` took 220 s at normal priority with the load falling from 95 to 70,
-and 1,283 s of CPU. zsh adds 5 to what `&` starts, once for
+12.7 and 25.2 s at `nice` 15, at a load of 126 to 146. zsh adds 5 to what `&` starts, once for
 each script within another.
 
 Not measured: an idle Mac, another number of CPUs, and CI, which has the
