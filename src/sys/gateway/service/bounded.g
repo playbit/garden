@@ -18,9 +18,9 @@ fn began made Target, linked bool = {
 }
 
 -- The last previews with a window that this Home started. A person ends one
--- from Home, which may stop no other program. Home keeps as many
--- (sys.home.versions, running).
-const SHOWN int = 16
+-- from Home, which may stop no other program. Ended ones count too, so this
+-- is well over the 16 that Home lists (sys.home.versions, running).
+const SHOWN int = 64
 
 global shown arr SHOWN Target = arr SHOWN Target
 global nshown int
