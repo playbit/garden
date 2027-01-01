@@ -138,7 +138,8 @@ or for USB.
   A named instance connects
   the vault socket (`<name>.vault`) to port 9 and the raw peer socket
   (`<name>.peer.sock`) to port 2. Garden.app by itself writes its
-  [device secret](vault.md#unlocking) to port 9. Garden owns the public
+  [device secret](vault.md#unlocking) to port 9, or an empty record in a
+  start without the installation's key. Garden owns the public
   [AP profile](../ap/guest.md) and resolves its address.
   The window exposes its [clipboard](clipboard.md) on port 7. A native Paste carries
   a one-use ticket to the focused Garden client.
@@ -763,9 +764,10 @@ none, whatever the Finder shows for it.
 - **A start with no arguments**, which is what a double click, `open`
   and `garden boot` give it, in a bundle that holds a disk
   (host/macos/standalone.swift). The disk and the run's files are the
-  **profile**, a directory: `~/.garden`, or the one `GARDEN_PROFILE`
-  names in the environment, for a second Garden beside the first and
-  for a test. `vzrun` makes the directory, takes its lock (below),
+  **profile**, a directory: the one `GARDEN_PROFILE` names in the
+  environment, for a test, or the one the signed bundle names
+  ([an app with its own profile](#an-app-with-its-own-profile)), or
+  `~/.garden`. `vzrun` makes the directory, takes its lock (below),
   opens `garden.console` as its own output and the guest's, checks the
   disk (below), and then runs as if given
   `<Image> <initramfs.cpio> "<the kernel's words>" 2048 4
@@ -791,7 +793,9 @@ none, whatever the Finder shows for it.
   link to another place, is a person's and is left alone, which the
   service's log says; nor is a link made while macOS runs the app from
   a temporary place, as it does one opened where it was unpacked (App
-  Translocation), since that place is gone when the app quits. The text
+  Translocation), since that place is gone when the app quits. An app that
+  `GARDEN_PROFILE` gave another profile than its own, as a test does, makes
+  no link either. The text
   says what Garden is, that
   `~/.agents/skills/garden/garden mcp` is an MCP server over stdio and
   how to add it to Claude Code or to another harness, and the handful
@@ -941,12 +945,14 @@ none, whatever the Finder shows for it.
   Explicit entries other than namespace defaults build under
   `_build/entries` using the SHA-256 of their full name as the filename
   stem. Use the path returned by the build.
-- **For another Mac**, `host/macos/notarize.sh <identity> <notary-profile> <provisionprofile>`
+- **Signed**, `host/macos/sign.sh <identity> <provisionprofile> [<profile>]`
   signs that app where it is with a Developer ID certificate and the
   hardened runtime. Supply the **Garden Developer ID** provisioning profile
   for `playbit.garden` on team `KBJTKLMMGM`. The script embeds it and
   signs the runner with its application identifier for the vault’s private
-  Keychain group. It sends the app to Apple’s notary service, staples the
+  Keychain group. The Mac that built the app runs it as it is.
+- **For another Mac**, `host/macos/notarize.sh <identity> <notary-profile> <provisionprofile>`
+  signs it the same way, sends the app to Apple’s notary service, staples the
   ticket and writes `_build/release/Garden.zip`. The zip is made
   without extended attributes: macOS puts `com.apple.provenance` on
   every file, a zip carries each as a `._` entry, and `unzip` on the
@@ -995,3 +1001,31 @@ stays in the backup and the new disk starts without the person's edits.
 The [update plan](source_plan.md#keeping-personal-work-across-updates)
 separates installing a runner, merging source and choosing a boot root.
 [Compiler qualification](measurements/bundled-compiler.md)
+
+### An app with its own profile
+
+A start from the Dock gives an app nothing of the person's environment. An app
+that is to live beside another Garden therefore carries its profile's name,
+as `GardenProfile` in `Info.plist`, which `sign.sh` writes and the signature
+seals. It is a path, whole or from the home folder.
+
+```mermaid
+flowchart LR
+  I["Info.plist, signed<br/>GardenProfile = .garden-personal"] --> V["GardenVM<br/>Dock, open"]
+  I --> C["the bundled garden<br/>a shell, the skill's link"]
+  V -->|starts| A["garden agent"] -->|starts| M["garden mcp"]
+  V --> P["~/.garden-personal"]
+  C --> P
+  A --> P
+  M --> P
+```
+
+To make such an app, after `host/macos/package.sh`:
+
+```sh
+host/macos/sign.sh "$IDENTITY" Garden_Developer_ID.provisionprofile .garden-personal
+ditto _build/release/Garden.app ~/Applications/Garden.app
+```
+
+Keep the same name in every later build of that app: another name is
+another profile, with another disk and another vault.

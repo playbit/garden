@@ -170,6 +170,8 @@ of the new one. The machine powers off by its own timer `--minutes` after its
 first boot, and powering off terminates it with its disk. Until `up` has seen
 that timer, `up` is what ends the machine, whether it fails or is stopped. If
 this Mac is cut off in those first minutes, run `down` as soon as it is back.
+With `--ap ADDRESS` the parent also takes TCP 443 from
+[one access point](hosting.md#reaching-it-from-an-access-point).
 `down` ends the machine at once and fails unless nothing is left in that
 region of that account.
 

@@ -137,13 +137,14 @@ fn sound q std.gateway.ThreadFiles, text str -> bool = {
   let piece = text.len - int q.path
   if q.op == u32 gateway.FilesSave then return piece <= gateway.THREAD_PIECE_MAX && q.offset >= 0 && q.size >= 0 && q.offset <= q.size - piece && (piece > 0 || q.size == 0)
   if q.op == u32 gateway.FilesPack then return piece > 0 && piece <= gateway.THREAD_PIECE_MAX && q.offset >= 0 && q.offset <= q.size - piece
-  q.op >= u32 gateway.FilesList && q.op <= u32 gateway.FilesPublish && piece == 0 && q.offset == 0 && q.size == 0
+  q.op >= u32 gateway.FilesList && q.op <= u32 gateway.FilesStandard && piece == 0 && q.offset == 0 && q.size == 0
 }
 
 fn serve g ref std.gateway.Gateway, q std.gateway.ThreadFiles, text str = {
   use std.gateway
   let t = int q.thread
   var why = if sound q text then 0 else gateway.FILES_INVALID
+  if why == 0 && q.op == u32 gateway.FilesStandard then return answers.done g gateway.MsgThreadFiles (tests.standard g t q.digest text)
   if why == 0 && q.op >= u32 gateway.FilesBegin then return seed g q text
   if why == 0 then why = gate t
   if why == 0 && q.op == u32 gateway.FilesSave && data.stopped t then why = gateway.FILES_STOPPED
