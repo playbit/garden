@@ -285,7 +285,7 @@ The CLI captures ordinary files under DIR twice, refusing links, hidden
 components, duplicate paths or changes. The revision digest covers the
 selected relative paths and exact bytes including bindings, in bytewise
 path order. Hash the concatenated [source_file](../cell/source.h) records
-with SHA-256, including zero padding to eight bytes. The 20 MiB limit
+with SHA-256, including zero padding to eight bytes. The 40 MiB limit
 includes framing. Source verifies the digest before interpreting the
 records. A caller can require a known digest with `--revision`. The
 two reads can detect races but cannot make a live filesystem snapshot.
@@ -755,9 +755,9 @@ store from boot to boot and the same tree in every Garden.
   | a name | 64 bytes | `NAME_MAX_BYTES`; one length byte in a namespace object |
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
-  | namespaces a tree | 1,024 | `NS_MAX`: a lookup scans them |
-  | a tree's text, as full forms | 12 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 12 MiB |
-  | a tree's tokens | 3,145,728 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
+  | namespaces a tree | 2,047 | `NS_MAX` less an entry that is not used. The root is one of them. A lookup scans them |
+  | a tree's text, as full forms | 24 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 24 MiB |
+  | a tree's tokens | 6,291,456 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |
   | sessions | 16 | a table read whole at every open |
   | a session's name | 1 to 64 bytes of `a` to `z`, `0` to `9` and `-` | a key, and a word on a command line |
@@ -986,7 +986,7 @@ SHA-256 of the complete stream. Source holds one partial transfer in
 private Memory. Each nonfinal piece returns `SOURCE_CONTINUE` and leaves
 the graph untouched. Verify the final digest before import.
 A new transfer can replace an abandoned one. A writer whose offset or
-digest no longer matches must restart its transfer. The 20 MiB framed limit
+digest no longer matches must restart its transfer. The 40 MiB framed limit
 covers the canonical tree, namespace paths, binary digests and framing.
 For bound definitions the compiler budgets two extra bytes per token.
 That covers backticks on an identifier or a space after `--` in an old

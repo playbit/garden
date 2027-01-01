@@ -288,8 +288,8 @@ fn trouble pane ref files.Browser, into str, branch str = {
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review. Close other windows of this project and try again. It takes projects with up to 20 MiB of G."
-    fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
+    fs.Full => "There is no room for this review. Close other windows of this project and try again. It takes projects with up to 40 MiB of G."
+    fs.Unavailable => "The comparison stopped. Try again to go on from where it was. If it stops again, this Garden may be short of memory."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
   })

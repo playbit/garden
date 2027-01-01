@@ -61,7 +61,7 @@ type Snapshot = rec
   used int,
   root int,
   standalone bool,
-  spaces buffer 1024 Namespace,
+  spaces buffer 2048 Namespace,
   definitions buffer Definition
 
 -- One sentinel object plus page rounding. Each object is seven words.
@@ -237,7 +237,7 @@ fn read s ref Snapshot, data str, root str, initializers str -> str = {
 -- Index all prefixes, including directories without a file. As in
 -- tree_ns, slot zero is absent and the root occupies index one.
 fn namespaces s ref Snapshot, data str -> str = {
-  var slots = arr 2048 u32
+  var slots = arr 4096 u32
   push s.spaces Namespace { }
   push s.spaces Namespace { depth = 1 }
   for i in 0..s.definitions.len {
@@ -257,7 +257,7 @@ fn namespaces s ref Snapshot, data str -> str = {
         at_slot = (at_slot + 1) % slots.len
       }
       if slots[at_slot] == 0 then {
-        if s.spaces.len == 1024 then return "more than 1024 namespaces"
+        if s.spaces.len == 2048 then return "more than 2048 namespaces"
         slots[at_slot] = u32 s.spaces.len
         push s.spaces Namespace { start = d.name, end = j + 1, depth = depth }
       }
@@ -345,7 +345,7 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
       if u.tokens[i].kind == lex.Use then u.tokens[i].kind = lex.Lower
     }
   }
-  var files = buffer 1024 int
+  var files = buffer 2048 int
   for i in 1..s.spaces.len {
     if s.spaces[i].first == 0 then continue
     var j = files.len
