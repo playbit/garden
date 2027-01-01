@@ -403,7 +403,7 @@ remove `_build/*.programs` first in a tree that is built already. [Measurements]
 
 The compiler is written in G, so a clean checkout needs a compiler
 to begin with. [`tools/compiler/package`](../tools/compiler/package) pins one
-by SHA-256. It is the `image.cpio` of an earlier checkout, 3.0 MB, with a
+by SHA-256. It is the `image.cpio` of an earlier checkout, 3.2 MB, with a
 `/batch` that compiled itself to the same bytes. The build boots that
 image to compile this checkout's `batch.main`, puts the result in this
 checkout's image, and uses that for every other program.
@@ -481,6 +481,10 @@ always compile the checkout.
   reads and writes the new form, so it can no longer rebuild itself there. Pin its
   `image.cpio` as it is, from a commit that stays reachable. The complete
   change builds with that seed. Advance the pin once it has landed.
+- *Arguments of a runtime function that compiled code calls.* The seed's
+  calls run on the checkout's runtime. Have the compiler pass the new argument
+  last, where the old runtime ignores it. Advance the pin to that, then use
+  the argument in the runtime.
 - *Framing, boot line or kernel.* Make the new driver or kernel work with
   the old seed, advance the pin, then remove what only the old seed used.
 

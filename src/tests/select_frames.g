@@ -10,6 +10,7 @@
 
 fn main = {
   every ()
+  timed ()
   print "select_frames: every case\n"
   nested ()
   print "select_frames: nested\n"
@@ -68,6 +69,54 @@ fn wide hand wchan wchan int, seed int -> int = {
   }
   for i in 0..16 { assert before[i] == seed + i && after[i] == seed - i }
   got
+}
+
+-- A send to nobody has no value, so little in the frame lies above the cases but
+-- what the function must restore when it returns.
+fn last rx rchan int, full wchan int -> bool = {
+  select {
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    send full 0 _ => false
+    recv rx _ => true
+  }
+}
+
+fn timed = {
+  let tx, rx = channel int
+  let full, _ = channel int
+  let t = spawn coro last rx full
+  yield ()
+  try send tx 1
+  assert try await t
 }
 
 fn sum a rchan int, b rchan int -> int = {
