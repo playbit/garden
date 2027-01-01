@@ -62,17 +62,14 @@ cell address spaces.
 Nothing in the service is arranged to save data stacks any more. With ten
 sessions and a linked peer a project [holds 53 of 64](measurements/fs-missing-contents.md).
 
-Ten [sessions](../src/sys/fs.g) use 78 of 152 channel records, so data stacks
-bound them first. Raise the number when a workload needs it.
+Ten [sessions](../src/sys/fs.g) use 78 Channels, which no longer have a
+limit of their own. Data stacks are the nearer bound. Raise the number of
+sessions when a workload needs it.
 
 Rows and heads kept for a branch view and for an archive being staged are
 globals, so the service holds a stack for each from the start. Keep rows,
 facts and edits borrowed in the resolver, which also saves copies. One Blob
 stream needs its requests in order anyway.
-
-Use the linked ten-session run to check [native record growth](cells_plan.md#capacity-inside-one-cell).
-Count live Channels, machine stack bytes and owned data stacks separately.
-Keep the session count fixed for that comparison.
 
 **Workloads.** Each boots from a fresh disk and ends by itself.
 Run them unchanged before and after each change.

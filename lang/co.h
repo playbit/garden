@@ -14,31 +14,18 @@
 
 /* ---- limits -------------------------------------------------------------- */
 
-/* Named constants of the generated scheduler (lang/crt.c), since the
- * program cannot say how many coroutines or channels it makes at once: a
- * coroutine frame lives until its task is awaited or dropped, and a channel
- * until both of its handles have. Running out ends the cell with a message
- * naming the limit. Decision: what the program does say is derived from
- * it: the size of each frame, each buffer's count and element size, and
+/* Named constants of the generated scheduler (lang/crt.c). Native G
+ * (lang/native/coro.c) shares only the last two and has no limit on
+ * coroutines or channels. The program cannot say how many of them it makes
+ * at once: a coroutine frame lives until its task is awaited or dropped, and
+ * a channel until both of its handles have. Running out ends the cell with a
+ * message naming the limit. Decision: what the program does say is derived
+ * from it: the size of each frame, each buffer's count and element size, and
  * the most cases of one select. Transferable variable-size values get whole
  * slots. Only a local-only variable-size queue shares a byte allowance
- * across its slots (lang.md 4).
- *
- * Two programs need the most channels. The file service's worst case is 78
- * (sys.fs.SESSIONS). Home needs 7 for each of its 6 drawings, 3 for each of
- * its 8 projects and 48 of its own with the vault, a model, the peer port and
- * its settings saved, 114 in one boot. A review adds 4 and a run 3, which makes
- * 121 (docs/measurements/home-channels.md). A test on a hosted worker adds 11, a
- * model turn 3 and the page of a saved theme 2. By reading the source the
- * account adds 2, an agents' test 3, a program that starts 2, a check of
- * closed drawings 3, a trial's preparation 2 and Keep Offline 3. All of it
- * makes 152, and 146 in a boot that init can make, which has either the account
- * or the peer port.
- *
- * The native runtime's stack reserve grows with this (RUNTIME_STACK in
- * src/sys/compiler/program.g). 60 KiB is enough for 173. */
+ * across its slots (lang.md 4). */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      152u   /* channels live at once, about 146 in Home */
+#define CO_CHANNELS_MAX      152u   /* channels live at once */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 

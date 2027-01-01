@@ -1836,8 +1836,9 @@ per declared slot. A short value cannot consume room from the next slot.
 Locally buffered arrays reserve space for the length and 4,000 payload
 bytes. A local-only variable-size queue retains its shared allowance
 of 1 KiB per slot. Its value must fit the available bytes and count.
-A cell has 128 coroutines at once (including entry), 152 Channel headers
-and 64 KiB for ordinary local buffers and stashed deliveries.
+A cell has as many coroutines and Channels at once as its memory holds, and
+64 KiB for ordinary local buffers. The C backend has room for 128 coroutines
+(including entry), 152 Channels and its stashed deliveries in those 64 KiB.
 The first direct buffered Channel for transferable variable-size
 messages reserves a separate 64 KiB from the cell’s RAM pool for
 whole slots.
@@ -1854,10 +1855,8 @@ next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
 stack or frame ends the cell. Native task and Channel records lie in
 [tables that grow](../lang/native/table.h) and are kept for reuse, lowest
-free index first. The counts above still bound them. The
-[native runtime plan](cells_plan.md#capacity-inside-one-cell)
-removes those counts while preserving declared queue depths and the
-separate limits on data stacks.
+free index first. Declared queue depths and the 64 data stacks of a cell
+bound a program separately.
 
 ### Channels across cells
 

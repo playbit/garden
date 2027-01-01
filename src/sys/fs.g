@@ -1,17 +1,11 @@
 -- Each root attachment introduces a private request/reply pair. A worker
 -- owns its handles until that pair closes. Dispatch has no suspension point
 -- between checking the base and installing the complete publication.
--- Two of the cell's fixed tables bound the sessions, and running out of
--- either ends the service. The sessions, the calls, web_read and the transfer
--- worker take data stacks for the values they hold, of 64. tests/fs-wait.py
--- fills the sessions with 16 of those out of reach. Channel records are the
--- other bound, of 152. Each session also holds three: its pair and one
--- question to the custodian or the worker. The rest is at most 48, since a
--- message's handles take records when it arrives, and one turn can bring
--- a message to every receiver: 14 of main's own, 7 of a transfer, 6 of an
--- attachment on each root, 8 installed inboxes with a fault in hand each, 4
--- faults that wait for a transfer, and the change that waits sleep on.
--- That is 78 with ten sessions. tests.fs_records brings most of it at once.
+-- The cell's 64 data stacks bound the sessions, and running out of them ends
+-- the service. The sessions, the calls, web_read and the transfer worker take
+-- stacks for the values they hold. tests/fs-wait.py fills the sessions with
+-- 16 of those out of reach. tests.fs_records brings a message to every
+-- receiver in one turn, which takes 78 Channels with ten sessions.
 const SESSIONS int = 10
 
 const HANDLES int = 16
