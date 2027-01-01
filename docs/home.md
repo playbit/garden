@@ -2587,6 +2587,11 @@ so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
 
+**D0 target.** Show [the supervisor's verdict](system.md#judging-a-test)
+for this revision in the conversation and review. Keep the reason for an
+incomplete run visible. Truncating diagnostics alone should leave the
+verdict unchanged. The rules above still apply to today's runs.
+
 `garden_thread_layout` tells the agent what that layout is. It takes the
 file and the branch's revision, and answers with edits, each a piece of text
 to replace and what to put there. For `src/tests/a.g` that is one edit,
