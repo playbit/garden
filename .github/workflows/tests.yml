@@ -60,7 +60,8 @@ jobs:
               elif ! gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
                   > "$RUNNER_TEMP/runners.json" 2> "$RUNNER_TEMP/error"; then
                 cat "$RUNNER_TEMP/error"
-                if grep -qE 'HTTP 40[134]' "$RUNNER_TEMP/error"; then
+                # A used-up rate limit is also HTTP 403, and a new token does not help there.
+                if grep -qE 'HTTP 40[134]' "$RUNNER_TEMP/error" && ! grep -qi 'rate limit' "$RUNNER_TEMP/error"; then
                   refused="GitHub refuses CI_RUNNERS_TOKEN. It may have expired."
                 else
                   echo "::warning::Cannot list the runners. Using $runner without knowing whether it is online."
