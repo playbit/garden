@@ -81,7 +81,7 @@ request had no effect.
 | 2 | no such allocation or launch of this account | 8 | the worker is over |
 | 3 | the request ID was used with other values | 9 | the worker had its one launch |
 | 4 | the parent is full, or the peer stream has its one client | 10 | the worker is not ready |
-| 5 | the account has all its workers, or the allocation all its launches. A named instance gives it also while 16 are running, and takes more when one ends | | |
+| 5 | the account has all the workers it may have at once, or had all it may in 24 hours. Or the allocation has all its launches. A named instance gives it also while 16 launches are running, and takes more when one ends | | |
 
 Another account's allocation gets 2, like one that never was.
 
@@ -111,6 +111,19 @@ no work. The first reason stays, so a second
 the unit, the VM and the lock the VM has on a disposable store are all gone. A
 worker that does not end keeps its capacity.
 
+**A daily limit** holds what an account's workers leave on the parent's disk.
+Every allocation of the last 24 hours counts, also one that failed or was
+released at once. Asking again with the same request ID does not, nor does a
+request that is refused. A wake of a [named instance](#a-named-instance)
+counts, and a request that joins it while it is up does not.
+
+An ended worker leaves less than 1 MB, for `retain` seconds and up to an hour
+more. So those of one account take at most `daily` MB for each day or part of
+one in `retain` + `seconds` + 1 hour: with 100 a day, one day of `retain` and
+ten minutes of `seconds`, 200 MB. Running ones come on top. The ledger keeps
+less than 2 KB for each allocation for good. Each launch in a
+named instance adds 10 KB for that time, of which 1.2 KB stay for good.
+
 **Usage** is the reservation from ready to the end of service: vCPU-milliseconds
 and memory byte-seconds. The time a worker takes to start and to stop is not
 counted, nor is any after the deadline. A worker that never was ready used nothing.
@@ -136,7 +149,9 @@ nobody needs it. An allocation is one stretch of it being up.
   several that come at once. An `ALLOCATION` has the `request` that began it,
   so a client that joined knows it by the allocation. While it stops, the answer
   waits for that and then starts a new one. The account's limits hold for every
-  wake.
+  wake. So an account whose instance wakes often needs a `daily` to match, or its
+  owner waits for what is stored there. One that is left to stop by
+  itself after 30 seconds can wake at most 2,880 times a day.
 - **Stop** is `RELEASE`, its deadline, or the end of its last work. It halts in
   order, which flushes its store. Nothing wakes it but an `ACQUIRE`.
 - **Stopped** it has no allocation that is held, so there is no VM and no use to
@@ -278,6 +293,6 @@ On a parent, `python3 service.py HOME CONFIG SOCKET` runs from the unpacked
 | `sizes` | name: `vcpus` and `memory` |
 | `systems` | name: `initramfs` in the bundle, Bedrock's `line`, and `port`, `agent` or `peer`. A named instance also has `instance`. |
 | `instance` | its `account`, `size` and `store`, the names of the cells that manage it as `management`, and `idle` in seconds. All are needed, and 30 is a good start for `idle`. |
-| `accounts` | account in hex: `workers` at once and `seconds` at most |
-| `retain` | seconds to keep outputs, and the last 64 KiB of a console |
+| `accounts` | account in hex: `workers` at once, `daily` in any 24 hours and `seconds` at most. Without one of them the service does not start. |
+| `retain` | seconds to keep outputs, and the last 64 KiB of a console. With `daily` it sets [how much disk](#an-allocation) to have. |
 | `run` | more words for run.py |
