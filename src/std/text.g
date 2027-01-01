@@ -222,11 +222,18 @@ fn wordy cp u32 -> bool = {
   unicode.properties cp & unicode.PICTOGRAPH == 0
 }
 
+-- Whether cp is a digit, 0 to 9 or its full-width form.
+fn digit cp u32 -> bool = cp >= 48 && cp <= 57 || cp >= 0xFF10 && cp <= 0xFF19
+
+-- Whether the grapheme at i is in a word: a wordy one, or an apostrophe
+-- or a full stop with a wordy one on both sides, or a comma with a digit
+-- on both sides, as in 1,000.
 fn inword t str, i int, before int -> bool = {
   if i < 0 || i >= t.len then return false
   let cp, n = codepoint t i
   if wordy cp then return true
-  if cp != 39 && cp != 46 && cp != 0x2019 && cp != 0xFF07 && cp != 0xFF0E then return false
+  let comma = cp == 44 || cp == 0xFF0C
+  if !comma && cp != 39 && cp != 46 && cp != 0x2019 && cp != 0xFF07 && cp != 0xFF0E then return false
   if i == 0 || i + n >= t.len || before == -1 then return false
   let after, _ = codepoint t (i + n)
   var b = before
@@ -235,6 +242,7 @@ fn inword t str, i int, before int -> bool = {
     b = prev
   }
   let last, _ = codepoint t b
+  if comma then return digit after && digit last
   wordy after && wordy last
 }
 
