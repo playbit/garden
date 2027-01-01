@@ -373,7 +373,8 @@ def run(args):
                 if boot % 2 == 0:
                     note(boot, "capture cold", guest(CAPTURE, b"One"))
                 roots = {}
-                for program in programs:
+                # Home reaches much more of its own source than the others do.
+                for program in programs + (("sys/home.g",) if args.tree == "garden" else ()):
                     for i in range(1 + args.warm):
                         cold = i == 0 and program == programs[0] and boot % 2
                         got = note(boot, f"prepare {'cold' if cold else 'warm'}", guest.prepare("One", source, program), program)

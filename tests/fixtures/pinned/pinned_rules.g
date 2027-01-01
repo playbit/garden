@@ -596,6 +596,7 @@ fn despite was pinned_prepare.Outcome, revision std.fs.Digest, named str, status
   alike was o true true
   assert o.passed > 0
   refused revision named status path
+  refused revision "later.main" status path
 }
 
 -- Until far is listed, deep could be deep.g, which the preparer then wants on
@@ -603,12 +604,16 @@ fn despite was pinned_prepare.Outcome, revision std.fs.Digest, named str, status
 -- of it is that of one who names it.
 const APART str = "fn main = { use far.deep; print (deep.value ()) \"\\n\" }\n"
 
+-- The same guess, and then a definition that does mean deep.g.
+const LATER str = "fn main = { use far.deep; print (deep.value ()) (near ()) \"\\n\" }\nfn near -> int = deep.value ()\n"
+
 fn guesses s ref std.fs.Session = {
   use std.fs
   var lab = fs_project_branches.view (fs_project_branches.entry s "Lab").file
   var base = fs_project_branches.view (fs_project_branches.fork s "Apart" (fs_project_branches.selected (ref lab)) 300).file
   fs_client.save (ref base) "lab/far/deep.g" "fn value -> int = 1\n" 301
   fs_client.save (ref base) "lab/apart.g" APART 302
+  fs_client.save (ref base) "lab/later.g" LATER 303
   let start = fs_project_branches.selected (ref base)
   let was = prepared (kept s "Apart") "apart.main"
   assert was.ok && was.passed == 0
