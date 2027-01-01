@@ -18,6 +18,7 @@
 -- run: ui_edit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, and a drag ended at a text its program wrote and where the text became another and was no other field's
 -- run: ui_edit: a line longer than its room scrolled to keep its head in view and no further
 -- run: ui_edit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection
+-- run: ui_edit: a row that ended at two or three spaces left them all out, with no empty row after it and no word that fit moved down
 -- run: ui_edit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew
 -- run: ui_edit: first view <us> us, 553 paragraph bytes, 16 deferred frames; 1639 rows agree with full layout in <us> us
 -- run: ui_edit: a key took the engine <n> ns in a line of 40 bytes, <n> us in the last of 819 paragraphs of 80 bytes and <n> us in the middle one, each less than an eighth of the <n> ms that laying out all of them took; in one paragraph of as many it took <n> ms
@@ -68,6 +69,7 @@ fn main = {
   presses ()
   scrolls ()
   lines ()
+  spaces ()
   linebreak ()
   separators ()
   largeseparators ()
@@ -916,6 +918,33 @@ fn lines = {
   edit.unbind (ref note)
   note.flags = ui.FIELD_MULTI
   print "ui_edit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection\n"
+}
+
+-- A row that ends at spaces leaves them all out, as it leaves out one.
+-- In a field as wide as "bbb", "bbb  ccc" is two rows with no empty
+-- one between them; in one as wide as "a bbb", "bbb" stays on the
+-- first row; and spaces that fit are left out of the row as well.
+fn spaces = {
+  gapped "bbb  ccc" "bbb" 0 3 5 8
+  gapped "bbb   ccc" "bbb" 0 3 6 9
+  gapped "a bbb  ccc" "a bbb" 0 5 7 10
+  gapped "bbb  ccc" "bbb  cc" 0 3 5 8
+  print "ui_edit: a row that ended at two or three spaces left them all out, with no empty row after it and no word that fit moved down\n"
+}
+
+-- Text s, in a field of many lines as wide as sample is, is two rows:
+-- bytes a0..b0 and a1..b1.
+fn gapped s str, sample str, a0 int, b0 int, a1 int, b1 int = {
+  use std.ui.edit std.ui
+  var run = ui.latin.shaperun sample coord
+  roomy (ref note) page (ui.latin.across run.advance)
+  edit.bind (ref note) page coord
+  assert edit.paste page s 0 && edit.ed.rows == 2
+  let c0, d0 = row 0
+  let c1, d1 = row 1
+  assert c0 == a0 && d0 == b0 && c1 == a1 && d1 == b1
+  assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0 && edit.ed.len == 0
+  edit.unbind (ref note)
 }
 
 -- More rows than a field has are not made: the last row runs to the
