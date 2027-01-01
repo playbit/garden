@@ -4,7 +4,9 @@
 const BODIES int = 0
 
 const ALIASES int = 1
-const BUCKETS int = 256
+
+-- A file joins the end of its chain, which has an entry for each open version.
+const BUCKETS int = 1024
 
 type Row = rec key opt std.fs.Digest, next int
 type Firsts = arr BUCKETS int
@@ -12,7 +14,7 @@ type Firsts = arr BUCKETS int
 global first arr 2 Firsts
 
 -- A node after the last row has no key.
-global rows buffer tree.NODES arr 2 Row
+global rows buffer arr 2 Row
 
 -- A reference occupies 24 bytes. Its filesystem is part of the key even
 -- if another mounted filesystem allocates the same numeric File ID.
@@ -23,7 +25,7 @@ fn refkey file std.fs.FileRef -> std.fs.Digest = {
   key
 }
 
-fn bucket key std.fs.Digest -> int = int (key[0] ^ key[8])
+fn bucket key std.fs.Digest -> int = int (load u16 key 0 ^ load u16 key 8) % BUCKETS
 
 fn set map int, node int, key opt std.fs.Digest = {
   let none = arr 2 Row

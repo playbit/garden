@@ -343,7 +343,7 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 # to every limit of a project. It is compiled from a copy with other constants.
 REPLICAS := $(B)/replicas $(B)/replicas-small
 REPLICA_STAMPS := $(REPLICAS:$(B)/%=$(B)/obj/%.c.stamp)
-$(B)/obj/replicas-small.c.stamp: REPLICA_LIMITS := GENERATIONS=48 FILES=9 WITNESSES=28
+$(B)/obj/replicas-small.c.stamp: REPLICA_LIMITS := GENERATIONS=48 FILES=9 POOL=12 WITNESSES=28
 REPLICA_CC = $(HOST_CC) -std=gnu11 -g -I. -march=armv8.2-a+crypto
 $(REPLICA_STAMPS): $(B)/obj/%.c.stamp: tests/sim/replica.g _build/lang Makefile | $(FORMAT_G)
 	@mkdir -p $(@D) $(B)/replica-src/$*/tests
@@ -352,8 +352,8 @@ $(REPLICA_STAMPS): $(B)/obj/%.c.stamp: tests/sim/replica.g _build/lang Makefile 
 	@ln -sfn "$(CURDIR)/$<" $(B)/replica-src/$*/tests/replica.g
 	@$(if $(REPLICA_LIMITS),cp -RL src/sys $(B)/replica-src/$*/)
 	@for limit in $(REPLICA_LIMITS); do \
-		line="^const $${limit%=*} int = "; file=$$(grep -rl "$$line" src/sys/fs.g src/sys/fs) || { echo "sys.fs has no $${limit%=*}"; exit 1; }; \
-		sed "s/$$line.*/const $${limit%=*} int = $${limit#*=}/" $$file > $(B)/replica-src/$*/$${file#src/} || exit 1; done
+		line="^const $${limit%=*} int = "; file=$$(grep -rl "$$line" $(B)/replica-src/$*/sys/fs.g $(B)/replica-src/$*/sys/fs) || { echo "sys.fs has no $${limit%=*}"; exit 1; }; \
+		sed "s/$$line.*/const $${limit%=*} int = $${limit#*=}/" $$file > $(@D)/$*.limit && cp $(@D)/$*.limit $$file || exit 1; done
 	@_build/lang build $(B)/replica-src/$* tests.replica.main > $(@D)/$*.cell.c
 	@sed -e 's/^\(G_RT int64_t g_chan_new(.*int bedrock) {\)$$/\1 bedrock = 0;/' \
 		-e '/d->kind != G_K_W && d->kind != G_K_R)$$/{n;s/goto refuse;/continue;/;}' $(@D)/$*.cell.c > $(@D)/$*.tmp

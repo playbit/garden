@@ -87,7 +87,7 @@ fn pin handle int, node int, generation int = {
 -- when that exact selection is visible, independent of arrival order.
 type Witness = rec signature std.fs.Digest, token std.fs.Token, next int
 
-const WITNESSES int = 2 * tree.NODES + GENERATIONS
+const WITNESSES int = 2 * (tree.FILES + tree.CATALOGUE) + GENERATIONS
 
 global witnesses buffer WITNESSES Witness
 

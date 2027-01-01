@@ -40,7 +40,8 @@ fn opened = {
   fs_project_branches.names s "Main "
   -- With Main closed, a branch takes none of its room and one more file on it
   -- is still refused.
-  fs_project_branches.fork s "Extra" (sys.fs.revision.single sys.fs.history[sys.fs.history.len - 1].stamp) 1999
+  let whole = sys.fs.revision.single sys.fs.history[sys.fs.history.len - 1].stamp
+  let extra = fs_project_branches.fork s "Extra" whole 1999
   fs_branch_records.above = 80000
   assert fs_branch_records.deliver 1 (fs_branch_records.small 1 81001 1 (fs_branch_records.none ()) "one more" "x" std.fs.MAIN 0 (fs_branch_records.one (born ())) 8) == std.fs.Full
   var trunk = fs_project_branches.view std.fs.MAIN
@@ -48,8 +49,14 @@ fn opened = {
   fs_client.save trunk "l/c/b" "y" 2000
   let f = fs_client.opened trunk "more" (std.fs.WRITE + std.fs.EXCLUSIVE) (std.fs.any ())
   assert (std.fs.close trunk f std.fs.SYNC (fs_client.id 2001)).status == std.fs.Full
-  -- An open view of that size leaves no room for another one, and all of it
+  -- Four open views of that size leave no room for another one, and all of it
   -- for the catalogue.
+  var second = fs_project_branches.view extra.file
+  fs_client.body second "l/c/b" "x"
+  var third = fs_project_branches.view (fs_project_branches.fork s "Third" whole 2003).file
+  fs_client.body third "l/c/b" "x"
+  var fourth = fs_project_branches.view (fs_project_branches.fork s "Fourth" whole 2004).file
+  fs_client.body fourth "l/c/b" "x"
   let first = fs_project_branches.fork s "First" (sys.fs.revision.single sys.fs.history[0].stamp) 2002
   let status, none = std.fs.branch (ref fs_project_branches.root) first.file
   assert status == std.fs.Full

@@ -2,17 +2,21 @@
 -- its whole lifetime, including after retirement. Sorted sibling chains
 -- contain all versions so a list cursor can finish at its pinned generation.
 
--- The files and folders of a filesystem or of one branch, with its root. All
--- open branches of a project share as many, so four can show Garden's own tree.
--- The tables grow with what is there, and a small project pays for no more.
+-- The files and folders of a filesystem or of one branch, with its root.
 const FILES int = 16384
+
+-- The open versions of a project share these. Nine, all that the sessions
+-- beside the catalogue can show, fit with up to 7,281 files and folders each,
+-- and four of the largest. A file takes about 1.5 KB in each. The tables grow with
+-- what is there, and a small project pays for no more.
+const POOL int = 4 * FILES
 
 -- A project's catalogue holds its root, Main and as many other entries as
 -- there can be records, closed ones included. An open branch takes no node of
 -- that part.
 const CATALOGUE int = GENERATIONS + 2
 
-const NODES int = FILES + CATALOGUE
+const NODES int = POOL + CATALOGUE
 
 -- Each open view of the journal is a tree of its own in one shared pool.
 -- Its root has File ID 1. View zero is the mounted filesystem.
@@ -35,7 +39,7 @@ type Binding = rec
   previous int,
   sibling int
 
-global nodes buffer NODES Node
+global nodes buffer Node
 
 -- The first node of each bucket, plus one. Next leads to the others.
 const BUCKETS int = 4096
@@ -64,7 +68,8 @@ global free Free
 -- project has its own part, and all open branches share the rest.
 fn spare view int -> int, int = {
   let catalogue = if collection.active then used 0 else 0
-  let left = if collection.active && view == 0 then CATALOGUE - catalogue else FILES + catalogue - nodes.len + free.nodes
+  let most = if collection.active then POOL else FILES
+  let left = if collection.active && view == 0 then CATALOGUE - catalogue else most + catalogue - nodes.len + free.nodes
   return left, BINDINGS - bindings.len + free.bindings
 }
 
