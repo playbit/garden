@@ -115,7 +115,7 @@ def person(at, shot):
     hides("Failed", "No worker", "Ended with code 0")
     shot("unknown")
     home.wait_console("hosted: third over")
-    shows("No worker", "This account already has as many workers as it may.")
+    shows("No worker", "This account has all the workers it may have at once or in a day.")
     hides("Outcome unknown", "Failed")
     shot("quota")
     print("An unknown outcome and a refusal do not look the same", flush=True)

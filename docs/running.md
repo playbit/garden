@@ -3255,7 +3255,7 @@ agent. The person's presses come from an `input=` script. With one, the desktop 
 disk gets no vault, so Garden starts again with Home from the Mac and the same data.
 The script is written before the page is there, so `WHERE` in the test has the places of
 the buttons. If the page changes, the test says where they are now. The test unlocks
-each vault as Garden.app does, which takes Node.
+each vault as Garden.app does.
 
 [`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
 a port of its own. It loses the last message of a pairing, changes bytes on the way,
