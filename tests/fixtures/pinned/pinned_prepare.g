@@ -56,20 +56,31 @@ fn show path str = {
   push shown 10
 }
 
+-- Every folder on the way to a file, as a conflict on any of them shows only
+-- in the one above it.
 fn beside r ref pinned_reads.Reader, path str -> std.fs.Status = {
   use std.fs
-  var end = path.len
-  while end > 0 && path[end - 1] != 47 { end = end - 1 }
-  let above = path[0..(if end > 0 then end - 1 else 0)]
-  if listed above then return fs.Ok
+  let top = shows r ""
+  if top != fs.Ok then return top
+  for i in 0..path.len {
+    if path[i] != 47 then continue
+    let status = shows r path[0..i]
+    if status != fs.Ok then return status
+  }
+  fs.Ok
+}
+
+fn shows r ref pinned_reads.Reader, folder str -> std.fs.Status = {
+  use std.fs
+  if listed folder then return fs.Ok
   var n = 0
   loop {
-    let a = pinned_reads.asked r (pinned_reads.question pinned_reads.List n above)
+    let a = pinned_reads.asked r (pinned_reads.question pinned_reads.List n folder)
     if a.status != fs.Ok then return a.status
     if a.count == 0 then break
     n = n + a.count
   }
-  show above
+  show folder
   fs.Ok
 }
 
@@ -90,13 +101,19 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
         var path = buffer 1040 byte
         name (ref path) above
         if above.len > 0 then push path 47
-        name (ref path) a.names[pos + 2..end]
-        -- A folder without a G file is no namespace (docs/lang.md). An alias
-        -- named like a G file is entered as one, so that who consults it is
-        -- refused and no outer file takes its name.
+        -- A folder without a G file is no namespace (docs/lang.md). What is
+        -- there and cannot be read is entered by its own name, an alias and
+        -- both sides of a contested name. Who consults it is then refused,
+        -- and nothing further out takes the name.
+        let word = a.names[pos + 2..end]
+        let at_, rest = pinned_reads.marked word
+        name (ref path) word[0..at_]
+        name (ref path) word[rest..word.len]
         let what = a.names[pos]
-        if what == pinned_reads.FOLDER then name (ref path) ".g"
-        if what != pinned_reads.BARE && !prepare.enter t path (what == pinned_reads.FOLDER) then return refuse out fs.Full path
+        let source = path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g"
+        let folder = what == pinned_reads.FOLDER || what == pinned_reads.BARE || what == pinned_reads.ALIAS && !source
+        if folder then name (ref path) ".g"
+        if (what != pinned_reads.BARE || at_ < word.len) && !prepare.enter t path folder then return refuse out fs.Full path
         pos = end
       }
     }
@@ -143,7 +160,8 @@ fn whole r ref pinned_reads.Reader, path str, out ref buffer byte -> std.fs.Stat
 -- parser gets each path's ID from a table of all files. This writes the ID of
 -- this revision's file in the path's place, as the stored form of a
 -- definition has it. An ID is never taken for a path. A file that is not
--- there stays as written, and only a program that reaches it is refused.
+-- there stays as written, and every program that consults the source file is
+-- refused, as from a capture.
 fn named body str, out ref Outcome, look (fn str -> Found) -> buffer byte = {
   var text = buffer byte
   var i = 0

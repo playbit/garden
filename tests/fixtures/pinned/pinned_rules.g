@@ -380,6 +380,7 @@ fn prepares s ref std.fs.Session, trunk ref std.fs.Session = {
   fs_client.save trunk "lab/physics.g" "fn speed -> int = 1\n" 102
   fs_client.save trunk "lab/art/shade.wgsl" SHADE 103
   fs_client.save trunk "lab/broken.g" "fn (((\n" 104
+  fs_client.save trunk "lab/plain.g" "fn main = { print 1 \"\\n\" }\n" 206
   fs_client.save trunk "lab/uses.g" "fn main = { print (broken.x ()) \"\\n\" }\n" 105
   let base = keep s "Lab" trunk 106
   let was = prepared base "games.pong.main"
@@ -403,7 +404,16 @@ fn prepares s ref std.fs.Session, trunk ref std.fs.Session = {
   alike was (prepared (keep s "Lab deep" trunk 149) "games.pong.main") false false
   let er = fs.open trunk "lab/games/pong/physics/deep/er.g" fs.READ (fs.any ())
   assert er.status == fs.Ok && (fs.delete trunk er.file (fs_client.id 150)).status == fs.Ok
+  -- No G name has a capital or a hyphen, so none can reach these.
+  fs_client.save trunk "lab/games/physics/Notes.g" "fn speed -> int = 5\n" 200
+  fs_client.save trunk "lab/games/physics/old-copy/x.g" "fn speed -> int = 5\n" 201
+  alike was (prepared (keep s "Lab unspelled" trunk 202) "games.pong.main") true true
+  gone trunk "lab/games/physics" 203
   print "pinned: a folder is a namespace with a G file beneath it, and none without\n"
+  -- What stopped the file is said, not an asset that it also lacks.
+  fs_client.save trunk "lab/worse.g" "fn main = (((\n\nconst NONE str = blob \"./none.wgsl\"\n" 204
+  let syntax = prepared (keep s "Lab worse" trunk 205) "worse.main"
+  assert !syntax.ok && syntax.status == fs.Ok && std.ap.equal syntax.why[0..4] "E001"
   -- A file that the program does not consult cannot stop it.
   let worse = prepared base "uses.main"
   assert !worse.ok && worse.why.len > 0
@@ -424,6 +434,13 @@ fn prepares s ref std.fs.Session, trunk ref std.fs.Session = {
   alike was (prepared (keep s "Lab nearer" trunk 115) "games.pong.main") false false
   alike was (prepared base "games.pong.main") true true
   print "pinned: a shader, bindings and a nearer name each changed the next preparation alone\n"
+}
+
+fn gone view ref std.fs.Session, path str, n u64 = {
+  use std.fs
+  let held = fs.open view path fs.READ (fs.any ())
+  assert held.status == fs.Ok && (fs.delete view held.file (fs_client.id n)).status == fs.Ok
+  let _ = fs.close view held.file 0 (fs_client.noid ())
 }
 
 fn bound hash std.fs.Digest -> buffer 128 byte = {
@@ -463,24 +480,91 @@ fn deleted s ref std.fs.Session, trunk ref std.fs.Session = {
   assert after == fs.Ok
 }
 
+-- Two branches each make a folder of one name. The one whose folder is older
+-- keeps it. What that one has in it decides nothing: a consulted folder that
+-- is contested stops the program, and so does an asset inside one.
+fn folders s ref std.fs.Session = {
+  use std.fs
+  var lab = fs_project_branches.view (fs_project_branches.entry s "Lab").file
+  let start = fs_project_branches.selected (ref lab)
+  for i in 0..2 {
+    let n = u64 (250 + i * 10)
+    let hers = fs_project_branches.fork s (if i == 0 then "Hers 0" else "Hers 1") start n
+    let his = fs_project_branches.fork s (if i == 0 then "His 0" else "His 1") start (n + 1)
+    var a = fs_project_branches.view hers.file
+    var b = fs_project_branches.view his.file
+    if i == 0 then fs_client.save (ref a) "lab/games/physics/readme.txt" "words" (n + 2)
+    fs_client.save (ref b) "lab/games/physics/deep.g" "fn speed -> int = 6\n" (n + 3)
+    if i == 1 then fs_client.save (ref a) "lab/games/physics/readme.txt" "words" (n + 2)
+    fs_client.save (ref a) "lab/pics/set/a.wgsl" SHADE (n + 4)
+    fs_client.save (ref b) "lab/pics/set/a.wgsl" SHADE2 (n + 5)
+    fs_client.save (ref a) "lab/draws.g" "const A str = blob \"./pics/set/a.wgsl\"\n\nfn main = { print A.len \"\\n\" }\n" (n + 6)
+    let both = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
+    var made = fs_branch_merge.fork2 s (if i == 0 then "Lab folders 0" else "Lab folders 1") both (n + 7)
+    refused (digest (ref made)) "games.pong.main" fs.Conflict "games/physics"
+    refused (digest (ref made)) "draws.main" fs.Conflict "pics/set/a.wgsl"
+  }
+  print "pinned: a contested folder stops who consults it, whichever branch was first\n"
+}
+
+-- The filesystem has few handles, and others can hold them. With any number
+-- of them left a preparation is refused or gives what it gives alone.
+fn short s ref std.fs.Session = {
+  use std.fs
+  let base = kept s "Lab"
+  let was = prepared base "games.pong.main"
+  var full = 0
+  for left in 0..8 {
+    let g = granted base "lab"
+    var held = buffer 32 fs.Token
+    loop {
+      let h = fs.lookup s 1
+      if h.status != fs.Ok then {
+        assert h.status == fs.Full
+        break
+      }
+      push held h.file
+    }
+    for i in 0..left { assert (fs.close s held[i] 0 (fs_client.noid ())).status == fs.Ok }
+    let o = pinned_prepare.pinned g "games.pong.main"
+    for i in left..held.len { assert (fs.close s held[i] 0 (fs_client.noid ())).status == fs.Ok }
+    if o.ok then alike was o true true else {
+      if o.status != fs.Full then print "pinned: with " left " handles " (int (u32 o.status)) " " o.why "\n"
+      assert o.status == fs.Full
+      full = full + 1
+    }
+  }
+  assert full > 2 && full < 8
+  print "pinned: with too few handles left, " full " preparations of 8 were refused and none was wrong\n"
+}
+
 -- An alias named like a G file is there and cannot be read. No outer file may
 -- take its name, whether the grant reaches what it points to or not.
 fn aliased s ref std.fs.Session = {
   use std.fs
   var lab = fs_project_branches.view (fs_project_branches.entry s "Lab").file
   let start = fs_project_branches.selected (ref lab)
-  let inside = fs_project_branches.fork s "Lab inside" start 160
-  let outside = fs_project_branches.fork s "Lab outside" start 161
-  var a = fs_project_branches.view inside.file
-  var b = fs_project_branches.view outside.file
-  let near = fs.open (ref a) "lab/physics.g" fs.READ (fs.any ())
-  let plan = fs.open (ref b) "docs/plan.md" fs.READ (fs.any ())
-  assert near.status == fs.Ok && plan.status == fs.Ok
-  fs_aliases.metadata (ref a) "lab/games/physics.g" (fs.WRITE + fs.EXCLUSIVE) (fs_aliases.target near.info) 162
-  fs_aliases.metadata (ref b) "lab/games/physics.g" (fs.WRITE + fs.EXCLUSIVE) (fs_aliases.target plan.info) 163
-  refused (keep s "Lab inside kept" (ref a) 164) "games.pong.main" fs.Invalid "games/physics.g"
-  refused (keep s "Lab outside kept" (ref b) 165) "games.pong.main" fs.Denied "games/physics.g"
-  print "pinned: an alias in a nearer file's place stops who consults it\n"
+  refused (alias s start "Lab file" "lab/physics.g" "lab/games/physics.g" 220) "games.pong.main" fs.Invalid "games/physics.g"
+  refused (alias s start "Lab file out" "docs/plan.md" "lab/games/physics.g" 225) "games.pong.main" fs.Denied "games/physics.g"
+  refused (alias s start "Lab folder" "lab/art" "lab/games/physics" 230) "games.pong.main" fs.Invalid "games/physics"
+  refused (alias s start "Lab folder out" "docs" "lab/games/physics" 235) "games.pong.main" fs.Denied "games/physics"
+  -- It is enough to make a namespace of the folder that it is in.
+  let inner = prepared (alias s start "Lab inner" "lab/physics.g" "lab/games/physics/deep.g" 240) "games.pong.main"
+  alike (prepared (kept s "Lab") "games.pong.main") inner false false
+  print "pinned: an alias in a nearer name's place stops who consults it\n"
+}
+
+-- A branch with an alias to one of its files or folders.
+fn alias s ref std.fs.Session, start std.fs.Revision, name str, to str, path str, n u64 -> std.fs.Digest = {
+  use std.fs
+  let made = fs_project_branches.fork s name start n
+  var view = fs_project_branches.view made.file
+  let held = fs.open (ref view) to fs.READ (fs.any ())
+  assert held.status == fs.Ok
+  fs_aliases.metadata (ref view) path (fs.WRITE + fs.EXCLUSIVE) (fs_aliases.target held.info) (n + 1)
+  assert (fs.close (ref view) held.file 0 (fs_client.noid ())).status == fs.Ok
+  var info = fs_project_branches.entry s name
+  digest info
 }
 
 -- Saves land between the steps of one preparation. It gives what it would
@@ -557,6 +641,12 @@ fn disputed s ref std.fs.Session = {
   let drawn = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
   var assets = fs_branch_merge.fork2 s "Lab assets" drawn 183
   refused (digest (ref assets)) "shaded.main" fs.Conflict "art/new.wgsl"
+  refused (digest (ref assets)) "shaded.fine" fs.Conflict "art/new.wgsl"
+  fs_client.save (ref a) "lab/bindings" (bound (sha256 "hers")) 184
+  fs_client.save (ref b) "lab/bindings" (bound (sha256 "his")) 185
+  let linked = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
+  var links = fs_branch_merge.fork2 s "Lab links" linked 186
+  refused (digest (ref links)) "plain.main" fs.Conflict "bindings"
   print "pinned: a contested name and a contested body stop only who consults them\n"
 }
 
@@ -572,7 +662,9 @@ fn first s ref std.fs.Session = {
   literal s
   prepares s (ref trunk)
   disputed s
+  folders s
   aliased s
+  short s
   saved s (ref trunk)
   abandoned s
   deleted s (ref trunk)

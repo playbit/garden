@@ -25,7 +25,8 @@ type Answer = rec
   names buffer PAGE byte
 
 -- What an entry is. An alias is neither file nor folder here, and asking for
--- it gives why it cannot be read. A BARE folder has no G file at any depth.
+-- it gives why it cannot be read. A BARE folder has nothing at any depth that
+-- a G name could reach.
 const FOLDER byte = 0
 const FILE byte = 1
 const ALIAS byte = 2
@@ -131,14 +132,21 @@ fn way r ref Reader, path str -> std.fs.Status = {
 -- (sys.fs.resolver.names.conflict).
 const MARK str = " [conflict: "
 
--- Note the path whose name this entry of the folder lost to another.
-fn rival folder str, name str -> bool = {
+-- Where that stands in a name, and where the name goes on. Both are the
+-- name's end when it has none.
+fn marked name str -> int, int = {
   var at_ = 0
   while at_ + MARK.len < name.len && !std.ap.equal name[at_..at_ + MARK.len] MARK { at_ = at_ + 1 }
-  if at_ + MARK.len >= name.len then return true
   var end = name.len
   while end > 0 && name[end - 1] != 93 { end = end - 1 }
-  if end < at_ + MARK.len then return true
+  if at_ + MARK.len >= name.len || end < at_ + MARK.len then return name.len, name.len
+  at_, end
+}
+
+-- Note the path whose name this entry of the folder lost to another.
+fn rival folder str, name str -> bool = {
+  let at_, end = marked name
+  if at_ == name.len then return true
   if rivals.len == 256 || folder.len + 1 + name.len > 65536 - names.len then return false
   let start = names.len
   for b in folder { push names b }
@@ -218,11 +226,20 @@ fn asked r ref Reader, q Ask -> Answer = {
   answer r (ref question)
 }
 
--- Folders that are still to be looked into for a G file, by ID.
-global beneath buffer 1024 int
+-- Folders that are still to be looked into, by ID. No view has more.
+global beneath buffer 16384 int
 
--- Whether a G file, or an alias named like one, is anywhere in a folder. It
--- looks no further than the first. The ending is all that is known of G here.
+-- Whether a G name can have this as one of its words (docs/lang.md).
+fn spelled word str -> bool = {
+  if word.len == 0 || word.len > 64 || word[0] < 97 || word[0] > 122 then return false
+  for c in word { if !(c >= 97 && c <= 122 || c >= 48 && c <= 57 || c == 95) then return false }
+  true
+}
+
+-- Whether a folder has a G file, at any depth and under a path that a G name
+-- can spell. An alias or a contested name in such a place counts as one: who
+-- consults it is to hear of it. This looks no further than the first, but it
+-- visits all of a folder that has none. Only this knows anything of G here.
 fn sourced r ref Reader, folder std.fs.Token -> std.fs.Status, bool = {
   use std.fs
   trim beneath
@@ -239,9 +256,16 @@ fn sourced r ref Reader, folder std.fs.Token -> std.fs.Status, bool = {
       if row.status == fs.End then break
       status = row.status
       if status != fs.Ok then break
-      let n = row.count
+      let name = row.data[0..row.count]
       let alias = if let _ = row.info.alias then true else false
-      if fs.hasblob row.info || alias then found = n > 2 && row.data[n - 2] == 46 && row.data[n - 1] == 103 else if beneath.len == 1024 then status = fs.Full else push beneath row.info.file
+      let body = fs.hasblob row.info || alias
+      let at_mark, _ = marked name
+      let source = body && name.len > 2 && std.ap.equal name[name.len - 2..name.len] ".g"
+      if spelled name[0..(if source && at_mark == name.len then name.len - 2 else at_mark)] then {
+        if source || alias || !body && at_mark < name.len then found = true else if !body then {
+          if beneath.len == 16384 then status = fs.Full else push beneath row.info.file
+        }
+      }
       release r row.file
     }
     release r rows.file
@@ -291,14 +315,17 @@ fn list r ref Reader, q ref Ask -> Answer = {
     var what = FILE
     if let _ = row.info.alias then what = ALIAS else if !fs.hasblob row.info then {
       let status, found = sourced r row.file
-      if status != fs.Ok then return Answer { status = status }
+      if status != fs.Ok then {
+        release r row.file
+        return Answer { status = status }
+      }
       what = if found then FOLDER else BARE
     }
     push page what
     push page (byte row.count)
     for b in row.data[0..row.count] { push page b }
-    if !rival r.listed row.data[0..row.count] then return Answer { status = fs.Full }
     release r row.file
+    if !rival r.listed row.data[0..row.count] then return Answer { status = fs.Full }
     n = n + 1
   }
   r.at_ = r.at_ + n
