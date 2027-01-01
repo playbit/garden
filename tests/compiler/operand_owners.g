@@ -8,6 +8,8 @@
 -- run: mapped by a later operand 1 4103, received into a field 8192
 -- run: options through a choice and back 1 closed, by a select 1 closed, kept from its name 1 3 closed
 -- run: a view that goes in one branch 4097 8192
+-- run: awaited in a local 5 again 0 kept 1, a field 6 again 0 kept 1, through a ref 7 again 0 kept 1
+-- run: awaited in an element 8 kept 1, an immutable record 9 again 0, a global 10 kept 1, replaced meanwhile 0 then 12
 type Own = rec n int, name str, tx wchan int
 type Tap = rec n int, tx wchan int
 type Pair = rec tap Tap, n int
@@ -346,6 +348,48 @@ fn branches n int -> int = {
   if n > 1 then whole (Bytes { mem, v }) else v.len + 1
 }
 
+-- Await uses an option's task where it is, also under try: the option keeps
+-- it. A second await finds it done, and one whose task is replaced while it
+-- waits gives nothing.
+type Job = rec n int, task opt task int
+type Crew = rec lead Job, rest arr 2 opt task int
+global shared Job
+fn later n int -> int = {
+  yield ()
+  n
+}
+fn again j ref Job = {
+  print (try await (try j.task))
+  print " again " (if let n = await (try j.task) then n else 0) " kept " (if j.task then 1 else 0)
+}
+fn another = {
+  yield ()
+  shared.task = Some (spawn coro later 12)
+}
+fn awaits = {
+  var t = Some (spawn coro later 5)
+  print "awaited in a local " (try await (try t))
+  print " again " (if let n = await (try t) then n else 0) " kept " (if t then 1 else 0)
+  var crew = Crew { Job { 1, Some (spawn coro later 6) }, arr 2 opt task int }
+  print ", a field " (try await (try crew.lead.task))
+  print " again " (if let n = await (try crew.lead.task) then n else 0) " kept " (if crew.lead.task then 1 else 0)
+  crew.lead.task = Some (spawn coro later 7)
+  print ", through a ref "
+  again (ref crew.lead)
+  crew.rest[1] = Some (spawn coro later 8)
+  print "\nawaited in an element " (try await (try crew.rest[1])) " kept " (if crew.rest[1] then 1 else 0)
+  let fixed = Job { 2, Some (spawn coro later 9) }
+  print ", an immutable record " (try await (try fixed.task))
+  print " again " (if let n = await (try fixed.task) then n else 0)
+  shared.task = Some (spawn coro later 10)
+  print ", a global " (try await (try shared.task)) " kept " (if shared.task then 1 else 0)
+  shared.task = Some (spawn coro later 11)
+  let other = spawn coro another
+  print ", replaced meanwhile " (if let n = await (try shared.task) then n else 0)
+  let _ = await other
+  print " then " (try await (try shared.task)) "\n"
+}
+
 fn main = {
   replace ()
   leave ()
@@ -356,4 +400,5 @@ fn main = {
   print "mapped by a later operand " (region 0) " " (region 1) ", received into a field " (received ()) "\n"
   choices ()
   print "a view that goes in one branch " (branches 1) " " (branches 2) "\n"
+  awaits ()
 }
