@@ -18,13 +18,16 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from blobid import base58, blob_id  # noqa: E402
 BUILD = ROOT / "_build"
-PACK, KEEP, ASK, CAPTURE, EDIT, HOLD, QUIT, PREPARE, FRAMED = range(1, 10)
+PACK, KEEP, ASK, CAPTURE, EDIT, HOLD, QUIT, PREPARE, FRAMED, LOSE, FIND = range(1, 12)
 LOOK, READ, LIST = range(3)
 VOLUME = "sys.home.drawings.volume.main"
 PACK_BYTES, PACK_FILES = 12 << 20, 4000  # under std.fs.pack.LIMIT and BODIES
@@ -383,6 +386,11 @@ def run(args):
                 for _ in range(2):
                     captured = note(boot, "capture warm", guest(CAPTURE, b"One"))
                 result["same_capture"] = captured["status"] == 0 and captured["id"] == whole
+                # An ID that a constant gives, looked for among all the files.
+                asset = next(p for p in files if p.startswith(source + "/") and not p.endswith((".g", "bindings")))
+                for _ in range(2):
+                    found = note(boot, "a literal Blob ID found", guest(FIND, base58(blob_id(files[asset])).encode()))
+                    assert found["found"] >= 1
                 # A person saves the program's own file, then runs it.
                 path = f"{source}/{programs[0]}"
                 body = files[path] + b"\n-- edited %d\n" % boot
@@ -410,6 +418,8 @@ def run(args):
                 held["main and reads"] = guest.held(lambda: guest.ask(name, source, wants))
                 note(boot, "MiB held", held)
                 guest(HOLD)
+                lost = note(boot, "service ended", guest(LOSE, programs[0].encode()))
+                assert (lost["before"], lost["after"], lost["absent"], lost["listed"]) == (0, 8, 8, 8)
                 guest.close()
             except BaseException:
                 print(guest.log())

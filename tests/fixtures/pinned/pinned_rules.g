@@ -392,13 +392,54 @@ fn prepares s ref std.fs.Session, trunk ref std.fs.Session = {
   alike was (prepared (keep s "Lab shader" trunk 108) "games.pong.main") false false
   fs_client.save trunk "lab/art/shade.wgsl" SHADE 109
   alike was (prepared (keep s "Lab back" trunk 110) "games.pong.main") true true
-  fs_client.save trunk "lab/bindings" "G1\nsys.far 00\n" 111
-  alike was (prepared (keep s "Lab bindings" trunk 112) "games.pong.main") true false
+  let near = bound (sha256 "near")
+  fs_client.save trunk "lab/bindings" near 111
+  let linked = keep s "Lab bindings" trunk 112
+  alike was (prepared linked "games.pong.main") true false
+  let far = bound (sha256 "far")
+  fs_client.save trunk "lab/bindings" far 116
+  let moved = keep s "Lab moved" trunk 117
+  assert std.ap.equal (bindings linked) (sys.fs.shared.hex (sha256 "near")) && std.ap.equal (bindings moved) (sys.fs.shared.hex (sha256 "far"))
   fs_client.save trunk "lab/bindings" "G1\n" 113
   fs_client.save trunk "lab/games/physics.g" "fn speed -> int = 9\n" 114
   alike was (prepared (keep s "Lab nearer" trunk 115) "games.pong.main") false false
   alike was (prepared base "games.pong.main") true true
   print "pinned: a shader, bindings and a nearer name each changed the next preparation alone\n"
+}
+
+fn bound hash std.fs.Digest -> buffer 128 byte = {
+  var out = buffer 128 byte
+  for b in "G1\nsys.far " { push out b }
+  for b in sys.fs.shared.hex hash { push out b }
+  push out 10
+  out
+}
+
+fn bindings revision std.fs.Digest -> buffer 64 byte = {
+  var r = pinned_reads.reader (granted revision "lab")
+  let none, _ = pinned_prepare.external (ref r) "sys.fa"
+  let status, hash = pinned_prepare.external (ref r) "sys.far"
+  assert none == std.fs.Missing && status == std.fs.Ok
+  hash
+}
+
+-- The only entry that names a revision is deleted while a preparation reads.
+fn deleted s ref std.fs.Session, trunk ref std.fs.Session = {
+  use std.fs
+  fs_client.save trunk "src/late.g" "fn x -> int = 1\n" 130
+  let revision = keep s "Short" trunk 131
+  var l = link (granted revision "src")
+  digested (ref l) "app.g" MAIN_G
+  fs_client.save trunk "src/late.g" "fn x -> int = 2\n" 132
+  let entry = fs_project_branches.entry s "Short"
+  let held = fs.lookup s entry.file
+  assert held.status == fs.Ok && (fs.delete s held.file (fs_client.id 133)).status == fs.Ok
+  digested (ref l) "physics.g" "fn speed -> int = 1\n"
+  digested (ref l) "late.g" "fn x -> int = 1\n"
+  let _ = finish l
+  let after, _ = pinned_reads.grant (ref root) revision "src"
+  print "pinned: a revision whose entry was deleted served its reader to the end, and then gave " (int (u32 after)) "\n"
+  assert after == fs.Missing || after == fs.Ok
 }
 
 -- Two branches of the same folder that nobody merged.
@@ -437,6 +478,7 @@ fn first s ref std.fs.Session = {
   literal s
   prepares s (ref trunk)
   disputed s
+  deleted s (ref trunk)
   fs_client.save s "done" "" 99
 }
 

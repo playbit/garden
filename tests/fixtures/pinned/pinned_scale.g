@@ -13,6 +13,8 @@ const HOLD u32 = 6
 const QUIT u32 = 7
 const PREPARE u32 = 8
 const FRAMED u32 = 9
+const LOSE u32 = 10
+const FIND u32 = 11
 
 global service opt cell
 
@@ -258,6 +260,68 @@ fn prepare revision std.fs.Digest, data str, capture bool, out ref buffer byte =
   }
 }
 
+-- Whether the folder has a file with a Blob ID, by asking about every entry,
+-- as today's capture does. No bytes are read.
+global todo buffer 4096 int
+
+fn find revision std.fs.Digest, id str, out ref buffer byte = {
+  use std.fs
+  let started = cpuTicks ()
+  let status, grant = pinned_reads.grant (ref pinned_rules.root) revision "src"
+  assert status == fs.Ok
+  var s = try grant
+  trim todo
+  push todo 0
+  var at_ = 0
+  var seen = 0
+  var found = 0
+  while at_ < todo.len {
+    var dir = fs.any ()
+    if at_ > 0 then {
+      let held = fs.lookup (ref s) todo[at_]
+      assert held.status == fs.Ok
+      dir = held.file
+    }
+    let list = fs.list (ref s) dir
+    assert list.status == fs.Ok
+    loop {
+      let row = fs.next (ref s) list.file
+      if row.status == fs.End then break
+      assert row.status == fs.Ok
+      seen = seen + 1
+      if fs.hasblob row.info then {
+        let own = sha256 (fs.blobinfo (load int row.info.descriptor 8) 0 0 (try decode fs.Digest row.info.descriptor[32..64]))
+        if std.ap.equal (std.base58.encode own) id then found = found + 1
+      } else push todo row.info.file
+      let _ = fs.close (ref s) row.file 0 { }
+    }
+    let _ = fs.close (ref s) list.file 0 { }
+    if at_ > 0 then {
+      let _ = fs.close (ref s) dir 0 { }
+    }
+    at_ = at_ + 1
+  }
+  number out "us" (us (cpuTicks () - started))
+  number out "seen" seen
+  number out "found" found
+}
+
+-- The filesystem's cell ends between two questions. Nothing is absent then.
+fn lose revision std.fs.Digest, data str, out ref buffer byte = {
+  let status, s = pinned_reads.grant (ref pinned_rules.root) revision "src"
+  assert status == std.fs.Ok
+  var l = pinned_rules.link (try s)
+  let before = pinned_rules.ask (ref l) pinned_reads.Look data 0
+  service = None
+  let after = pinned_rules.ask (ref l) pinned_reads.Look data 0
+  let absent = pinned_rules.ask (ref l) pinned_reads.Look "no_such_file.g" 0
+  let listed = pinned_rules.ask (ref l) pinned_reads.List "" 0
+  number out "before" (int (u32 before.status))
+  number out "after" (int (u32 after.status))
+  number out "absent" (int (u32 absent.status))
+  number out "listed" (int (u32 listed.status))
+}
+
 fn perform s ref std.fs.Session, op u32, n u64, data str, out ref buffer byte = {
   use std.fs
   let started = cpuTicks ()
@@ -280,6 +344,8 @@ fn perform s ref std.fs.Session, op u32, n u64, data str, out ref buffer byte = 
     ASK => asked (pinned_rules.kept s data[12..12 + int (load u32 data 0)]) data out
     PREPARE => prepare (pinned_rules.kept s data[8..8 + int (load u32 data 0)]) data false out
     FRAMED => prepare (pinned_rules.kept s data[8..8 + int (load u32 data 0)]) data true out
+    LOSE => lose (pinned_rules.kept s "One") data out
+    FIND => find (pinned_rules.kept s "One") data out
     CAPTURE => captured (pinned_rules.kept s data) out
     HOLD => {
       open_branch = None

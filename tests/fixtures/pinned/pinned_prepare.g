@@ -202,6 +202,25 @@ fn captured files str, path str -> Found = {
   Found { status = std.fs.Missing }
 }
 
+-- The hash that the pinned bindings give a name outside the project. The
+-- definitions behind it are in Source, which checks them against the hash.
+fn external r ref pinned_reads.Reader, name str -> std.fs.Status, buffer 64 byte = {
+  var hash = buffer 64 byte
+  var names = buffer byte
+  let status = whole r "bindings" (ref names)
+  if status != std.fs.Ok then return status, hash
+  var start = 0
+  for i in 0..names.len {
+    if names[i] != 10 then continue
+    let line = names[start..i]
+    start = i + 1
+    if line.len != name.len + 65 || line[name.len] != 32 || !std.ap.equal line[0..name.len] name then continue
+    for b in line[name.len + 1..line.len] { push hash b }
+    return std.fs.Ok, hash
+  }
+  std.fs.Missing, hash
+}
+
 -- The same program from a whole capture, as a control.
 fn framed files str, root str -> Outcome = {
   use sys.compiler.prepare
