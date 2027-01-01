@@ -17,6 +17,12 @@ fn refuse = {
   exit 1
 }
 
+-- Home closes the port of a transport when the other Garden goes away.
+fn gone = {
+  write "fspeer: the port closed\n"
+  exit 0
+}
+
 fn open device cap Mailbox -> Link = {
   let tx, rx = std.mailbox.split arr byte device
   var checked = rx
@@ -75,7 +81,7 @@ const ROOM int = 4000
 global epochid arr 32 byte
 global ids arr 64 byte
 
-fn emit p ref Port, data str = { if std.mailbox.submit p.link.tx data < 0 then refuse () }
+fn emit p ref Port, data str = { if std.mailbox.submit p.link.tx data < 0 then gone () }
 
 -- The connection request answered last.
 global answered arr 32 byte
@@ -124,7 +130,8 @@ fn one p ref Port, end MonoTime -> opt byte = {
       }
       until end => return None
     }
-    if !arrived || p.pending.len == 0 then refuse ()
+    if !arrived then gone ()
+    if p.pending.len == 0 then refuse ()
   }
   let c = p.pending[p.pos]
   p.pos = p.pos + 1
@@ -653,7 +660,7 @@ fn live p ref Port, owner ref Link -> End = {
         recv p.link.rx message => if let bytes = message then {
           p.pending = bytes
           p.pos = 0
-        } else refuse ()
+        } else gone ()
         default => { }
       }
       continue
@@ -673,7 +680,7 @@ fn live p ref Port, owner ref Link -> End = {
       recv p.link.rx message => if let bytes = message then {
         p.pending = bytes
         p.pos = 0
-      } else broken = true
+      } else gone ()
       recv owner.rx message => if let bytes = message then {
         let told = notice bytes
         if told.op != peer.CHANGED && told.op != peer.DURABLE then broken = true
