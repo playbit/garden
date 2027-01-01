@@ -680,7 +680,6 @@ int64_t app_coro_spawn(
     uint32_t id = table_take(&tasks);
     if (!id)
         fail("coroutines: no RAM for another coroutine's record\n");
-    /* The machine stack's reserve counts on it (tools/native-stack.py). */
     if (id > CO_FRAMES_MAX)
         fail("coroutines: more than G_COROUTINES_MAX live at once\n");
     struct task* t = task_at(id);
@@ -991,8 +990,6 @@ struct ends app_fixed_channel(int64_t capacity, uint32_t size) {
     uint32_t id = table_take(&channels);
     if (!id)
         fail("channel: no RAM for another channel's record\n");
-    /* Dropping a reader recurses for each channel queued in it, for which
-     * the machine stack's reserve has room (tools/native-stack.py). */
     if (id > CO_CHANNELS_MAX)
         fail("channel: more than G_CHANNELS_MAX channels live at once\n");
     struct channel* ch = channel_at(id);
