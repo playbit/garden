@@ -1045,10 +1045,7 @@ static bool show(struct replica* r) {
     if (room < 0 || left < 0)
         fail("no room: device %d has room for %lld files and %lld changes", n, room, left);
     /* Without branches the files are always open, and a deleted one keeps its place. */
-    size_t      extent = 0;
-    const char* files = section(r->d->answer, MAIN, &extent);
-    if (plain ? room < files_most - 1 - births(&r->have, -1)
-                    || room > files_most - rows_of(files, extent)
+    if (plain ? room != files_most - 1 - births(&r->have, -1)
               : !held[n][0] && !held[n][1] && room != files_most)
         fail("leaked: device %d has no open session and room for %lld files", n, room);
     if (status == 7)
@@ -1428,6 +1425,9 @@ static int64_t births(const struct set* s, int i) {
  * open views can have, and those that are open take their part of it. The
  * device has just shown what it has. */
 static bool fits(const struct replica* r, const struct replica* from, int i) {
+    /* Without branches a file that comes back still has its place. */
+    if (plain)
+        return set_size(&r->have) < journal_most && births(&none, i) <= r->room;
     const struct commit* c = &from->d->disk.commit[from->journal[i]];
     const uint8_t*       b = from->d->disk.arena + c->at;
     const bool           small = form_of(b, c->size) == 8;
@@ -3404,8 +3404,8 @@ static void perform(struct replica* r, const struct op* o) {
     }
     check_same(r);
     keep_late(r);
-    /* Without branches, what the store refuses does leave some (issue 1108). */
-    if (alive && !sends(o->kind) && !(plain && refused))
+    /* Without branches, a change that the store refuses does leave some (issue 1108). */
+    if (alive && !sends(o->kind) && !(plain && refused && status != 0 && changes(o->kind)))
         check_named(r, since, status != 0, what);
     free(before);
 }

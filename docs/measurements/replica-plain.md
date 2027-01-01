@@ -5,9 +5,9 @@ filesystem without branches. Copies come to it from a project. The filesystem is
 `1987a13c6`. No VM and no cell. "Small" has room for 48 saves, 9 files and 28
 changes.
 
-Twenty bugs were planted in copies of the source, in what a copy or a save goes
-through there. Kept scenarios find seventeen: one with a project finds one,
-and the six new ones, without branches, the others:
+Twenty-one bugs were planted in copies of the source, in what a copy or a save goes
+through there. Kept scenarios find eighteen: one with a project finds one,
+and the seven new ones, without branches, the others:
 
 | Planted bug | Kept scenarios |
 |---|---|
@@ -27,6 +27,7 @@ and the six new ones, without branches, the others:
 | A save is taken as if its writer had seen all that is here | found |
 | A record whose writer had not seen all that is here is refused | found |
 | More files come from another device than there is room for | found, small |
+| A deleted file that comes back is asked for room again | found, small |
 | The handle of a place isn't freed | found, small, in a project |
 | The file at the place isn't compared | not found |
 | A save isn't compared with earlier requests | not found |
@@ -41,10 +42,11 @@ Why three aren't found:
 Of the three that [copies between projects](replica-copies.md) left, one is
 found now: File IDs compared without their filesystem.
 
-6,000 seeds from 1 pass at each size, with only filesystems without branches.
+40,000 full-size seeds from 1,000,001 and 50,000 small ones from 2,000,001 pass,
+with only filesystems without branches.
 Where the store refused a write, contents that are left over don't count, because
 of [a known fault](https://github.com/playbit/garden/issues/1108).
 
-Five new scenarios add 1,790 to the kept ones at full size, 26,942 in all, and one
-adds 887 at the small size, 7,991 in all. Those at full size took 15 s by
+Five new scenarios add 1,790 to the kept ones at full size, 26,942 in all, and two
+add 1,379 at the small size, 8,483 in all. Those at full size took 15 s by
 themselves, on a shared M4 Pro mini.

@@ -9,12 +9,12 @@ places that refuse one, up from 3, and find 13 of 38 planted bugs in what a
 device takes from another.
 
 A second build with room for 9 files, 48 saves and 28 file changes explores
-9,241 more. 8,104 of them took 130 s on the mini beside other work. It reaches 8
+9,733 more. 8,104 of them took 130 s on the mini beside other work. It reaches 8
 of the 12 places that answer `Full` for a limit of a project, where the full size
 reaches none, and finds 19 of 21 planted bugs in them.
 
-Kept scenarios find 14 of 16 planted bugs in copies from another project, and 17
-of 20 in filesystems without branches.
+Kept scenarios find 14 of 16 planted bugs in copies from another project, and 18
+of 21 in filesystems without branches.
 [2027-01-01, filesystems without branches](../replica-plain.md) ·
 [2026-12-31, copies from another project](../replica-copies.md) ·
 [2026-12-31, late work beside files given back](../replica-late-beside.md) ·
