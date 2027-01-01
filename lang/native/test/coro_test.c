@@ -8,9 +8,10 @@
  *
  * Without arguments it runs 0 to 200 and compares them with EXPECTED. A change
  * that should keep what programs see keeps every line. To find the program
- * that differs build this
- * with the scheduler from before the change too (-DCORO='"path"') and compare
- * the two outputs. */
+ * that differs build this with the scheduler from before the change too
+ * (-DCORO='"path"') and compare the two outputs. check_pending needs the
+ * table of pending sends that waits in lists came with, so take its CHECK out
+ * for a scheduler that is older. */
 #include "cell/cell.h"
 
 #include <stdarg.h>

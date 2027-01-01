@@ -426,7 +426,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:", "waits: begin"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -505,6 +505,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         starts = (2, 5, 6, 7, 8) if control else (16, 10, 8, 20, 21)
     if expected[0] == "live_lifetimes: exits":
         starts = (6,) * 3 if control else (23,) * 3
+    if expected[0] == "waits: begin":
+        starts = (2,)
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     lend = expected[0] == "lend: ok"
