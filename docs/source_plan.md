@@ -463,20 +463,20 @@ a time through the verified closure, then each definition no program
 reaches. Keep [what it verifies](source.md#structural-commits).
 
 **What still bounds a tree.** The names it declares and their signatures
-stay in memory. On 2026-12-31 `src/` had 19,162 of the 65,536 names a unit
-can hold and 738 namespaces, and gained about 560 definitions a day. At
-that rate names run out about the beginning of March 2027. Raise both limits in
+stay in memory. On 2026-12-31 `src/` had 16,929 of the 65,536 names a unit
+can hold and 720 namespaces, and gained about 560 definitions a day. With
+their constructors, names run out in the second half of March 2027. Raise both limits in
 step 1, as far as the memory of a 2 GiB machine allows. A name costs an entry
 in a few tables and no syntax. A file still has to fit beside the
 declarations.
 
 | Step | Done when |
 |---|---|
-| 1. Import in passes | The same root hash and objects as today for `src/`, its earlier revisions and the language fixtures, and the same refusals. Four copies of `src/` under separate names, 77,000 names, import on a 2 GiB VM. Cut an import at each stage and find the old session. |
+| 1. Import in passes | The same root hash and objects as today for `src/`, its earlier revisions and the language fixtures, and the same refusals. Four copies of `src/` under separate names, 68,000 names, import on a 2 GiB VM. Cut an import at each stage and find the old session. |
 | 2. Read from records | `list`, `show`, `find` and `hash` print the same bytes. Remove the kept tree. |
 | 3. Edit from records | Random puts, deletes, moves and places give the root that importing their export gives. Plant a mistake in each row of the table above and see the test fail. |
 | 4. Merge and check by program | The same conflicts, merges and diagnostics. |
-| 5. Remove the whole-tree unit | No operation makes one. Lower the source cell's buffers to one program and give the memory back. |
+| 5. Remove the whole-tree unit | No operation makes one. The source cell stops [setting tables aside](source.md#a-write-is-an-import) for the largest tree when it starts, so its memory follows what a person works on. |
 
 Measure import, one put, a rename with many callers and `find --refs` at
 each step, with their peak memory, on `src/` and on the four copies. An

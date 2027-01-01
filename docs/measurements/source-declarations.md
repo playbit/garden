@@ -29,15 +29,15 @@ spells the constructor, so the fourth row needs no parameter types.
 
 | | Count |
 |---|---:|
-| Definitions | 15,277 |
-| Constructors of enums | 3,885 |
-| Direct references between definitions | 76,480 |
-| Of those, to another file | 43,070 |
-| Bytes of all the records that hold them | 5,042,773 |
+| Definitions, with the prelude | 15,297 |
+| Constructors of enums | 1,631 |
+| Direct references between definitions | 81,596 |
+| Of those, to another namespace | 48,131 |
+| Bytes of all the records that hold them | 5,261,163 |
 
-Half of the definitions have at most 25 others above them, counting callers
-of callers. One in ten has 179 or more. The most in a sample of 1,500 was
-1,664, above `std.fs.Digest`.
+Half of the definitions have at most 26 others above them, counting callers
+of callers. One in ten has 194 or more. The most is 1,924, above
+`std.fs.Epoch`.
 
 `src/` had 7,461 definitions on 2026-12-11, 11,878 on 12-25 and 15,227 on
 12-31. That is about 560 a day in the last six days.
@@ -55,6 +55,7 @@ No guest.
 2. For full forms, first write each file's full form in its place.
 3. Count tokens with `lex` of `lang/lex.h`, which adds the implicit
    semicolons and the end of each file.
-4. Count references in the full forms. A record's size is its name, two
-   counts, a text hash, and a name and a hash for each reference. The size
-   comes from that layout, and no store was read.
+4. Count definitions, constructors and references with `check_begin` and
+   `resolve_all` of `lang/check.h`, each pair of definitions once. A record's
+   size is its name, a count, a text hash, and a name and a hash for each
+   reference. The size comes from that layout, and no store was read.
