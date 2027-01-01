@@ -2409,13 +2409,13 @@ so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
 
-`garden_thread_layout` tells the agent what that layout is. It takes the file
-and the branch's revision, and answers with edits, each a piece of text to
-replace and what to put there. For `src/tests/a.g` that is one edit, which
-takes the empty line out. Where many edits would be as much work as saving the
-file, the answer has the whole text. The agent saves it with the same tools as any change. The
-answer also has the Blob ID of the file in the standard layout, which the last
-save has to give.
+`garden_thread_layout` tells the agent what that layout is. It takes the
+file and the branch's revision, and answers with edits, each a piece of text
+to replace and what to put there. For `src/tests/a.g` that is one edit,
+which takes the empty line out. Where many edits would be as much work as
+saving the file, the answer has the whole text. The agent saves it with the
+same tools as any change. The answer also has the Blob ID of the file in the
+standard layout, which the last save has to give.
 
 Layout needs every name that the file uses, so Source reads all the G files of
 that revision, as for a test. It builds nothing and uses no run. A file among
