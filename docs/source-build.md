@@ -663,8 +663,9 @@ program may consult none of them. Leave out a guess that fails, for whatever
 reason, and say nothing of it. The preparer puts it first on a later list if the
 program does need it. A file whose asset fails is such a guess too. Treating
 a failed guess as an error refuses valid programs, and treating it as an
-empty file hides the failure from one that needs it. A guess can also fill the unit, so prepare a
-program that finds no room once more without reading guesses.
+empty file hides the failure from one that needs it. A guess can also fill
+the unit, so prepare a program that finds no room once more without reading
+guesses.
 
 List a file's own folder before declaring its definitions, as a
 definition cannot have the name of a namespace (`E028`).
