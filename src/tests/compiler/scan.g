@@ -183,8 +183,10 @@ fn build input str, op u32, tx wchan arr byte = {
 -- and the lexical boundaries of each definition independently.
 fn inspect input str, op u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.instance sys.compiler.bind sys.compiler.reach
-  var s = compiler.snapshot.create ()
-  let data = input[32..input.len]
+  var s = compiler.snapshot.create 1024 0
+  var records = buffer byte
+  compiler.parse.put records input[32..input.len]
+  let data = records[0..records.len]
   var header = arr 4 byte
   var u = compiler.lex.Unit { }
   var parser = compiler.parse.Parser { }
@@ -364,7 +366,9 @@ fn syntax data str, tx wchan arr byte = {
     return
   }
   var p = parse.Parser { }
-  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
+  var text = buffer byte
+  parse.put text data
+  var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
   var errors = buffer byte
   parse.file p input "" (Some (ref errors))
   if errors.len != 0 then {

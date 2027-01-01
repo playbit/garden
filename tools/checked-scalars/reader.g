@@ -28,7 +28,9 @@ fn inspect source str, out ref buffer byte, run (fn ref snapshot.Snapshot, ref p
   var u = lex.Unit { }
   let issue = lex.scan u source
   if issue.len != 0 then return limit out issue
-  var input = parse.Input { source, u.tokens[0..u.tokens.len] }
+  var text = buffer byte
+  parse.put text source
+  var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
   var p = parse.Parser { }
   parse.file p input "file.g" (Some (ref out))
   if p.fault != parse.OK || out.len != 0 then return 1

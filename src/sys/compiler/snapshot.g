@@ -44,12 +44,25 @@ type Definition = rec
   token int,
   sibling int
 
+-- The flags of a namespace in a source directory. Its entries are known
+-- once it is listed. One without a directory has none. A file waits until
+-- a name may be in it, and is then declared or refused.
+const LISTED byte = 1
+const WAITING byte = 2
+const DECLARED byte = 4
+const REFUSED byte = 8
+
+-- The last four are of a source directory too.
 type Namespace = rec
   start int,
   end int,
   depth int,
   first int,
-  last int
+  last int,
+  parent int,
+  flags byte,
+  frame int,
+  report int
 
 type Snapshot = rec
   table cap Memory,
@@ -61,16 +74,32 @@ type Snapshot = rec
   used int,
   root int,
   standalone bool,
-  spaces buffer 1024 Namespace,
+  names cap Memory,
+  spaces view Namespace in names,
+  space_count int,
+  lookup cap Memory,
+  found view u32 in lookup,
+  recent int,
+  need int,
+  listing bool,
   definitions buffer Definition
 
--- One sentinel object plus page rounding. Each object is seven words.
-fn create -> Snapshot = {
+const SPACES int = 1024
+
+fn pages n int -> int = (n + 4095) / 4096 * 4096
+
+-- One sentinel object plus page rounding. Each object is seven words and
+-- each namespace nine. A mapped size is a multiple of both.
+fn create spaces int, slots int -> Snapshot = {
+  let names = try memcreate (72 * ((spaces + 511) / 512 * 512))
+  let table_of_names = try map Namespace names
+  let lookup = try memcreate (pages (4 * slots + 4))
+  let found = try map u32 lookup
   let table = try memcreate (56 * (OBJECTS + 512))
   let objects = try map Object table
   let index = try memcreate (8 * 3 * OBJECTS)
   let words = try map int index
-  Snapshot { table = table, objects = objects, index = index, slots = words[0..2 * OBJECTS], order = words[2 * OBJECTS..words.len] }
+  Snapshot { names = names, spaces = table_of_names, lookup = lookup, found = found[0..slots], table = table, objects = objects, index = index, slots = words[0..2 * OBJECTS], order = words[2 * OBJECTS..words.len] }
 }
 
 -- Object IDs start at one. A zero edge denotes a reference within
@@ -234,12 +263,67 @@ fn read s ref Snapshot, data str, root str, initializers str -> str = {
   ""
 }
 
+fn add s ref Snapshot, entry Namespace = {
+  s.spaces[s.space_count] = entry
+  s.space_count = s.space_count + 1
+}
+
+-- The namespace of a name without its last dot, or 0. found is a hash
+-- table of a source directory's namespaces.
+fn find s ref Snapshot, data str, name str -> int = {
+  if name.len == 0 then return 1
+  let hash = sha256 name
+  var i = int (load u32 hash 0) % s.found.len
+  while s.found[i] != 0 {
+    let ns = s.spaces[int s.found[i]]
+    if ns.end - ns.start == name.len + 1 && lex.same data[ns.start..ns.end - 1] name then return int s.found[i]
+    i = (i + 1) % s.found.len
+  }
+  0
+}
+
+fn enter s ref Snapshot, data str, entry Namespace = {
+  let hash = sha256 data[entry.start..entry.end - 1]
+  var i = int (load u32 hash 0) % s.found.len
+  while s.found[i] != 0 { i = (i + 1) % s.found.len }
+  s.found[i] = u32 s.space_count
+  add s entry
+}
+
+fn above name str -> int = {
+  var end = name.len
+  while end > 0 && name[end - 1] != 46 { end = end - 1 }
+  if end == 0 then 0 else end - 1
+}
+
+-- As find, for one who may know only some directories. A name is present
+-- or absent once every directory above it is listed. Until then need is
+-- the first that is not. The reader lists it and asks again.
+fn consult s ref Snapshot, data str, name str -> int = {
+  if s.need != 0 then return 0
+  let id = find s data name
+  var parent = s.spaces[id].parent
+  if id == 0 then {
+    var end = name.len
+    while parent == 0 {
+      end = above name[0..end]
+      parent = find s data name[0..end]
+    }
+  }
+  while parent != 0 {
+    if s.spaces[parent].flags & LISTED == 0 then s.need = parent
+    parent = s.spaces[parent].parent
+  }
+  s.listing = s.need != 0
+  if s.need == 0 then id else 0
+}
+
 -- Index all prefixes, including directories without a file. As in
 -- tree_ns, slot zero is absent and the root occupies index one.
 fn namespaces s ref Snapshot, data str -> str = {
   var slots = arr 2048 u32
-  push s.spaces Namespace { }
-  push s.spaces Namespace { depth = 1 }
+  s.spaces[1].depth = 1
+  s.space_count = 2
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     var ns = 1
@@ -257,9 +341,9 @@ fn namespaces s ref Snapshot, data str -> str = {
         at_slot = (at_slot + 1) % slots.len
       }
       if slots[at_slot] == 0 then {
-        if s.spaces.len == 1024 then return "more than 1024 namespaces"
-        slots[at_slot] = u32 s.spaces.len
-        push s.spaces Namespace { start = d.name, end = j + 1, depth = depth }
+        if s.space_count == SPACES then return "more than 1024 namespaces"
+        slots[at_slot] = u32 s.space_count
+        add s Namespace { start = d.name, end = j + 1, depth = depth }
       }
       ns = int slots[at_slot]
     }
@@ -327,7 +411,7 @@ fn file s ref Snapshot, input ref parse.Input, p ref parse.Parser, ns Namespace 
 -- Stored names predate the keyword. A full form has no use directives.
 -- A single logical file has a blank line between definitions
 -- and only one End token. The other sentinels are reader overhead.
-fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = {
+fn syntax s ref Snapshot, data view byte, u ref lex.Unit, p ref parse.Parser -> str = {
   let error = namespaces s data
   if error.len != 0 then return error
   for index in 0..s.definitions.len {
@@ -346,7 +430,7 @@ fn syntax s ref Snapshot, data str, u ref lex.Unit, p ref parse.Parser -> str = 
     }
   }
   var files = buffer 1024 int
-  for i in 1..s.spaces.len {
+  for i in 1..s.space_count {
     if s.spaces[i].first == 0 then continue
     var j = files.len
     push files i

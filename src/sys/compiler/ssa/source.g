@@ -2067,6 +2067,8 @@ fn late_last t ref types.Table, stack ref buffer int, first int, depth int, next
   }
 }
 
+fn name_of tree ref types.Source, d snapshot.Definition -> str = tree.input.source[d.name..d.end]
+
 fn namespace_mask tree ref types.Source, names slice u32, token u32 -> u32 = {
   if token == 0 then return 1
   let name = parse.spelling tree.input (int token)
@@ -5342,7 +5344,7 @@ fn spawn_child f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tr
     let explicit = original.kind == parse.Call && original.b != call.b
     if plan.child > input.CHILD_NAMED then {
       let def = tree.definitions[int plan.member]
-      var word = tree.input.source[def.name..def.end]
+      var word = name_of tree def
       if explicit then {
         let given = types.spelling tree tree.nodes[int original.b]
         if given.len < 3 then return "empty cell name"

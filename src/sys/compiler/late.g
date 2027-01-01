@@ -373,7 +373,7 @@ fn builtin tree ref types.Source, head parse.Node -> str = {
   if index < 0 then return ""
   let d = tree.definitions[index]
   let decl = tree.nodes[int d.node]
-  if decl.kind == parse.Function && decl.c == 0 then tree.input.source[d.name..d.end] else ""
+  if decl.kind != parse.Function || decl.c != 0 then "" else tree.input.source[d.name..d.end]
 }
 
 -- A type in parentheses, "(Pair int str)", which the parser makes a call.

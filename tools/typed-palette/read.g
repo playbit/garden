@@ -18,7 +18,7 @@ fn read_one source str -> Result = {
   parse.put data "file.g"
   for i in 0..4 { push data (byte (u32 source.len >> u32 (8 * i) & 255)) }
   parse.put data source
-  var s = snapshot.create ()
+  var s = snapshot.create 1024 0
   s.standalone = true
   var u = lex.Unit { }
   var p = parse.Parser { }
