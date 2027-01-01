@@ -295,7 +295,9 @@ def finish(d):
     d.shot("work")
     d.click("Weather   /   Draw a cloud")
     d.see('"Conversation"[\\s\\S]*"Weather   /   Draw a cloud"[\\s\\S]*"draw a cloud"')
-    d.outline("My Garden")
+    # The window has the same name as its first row.
+    d("input", "move 111 91", "down left", "up left")
+    d.see('"Work"')
     start("Draw a cloud 3")
     print("Two conversations made their own branches, and a restart offered both", flush=True)
     # Home keeps the check it opened that with. A document is text all the same.
