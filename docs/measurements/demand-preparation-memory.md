@@ -50,4 +50,9 @@ medians moved by half under the load.
 | The compiler | 1,182 | 383 | 374 |
 | Home | 1,210 | 525 | 513 |
 
+The [chains through many files](demand-preparation.md#walking-again) took no
+longer than in the prototype either: fastest of nine 30, 58 and 38 ms now
+against 30, 62 and 38, and 36, 21 and 16 for the whole tree, from sending the
+tree to receiving the records.
+
 These do not compare with the entry before, which ran on a quieter Mac.
