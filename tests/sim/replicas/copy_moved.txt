@@ -1,0 +1,14 @@
+# The folder that a copy is on its way to was replaced, so it doesn't go into
+# the new one. Nor does it replace a file that left its place and came back.
+0 look Main r0
+0 fork Anna r0
+0 save Anna d/a 2
+0 hold s0 Anna
+0 await s0 d/b
+0 move Anna d e
+0 save Anna d/a 4
+0 arrive s0 7
+0 await s0 d/a
+0 move Anna d/a b
+0 move Anna b d/a
+0 arrive s0 7

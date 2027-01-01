@@ -158,6 +158,9 @@ _Static_assert(
 #define INIT_COMPLETIONS 18 /* u32 notice, then one request for all ready agent_completed rows */
 #define INIT_FORGET      19 /* stop watching this exact launch */
 
+/* The holds of the source closure hash deleted, as by UNPIN: 0, also for none. */
+#define INIT_RELEASE 20
+
 /* ROOTS: no slot holds the running build. */
 #define INIT_ROOTS_NONE SYS_BOOT_SLOTS
 

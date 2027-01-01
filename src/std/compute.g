@@ -31,14 +31,19 @@ const OUTPUT int = 2048
 -- nobody kept what it wrote, so an empty output does not mean silence.
 type End = enum#u32 Exited#0 | Faulted#1 | Stopped#2
 
+-- Whether it wrote what its source says. Nobody can tell when the source
+-- does not say, or when not all that it wrote is known.
+type Said = enum#u32 Unchecked#0 | Same#1 | Other#2
+
 type Result = rec
   end End,
   code int,
   cut bool,
   lost bool,
-  output buffer OUTPUT byte
+  output buffer OUTPUT byte,
+  said Said
 
-fn passed r ref Result -> bool = r.end == Exited && r.code == 0
+fn passed r ref Result -> bool = r.end == Exited && r.code == 0 && r.said == Same
 
 -- One question and its answer. A grant whose owner is gone refuses. It
 -- cannot say so of a run, which an earlier question may have started.

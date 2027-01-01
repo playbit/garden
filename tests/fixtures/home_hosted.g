@@ -37,7 +37,7 @@ fn sent n int = while hosting.asked[int sys.hosting.LAUNCH] < n { std.time.sleep
 -- An input script counts as a person and turns the build port off, so that
 -- boot is given its program.
 fn story = {
-  sys.home.workers.supply "a program that the worker only pretends to run"
+  sys.home.workers.supply "a program that the worker only pretends to run" "-- run: hello from a worker\n"
   -- Anna's other Garden already has a worker.
   hosting.add (id 1) (id 200) 600
   std.time.sleep 1sec
@@ -117,5 +117,13 @@ fn fresh = {
   let j = ref workers.jobs[before]
   let put = try hosting.workers[0].binary
   assert std.ap.equal put j.hash && !std.ap.equal j.root (arr 32 byte)
+  assert std.ap.equal j.want[0..16] "hello from cell\n"
   print "hosted: built " workers.program.len " bytes\n"
+
+  -- This worker never writes what the real test does.
+  std.time.sleep 4sec
+  hosting.dropped = false
+  workers.start workers.generation (arr 16 byte)
+  over (before + 2)
+  print "hosted: compared\n"
 }
