@@ -133,7 +133,7 @@ def scenario(shot):
     click("Open")
     wait('"plan.txt   ·   Anna"')
     time.sleep(.3)
-    keys("Snow. ")
+    keys("Snow ")
     views.command(31)
     wait('"Saved"')
     select_window(garden, "My Garden")
