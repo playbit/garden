@@ -419,7 +419,7 @@ reads the files that a program consults into one unit that grows. File-local
 syntax is [possible](measurements/demand-preparation.md#one-unit-or-syntax-of-each-file),
 and would save time only in a cell that outlives a request. A lookup asks for
 a directory's names or one file's bytes, and nothing else. The framed capture
-of the whole tree and its 20 MiB stay until project reads answer those two
+of the whole tree and its 40 MiB stay until project reads answer those two
 questions.
 
 **Remove with the last caller.** A local run should need no whole-directory

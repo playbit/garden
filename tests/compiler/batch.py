@@ -351,14 +351,14 @@ def room(tmp):
     tree = tmp / "room"
     shutil.copytree(SEED / "src", tree)
     (tree / "big").mkdir()
-    body = "+".join("a" * 20)
+    body = "+".join("a" * 70)
     for i in range(24):
-        (tree / f"big/f{i}.g").write_text(f"fn main = print {i} (f1 2)\n" + "".join(f"fn f{j} a int -> int = {body}\n" for j in range(4000)))
+        (tree / f"big/f{i}.g").write_text(f"fn main = print {i} (f1 2)\n" + "".join(f"fn f{j} a int -> int = {body}\n" for j in range(2000)))
     (tree / "all.g").write_text("fn main = print " + " ".join(f"(big.f{i}.f1 2)" for i in range(24)) + "\n")
     roots = [f"big.f{i}.main" for i in range(12)] + ["all.main"] + [f"big.f{i}.main" for i in range(12, 24)]
     out = build(tmp / "roomy", roots, status=1, tree=tree)
     assert sorted(out) == sorted([root + ".bin" for root in roots if root != "all.main"] + ["all.main.err"]), sorted(out)
-    assert b"source" in out["all.main.err"], out["all.main.err"]
+    assert b"tokens" in out["all.main.err"], out["all.main.err"]
     # No answer is another program's, before or after a fresh unit.
     assert len(set(out.values())) == len(out)
     for root in roots[0], roots[11], roots[13], roots[-1]:
@@ -374,9 +374,10 @@ def guessed(tmp):
     (tree / "app.g").write_text("fn main = { use far.deep; print (deep.value ()) }\n")
     (tree / "far/deep.g").write_text("fn value -> int = 1\n")
     (tree / "other.g").write_text("fn main = print 2\n")
-    (tree / "deep.g").write_text("fn value -> int = 1" + "+1" * 1600000 + "\n")
+    (tree / "deep.g").write_text("fn value -> int = 1" + "+1" * 3300000 + "\n")
     out = build(tmp / "guess", ["deep.value", "app.main", "other.main"], status=1, tree=tree)
     assert sorted(out) == sorted(["deep.value.err", "app.main.bin", "other.main.bin"]), {k: v[:200] for k, v in out.items()}
+    assert b"tokens" in out["deep.value.err"], out["deep.value.err"]
 
 
 def main():
