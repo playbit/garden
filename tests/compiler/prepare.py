@@ -565,6 +565,21 @@ def demand(peer, tmp):
     return not bad
 
 
+def wide(peer, tmp):
+    """A definition that names 1,000 files is not walked once for each. That took 16 s."""
+    tree = tmp / "wide"
+    (tree / "z").mkdir(parents=True)
+    (tree / "prelude.g").write_bytes(Path("src/prelude.g").read_bytes())
+    (tree / "app.g").write_text("fn main = {\n" + "".join(f"  print (z.f{i}.v ())\n" for i in range(1000)) + "}\n")
+    for i in range(1000):
+        (tree / f"z/f{i}.g").write_text(f"fn v -> int = {i}\n")
+    start = time.monotonic()
+    got = prepared(peer, tree, ["app.main"])
+    took = time.monotonic() - start
+    print(f"wide: {took:.2f} s", flush=True)
+    return got == control(tree, ["app.main"]) and took < 5
+
+
 def small(peer, tmp):
     ok = []
     for tree, roots in fixtures(tmp):
@@ -596,7 +611,7 @@ def main():
             checks = [lambda peer: compare(peer, args.tree, ["tests.hello.main", "sys.home.main", "nothing.main"]),
                       lambda peer: identities(peer, args.tree), lambda peer: identities(peer, batch.SEED / "src"),
                       lambda peer: small(peer, tmp), lambda peer: demand(peer, tmp), lambda peer: orders(peer, args.tree),
-                      lambda peer: room(peer, args.tree),
+                      lambda peer: room(peer, args.tree), lambda peer: wide(peer, tmp),
                       *(lambda peer, i=i: texts(peer, tmp, files[i::3]) for i in range(3))]
         results = [pool.submit(session, image, check) for check in checks]
         return 0 if all([result.result() for result in results]) else 1

@@ -48,11 +48,17 @@ type Definition = rec
 -- once it is listed. One without a directory has none. A file waits until
 -- a name may be in it, and is then declared or refused.
 const LISTED byte = 1
+
 const WAITING byte = 2
 const DECLARED byte = 4
 const REFUSED byte = 8
 
--- The last four are of a source directory too.
+-- What a walk wants of it.
+const LIST byte = 16
+
+const READ byte = 32
+
+-- The last five are of a source directory too.
 type Namespace = rec
   start int,
   end int,
@@ -62,7 +68,8 @@ type Namespace = rec
   parent int,
   flags byte,
   frame int,
-  report int
+  report int,
+  wanted int
 
 type Snapshot = rec
   table cap Memory,
@@ -81,7 +88,7 @@ type Snapshot = rec
   found view u32 in lookup,
   recent int,
   need int,
-  listing bool,
+  last int,
   definitions buffer Definition
 
 const SPACES int = 1024
@@ -89,9 +96,9 @@ const SPACES int = 1024
 fn pages n int -> int = (n + 4095) / 4096 * 4096
 
 -- One sentinel object plus page rounding. Each object is seven words and
--- each namespace nine. A mapped size is a multiple of both.
+-- each namespace ten. A mapped size is a multiple of both.
 fn create spaces int, slots int -> Snapshot = {
-  let names = try memcreate (72 * ((spaces + 511) / 512 * 512))
+  let names = try memcreate (80 * ((spaces + 255) / 256 * 256))
   let table_of_names = try map Namespace names
   let lookup = try memcreate (pages (4 * slots + 4))
   let found = try map u32 lookup
@@ -296,11 +303,23 @@ fn above name str -> int = {
   if end == 0 then 0 else end - 1
 }
 
+-- Ask for a namespace to be listed or its file to be read. need is the
+-- first one asked for and each has the next. A file's own directory is
+-- listed first, since no definition may have the name of a child.
+fn want s ref Snapshot, id int, what byte = {
+  let ns = ref s.spaces[id]
+  if ns.flags & (LIST | READ) == 0 then {
+    if s.need == 0 then s.need = id else s.spaces[s.last].wanted = id
+    s.last = id
+    ns.wanted = 0
+  }
+  ns.flags = ns.flags | (if what == READ && ns.flags & LISTED == 0 then LIST | READ else what)
+}
+
 -- As find, for one who may know only some directories. A name is present
--- or absent once every directory above it is listed. Until then need is
--- the first that is not. The reader lists it and asks again.
+-- or absent once every directory above it is listed. Until then it wants
+-- those that are not. The reader lists them and asks again.
 fn consult s ref Snapshot, data str, name str -> int = {
-  if s.need != 0 then return 0
   let id = find s data name
   var parent = s.spaces[id].parent
   if id == 0 then {
@@ -310,12 +329,15 @@ fn consult s ref Snapshot, data str, name str -> int = {
       parent = find s data name[0..end]
     }
   }
+  var known = true
   while parent != 0 {
-    if s.spaces[parent].flags & LISTED == 0 then s.need = parent
+    if s.spaces[parent].flags & LISTED == 0 then {
+      want s parent LIST
+      known = false
+    }
     parent = s.spaces[parent].parent
   }
-  s.listing = s.need != 0
-  if s.need == 0 then id else 0
+  if known then id else 0
 }
 
 -- Index all prefixes, including directories without a file. As in
@@ -343,7 +365,7 @@ fn namespaces s ref Snapshot, data str -> str = {
       if slots[at_slot] == 0 then {
         if s.space_count == SPACES then return "more than 1024 namespaces"
         slots[at_slot] = u32 s.space_count
-        add s Namespace { start = d.name, end = j + 1, depth = depth }
+        add s { start = d.name, end = j + 1, depth = depth }
       }
       ns = int slots[at_slot]
     }

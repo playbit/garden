@@ -5,12 +5,21 @@
 
 -- What a field of a node was seen to hold.
 const PLAIN u32 = 1
+
 const TOKEN u32 = 2
 const NODE u32 = 4
 const TEXT u32 = 8
 const OTHER u32 = 16
 
-type Times = rec lex int, parse int, move int, files int, tokens int, nodes int, mixed int, wrong int
+type Times = rec
+  lex int,
+  parse int,
+  move int,
+  files int,
+  tokens int,
+  nodes int,
+  mixed int,
+  wrong int
 
 fn field n sys.compiler.parse.Node, i int -> u32 = {
   if i == 0 then return n.token
@@ -23,8 +32,10 @@ fn field n sys.compiler.parse.Node, i int -> u32 = {
 
 fn since start MonoTime -> int = int ((monotime () - start) / 1ns)
 
+-- Slot zero of each stays empty, so a zero is absent in both.
+-- Bases that are equal do not tell fields apart.
 fn answer data str = {
-  use sys.compiler sys.compiler.parse sys.compiler.lex sys.compiler.prepare
+  use sys.compiler.parse sys.compiler.lex
   var text = buffer byte
   var unit = lex.Unit { }
   var parser = parse.Parser { }
@@ -40,7 +51,7 @@ fn answer data str = {
     times = Times { }
     var pos = 0
     while pos < data.len {
-      let path = pos + prepare.FRAME
+      let path = pos + sys.compiler.prepare.FRAME
       let size = int (load u32 data pos)
       let len = int (load u32 data (pos + 4))
       let body = data[path + size..path + size + len]
@@ -65,7 +76,6 @@ fn answer data str = {
       let t2 = monotime ()
       times.lex = times.lex + int ((t1 - t0) / 1ns)
       times.parse = times.parse + int ((t2 - t1) / 1ns)
-      -- Slot zero of each stays empty, so a zero is absent in both.
       var own_text = buffer byte
       var own = lex.Unit { }
       var apart = parse.Parser { }
@@ -86,7 +96,6 @@ fn answer data str = {
       let d_token = u32 (first - 1)
       let d_node = u32 (place - 1)
       if pass == 0 then {
-        -- Bases that are equal do not tell fields apart.
         if d_token == 0 || d_node == 0 || d_token == d_node then continue
         for i in 1..apart.nodes.len {
           let n = apart.nodes[i]
@@ -137,7 +146,7 @@ fn answer data str = {
   }
   for i in 0..seen.len {
     let s = seen[i]
-    if s == 0 || s & (s - 1) == 0 then continue
+    if s == 0 || s & s - 1 == 0 then continue
     times.mixed = times.mixed + 1
     print "mixed kind " (i / 6) " field " (i % 6) " holds " s "\n"
   }

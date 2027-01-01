@@ -120,7 +120,7 @@ fn definitions s ref snapshot.Snapshot, data str, base str, files ref buffer Fil
     }
     var depth = 0
     for c in source[f.prefix..f.end] { if c == 46 then depth = depth + 1 }
-    snapshot.add s snapshot.Namespace { start = f.prefix, end = f.end, depth = depth }
+    snapshot.add s { start = f.prefix, end = f.end, depth = depth }
   }
   0
 }
