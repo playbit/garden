@@ -20,7 +20,7 @@ def scenario(shot):
     hosted.click("Playbit Workers", first=True)
     home.wait_console("sending: the branch has its tests", 60)
     home.wait_console("sending: unfit", 240)
-    hosted.shows("This test cannot run on a worker. Nothing was sent.", "source: tests.pair.main needs artwork or other programs of its project")
+    hosted.shows("This test cannot run on a worker. Nothing was sent.", "source: tests.pair.main needs artwork, other programs or a Bedrock of its own")
     shot("unfit")
     home.wait_console("sending: offered", 60)
     hosted.shows("tests.greeting.main", "Cove, Evening, version ", "anna@example.com", "The source and the rest of the project",
