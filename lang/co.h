@@ -28,13 +28,14 @@
  * (sys.fs.SESSIONS). Home needs 7 for each of its 6 drawings, 3 for each of
  * its 8 projects and 44 of its own with the vault, a model and the peer port,
  * 110 in one boot. A review adds 4 and a run 3, which makes the 117 measured
- * (docs/measurements/home-channels.md). By reading the source, a model turn,
- * an agents' test, the account and a run on another machine make about 135.
+ * (docs/measurements/home-channels.md). A test on a hosted worker adds 11 and a
+ * model turn 3. By reading the source the account adds 2 and an agents' test 3,
+ * which makes 136 if a boot could hold all of it.
  *
  * The native runtime's stack reserve grows with this (RUNTIME_STACK in
  * src/sys/compiler/program.g). 56 KiB is enough for 153. */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      144u   /* channels live at once, up to about 135 in Home */
+#define CO_CHANNELS_MAX      144u   /* channels live at once, up to 136 in Home */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
