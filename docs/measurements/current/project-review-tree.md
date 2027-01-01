@@ -1,9 +1,9 @@
 # Reviewing Garden's own tree in Home, M5 Max, EL0
 
 3,783 files with 35.5 MB. **Keep Result** or **Finish Review** takes 0.3–0.4 s.
-Source checks all of the tree's G, and on a Mac with a load of 108 to 174 the
-questions are there 33–35 s after **Review...**, and taking a side of a file
-takes 46–48 s. That is 13 s and 20 s more than when it stopped at the first
+Source checks all of the tree's G, and on a Mac with a load of 83 to 174 the
+questions are there 33–40 s after **Review...**, and taking a side of a file
+takes 46–62 s. That is 12–15 s and 19–28 s more than when it stopped at the first
 missing name.
 [2027-01-01, checking all of the tree](../project-review-whole-check.md)
 
