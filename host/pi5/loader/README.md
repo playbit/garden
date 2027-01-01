@@ -93,3 +93,29 @@ volatile writes. A clean halt with a spent ticket tests the persistent
 decision, not interruption during the write itself. Qualify hard power
 cuts and filesystem recovery before considering adoption. The production
 installer, upgrade, retry and restore commands do not manage these bundles.
+
+## Early panel trial
+
+The optional [RP1 DSI patch](early-panel.patch) applies only to the
+Raspberry Pi Linux revision `b68af3acd8894101cbe9da72a6c22402bd7b5fb9`
+pinned by `linux/build.sh`. The patch uses exact line positions. From
+the Garden repository root, use a **separate** copy of that configured
+kernel tree on the case-sensitive build volume. Verify the unmodified
+files before applying it.
+
+```sh
+(
+  set -e
+  cd "${TREE:?set TREE to the disposable kernel copy}/drivers/gpu/drm/rp1/rp1-dsi"
+  shasum -a 256 -c <<'SUMS'
+b8ed97f4395ab71c9f9014f38d9268d1e9da5eee24c6a424241c3fd2c8ffec40  rp1_dsi.h
+b4d00056de14e4f98eb8b582f2bb32eb8936594ac177d7d4abed15b432c1a325  rp1_dsi.c
+SUMS
+) && patch -p1 -d "$TREE" <host/pi5/loader/early-panel.patch
+```
+
+Rebuild `Image` with the same Pi configuration and toolchain. The
+kernel is part of the bank identity. Prepare both selections again on
+a private test store before packing the new B. Keep retained A unchanged.
+The regular Garden build does not apply this patch. See the
+[measurements and remaining checks](../../../docs/measurements/pi5-early-panel.md).
