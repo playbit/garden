@@ -206,8 +206,8 @@ should cost the resources that project uses. A pair of coroutines passing
 an integer should do the same work with a thousand unrelated readers
 as with none, including after those readers go away.
 
-Today the [native scheduler](../lang/native/coro.c) reserves tables up to
-the [current limits](lang.md#channels). A larger Channel table can cost
+Today the [native scheduler](../lang/native/coro.c) holds its records to
+the [current limits](lang.md#channels). A higher Channel limit can cost
 stack space in *every* coroutine. Dropping the last reader can drop a queued
 reader, which drops its own messages. Dropping a finished task can do the
 same through its result. The [stack check](../tools/native-stack.py) uses
@@ -243,20 +243,15 @@ still need admission control.
    [external completions](lang_plan.md#completion-dispatch) to their waits.
    Delete global matching and unlink searches. A diagnostic can still
    enumerate live records.
-4. **Grow records in stable pages.** Take pages of typed records from the
-   [cell pool](../cell/stack.c) as needed. Reuse free slots deterministically
-   without moving live records or scanning the population. Widen the
-   eight-bit local index, check kind, range, liveness and generation on
-   reuse, and prevent generation wrap. Keep a local clone on the same
-   record. Move side tables for saved deliveries and selected values to
-   their owners. Delete the native frame and Channel count constants and
-   their scratch arrays. Keep the proven bounds while integrating 1–3.
+4. **Delete the native counts.** Task and Channel records are in
+   [tables that grow](../lang/native/table.h), with saved deliveries and
+   selected values in their owners. After 1–3, delete the native frame and
+   Channel count constants and the scratch arrays of their size. Keep the
+   proven bounds until then.
 
-The first implementation may retain pages for reuse in the cell. Measure
-both live storage and retained peaks. Returning whole pages, replacing
-the two buffer arenas and changing [variable-size data stacks](stacks.md)
-are separate decisions. Track occupied buffer ranges independently of
-unbuffered Channels so reserving a buffer never walks all Channel records.
+A cell keeps the pages of its records for reuse. Measure both live storage
+and retained peaks. Returning whole pages, replacing the two buffer arenas
+and changing [variable-size data stacks](stacks.md) are separate decisions.
 
 ### One wait, one outcome
 
