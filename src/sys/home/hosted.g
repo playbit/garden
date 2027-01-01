@@ -155,7 +155,7 @@ fn explained j ref workers.Job -> buffer 128 byte = {
     if j.result.code != 0 then data.add128 (ref text) (look.num "Exit code " j.result.code) else match j.result.said {
       compute.Same => { }
       compute.Other => data.add128 (ref text) "It ended with code 0, but its source says that it prints something else."
-      compute.Unchecked => data.add128 (ref text) (if j.want.len > 0 then "Not all that it wrote is known, so it was not compared with its source." else "Its source does not say what it should print.")
+      compute.Unchecked => data.add128 (ref text) "It was not compared with its source."
     }
   }
   text
