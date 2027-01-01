@@ -1,9 +1,11 @@
 -- run: nested drop: ok
--- Dropping a reader drops the readers queued in its channel, one level
--- of the runtime's stack for each. The local array leaves the runtime
--- little more than what the compiler reserves for it. Below that lies
--- the stack of the parked coroutine, which must keep its values.
+-- Dropping a reader drops the readers queued in its channel, and dropping a
+-- finished coroutine those in its result. The runtime's stack must not grow
+-- with such a chain. The local array leaves the runtime little more than
+-- what the compiler reserves for it. Below that lies the stack of the
+-- parked coroutine, which must keep its values.
 type Link = rec next opt rchan Link
+type Mixed = rec job opt task rchan Mixed
 
 const DEPTH int = 90
 
@@ -27,10 +29,26 @@ fn chain = {
   }
 }
 
+fn hold rx rchan Mixed -> rchan Mixed = rx
+
+-- Two owners for each level, a channel and the coroutine that returned it.
+fn mixed = {
+  let tx, rx = channel Mixed 17
+  try send tx Mixed { }
+  for _ in 0..90 {
+    let outer, next = channel Mixed 17
+    try send outer (try recv rx)
+    let job = spawn coro hold next
+    yield ()
+    try send tx Mixed { job = Some job }
+  }
+}
+
 fn deep n int -> int = {
   var xs = arr 6000 int
   for i in 0..xs.len { xs[i] = n }
   chain ()
+  mixed ()
   xs[0] + xs[5999]
 }
 

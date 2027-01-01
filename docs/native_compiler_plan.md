@@ -196,12 +196,9 @@ covers Home, the filesystem, networking, the compiler and a mix of one
 deep coroutine and many small ones.
 
 **Next, [remove fixed record counts](cells_plan.md#capacity-inside-one-cell).**
-The stack proof currently bounds nested drops by the numbers of Channels
-and tasks. Make cleanup iterative first. Delete the `retire_ends` and
-`app_local_drop` exceptions in the check, retain its rejection of unbounded
-recursion and size the reserve from the linked objects on each target.
-Prove the stack bound with [a parked neighbour](../tests/compiler/nested_drop.g)
-before lifting either count.
+The stack proof does not depend on them. The check refuses any recursion
+without a limit, and [a parked neighbour](../tests/compiler/nested_drop.g)
+shows that a long chain of drops stays within the reserve.
 
 Charge each `select` for its own offers. Keep them in the suspended
 caller's frame through the last use by the winning arm and cleanup of

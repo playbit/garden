@@ -13,6 +13,7 @@ _Static_assert(sizeof(struct context) == 176, "context.S");
 void    app_switch(struct context* save, const struct context* next);
 void    app_coro_begin(void);
 int64_t app_cap_drop(int64_t h);
+int64_t app_object_drop(int64_t h);
 int64_t app_monotime(void);
 void    app_print_uint(uint64_t x);
 void    app_print_flush(void);
@@ -85,7 +86,9 @@ struct task {
     int64_t              deadline;
     uint64_t             word;
     bool                 accepted, canceled, dropped;
-    int64_t              then; /* what it receives from right after the send it makes, or 0 */
+    int64_t              then;     /* what it receives from right after the send it makes, or 0 */
+    int64_t              outer;    /* as a channel's */
+    uint32_t             released; /* owners before it have been visited */
 };
 
 struct queue {
@@ -101,6 +104,8 @@ struct channel {
     uint64_t       saved;
     uint64_t       lo, hi;
     struct events* events;
+    int64_t        outer;    /* the owner whose value this is, while both are being released */
+    uint32_t       released; /* fields of the newest queued message */
 };
 struct ends {
     int64_t tx, rx;
@@ -126,6 +131,7 @@ static struct queue   waiting;
 static uint32_t       sleepers;
 static uint32_t       watchers;
 static uint64_t       readiness;
+static int64_t        retiring; /* the innermost owner being released, a local handle */
 
 /* The pulls pushed since the last doorbell, and the slots of their results. */
 struct pushed {
@@ -539,23 +545,28 @@ static const uint64_t* task_result(const struct task* t) {
 enum { STACK_LINK = 16 };
 static uintptr_t spare[SYS_STACK_SIZE / SYS_PAGE_SIZE + 1];
 
-static void finish_task(struct task* t) {
-    /* A successful await transferred these handles. A dropped task
-     * retains them, whether cancellation came before or after DONE. */
-    if (t->dropped && t->owners) {
-        const uint64_t* words = task_result(t);
-        for (uint32_t i = 0; i < t->owners->count;) {
-            uint32_t word = t->owners->item[i].offset / 8;
-            uint32_t skip = t->owners->item[i].skip;
-            if (!skip)
-                cell_assert(app_cap_drop((int64_t)words[word]));
-            else if (!(uint8_t)words[word]) {
-                i += skip;
-                continue;
-            }
-            i++;
+/* The next handle in the result of a dropped task, or false. A successful
+ * await transferred these handles. A dropped task retains them, whether
+ * cancellation came before or after DONE. */
+static bool next_result(struct task* t, int64_t* value) {
+    const uint64_t* words = task_result(t);
+    while (t->owners && t->released < t->owners->count) {
+        uint64_t word = words[t->owners->item[t->released].offset / 8];
+        uint32_t skip = t->owners->item[t->released].skip;
+        if (skip && !(uint8_t)word) {
+            t->released += skip;
+            continue;
+        }
+        t->released++;
+        if (!skip) {
+            *value = (int64_t)word;
+            return true;
         }
     }
+    return false;
+}
+
+static void finish_task(struct task* t) {
     app_stack_give(t->slots);
     t->slots = 0;
     t->state = FREE;
@@ -715,6 +726,9 @@ void app_task_holder(int64_t h, const struct layout* table, uint32_t type) {
  * statement. */
 #define RESULT (const uint8_t*)"a coroutine's result", sizeof "a coroutine's result" - 1
 
+static void retire_task(uint32_t id);
+static void drain(void);
+
 _Noreturn void app_coro_done(uint64_t word) {
     struct task* t = &tasks[current];
     if (!t->dropped && t->holder) {
@@ -736,10 +750,11 @@ _Noreturn void app_coro_done(uint64_t word) {
     t->word = word;
     if (!t->result_stride && t->owners)
         t->header[0] = word;
-    if (t->dropped)
-        finish_task(t);
-    else
-        t->state = DONE;
+    t->state = DONE;
+    if (t->dropped) {
+        retire_task(current);
+        drain();
+    }
     if (t->awaiter)
         ready(t->awaiter);
     dispatch();
@@ -826,11 +841,12 @@ int64_t app_await(int64_t h, void* result, int64_t stride) {
 
 static void cancel(uint32_t id) {
     struct task* t = &tasks[id];
-    t->dropped = true;
     if (t->state == DONE) {
-        finish_task(t);
+        if (!t->dropped) /* else it is being released already */
+            retire_task(id);
         return;
     }
+    t->dropped = true;
     t->canceled = true;
     if (t->state == AWAITING) {
         if (tasks[t->waiting].awaiter == id)
@@ -1280,52 +1296,102 @@ static void device_event(struct events* q, const struct sys_event* e) {
     ++q->count;
 }
 
-static void retire_ends(struct channel*, const uint8_t*);
+/* The last handle of an end is gone, and so is all that the end held. */
+static void close_end(int64_t h) {
+    enum kind       kind = kind_of(h);
+    struct channel* ch = &channels[index_of(h)];
+    int64_t*        own = kind == TX ? &ch->tx : &ch->rx;
+    if (*own) {
+        if (ch->tx != ch->rx && cell_cap_drop(*own) < 0)
+            fail("channel: drop\n");
+        *own = 0;
+        return;
+    }
+    /* Moving out the sole reader leaves the Bedrock sender live.
+     * Only its TAKEN or CLOSED event can complete a pending send. */
+    if (kind == TX ? ch->rx : ch->tx)
+        return;
+    int64_t opposite = handle(kind == TX ? RX : TX, index_of(h), ch->generation);
+    while (match(opposite, NULL)) {}
+}
 
-int64_t app_local_drop(int64_t h) {
+/* An owner can hold other owners: a channel without readers the ends and
+ * tasks in its queue, a dropped task those in its result. Each stays in a
+ * list, linked through its own record, until drain has released what it
+ * holds, so a chain of any length needs no stack and no memory. */
+static void retire_task(uint32_t id) {
+    struct task* t = &tasks[id];
+    cell_assert(t->state == DONE && !t->released);
+    t->dropped = true;
+    t->outer = retiring;
+    retiring = handle(TASK, id, t->generation);
+}
+
+/* Drop one local handle. What it owned is left to drain. */
+static bool release(int64_t h) {
     enum kind kind = kind_of(h);
     if (kind == TASK) {
         if (task_of(h))
             cancel(index_of(h));
-        return 1;
+        return true;
     }
     struct channel* ch = channel_of(h, kind);
     if (!ch)
-        return 0;
+        return false;
     if (kind == TX) {
         if (--ch->writers)
-            return 1;
+            return true;
     } else {
         if (--ch->readers)
-            return 1;
+            return true;
         if (ch->record && ch->stored)
             retire(saved[index_of(h)]);
         for (uint32_t i = 0; i < ch->count_in; i++)
             retire(queued(ch, i));
         batch_mask &= ~reservation(ch);
         ch->room = ch->count_in = ch->batch = 0;
-        if (ch->endpoints) {
-            while (ch->count) {
-                --ch->count;
-                retire_ends(ch, slot_at(ch, (ch->head + ch->count) % ch->capacity));
-            }
+        if (!ch->endpoints)
+            ch->count = 0;
+        if (ch->count) {
+            ch->outer = retiring;
+            retiring = h;
+            return true;
         }
-        ch->count = 0;
     }
-    int64_t* own = kind == TX ? &ch->tx : &ch->rx;
-    if (*own) {
-        if (ch->tx != ch->rx && cell_cap_drop(*own) < 0)
-            fail("channel: drop\n");
-        *own = 0;
-        return 1;
+    close_end(h);
+    return true;
+}
+
+static bool next_queued(struct channel* ch, int64_t* value);
+
+/* Release depth first: all that a value owns before the next value, and an
+ * owner's own end or record after its last. No task runs and nothing is
+ * allocated until the list is empty, so no record in it is used again. */
+static void drain(void) {
+    while (retiring) {
+        int64_t         h = retiring;
+        bool            task = kind_of(h) == TASK;
+        struct task*    t = &tasks[task ? index_of(h) : 0];
+        struct channel* ch = &channels[task ? 0 : index_of(h)];
+        int64_t         value;
+        if (task ? next_result(t, &value) : next_queued(ch, &value)) {
+            if (!(value < 0 ? release(value) : app_object_drop(value)))
+                fail("drop: invalid owned handle\n");
+            continue;
+        }
+        retiring = task ? t->outer : ch->outer;
+        if (task)
+            finish_task(t);
+        else
+            close_end(h);
     }
-    /* Moving out the sole reader leaves the Bedrock sender live.
-     * Only its TAKEN or CLOSED event can complete a pending send. */
-    if (kind == TX ? ch->rx : ch->tx)
-        return 1;
-    int64_t opposite = handle(kind == TX ? RX : TX, index_of(h), ch->generation);
-    while (match(opposite, NULL)) {}
-    return 1;
+}
+
+int64_t app_local_drop(int64_t h) {
+    cell_assert(!retiring);
+    bool held = release(h);
+    drain();
+    return held;
 }
 
 /* The placement pass chooses which pairs need real endpoints. A
@@ -1501,7 +1567,8 @@ static void channel_event(const struct sys_event* e) {
                 return;
         }
         if (!channels[index_of(changes.reader)].stored) {
-            const struct sys_event wake = { .size = 1, .payload = { 1 } };
+            static struct sys_event wake; /* too large for a stack that dispatch uses */
+            wake.size = wake.payload[0] = 1;
             deliver(changes.reader, &wake);
         }
         return;
@@ -3135,20 +3202,46 @@ void app_instance_start(
         memset(a->argument, 0, size < 0 ? 16 : 8 + (size_t)size);
 }
 
-/* A private record owns local ends until it is taken or retired.
- * The field positions are fixed for the life of the queue. */
-static void retire_ends(struct channel* ch, const uint8_t* src) {
-    uint16_t fields[MESSAGE_FIELDS];
-    int      n = ch->size ? record_fields(fields, ch->lo, ch->hi, src, ch->size, false) : 1;
+/* The handles that a private message holds. Their positions are fixed for
+ * the life of the queue. */
+static int queued_fields(
+    const struct channel* ch, uint16_t fields[MESSAGE_FIELDS], const uint8_t* src) {
+    fields[0] = 0;
+    int n = ch->size ? record_fields(fields, ch->lo, ch->hi, src, ch->size, false) : 1;
     cell_assert(n >= 0);
-    for (int i = 0; i < n; ++i) {
-        int64_t value;
-        memcpy(&value, src + (ch->size ? fields[i] & ~7u : 0), 8);
-        if (ch->size && (fields[i] & 3) == 3 && value <= 0)
-            continue; /* A refused loan remains with its lender. */
-        if (!app_cap_drop(value))
-            fail("drop: invalid queued endpoint\n");
+    return n;
+}
+
+/* A handle that the message owns, or 0. A refused loan remains with its lender. */
+static int64_t queued_handle(const uint8_t* src, uint16_t field) {
+    int64_t value;
+    memcpy(&value, src + (field & ~7u), 8);
+    return (field & 3) == 3 && value <= 0 ? 0 : value;
+}
+
+/* The next handle in the queue of a channel without readers, or false. The
+ * newest message goes first. */
+static bool next_queued(struct channel* ch, int64_t* value) {
+    uint16_t fields[MESSAGE_FIELDS];
+    while (ch->count) {
+        const uint8_t* src = slot_at(ch, (ch->head + ch->count - 1) % ch->capacity);
+        if (ch->released < (uint32_t)queued_fields(ch, fields, src)) {
+            *value = queued_handle(src, fields[ch->released++]);
+            return true;
+        }
+        ch->released = 0;
+        --ch->count;
     }
+    return false;
+}
+
+/* Release what a message holds that was refused before it was queued. */
+static void retire_ends(const struct channel* ch, const uint8_t* src) {
+    uint16_t fields[MESSAGE_FIELDS];
+    int      n = queued_fields(ch, fields, src);
+    for (int i = 0; i < n; ++i)
+        if (!app_cap_drop(queued_handle(src, fields[i])))
+            fail("drop: invalid owned handle\n");
 }
 
 static void release_fields(const uint8_t* src, const uint16_t* fields, int count) {
