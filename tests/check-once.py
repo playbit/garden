@@ -1,0 +1,160 @@
+"""tools/check-once.py: when a check runs and when an earlier pass stands for it.
+
+A program of this test's own appends a line to `ran` each time, so a count of
+lines is a count of runs. Every case has a cache of its own.
+"""
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+TOOL = Path(__file__).resolve().parents[1] / "tools/check-once.py"
+PROGRAM = """#!/bin/sh
+echo $$ >> "$RAN"
+while [ -e "$HOLD" ]; do sleep 0.05; done
+cat "$2" > /dev/null 2>&1
+[ ! -e "$FAIL" ]
+"""
+
+
+class Trees:
+    """Two directories with the same program and scenario, and one cache."""
+
+    def __init__(self, tmp):
+        self.ran, self.hold, self.fail = tmp / "ran", tmp / "hold", tmp / "fail"
+        self.env = dict(os.environ, GARDEN_PROGRAM_CACHE=str(tmp / "cache"), RAN=str(self.ran), HOLD=str(self.hold), FAIL=str(self.fail))
+        for tree in (tmp / "a", tmp / "b"):
+            tree.mkdir()
+            (tree / "program").write_text(PROGRAM)
+            (tree / "program").chmod(0o755)
+            (tree / "scenario").write_text("one")
+        self.a, self.b = tmp / "a", tmp / "b"
+
+    def start(self, tree, *words, **env):
+        return subprocess.Popen([sys.executable, "-B", TOOL, "./program", *(words or ("check", "scenario"))], cwd=tree,
+                                env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+
+    def run(self, tree, *words, status=0, **env):
+        process = self.start(tree, *words, **env)
+        _, said = process.communicate(timeout=30)
+        assert process.returncode == status, (process.returncode, said)
+        return said
+
+    def runs(self):
+        return len(self.ran.read_text().splitlines()) if self.ran.exists() else 0
+
+    def until(self, runs):
+        end = time.monotonic() + 30
+        while self.runs() < runs:
+            assert time.monotonic() < end, "the program did not start"
+            time.sleep(0.01)
+
+
+def reused(t):
+    t.run(t.a)
+    assert str(t.a.resolve()) in t.run(t.b) and t.runs() == 1
+    (t.b / "scenario").write_text("two")
+    t.run(t.b)
+    assert t.runs() == 2, "another scenario is another check"
+    t.run(t.a, "explore", "scenario")
+    assert t.runs() == 3, "so are other words"
+    with (t.a / "program").open("a") as program:
+        program.write("# built again\n")
+    t.run(t.a)
+    assert t.runs() == 4, "and another program"
+    t.run(t.a, GARDEN_PROGRAM_CACHE="")
+    assert t.runs() == 5, "without a cache every check runs"
+
+
+def failed(t):
+    """A failure is no pass, and every tree sees it."""
+    t.fail.touch()
+    t.run(t.a, status=1)
+    t.run(t.b, status=1)
+    t.fail.unlink()
+    t.run(t.b)
+    assert t.runs() == 3
+
+
+def together(t):
+    """An equal check waits for the one that runs. Another one does not."""
+    t.hold.touch()
+    first = t.start(t.a)
+    t.until(1)
+    second = t.start(t.b)
+    assert "waits" in second.stderr.readline()
+    other = t.start(t.b, "explore", "scenario")
+    t.until(2)
+    t.hold.unlink()
+    for process in (first, second, other):
+        process.communicate(timeout=30)
+        assert process.returncode == 0
+    assert t.runs() == 2
+
+
+def stopped(t):
+    """One that is stopped leaves no pass, and the one that waits goes on. The
+    keyboard's interrupt goes to all of a build, a kill to one process."""
+    for end, all_of_it in ((signal.SIGINT, True), (signal.SIGTERM, False), (signal.SIGKILL, False)):
+        t.ran.unlink(missing_ok=True)
+        t.hold.touch()
+        first = t.start(t.a)
+        t.until(1)
+        second = t.start(t.b)
+        assert "waits" in second.stderr.readline()
+        (os.killpg if all_of_it else os.kill)(first.pid, end)
+        first.wait(timeout=30)
+        assert first.returncode != 0
+        t.until(2)
+        pid = int(t.ran.read_text().split()[0])
+        t.hold.unlink()
+        if end != signal.SIGKILL:
+            try:
+                os.kill(pid, 0)
+                raise AssertionError(f"the program outlived signal {end}")
+            except ProcessLookupError:
+                pass
+        second.communicate(timeout=30)
+        assert second.returncode == 0 and t.runs() == 2
+        shutil.rmtree(t.env["GARDEN_PROGRAM_CACHE"])
+
+
+def ignored(t):
+    """A signal that the build was started to ignore ends nothing."""
+    for end in (signal.SIGHUP, signal.SIGINT):
+        before = signal.signal(end, signal.SIG_IGN)
+        t.hold.touch()
+        first = t.start(t.a, str(end))
+        signal.signal(end, before)
+        t.until(1)
+        os.killpg(first.pid, end)
+        time.sleep(0.2)
+        t.hold.unlink()
+        first.communicate(timeout=30)
+        assert first.returncode == 0, first.returncode
+        t.ran.unlink()
+
+
+def edited(t):
+    """A file that changes while the check runs gets no pass."""
+    t.hold.touch()
+    first = t.start(t.a)
+    t.until(1)
+    (t.a / "scenario").write_text("two")
+    t.hold.unlink()
+    first.communicate(timeout=30)
+    assert first.returncode == 0
+    t.run(t.a)
+    t.run(t.b)
+    assert t.runs() == 3
+
+
+if __name__ == "__main__":
+    for case in (reused, failed, together, stopped, ignored, edited):
+        with tempfile.TemporaryDirectory() as tmp:
+            case(Trees(Path(tmp)))
+    print("check-once: ok")
