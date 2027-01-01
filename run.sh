@@ -146,6 +146,19 @@ if [ -z "$roles" ]; then
         deps=${arg%.bin}.deps
         if [ -f "$deps" ] && grep -Eq '^(prog|binary) ' "$deps"; then
           selection=$(python3 tools/selection.py "$index" "$arg")
+          # Bedrock prepares a selection before init runs, so it refuses a
+          # program there that needs resources. Init then starts the root as
+          # on a line with roles, where prog<N>= words name what it can start.
+          for child in $(echo "$selection" | tr , '\n' | sed -n 's,^p.*:/garden/,,p'); do
+            [ -z "$raw" ] || break
+            needs=$(_build/garden --binary-needs-resources "$child")
+            if [ "$needs" = 1 ]; then
+              echo "$0: $arg: init starts it without the programs it can start, since $child needs resources. Name those it must find with prog0=, prog1=, ..." >&2
+              roles=1
+              selection=
+              break
+            fi
+          done
           options="$options $selection"
         fi ;;
     esac

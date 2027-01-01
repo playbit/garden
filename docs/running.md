@@ -156,8 +156,13 @@ bytes with the runner's words and terminating NUL. Hosts send one
 a colon and the exact SHA-256 of its binary. A child appends a colon and
 its guest path. Roots use the binary already named at position N.
 For selections without an edge back to their root, row zero supplies a
-scope only. Init can bind that root’s blobs as usual. A callable worker
-with blobs still needs managed preparation.
+scope only. Init can bind that root’s blobs as usual. Bedrock refuses a
+selection with a callable worker that has blobs. For such a root the
+launcher prints a note, leaves its selection out and has init start it.
+The root then finds only the programs that `prog0=`, `prog1=` and so on
+name, each with its `/garden/` path, as on a line with roles.
+`tests.home_source` starts this way, because Home's code can start the
+text editor.
 Legacy init lines can use `progN=/garden/PATH` for their resource and
 service fixtures. Installed boots reject both forms of test input.
 
