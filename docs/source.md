@@ -726,8 +726,10 @@ store from boot to boot and the same tree in every Garden.
   take it from a Garden that still names it. The objects of abandoned
   sessions stay. A definition is hundreds of bytes; this is revisited
   when the store measures otherwise.
-- **Limits.** A tree is read whole into the compiler (below), so the
-  compiler's limits for a source tree are the graph's:
+- **Limits.** Today's editable graph reads a tree whole into the
+  compiler. The following limits apply to that representation. The
+  [directory reader design](source-build.md#load-namespaces-on-demand)
+  lets a project exceed the parser's working set.
 
   | limit | value | why |
   |---|---|---|
@@ -1184,7 +1186,9 @@ roleless cells directly. With roles or a peer, `first=<cell>` selects
 init in the last slot. It receives the other binaries as Memory and
 starts them in line order to preserve test indices. Keep `fork=`,
 `snapshot=` and `discard=` on bare runs. Development loads use gateway
-discard. Init wires the roles and peer ports. Frames, input and port
+discard. Init wires the roles and peer ports. It queues the grants of the
+vault, llm cell, QUIC provider and AP client before starting each, since
+the run goes on when one of them exits. Frames, input and port
 wakes follow the actual holders. The replicator still needs an explicit
 flag for [writer exclusion](kvr.md).
 
@@ -1255,6 +1259,9 @@ Init delivers restricted grants directly to the recipient.
   a verified installation. Init keeps clipboard administration and gives
   each Home a fresh private port. The root cannot register clients or
   unlock the vault.
+- With the [peer port](kvts.md#projects-on-one-port) each Home also gets the
+  vault compartment for [pair secrets](vault.md#secrets-shared-with-other-gardens),
+  except on a trial slot. It gets no control of the vault.
 
 ### Desktop recovery
 

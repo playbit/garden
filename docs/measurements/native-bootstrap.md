@@ -1,4 +1,4 @@
-# N8.0 · Rebuilding the native backend
+# 2026-12-18, N8.0, rebuilding the native backend
 
 At `6fe2b218`, the C-built seed and all three native stages produced
 the same **577,632 bytes** for the compiler, including the flat header

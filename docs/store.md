@@ -1930,8 +1930,8 @@ refuses to add an entry if the index remains at the cap.
 The `i` is the letter of a binary's earlier name, image; the byte is
 stored, so it stays. The hash is SHA-256 of the binary's bytes, unkeyed. PIN sets
 a named pin. A successful named START sets `app/<label>` to what it
-[saved](#saved-programs). A start by bytes that no compiled row describes
-pins those bytes. A disposable preview skips this step.
+[saved](#saved-programs). A start by the hash of a binary that this label did
+not save pins those bytes alone. A disposable preview skips this step.
 UNPIN removes either kind of pin.
 A cell exiting leaves its label pin in place. A store holds 64 pins at most: init refuses a 65th, and a store
 with more is not one init wrote, which init's collection and listing

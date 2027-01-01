@@ -1,4 +1,4 @@
-# N8.6 · Rebuilding the source compiler
+# 2026-12-22, N8.6, rebuilding the source compiler
 
 The G source compiler at `4c089b61d` rebuilt itself from a frozen
 `tests.compiler.scan.main` closure. The closure includes the reader,

@@ -29,7 +29,7 @@ def wrong_owner(profile, image):
         line = (f"console=hvc0 share=garden desktop={image} source=0{first} -- "
                 "/garden/_build/apps/source.bin /garden/_build/tests/hello.bin")
         run = subprocess.run(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", line,
-                              "4096", "4", f"share={Path.cwd()}", f"disk={disk}",
+                              "2048", "4", f"share={Path.cwd()}", f"disk={disk}",
                               f"agent={profile}/agent.sock"], env=dict(os.environ, GARDEN_PROFILE=str(profile),
                               GARDEN_BUILD_PORT="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, timeout=45)
@@ -58,9 +58,18 @@ def exercise(profile):
     disk = profile / "disk.img"
     with disk.open("r+b") as f:
         saved = f.read(136)
-        f.seek(8)
+        f.seek(104)
         f.write(bytes(32))
     refused(profile, a, "incompatible shared desktop header")
+    # Both identities and the checksum are valid, but this header belongs
+    # to a compiler-free installation with the same compiler digest.
+    grants = (upgrade.build / "build-grants").read_bytes()
+    assert grants[-4:] == (1).to_bytes(4, "little")
+    assert saved == shared.header(grants, [a, b])[:136]
+    with disk.open("r+b") as f:
+        f.write(shared.header(grants[:-4] + bytes(4), [a, b])[:136])
+    for image in (a, b):
+        refused(profile, image, "incompatible shared desktop header")
     with disk.open("r+b") as f:
         f.write(saved)
 

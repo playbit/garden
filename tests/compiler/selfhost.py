@@ -168,7 +168,7 @@ def language(initial, changed):
                     reference = checker.read_bytes()
                 assert checker.read_bytes() == reference, stage
                 test.session(lambda peer: frontend.check(peer, inputs),
-                             parent=checker, batch=True, memory_mib=4096)
+                             parent=checker, batch=True)
                 # Some malformed packs specify only an error code or site.
                 # Compare the complete replies across revisions as well.
                 replies = []

@@ -7,6 +7,7 @@ type Entry = rec
   start int,
   end int,
   body bool,
+  alias bool,
   revision std.fs.Token
 
 -- Every entry of the last walk and its path, and the bodies by path.
@@ -18,19 +19,26 @@ global order buffer int
 -- The path at which the last call stopped, empty when it did not.
 global stopped buffer PATHS byte
 
+-- The folder that the last walk began at, with a slash, or nothing.
+global above buffer PATHS byte
+
+-- Files that a review compares, and all that a project can keep.
 const FILES int = 1085
+
+const MOST int = 16384
 const PATHS int = 1024
 
 -- The files go to Source, which takes this much: SOURCE_IMPORT_MAX in
 -- lang/mirror_format.h.
 const BYTES int = 20 * 1024 * 1024
 
-fn say path str = { for i in 0..path.len { if i < PATHS then push stopped path[i] } }
+fn say path str = { for c in path { if stopped.len < PATHS then push stopped c } }
 
 fn stop at_ int, status std.fs.Status -> std.fs.Status = {
   trim stopped
   if at_ >= 0 then {
     let e = entries[at_]
+    say above
     say names[e.start..e.end]
   }
   status
@@ -38,9 +46,9 @@ fn stop at_ int, status std.fs.Status -> std.fs.Status = {
 
 -- Record one listed entry under its parent's path.
 -- An alias names a file by its place in one filesystem. A definition
--- needs the bytes, so an alias in a project is refused by name.
+-- needs the bytes, so an alias is refused by name where it is needed.
 -- Keep whole paths in order, which a folder's own order does not give.
-fn enter parent int, row ref std.fs.Reply -> std.fs.Status = {
+fn enter parent int, row ref std.fs.Reply, all bool -> std.fs.Status = {
   use std.fs
   let start = names.len
   if parent >= 0 then {
@@ -50,12 +58,13 @@ fn enter parent int, row ref std.fs.Reply -> std.fs.Status = {
   }
   put (ref names) row.data[0..row.count]
   let body = fs.hasblob row.info
-  push entries Entry { row.info.file, start, names.len, body, row.info.revision }
+  let alias = if let _ = row.info.alias then true else false
+  push entries Entry { row.info.file, start, names.len, body, alias, row.info.revision }
   let n = entries.len - 1
   if names.len - start > PATHS then return stop n fs.Invalid
-  if let _ = row.info.alias then return stop n fs.Invalid
-  if !body then return fs.Ok
-  if order.len == FILES then return stop n fs.Full
+  if alias && all then return stop n fs.Invalid
+  if !body && !alias then return fs.Ok
+  if order.len == (if all then FILES else MOST) then return stop n fs.Full
   push order n
   var i = order.len - 1
   while i > 0 {
@@ -68,7 +77,7 @@ fn enter parent int, row ref std.fs.Reply -> std.fs.Status = {
   fs.Ok
 }
 
-fn folder s ref std.fs.Session, parent int, token std.fs.Token -> std.fs.Status = {
+fn folder s ref std.fs.Session, parent int, token std.fs.Token, all bool -> std.fs.Status = {
   use std.fs
   let list = fs.list s token
   if list.status != fs.Ok then return stop parent list.status
@@ -77,7 +86,7 @@ fn folder s ref std.fs.Session, parent int, token std.fs.Token -> std.fs.Status 
     var row = fs.next s list.file
     if row.status == fs.End then break
     if row.status != fs.Ok then status = stop parent row.status else {
-      status = enter parent (ref row)
+      status = enter parent (ref row) all
       let closed = fs.close s row.file 0 { }
       if status == fs.Ok then status = closed.status
     }
@@ -88,19 +97,27 @@ fn folder s ref std.fs.Session, parent int, token std.fs.Token -> std.fs.Status 
 
 -- G copies a function that waits into each place that calls it. Each one
 -- here has a single caller in each program, which keeps them small in Home.
-fn walk s ref std.fs.Session -> std.fs.Status = {
+-- Paths begin under top, a folder, or nothing for the whole project. All
+-- says that each file will be compared, and none only passed over.
+fn walk s ref std.fs.Session, top str, all bool -> std.fs.Status = {
   use std.fs
+  trim above
+  if top.len > 0 then {
+    for c in top { push above c }
+    push above 47
+  }
   trim entries
   trim names
   trim order
   trim stopped
   for i in -1..FILES * 64 {
     if i >= entries.len then return fs.Ok
+    if i >= 0 && entries[i].alias then continue
     var held = fs.Result { file = fs.any () }
-    if i >= 0 then held = fs.lookup s entries[i].file
+    if i >= 0 then held = fs.lookup s entries[i].file else if top.len > 0 then held = fs.open s top fs.READ (fs.any ())
     if held.status != fs.Ok then return stop i held.status
-    let status = folder s i held.file
-    if i >= 0 then { let _ = fs.close s held.file 0 { } }
+    let status = folder s i held.file all
+    if !fs.same held.file (fs.any ()) then { let _ = fs.close s held.file 0 { } }
     if status != fs.Ok then return status
   }
   stop (-1) fs.Full
@@ -119,6 +136,7 @@ fn identity info std.fs.FileInfo -> std.fs.Digest = {
 fn body s ref std.fs.Session, i int, whole bool, out ref buffer byte -> std.fs.Status = {
   use std.fs
   let e = entries[i]
+  if e.alias then return stop i fs.Invalid
   let held = fs.lookup s e.file
   if held.status != fs.Ok then return stop i held.status
   var status = fs.Ok
@@ -150,14 +168,15 @@ fn copied s ref std.fs.Session, file std.fs.Token, path str, size int, out ref b
   word out path.len
   word out size
   put out path
-  var bytes = arr fs.CHUNK byte
+  let start = out.len
   var pos = 0
   while pos < size {
-    let status, n = fs.read s file pos bytes
-    if status != fs.Ok then return status
-    if n <= 0 || n > size - pos then return fs.Damaged
-    put out bytes[0..n]
-    pos = pos + n
+    var window = fs.maprange s file pos fs.WINDOW
+    if window.status != fs.Ok then return window.status
+    if window.count <= 0 || window.count > size - pos then return fs.Damaged
+    if let memory = window.memory then if let bytes = map memory then put out bytes[0..window.count]
+    pos = pos + window.count
+    if out.len != start + pos then return fs.Full
   }
   pad out
   fs.Ok
@@ -166,12 +185,68 @@ fn copied s ref std.fs.Session, file std.fs.Token, path str, size int, out ref b
 -- Append a project's files to a set. A review needs the identity of an
 -- icon. Whole gives the bytes, as a build does.
 fn read s ref std.fs.Session, whole bool, out ref buffer byte -> std.fs.Status = {
-  var status = walk s
+  var status = walk s "" true
   for n in 0..order.len {
     if status != std.fs.Ok then break
     status = body s order[n] whole out
   }
   status
+}
+
+-- Where a project keeps its G source. Its bindings are there, in src or
+-- else beside everything else.
+fn root s ref std.fs.Session -> buffer 8 byte = {
+  use std.fs
+  var top = buffer 8 byte
+  let held = fs.open s "src/bindings" fs.READ (fs.any ())
+  if held.status == fs.Ok then {
+    if fs.hasblob held.info then for c in "src" { push top c }
+    let _ = fs.close s held.file 0 { }
+  }
+  top
+}
+
+-- Append what a build of the project's programs needs: its G files, and each
+-- other file that a constant in one of them names. The paths begin under the
+-- G source. Nothing else in the project can stop a build.
+fn inputs s ref std.fs.Session, whole bool, out ref buffer byte -> std.fs.Status = {
+  use std.fs
+  let top = root s
+  var status = walk s top false
+  var source = buffer byte
+  for n in order {
+    if status != fs.Ok then break
+    if text (path n) then status = body s n true (ref source)
+  }
+  let texts = quoted source
+  var pos = 0
+  for n in order {
+    if status != fs.Ok then break
+    if text (path n) then {
+      let f = try file source pos
+      put out source[pos..f.next]
+      pos = f.next
+    } else {
+      var used = mentioned source texts (path n)
+      if !used && !entries[n].alias then {
+        let held = fs.lookup s entries[n].file
+        if held.status != fs.Ok then return stop n held.status
+        let _ = fs.close s held.file 0 { }
+        used = identified source texts held.info
+      }
+      if used then status = body s n whole out
+    }
+  }
+  status
+}
+
+fn path n int -> view byte = names[entries[n].start..entries[n].end]
+
+-- Whether a constant has the file's Blob ID.
+fn identified source str, texts view Span, info std.fs.FileInfo -> bool = {
+  let id = std.base58.encode (sha256 (std.fs.blobinfo (load int info.descriptor 8) 0 0 (identity info)))
+  for t in texts { if same source[t.start..t.end] id then return true }
+  false
 }
 
 -- ---- writing a plan --------------------------------------------------------
@@ -286,7 +361,7 @@ fn named s ref std.fs.Session, path str -> int = {
 -- file that someone saves or renames during this stops it with Conflict.
 fn write s ref std.fs.Session, plan str, both ref std.fs.Session, target ref std.fs.Session, source ref std.fs.Session -> std.fs.Status = {
   use std.fs
-  let status = walk s
+  let status = walk s "" true
   if status != fs.Ok then return status
   var pos = 0
   var n = 0

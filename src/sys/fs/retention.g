@@ -97,6 +97,7 @@ fn selected -> views.Groups = {
 -- that it follows.
 fn held -> views.Groups = {
   var kept = selected ()
+  var none = views.Groups { }
   for i in 0..publication.groups.len {
     if collection.catalogued publication.groups[i].edit.stamp || written i then keep kept i
   }
@@ -106,7 +107,7 @@ fn held -> views.Groups = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp || !written i && revision.assigned f.id then continue
-      if let tips = revision.named f.fields.body then hold (if written i then tips else revision.latein f.id i tips) kept
+      if let tips = revision.named f.fields.body then hold (if written i then tips else revision.latein f.id i tips none) kept
     }
   }
   for i in 0..views.VIEWS {
@@ -154,16 +155,44 @@ fn listed ids slice std.fs.Digest, id std.fs.Digest -> bool = {
   false
 }
 
--- Can a new entry or view hold this revision, or a save follow it? Main has
--- all that it selects, since it never closes. A peer can have given another branch, not known
--- to be closed here, without its contents, or have made one from saves that
--- a sweep here had been to. Those are looked up, once until a sweep.
-fn intact next ref views.Groups -> bool = {
+-- Main has all that it selects, since it never closes.
+fn mainhas -> views.Groups = {
   var kept = views.Groups { }
   for i in 0..projection.currentheads.len {
     let h = ref projection.currentheads[i]
     if h.id == std.fs.MAIN then if let tips = revision.named h.body then hold tips kept
   }
+  kept
+}
+
+-- Of these saves, the ones that can't be opened here, since the store lacks
+-- contents that they brought or follow. A save comes after what it follows, so
+-- each is looked up once.
+fn lacking next ref views.Groups -> views.Groups = {
+  var lacks = views.Groups { }
+  if intact next then return lacks
+  var kept = mainhas ()
+  for i in 0..publication.groups.len {
+    if !has next i || has kept i then continue
+    let g = ref publication.groups[i]
+    var gone = false
+    for k in 0..g.known.len { if g.known[k] & lacks.bits[k] != 0 then gone = true }
+    if !gone then {
+      var one = views.Groups { }
+      set one i true
+      gone = gap one { _ => false }
+    }
+    if gone then set lacks i true
+  }
+  lacks
+}
+
+-- Can a new entry or view hold this revision, or a save follow it? A peer can
+-- have given a branch other than Main, not known to be closed here, without its
+-- contents, or have made one from saves that a sweep here had been to. Those are
+-- looked up, once until a sweep.
+fn intact next ref views.Groups -> bool = {
+  var kept = mainhas ()
   var rest = copy next
   for i in 0..publication.groups.len { if has (ref kept) i then set rest i false }
   !gap rest { _ => false }

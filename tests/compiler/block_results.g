@@ -8,6 +8,12 @@
 -- run: early 3 1606
 -- run: choices 57 802 809 807 809 502
 -- run: ports true 4 true 4 false
+-- run: slices one/two, past fifteen bytes/three
+-- run: two, past fifteen bytes/two/past
+-- run: two, past fifteen bytes/none/one
+-- run: held by its name, held by its name true
+-- run: only read 9 9 closed
+-- run: taken 6 9 closed
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
 -- array to a view of it, and a value to Some. The view is the caller's own
@@ -89,6 +95,62 @@ fn early n int -> int = {
   r + (try recv rx)
 }
 
+-- A slice out of a new record leaves the branch that made it. The record
+-- stays until the statement ends, so the next one lies elsewhere.
+type Tag = rec n int, text str
+fn tag n int -> Tag = Tag { n, if n == 1 then "one" else "two, past fifteen bytes" }
+fn both a str, b str, c str = print a "/" b "/" c "\n"
+fn slices n int = {
+  var kept = tag 2
+  both (if n == 1 then (tag 1).text else "none") (match n { 1 => (tag 2).text; _ => "none" }) (if n == 1 then { let m = n + 2; Tag { m, if m == 3 then "three" else "none" }.text } else "none")
+  both (if n == 1 then (try (Some kept)).text else "none") (if n == 1 then (tag 2).text[0..3] else "none") (if n == 2 then "none" else Tag { 4, kept.text[5..9] }.text)
+  -- What lies behind a reference in an option is not the option's.
+  let far = (try (if n == 1 then Some (Lens { ref kept, "near" }) else None)).tag.text
+  both far (match n { 2 => (try (Some kept)).text; _ => "none" }) (if n == 1 then (try (if n == 1 then Some (tag 1) else None)).text else "none")
+}
+
+type Lens = rec tag ref Tag, text str
+type Port = rec tx opt wchan int, text str
+-- Reading a part through try leaves the handle with the name.
+fn named = {
+  let tx, rx = channel int 1
+  let port = Some (Port { Some (clone tx), "held by its name" })
+  print (try port).text ", " (try port).text " "
+  drop tx
+  if let w = port then {
+    var own = w
+    if let p = own.tx then try send p 4
+  }
+  print ((try recv rx) == 4) "\n"
+}
+
+-- An option that is only read closes its handle with its name.
+type Count = rec tx opt wchan int, n int
+fn looked tx wchan int = {
+  let port = Some (Port { Some (clone tx), "only read" })
+  let count = Some (Count { Some tx, 9 })
+  print (try port).text " " (try count).n " "
+  if (try count).n == 9 then print (try count).n
+}
+-- A handle that is taken out through try leaves the option itself.
+fn taken tx wchan int = {
+  var count = Some (Count { Some tx, 9 })
+  let port = (try count).tx
+  if let p = port then try send p 6
+  assert (try count).n == 9
+}
+fn takes = {
+  let tx, rx = channel int 1
+  taken tx
+  if let v = recv rx then print "taken " v " 9 "
+  if let _ = recv rx then print "open\n" else print "closed\n"
+}
+fn read_only = {
+  let tx, rx = channel int 1
+  looked tx
+  if let _ = recv rx then print " open\n" else print " closed\n"
+}
+
 fn main = {
   var a = arr 24 byte
   a[0] = 7
@@ -111,6 +173,11 @@ fn main = {
   print "choices " (chosen 1) " " (chosen 2) " " (chosen 4) " " (view { { let own = encode 5; if own.len == 0 then panic "ended" }; { let m = n; if m == 1 then b else d } }) " " (cased 1) " " (cased 2) "\n"
   let tx, rx = channel int 1
   print "ports " (port { clone tx }) " " (try recv rx) " " (port { let own = clone tx; own }) " " (try recv rx) " " (port { None }) "\n"
+  print "slices "
+  slices 1
+  named ()
+  read_only ()
+  takes ()
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }

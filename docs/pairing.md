@@ -2,8 +2,9 @@
 
 What two Gardens say to each other before either trusts the connection between
 them. [The plan](pairing_plan.md) says what it is for and what comes next.
-**Nothing in Garden uses it yet.** Two AI models have reviewed it. It still needs a
-review by a human cryptographer before it goes on a network.
+[Home](home.md) uses it between two Gardens that [`garden link`](kvts.md#projects-on-one-port)
+joins. Two AI models have reviewed it. It still needs a review by a human cryptographer
+before it goes on a network.
 
 Afterwards each end holds keys that only the two of them know, and one of these
 is true:
@@ -188,11 +189,15 @@ these, and the chance above depends on the first four.
    This also keeps a Garden from meeting itself.
 3. **One press, one call to meet.** Never try again without a press.
 4. **Show symbols only at stage ASKING.** Only a person's press may approve. An agent's never does.
+   Once symbols were on the screen and that meeting ends, take no other before a person
+   presses, somewhere else than where they agree. Otherwise somebody in the middle can end
+   a meeting just before a press on **They Match** and put their own symbols there.
 5. **Set time limits** on an unproven connection and on symbols on a screen. Check a message's
    length before setting memory aside for it.
 6. **Pairing again adds.** Otherwise one lost APPROVE leaves two Gardens with different secrets.
    - Store the new secret beside the old one, later in the list, and only then send DATA. Each
-     end sends some as soon as it can.
+     end sends some as soon as it can. Until it is stored prove nothing, whatever the call
+     says it is for.
    - Delete the old one when DATA arrives under the new one, or a later call proves the new one.
      A call that proves the old one deletes nothing. Whoever stole it could undo the pairing.
    - Keep one unproven new secret for a Garden. The next pairing replaces it, and Forget

@@ -1,5 +1,6 @@
 -- Ordinary launches get only the scene endpoints. The text editor
--- also receives a file grant and handles requests to close its window.
+-- also receives a file grant and the Channel to the model, when Home has
+-- one, and handles requests to close its window.
 type Window = rec
   scene u32,
   space int,
@@ -117,7 +118,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     named = free ()
     let tx, rx = channel arr 32 byte 1
     found = Some tx
-    job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
+    job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, models = llm.lend (), reply = reply })
     if !code then checked (arr 32 byte) else if !std.ap.equal check (arr 32 byte) then checked check else if !real.queue real.AskHash (-2) CHECK "main" "" then checked (arr 32 byte)
     note window ""
   } else note window "Windows are unavailable in this Garden."

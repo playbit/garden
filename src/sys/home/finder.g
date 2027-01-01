@@ -7,6 +7,7 @@ type Page = rec
   input arr 128 byte,
   query buffer 128 byte,
   focus bool,
+  keyed bool,
   item Item,
   shared bool,
   pinned bool,
@@ -187,11 +188,11 @@ fn view pane ref files.Browser, w int = {
       ui.grab ()
       p.focus = false
     }
-    let focused = p.field.id != 0 && ui.focus == p.field.id
-    let submit = ui.latin.field 201 (ref p.field) p.input { w = ui.FILL, pad = 7, color = look.colors.window, border = (if focused then 1.5 else 0.5), bordercolor = (if focused then look.colors.accent else look.colors.outline), radius = 2 } look.colors.text "Search programs" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+    let submit = ui.latin.field 201 (ref p.field) p.input { w = ui.FILL, pad = 7, color = look.colors.window, border = (if p.keyed then 1.5 else 0.5), bordercolor = (if p.keyed then look.colors.accent else look.colors.outline), radius = 2 } look.colors.text "Search programs" look.colors.quiet (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE then clip.requestpaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
+    look.keepkeyed (ref p.keyed)
     filter window
     let query = p.query
     var hits = buffer 192 int
@@ -236,6 +237,7 @@ fn view pane ref files.Browser, w int = {
     if p.message.len > 0 then ui.para p.message look.colors.text
     if submit then {
       ui.letgo ()
+      ui.again ()
       if !std.ap.equal item.hash (arr 32 byte) && !dialog () && !sharing.receiving () && launch.owner == 0 then begin window sharing.Window
     }
   }

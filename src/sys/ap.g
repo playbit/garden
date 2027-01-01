@@ -4,7 +4,8 @@
 -- The vault owns the account key: this cell asks it for proofs.
 
 -- Init grants up to seven handles first, then the two vault handles and
--- optionally the two selected-store handles and a vault-open notification.
+-- optionally the two selected-store handles, a vault-open notification and
+-- Home's requests for the hosting service.
 -- A later message rebinds Home.
 type Boot = rec
   service opt wchan std.quic.Request,
@@ -15,7 +16,8 @@ type Boot = rec
   home opt rchan arr byte,
   blobs opt rchan fs.transfer.Open,
   tovault opt wchan arr byte,
-  vault opt rchan arr byte
+  vault opt rchan arr byte,
+  hosting opt rchan std.service.Open
 
 type Profile = rec
   ip arr 4 byte,
@@ -401,7 +403,7 @@ fn openrelay p ref Profile, q ref std.quic.Service -> opt std.quic.Connection, o
   var prefix = buffer 41 byte
   if !ap.equal p.token (arr 32 byte) then {
     for b in ap.header ap.RESUME 36 { push prefix b }
-    for b in arr 4 byte { push prefix b }
+    for b in ap.offered () { push prefix b }
     for b in p.token { push prefix b }
     if quic.prefixfits name ap.ALPN ca prefix then {
       let _, c, stream = quic.connectopen q p.ip p.port name ap.ALPN ca p.scope prefix
@@ -819,6 +821,8 @@ fn run boot ref Boot, compartment ref Boot, channelin rchan Boot = {
   if let control = compartment.out then if let selections = compartment.inbox then {
     if let timer = clock then storework.worker = Some (spawn coro store.serve timer (vault.share v) selections control) else print "Garden AP store retry clock unavailable.\n"
   }
+  var hostwork = HomeWork { }
+  if let requests = compartment.hosting then hostwork.worker = Some (spawn coro ap.service.serve "playbit.host/1" requests)
   var failures = 0
   var missedjoins = 0
   while true {

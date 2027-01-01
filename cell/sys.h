@@ -1445,8 +1445,14 @@
     (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: SEND to the llm cell (std.llm.Open) */
-#define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
-#define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
+/* CLIENT to Home: SEND to the AP client, which opens the hosting service
+ * for the signed-in account (std.service.Open). */
+#define SYS_BOOT_CLIENT_SERVICE (1u << 29)
+#define SYS_BOOT_CLIENT_PEER    (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
+/* CLIENT to the Home with the peer port: its compartment of the vault, for the
+ * secrets it shares with other Gardens (docs/vault.md) */
+#define SYS_BOOT_CLIENT_PAIRS (1u << 26)
+#define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
 /* An automatic boot of current: init may confirm the source build on readiness. */
 #define SYS_BOOT_WORDS_PROMOTE  4
 #define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
@@ -1865,9 +1871,12 @@ struct sys_boot_message {
      * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
      * A halt-only INIT and AP_SETUP use send for their writers. An offline
      * AGENT has no tag. */
-    struct sys_cap_slot display;  /* DISPLAY */
-    struct sys_cap_slot input;    /* INPUT */
-    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
+    struct sys_cap_slot display; /* DISPLAY */
+    struct sys_cap_slot input;   /* INPUT */
+    union {
+        struct sys_cap_slot memory;  /* TREE, GPU_RING, BINARY */
+        struct sys_cap_slot service; /* CLIENT_SERVICE: SEND to open conversations */
+    };
     struct sys_cap_slot send;     /* CLIENT */
     struct sys_cap_slot recv;     /* CLIENT reader or OWNER store snapshot */
     struct sys_cap_slot gpu_send; /* GPU_CELL writer, GPU, PEER or OWNER duplex port */
@@ -1905,12 +1914,16 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
             m->models.tag = 1;
             return 1;
         }
+        if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_SERVICE && n == 1) {
+            m->service.tag = 1;
+            return 1;
+        }
         if (n != 2) {
             return -1;
         }
-        /* The clipboard and the peer port carry bytes. */
+        /* The clipboard, the peer port and a vault compartment carry bytes. */
         if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD
-            && m->flags != SYS_BOOT_CLIENT_PEER)
+            && m->flags != SYS_BOOT_CLIENT_PEER && m->flags != SYS_BOOT_CLIENT_PAIRS)
         {
             m->send.tag = 1;
             m->recv.tag = 1;
