@@ -89,7 +89,7 @@ fn check text str -> Result = {
     return failure (row text (int input.tokens[p.pos].offset)) message
   }
   if p.first == 0 then return Result { }
-  var s = snapshot.create 1024 0
+  var s = snapshot.create snapshot.SPACES 0
   s.standalone = true
   var id = p.first
   while id != 0 {

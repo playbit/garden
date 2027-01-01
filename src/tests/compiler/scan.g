@@ -183,7 +183,7 @@ fn build input str, op u32, tx wchan arr byte = {
 -- and the lexical boundaries of each definition independently.
 fn inspect input str, op u32, tx wchan arr byte = {
   use sys.compiler sys.compiler.instance sys.compiler.bind sys.compiler.reach sys.compiler.parse
-  var s = compiler.snapshot.create 1024 0
+  var s = compiler.snapshot.create compiler.snapshot.SPACES 0
   var records = buffer byte
   parse.put records input[32..input.len]
   let data = records[0..records.len]
@@ -418,7 +418,7 @@ fn main port cap Mailbox = {
     direct_link.read stream header
     let n = int (load u32 header 0)
     if n == 0 then break
-    assert n <= 20 * 1024 * 1024
+    assert n <= 40 * 1024 * 1024
     let mem = try memcreate ((n + 4095) / 4096 * 4096)
     {
       let dst = try map mem

@@ -99,7 +99,7 @@ fn fail errors ref buffer byte, why str -> Image = {
 -- buffers. Their sizes are known, and a check that nests deep uses all
 -- other data stacks.
 fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
-  var s = snapshot.create 1024 0
+  var s = snapshot.create snapshot.SPACES 0
   var u = lex.Unit { }
   var parser = parse.Parser { }
   let started_at = monotime ()

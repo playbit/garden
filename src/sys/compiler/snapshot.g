@@ -91,7 +91,7 @@ type Snapshot = rec
   last int,
   definitions buffer Definition
 
-const SPACES int = 1024
+const SPACES int = 2048
 
 fn pages n int -> int = (n + 4095) / 4096 * 4096
 
@@ -343,7 +343,7 @@ fn consult s ref Snapshot, data str, name str -> int = {
 -- Index all prefixes, including directories without a file. As in
 -- tree_ns, slot zero is absent and the root occupies index one.
 fn namespaces s ref Snapshot, data str -> str = {
-  var slots = arr 2048 u32
+  var slots = arr 4096 u32
   s.spaces[1].depth = 1
   s.space_count = 2
   for i in 0..s.definitions.len {
@@ -363,7 +363,7 @@ fn namespaces s ref Snapshot, data str -> str = {
         at_slot = (at_slot + 1) % slots.len
       }
       if slots[at_slot] == 0 then {
-        if s.space_count == SPACES then return "more than 1024 namespaces"
+        if s.space_count == SPACES then return "more than 2048 namespaces"
         slots[at_slot] = u32 s.space_count
         add s { start = d.name, end = j + 1, depth = depth }
       }
@@ -451,7 +451,7 @@ fn syntax s ref Snapshot, data view byte, u ref lex.Unit, p ref parse.Parser -> 
       if u.tokens[i].kind == lex.Use then u.tokens[i].kind = lex.Lower
     }
   }
-  var files = buffer 1024 int
+  var files = buffer 2048 int
   for i in 1..s.space_count {
     if s.spaces[i].first == 0 then continue
     var j = files.len

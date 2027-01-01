@@ -1451,22 +1451,12 @@ fn take_stack scopes view Scope, binding u32, active ref u64, need ref int -> u3
   0
 }
 
--- A block supplies the value of its last expression.
-fn sequence_tail tree ref types.Source, node u32 -> u32 = {
-  var id = node
-  while id != 0 && tree.nodes[int id].kind == parse.Block {
-    id = tree.nodes[int id].b
-    while id != 0 && tree.nodes[int id].next != 0 { id = tree.nodes[int id].next }
-  }
-  id
-}
-
 -- A returned sequence lives on the callee's stacks until its
 -- caller copies it. A named result already has a header.
 -- Preserve the callee until discovery reaches this operand.
 -- A whole result keeps its header after copying to our stack.
 fn sequence_source tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, writes ref buffer Write, node u32 -> bool = {
-  let id = sequence_tail tree node
+  let id = instance.sequence_tail tree node
   if id == 0 then return false
   let actual = types.operand tree id
   let unwrapped = actual.kind == parse.Prefix && tree.input.tokens[int actual.token].kind == lex.Try && optional_array t (instance.outer t inferred[int actual.a])
@@ -2097,25 +2087,6 @@ fn note_root catalog ref Catalog, tree ref types.Source, n parse.Node, initializ
   if initializing then catalog.initial = catalog.initial | mask
 }
 
--- Save the values that a choice gives, one for each arm. A node that is not
--- a choice saves none.
-fn save_arms tree ref types.Source, rest ref buffer u32, top int, node u32 -> int = {
-  let n = tree.nodes[int node]
-  var next = top
-  if n.kind == parse.If || n.kind == parse.IfLet then {
-    next = instance.save rest next n.b
-    next = instance.save rest next n.c
-  } else if n.kind == parse.Match || n.kind == parse.Select then {
-    var arm = if n.kind == parse.Match then n.b else n.a
-    while arm != 0 {
-      let a = tree.nodes[int arm]
-      next = instance.save rest next (if n.kind == parse.Match then a.b else a.c)
-      arm = a.next
-    }
-  }
-  next
-}
-
 -- What a choice can end in: its arms, the last expressions of blocks and
 -- those of the choices within them.
 fn choice_ends tree ref types.Source, node u32 -> buffer u32 = {
@@ -2124,27 +2095,30 @@ fn choice_ends tree ref types.Source, node u32 -> buffer u32 = {
   var waiting = instance.save rest 0 node
   while waiting > 0 {
     waiting = waiting - 1
-    let id = sequence_tail tree rest[waiting]
-    let next = save_arms tree rest waiting id
+    let id = instance.sequence_tail tree rest[waiting]
+    let next = instance.save_arms tree rest waiting id
     if next == waiting then push ends id
     waiting = next
   }
   ends
 }
 
--- Each owner that a choice can name keeps its handles. So does a named
--- option that try only looks into.
+-- Each owner that a choice can name keeps its handles. So does an option
+-- that try only looks into, and each one that a choice under try can name.
 fn lend_owners tree ref types.Source, writes ref buffer Write, node u32 = {
-  for end in choice_ends tree node {
-    var id = end
-    if instance.named_part tree id then {
-      while tree.nodes[int id].kind == parse.Prefix && tree.input.tokens[int tree.nodes[int id].token].kind == lex.Try {
+  var bases = buffer u32
+  push bases node
+  var done = 0
+  while done < bases.len {
+    for id in choice_ends tree bases[done] {
+      let n = tree.nodes[int id]
+      if n.kind == parse.Name || done != 0 && n.kind == parse.Field then push writes Write { id, BORROW_HANDLE }
+      if n.kind == parse.Prefix && tree.input.tokens[int n.token].kind == lex.Try && instance.named_part tree id then {
         push writes Write { id, BORROW_HANDLE }
-        id = tree.nodes[int id].a
+        push bases n.a
       }
     }
-    let kind = tree.nodes[int id].kind
-    if kind == parse.Name || id != end && kind == parse.Field then push writes Write { id, BORROW_HANDLE }
+    done = done + 1
   }
 }
 
@@ -8207,7 +8181,7 @@ fn owning_option t ref types.Table, item types.Type -> bool = optional_handle t 
 -- as its last expression does, and on which stack. Zero leaves that open.
 -- Without the mark both give data and length.
 fn lend_home tree ref types.Source, targets view u32, node u32, home u32 -> u32 = {
-  let tail = sequence_tail tree node
+  let tail = instance.sequence_tail tree node
   var id = node
   while id != tail {
     let n = tree.nodes[int id]
@@ -8240,7 +8214,7 @@ fn sequence_arms tree ref types.Source, t ref types.Table, inferred slice u32, t
   while waiting > 0 {
     waiting = waiting - 1
     let node = lend_home tree targets rest[waiting] home
-    let next = save_arms tree rest waiting node
+    let next = instance.save_arms tree rest waiting node
     if next != waiting then {
       waiting = next
       continue

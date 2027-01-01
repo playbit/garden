@@ -4,7 +4,7 @@ fn check_unit data str, tx wchan arr byte = {
   var status = 2
   if data.len >= 6 && int (load u32 data 2) <= data.len - 6 then {
     let end = 6 + int (load u32 data 2)
-    var s = compiler.snapshot.create 1024 0
+    var s = compiler.snapshot.create compiler.snapshot.SPACES 0
     s.standalone = data[0] != 0
     var u = compiler.lex.Unit { }
     var p = parse.Parser { }
@@ -32,7 +32,7 @@ fn main port cap Mailbox = {
     direct_link.read stream header
     let n = int (load u32 header 0)
     if n == 0 then break
-    assert n <= 20 * 1024 * 1024
+    assert n <= 40 * 1024 * 1024
     let mem = try memcreate ((n + 4095) / 4096 * 4096)
     {
       let dst = try map mem

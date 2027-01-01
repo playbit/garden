@@ -138,7 +138,7 @@ fn main start Start = {
 
 -- A file refused as a whole has no rows yet.
 fn inspect data str, rows ref buffer Constant = {
-  var s = snapshot.create 1024 0
+  var s = snapshot.create snapshot.SPACES 0
   var u = lex.Unit { }
   var p = parse.Parser { }
   var text = buffer byte
