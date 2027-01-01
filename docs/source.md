@@ -753,7 +753,7 @@ store from boot to boot and the same tree in every Garden.
   | a name | 64 bytes | `NAME_MAX_BYTES`; one length byte in a namespace object |
   | namespace depth | 8 | `NS_DEPTH_MAX`: a full name's buffer is fixed |
   | entries a namespace | 4,096 | `NS_ENTRIES_MAX`; at 98 bytes a definition's entry the object stays under half a tree value |
-  | namespaces a tree | 2,048 | `NS_MAX`: a lookup scans them |
+  | namespaces a tree | 2,047 | `NS_MAX` less an entry that is not used. The root is one of them. A lookup scans them |
   | a tree's text, as full forms | 24 MiB | `SRC_MAX` excludes identifier quotes. Full forms qualify references, so the files can reach this limit well before their lengths add up to 24 MiB |
   | a tree's tokens | 6,291,456 | `LEX_TOKENS_MAX` counts implicit semicolons and file ends too. The syntax tree has the same limit in nodes |
   | an object | 1,048,534 bytes | `KVT_VALUE_MAX` less the kind byte: an object is one value of the tree |

@@ -6,8 +6,9 @@ only its tokens and syntax grow with the tree. Importing `src/` and staging the
 desktop needs 240 MiB more, since the source cell gets half of the machine.
 
 *Before* is `c9fd47161`, *after* that with a tree's tokens, text, namespaces
-and import stream doubled. Both ran on an M4 Pro Mac mini that others were
-using too, in Garden VMs with four vCPUs, 4 KiB Linux pages, 16 KiB Mac pages
+and import stream doubled. Both ran on an M4 Pro Mac mini with macOS
+27.0.1 that others were using too, in Garden VMs with Linux 7.3.3 and
+`linux/garden.config`, four vCPUs, 4 KiB Linux pages, 16 KiB Mac pages
 and no nesting, 2,048 MiB unless the table says otherwise. One run of each.
 
 | | Before | After |
@@ -50,19 +51,24 @@ had this much left when it had its answer:
 
 | MiB of Source's share of 956 | Before | After |
 |---|---:|---:|
-| Source, `src/` imported | 290 | 410 |
+| Source, `src/` imported, before and after the reviews | 290 | 410 |
 | Left, Garden's tree, seven comparisons | 246 | 122–124 |
 | Left, a project of a few small files | 640 | 518 |
 | **Review...** to the questions, s | 12.6, 11.4 | 12.4, 11.2 |
 
-About 480 MiB of what the two hold grows with the tree's G. That is what they
-hold here less Source at its start and the review of the small project. So a tree with a
-quarter more G than today's fills the rest, where before it took half more.
-At 277,000 bytes a day, 2.9 %, that is about nine days. The old limit of tokens would
-have ended such reviews at about the same time. Other projects, builds and
-imports have the room that the limits give.
+**How much larger a tree can be** is an estimate. About 396 MiB of the cell
+grows with the project: what it holds here less the same for the small
+project. So a project with 30 % more G than today's tree fills what is left,
+where before it took 60 % more. Source itself holds another 84 MiB for the
+`src/` that the Garden was built from. When both grow, as Garden's do, a
+quarter more fills it. At 277,000 bytes a day, 2.9 %, that is about nine days.
+The old limit of tokens would have ended such reviews at about the same time.
 
-Here *before* is `92a3d4600` and *after* is `232001bca`. Both have
+In 2,048 MiB memory ends a review of any project well before the new limits
+do, and with 122 MiB less for it, sooner than before. Builds and imports have
+the room that the limits give.
+
+These ran on 2027-01-01. *Before* is `92a3d4600` and *after* is `232001bca`. Both have
 [reviews that read a shared file once](project-review-tree.md) and programs
 by the native G compiler. Source and the review's cell are C. The tree is the
 3,800 tracked files of each.
