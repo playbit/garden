@@ -302,8 +302,15 @@ fn mentioned source str, texts view Span, path str -> bool = {
 -- One set as Source takes it. It compares no other bytes, but needs the name
 -- of a file that a constant uses, and has no room for all the others that a
 -- project has. A file that the base has too goes without its bytes.
-fn frames out ref buffer byte, side int, texts view Span = {
+fn frames out ref buffer byte, side int = {
   let set = sets[side]
+  var texts = buffer Span
+  for n in set.start..set.end {
+    let b = entries[n].bytes
+    if compiles (named n) then for t in quoted revisions[b.start..b.end] {
+      push texts Span { true, b.start + t.start, b.start + t.end }
+    }
+  }
   for n in set.start..set.end {
     let e = entries[n]
     let path = named n
@@ -330,10 +337,9 @@ fn frames out ref buffer byte, side int, texts view Span = {
 fn request picks Picks -> buffer byte = {
   var out = buffer byte
   for _ in 0..24 { push out 0 }
-  let texts = quoted revisions
   for i in 0..4 {
     let start = out.len
-    frames (ref out) i texts
+    frames (ref out) i
     store out (4 * i) (u32 (out.len - start))
   }
   put (ref out) picks.keys[0..32 * picks.names]

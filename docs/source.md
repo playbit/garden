@@ -349,8 +349,9 @@ Source gets the G files and `bindings` of the folder that has `bindings`,
 `src` or the whole project, and the names of the other files there that a
 constant uses. [sys.review](../src/sys/review.g) compares everything else by
 the SHA-256 of its bytes. The four revisions of one review are mostly the same
-files. The filesystem says so by file and revision, so each text is read
-once, held once and sent to Source once.
+files. The filesystem says so by file and revision, so a text that several
+have is read and held once. Source gets the base's texts, and of the others
+what differs from the base.
 
 ```mermaid
 flowchart LR

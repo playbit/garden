@@ -38,9 +38,10 @@ fn one key arr 32 byte -> sys.review.Picks = {
   out
 }
 
-fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
+fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = send state (sys.review.request picks)
+
+fn send state ref sys.gateway.State, body str -> int = {
   use sys.review sys.gateway.service
-  let body = review.request picks
   let digest = sha256 body
   var out = sys.gateway.Output { }
   let began = monotime ()
@@ -517,6 +518,24 @@ fn folders state ref sys.gateway.State = {
   print "review: compared a tree whose G is in a folder\n"
 }
 
+-- A file can go without its bytes only if the base has one by its path.
+fn shared state ref sys.gateway.State = {
+  use sys.review
+  revisions ()
+  weather review.SOURCE (text "fn read -> int = 10\n\n" "const SCALE int = 1\n\nconst POLL int = 60\n\n" "fn display  -> int = read () * SCALE -- shown\n")
+  var body = buffer byte
+  review.put (ref body) (review.request (none ()))
+  assert send state body == 0
+  var changed = 0
+  for i in 24..body.len - 17 {
+    if load u32 body (i + 4) != review.ABSENT || !review.same body[i + 8..i + 17] "weather.g" then continue
+    body[i + 8] = 120
+    changed = changed + 1
+  }
+  assert changed == 1 && send state body < 0
+  print "review: refused a file that the base does not have\n"
+}
+
 -- Add the rest of that project to one of the three revisions.
 fn crowd side int = {
   use sys.review
@@ -634,6 +653,7 @@ fn main boots rchan sys.gateway.Boot = {
       destinations (ref state)
       every (ref state)
       folders (ref state)
+      shared (ref state)
       large (ref state)
       chains (ref state)
       unasked (ref state)

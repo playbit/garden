@@ -288,7 +288,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review. It takes projects with up to 20 MiB of G. With a smaller one, closing a window of this project can help."
+    fs.Full => "There is no room for this review. Close other windows of this project and try again. It takes projects with up to 20 MiB of G."
     fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
@@ -491,8 +491,13 @@ fn item i int, into str, branch str, w int = {
       choice 4 "Keep Result" "" worker.Accept i
     }
     if row.kind == u32 review.Unread then {
-      if row.whole then ui.para "Some version cannot be read as G, so each file was compared as a whole. This is why:" look.colors.text
-      ui.para (part row.pieces[review.CANDIDATE]) look.colors.text
+      let why = row.pieces[review.CANDIDATE]
+      let none = why.end == why.start
+      if row.whole then ui.para (if none then "Some version has no G, so each file was compared as a whole." else "Some version cannot be read as G, so each file was compared as a whole. This is why:") look.colors.text
+      if !none then {
+        ui.para (part why) look.colors.text
+        ui.para (if why.cut then "Only the beginning is shown." else "There can be more. A name that is missing stops the check before it finds other errors.") look.colors.quiet
+      }
       if answers then ui.para "Correct it in its file below. Or keep the result as it is, for example when a build makes what is missing." look.colors.quiet
       return
     }

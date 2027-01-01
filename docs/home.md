@@ -2193,8 +2193,9 @@ computer that has the project. Home keeps only what is on screen.
   shown. An edit since then asks again.
 - **Changes that need no answer** are already in the result.
 - **What Source could not check** is a question too. It has the compiler's
-  message. **Keep Result** takes exactly the files that the result has then,
-  and a later save asks again. When a version cannot even be read as G, no
+  message, which is not always all: a missing name stops the check before it
+  finds other errors. **Keep Result** takes exactly the files that the result
+  has then, and a later save asks again. When a version cannot even be read as G, no
   definitions can be compared. The review then goes file by file and says so.
 - **The result** is a branch. Its files open, run and save like those of
   any other version. A save there is judged again by itself.
@@ -2521,7 +2522,7 @@ other file under that folder that a constant names, by path or by
 neither their names nor their number can stop a build. Source takes
 1,025 G files, 60 such other files and 20 MiB in one build. A review gives
 Source the same choice of files, and compares the others itself, by their
-hashes. It reads a G file that several versions share once, and nothing else.
+hashes. It reads a G file that several versions share once.
 
 ```mermaid
 flowchart LR
@@ -2551,7 +2552,8 @@ Two limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
 file. **Run** without a program's name checks every program, and the first one
 needs it. Each review of this tree says so too, and the person keeps the
-result with that error. The Text Editor holds
+result with that error. Until Source can check the rest of such a tree, an
+error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
 
 **New Project...** on File Systems' page takes a name and opens the

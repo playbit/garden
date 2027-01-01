@@ -44,7 +44,8 @@ global replied opt Replied
 -- Have Source compare the sets in sys.review. False when the answer never
 -- came, and otherwise its outcome says what came of it. A side without G is
 -- compared by file, whatever Source said. The same question as the last time
--- has the answer that sys.review still holds.
+-- has the answer that sys.review still holds. A set that Source could not read
+-- is asked about again, since what it lacked may have arrived.
 fn compare p ref Port, picks sys.review.Picks -> bool = {
   use sys.review
   let text = review.request picks
@@ -61,7 +62,7 @@ fn compare p ref Port, picks sys.review.Picks -> bool = {
     if sent == text.len then {
       review.compared digest status
       if review.outcome == review.Unavailable || review.outcome == review.Failed then return false
-      replied = Some Replied { digest, status }
+      if status == 0 || status == 1 then replied = Some Replied { digest, status }
       return true
     }
     if status != std.gateway.SOURCE_CONTINUE then return false

@@ -97,7 +97,7 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
         files[i] = fs.FileRef { f.info.filesystem, f.info.file }
         if i == 0 || i == 3 then token = f.info.revision
         if i == 3 then continue
-        let status, now = branch.showing root f.info.file
+        let status, now = branch.showing c f.info.file
         assert status == fs.Ok
         shows[i] = now
       }
@@ -131,7 +131,7 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
       }
     }
     if act == Plan then review_restart.good (branch.prepare c root)
-    if judging then review_restart.good (branch.look c root)
+    if judging then review_restart.good (branch.look c)
     var opened = 0
     var all = false
     let rounds = if judging then branch.count () else if act == Plan then 1 else 0
@@ -156,7 +156,7 @@ fn perform g ref std.gateway.Gateway, root ref std.fs.Root, c ref std.fs.Session
       review_restart.good (branch.keep c)
     }
     if act == Refused || act == Publish then {
-      review_restart.expect (branch.publish c root) (if act == Refused then fs.Conflict else fs.Ok)
+      review_restart.expect (branch.publish c) (if act == Refused then fs.Conflict else fs.Ok)
       if act == Refused then print "review: Ben was refused, since Main had moved\n"
     }
     if act == Both then {

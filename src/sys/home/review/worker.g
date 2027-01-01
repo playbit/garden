@@ -105,9 +105,9 @@ fn main start Start = {
     let ready = begin (ref c) (ref root) (ref s)
     for order in s.orders {
       trim sys.review.project.stopped
-      let judged = order.step == Publish && unchanged (ref root)
-      let done = if ready != fs.Ok then ready else if judged then publish (ref c) (ref root) else run (ref c) (ref root) order (ref port)
-      if !send s.reports (report (ref root) done) then return
+      let judged = order.step == Publish && unchanged (ref c)
+      let done = if ready != fs.Ok then ready else if judged then publish (ref c) else run (ref c) (ref root) order (ref port)
+      if !send s.reports (report (ref c) done) then return
     }
   } else {
     let _ = send s.reports Report { status = status }
@@ -138,23 +138,23 @@ fn begin c ref std.fs.Session, root ref std.fs.Root, start ref Start -> std.fs.S
 
 -- Whether the result still is what was judged. After a later save it is
 -- judged again first, and the person sees that before they finish.
-fn unchanged root ref std.fs.Root -> bool = {
+fn unchanged c ref std.fs.Session -> bool = {
   let checked = sys.review.branch.checked
-  checked.len > 0 && std.ap.equal (result root) (sha256 checked)
+  checked.len > 0 && std.ap.equal (result c) (sha256 checked)
 }
 
-fn result root ref std.fs.Root -> arr 32 byte = {
+fn result c ref std.fs.Session -> arr 32 byte = {
   let file = sys.review.record.current.candidate.file
   if file == 0 then return arr 32 byte
-  let status, bytes = sys.review.branch.showing root file
+  let status, bytes = sys.review.branch.showing c file
   if status == std.fs.Ok then sha256 bytes else arr 32 byte
 }
 
 -- A target that moved is no failure. Home sees its new revision and offers
 -- to compare again.
-fn publish c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+fn publish c ref std.fs.Session -> std.fs.Status = {
   had = sha256 sys.review.branch.checked
-  let done = sys.review.branch.publish c root
+  let done = sys.review.branch.publish c
   if done == std.fs.Ok then over = true
   if done == std.fs.Conflict then std.fs.Ok else done
 }
@@ -174,8 +174,8 @@ fn run c ref std.fs.Session, root ref std.fs.Root, order Order, port ref relay.P
   for _ in 0..review.record.JOINS * 8 {
     use sys.review.branch
     if stage == Looking then {
-      had = result root
-      let known = branch.look c root
+      had = result c
+      let known = branch.look c
       over = known == fs.End
       if over then {
         clear ()
@@ -334,7 +334,7 @@ fn keep text str, readable bool -> Piece = {
   p
 }
 
-fn report root ref std.fs.Root, status std.fs.Status -> Report = {
+fn report c ref std.fs.Session, status std.fs.Status -> Report = {
   use sys.review.branch sys.review std.fs
   let current = review.record.current
   var e = Report { status = status, candidate = current.candidate, rows = rows.len, more = more, finished = over }
@@ -346,7 +346,7 @@ fn report root ref std.fs.Root, status std.fs.Status -> Report = {
   }
   if current.source.size > 0 then e.source = sha256 (review.record.bytes current.source)
   if over then {
-    let one, main = branch.showing root current.target.file
+    let one, main = branch.showing c current.target.file
     if one == fs.Ok then e.main = sha256 main
     e.result = had
   } else {

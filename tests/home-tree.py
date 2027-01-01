@@ -99,7 +99,8 @@ def small(d, scratch):
 
 def opened(d, project, branch, *names):
     """Open a file of a branch in the text editor."""
-    d.outline("File Systems", project, branch)
+    d.outline("File Systems", project)
+    d.click(branch)
     for name in names:
         d.click(name)
     d.click("Open")
@@ -107,29 +108,30 @@ def opened(d, project, branch, *names):
 
 def shaped(d):
     """G in src is compared by definition, and everything else as files."""
-    d.outline("File Systems", "Shape", "Main")
+    d.outline("File Systems", "Shape")
+    d.click("Main")
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')
-    d.keys("Draft\n")
-    d.see('"Shape   /   Draft"[\\s\\S]*"docs"')
-    opened(d, "Shape", "Draft", "src", "std", "greeting.g")
-    d.replace('fn hello -> str = "hello"', '"hello"', "howdy")
-    opened(d, "Shape", "Draft", "src", "tests", "greeting.txt")
+    d.keys("Reword\n")
+    d.see('"Shape   /   Reword"[\\s\\S]*"docs"')
+    opened(d, "Shape", "Reword", "src", "std", "greeting.g")
+    d.replace('fn hello -> str = "hello"', '"hello"', "howdy", controls=False)
+    opened(d, "Shape", "Reword", "src", "tests", "greeting.txt")
     d.click("from the first revision")
     d.keys("new ")
     d.save()
-    opened(d, "Shape", "Draft", "docs", "notes.md")
+    opened(d, "Shape", "Reword", "docs", "notes.md")
     d.click("No program reads this file.")
     d.keys("really ")
     d.save()
-    d.outline("Draft")
+    d.outline("Reword")
     d.click("Review...")
-    d.see('"Shape   /   Review of Draft"[\\s\\S]*"Nothing here needs an answer[^"]*"', 60)
+    d.see('"Shape   /   Review of Reword"[\\s\\S]*"Nothing here needs an answer[^"]*"', 60)
     d.shot("shape")
     tree = d("tree")
     for name in "std.greeting.hello", "src/tests/greeting.txt", "docs/notes.md":
         assert f'"{name}"' in tree, name
-    assert tree.count('"Changed in Draft"') == 3, tree
+    assert tree.count('"Changed in Reword"') == 3, tree
     d.click("Finish Review")
     d.see('"Main has this result[^"]*"', 60)
     opened(d, "Shape", "Main", "src", "std", "greeting.g")
@@ -207,9 +209,18 @@ def first(d, source, scratch):
     return re.search(r"revision (\w+)", said)[1]
 
 
+def version(d, name):
+    """Its page, from the project's. In the list on the left a branch's files
+    can be between the two."""
+    d.outline("Weather")
+    d.see('"This project is not shared with anyone."')
+    d.click(name)
+    d.see(f'"Weather   /   {name}"')
+
+
 def branch(d, name):
     """A branch of Main with a conversation that agents answer."""
-    agents.page(d, "Main")
+    version(d, "Main")
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')
     d.keys(name + "\n")
@@ -283,10 +294,7 @@ def reviewed(d, source, scratch):
     sys.platform, which Git does not track, so each result has an error that a
     person keeps."""
     def begin(branch, questions, *names):
-        d.outline("Weather")
-        d.see(f'"Weather"[\\s\\S]*"Main"[\\s\\S]*"{branch}"')
-        d.click(branch)
-        d.see(f'"Weather   /   {branch}"')
+        version(d, branch)
         d.click("Review...")
         timed("Compared", lambda: d.see(f'"Weather   /   Review of {branch}"[\\s\\S]*"{questions}"', 120))
         d.shot("review-" + branch)

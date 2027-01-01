@@ -172,8 +172,8 @@ fn identity info std.fs.FileInfo -> std.fs.Digest = {
   id
 }
 
--- Add one file to a build. Unmerged versions with different bytes have no single text,
--- so a person resolves that file before the project can be compared.
+-- Add one file to a build. Unmerged versions with different bytes have no
+-- single text, so a person resolves that file first.
 fn body s ref std.fs.Session, i int, whole bool, out ref buffer byte -> std.fs.Status = {
   use std.fs
   let e = entries[i]

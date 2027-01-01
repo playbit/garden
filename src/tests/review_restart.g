@@ -82,7 +82,7 @@ type Do = rec step Step, count int
 global allready bool
 
 fn advance c ref std.fs.Session, root ref std.fs.Root, entry std.fs.FileRef, next str -> bool = {
-  let status, now = sys.review.branch.showing root entry.file
+  let status, now = sys.review.branch.showing c entry.file
   status == std.fs.Ok && sys.review.branch.select_more c entry now next == std.fs.Ok
 }
 
@@ -139,7 +139,8 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
     } else if step == Start || step == Nothing || step == Refused then {
       let main = entry c "Main"
       let name = if step == Nothing then "again" else if source == 0 then "two/words" else if source == 3 then "notes" else "weather"
-      let status, now = branch.showing root (entry c (who (if source == 0 then 2 else source))).file
+      let asked = (entry c (who (if source == 0 then 2 else source))).file
+      let status, now = branch.showing c asked
       good status
       expect (branch.start c name main now) (if source == 0 then fs.Invalid else if step == Refused then fs.Occupied else fs.Ok)
     } else if step == Plan then {
@@ -168,7 +169,7 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       good opened
       assert !review.record.current.waiting
     } else if step == Judge || step == Answer then {
-      good (branch.look c root)
+      good (branch.look c)
       var opened = 0
       for round in 0..branch.count () {
         good (branch.load c root round)
@@ -192,7 +193,7 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       print "review: " opened " open questions in " (branch.count ()) " comparisons\n"
     } else if step == Moved || step == Publish then {
       assert allready
-      expect (branch.publish c root) (if step == Moved then fs.Conflict else fs.Ok)
+      expect (branch.publish c) (if step == Moved then fs.Conflict else fs.Ok)
     } else if step == Install then {
       var files = buffer byte
       let status, grant = fs.exact root (sha256 branch.checked)
@@ -201,8 +202,10 @@ fn steps state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session
       good (project.inputs v true (ref files))
       save c "installed" (derive state files)
     } else if step == Parents then {
-      let there, main = branch.showing root (entry c "Main").file
-      let here, now = branch.showing root (entry c (who source)).file
+      let target = (entry c "Main").file
+      let theirs = (entry c (who source)).file
+      let there, main = branch.showing c target
+      let here, now = branch.showing c theirs
       let status, both = fs.common c main now
       assert there == fs.Ok && here == fs.Ok && status == fs.Ok && review.same both now
       print "review: Main follows both sides\n"
