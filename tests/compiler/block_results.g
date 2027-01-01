@@ -14,6 +14,7 @@
 -- run: held by its name, held by its name true
 -- run: only read 9 9 closed
 -- run: taken 6 9 closed
+-- run: first second first closed
 -- run: closed
 -- A block's last value converts to the result its parameter declares: an
 -- array to a view of it, and a value to Some. The view is the caller's own
@@ -145,6 +146,19 @@ fn takes = {
   if let v = recv rx then print "taken " v " 9 "
   if let _ = recv rx then print "open\n" else print "closed\n"
 }
+-- Nor do the options that a choice or a block under try can name: each keeps
+-- its handle, and its scope closes it.
+fn chosen tx wchan int, n int = {
+  let port = Some (Port { Some (clone tx), "first" })
+  let other = Some (Port { Some tx, "second" })
+  print (try (if n == 1 then port else other)).text " " (try (if n == 2 then port else other)).text " "
+  print (try { assert n == 1; port }).text
+}
+fn chooses = {
+  let tx, rx = channel int 1
+  chosen tx 1
+  if let _ = recv rx then print " open\n" else print " closed\n"
+}
 fn read_only = {
   let tx, rx = channel int 1
   looked tx
@@ -178,6 +192,7 @@ fn main = {
   named ()
   read_only ()
   takes ()
+  chooses ()
   drop tx
   if let v = recv rx then print "open " v "\n" else print "closed\n"
 }
