@@ -604,7 +604,7 @@ The compiler makes no filesystem call, and the filesystem knows no G.
 
 | In the folder | What the caller says |
 |---|---|
-| A folder with a G file below it, on a path that a G name can spell | A namespace |
+| A folder with a G file below it, on a path that a G name can spell, or with an alias there | A namespace |
 | Any other folder | Nothing. It takes no name from an outer namespace |
 | An alias named like a G file | A file. Reading it answers `Invalid` or `Denied` |
 | An alias with another name | A namespace. Listing it answers `Invalid` or `Denied` |
@@ -615,6 +615,10 @@ Only an entry that no listing has is absent. Once the preparer asks for a
 file or a folder, every status but `Ok` stops that root, `Missing`
 included. List a file's own folder before declaring its definitions, as a
 definition cannot have the name of a namespace (`E028`).
+
+Whoever holds the project's root lists the folders above the source folder
+before narrowing to it. The narrowed session cannot see that two branches
+made the source folder itself.
 
 The prototype looks below each folder of a listing to tell the first two
 rows apart. It visits everything in a folder that has no G file, on every

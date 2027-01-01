@@ -107,7 +107,7 @@ test lookup of a child, absence of a child and reading a file against
 the same retained view while another writer saves. A reader with a
 subtree grant should need neither a full export nor access to its
 parent. G name resolution belongs to the caller.
-A [prototype](https://github.com/playbit/garden/blob/e47ced943eead0997b295daec27674f8db0ecd4c/tests/fixtures/pinned/pinned_reads.g) did this
+A [prototype](https://github.com/playbit/garden/blob/eefafc1e69e55511a654fc332cee01efc22236a7/tests/fixtures/pinned/pinned_reads.g) did this
 with the operations that exist, on projects of up to 15,507 files
 ([measurements](measurements/pinned-namespace-reads.md)). It found two gaps.
 Opening a name that branches contest answers `Ok`, and only the folder's
