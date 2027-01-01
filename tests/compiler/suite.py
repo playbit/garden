@@ -378,6 +378,8 @@ SCENARIOS = {
         ("slice_user", ("user 3: Alexandra Richardson de Oliveira, email alexandra@example.org, scores 6",)),
     ],
 }
+# More coroutines and Channels at once than the C backend has room for.
+NATIVE = {"src.tests.many_tasks.main"}
 MIGRATIONS = {f"src.tests.{name}.main": group for group, seq in SCENARIOS.items() for name, _ in seq}
 
 
@@ -723,7 +725,8 @@ def test(case, compile, row):
         row["control_first"] = boots(pair, case.output)
         row["native_first"] = boots(pair[::-1], case.output)
         return "ran"
-    row["control"] = observe(control(case), case.output)
+    if case.name not in NATIVE:
+        row["control"] = observe(control(case), case.output)
     row["native"] = observe(elf, case.output)
     return "ran"
 
