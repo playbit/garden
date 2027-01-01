@@ -926,7 +926,7 @@ static struct edit {
 static struct arrival {
     bool    open;
     bool    moved; /* what is at the place in that folder has been another */
-    bool    away;  /* so may it have been, out of sight, or the folder was elsewhere */
+    bool    away;  /* so may it have been, out of sight */
     bool    blind; /* what was there when it was asked for couldn't be listed */
     int32_t path;
     int64_t parent, onto, number;
@@ -2621,10 +2621,9 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                 const char* t = section(r->shown, held_branch[d][a[0]], &n);
                 done = !t || closing(r, held_branch[d][a[0]], t, n) ? MISSING : OK;
                 n = strlen(s);
-                bool other = folder_at(s, n, path) != w->parent;
-                if (w->moved || (other && !w->blind && !unlisted(s, n, path)))
+                if (w->moved || folder_at(s, n, path) != w->parent)
                     done = CONFLICT;
-                else if (w->away || other)
+                else if (w->away)
                     done |= CONFLICT;
                 if (o->kind == FORGE) /* the place is looked at first */
                     done = DENIED | (done & CONFLICT);
@@ -3106,7 +3105,8 @@ static void check_named(const struct replica* r, uint32_t since, bool refused, c
     const struct disk* disk = &r->d->disk;
     for (uint32_t i = since; i < disk->count; i++) {
         const struct commit* c = &disk->commit[i];
-        bool                 named = c->size < 64 || memcmp(disk->arena + c->at, "GRDNBLB1", 8);
+        bool                 named = c->size < 64 || memcmp(disk->arena + c->at, "GRDNBLB1", 8)
+                                  || !memcmp(c->key, r->d->undropped, 32);
         for (uint32_t j = i + 1; j < disk->count; j++) /* written again, or dropped */
             named |= !memcmp(disk->commit[j].key, c->key, 32);
         for (uint32_t j = refused ? disk->count : 0; !named && j < disk->count; j++) {
@@ -3162,7 +3162,7 @@ static void perform(struct replica* r, const struct op* o) {
         r->d->cut = r->d->writes + r->cut;
     if (r->refuse)
         r->d->refuse = r->d->writes + r->refuse;
-    r->d->undropped = false;
+    memset(r->d->undropped, 0, 32);
     uint32_t   since = r->d->disk.count;
     struct set had = r->have;
     char*      before = text_copy(r->shown, strlen(r->shown));
@@ -3355,16 +3355,19 @@ static void perform(struct replica* r, const struct op* o) {
         const char*     s = held[n][i];
         if (!w->open || !s)
             continue;
+        const char*  name = strrchr(paths[w->path], '/');
+        struct entry folder;
+        bool         seen = w->parent == 1 || entry_of(s, strlen(s), w->parent, &folder);
+        seen = seen && !forgone(s, strlen(s), w->parent);
         /* Of several records that came at once only the last is seen. */
-        if (came > 1 || unlisted(s, strlen(s), paths[w->path])
-            || folder_at(s, strlen(s), paths[w->path]) != w->parent)
-            w->away = true;
-        else if (!w->blind)
-            w->moved |= file_at(s, strlen(s), paths[w->path]) != w->onto;
+        w->away |= came > 1 || !seen;
+        if (seen && !w->blind)
+            w->moved |=
+                file_from(s, strlen(s), w->parent, name ? name + 1 : paths[w->path]) != w->onto;
     }
     check_same(r);
     keep_late(r);
-    if (alive && !sends(o->kind) && !r->d->undropped)
+    if (alive && !sends(o->kind))
         check_named(r, since, status != 0, what);
     free(before);
 }
