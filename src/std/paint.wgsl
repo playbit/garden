@@ -1,3 +1,13 @@
+// The bits of a quad's kind.x, as std.paint writes them: which quad it is
+// in the low two (std.paint.QuadKind), then its flags. FLAG_ENCODED_BIT
+// is what std.paint.FLAG_ENCODED has beside FLAG_PREMULTIPLIED.
+// tests.paint_kinds checks each against std.paint.
+const QUAD_KIND_BITS = 3u;
+const ImageQuad = 1u;
+const OutlineQuad = 3u;
+const FLAG_DIM = 4u;
+const FLAG_PREMULTIPLIED = 8u;
+const FLAG_ENCODED_BIT = 16u;
 fn under(a: f32, b: f32, r: f32) -> f32 {
     let ya = sqrt(max((r - a) * (r + a), 0.0));
     let yb = sqrt(max((r - b) * (r + b), 0.0));
@@ -276,7 +286,7 @@ fn sampleImage(q: Quad, at: vec2f, scale: f32) -> vec4f {
     if all(q.source.zw == vec2f(scale)) && all(lo == floor(lo)) &&
        all(lo >= q.limit.xy) && all(at + .5 <= q.limit.zw) {
         let t = textureLoad(image, vec2i(lo), 0);
-        return select(premultiply(t), t, (q.kind.x & 8u) != 0u);
+        return select(premultiply(t), t, (q.kind.x & FLAG_PREMULTIPLIED) != 0u);
     }
     let ax = axis(at.x, q.source.z / scale, q.limit.x, q.limit.z);
     let ay = axis(at.y, q.source.w / scale, q.limit.y, q.limit.w);
@@ -291,7 +301,7 @@ fn sampleImage(q: Quad, at: vec2f, scale: f32) -> vec4f {
         wy += y;
         for (var i = 0u; i < ax.n; i++) {
             let t = textureLoad(image, vec2i(texel(ax, i), texel(ay, j)), 0);
-            sum += select(premultiply(t), t, (q.kind.x & 8u) != 0u) * (weight(ax, i) * y);
+            sum += select(premultiply(t), t, (q.kind.x & FLAG_PREMULTIPLIED) != 0u) * (weight(ax, i) * y);
         }
     }
     if (wx * wy <= 0.0) { discard; }
@@ -320,7 +330,7 @@ fn imageColor(q: Quad) -> vec4f {
     let at = q.source.xy + ((pos - q.box.xy) / scale) * q.source.zw;
     var paint = sampleImage(q, at, scale);
     // Pictures made by this painter are already encoded.
-    if ((q.kind.x & 16u) == 0u) { paint = encoded(paint); }
+    if ((q.kind.x & FLAG_ENCODED_BIT) == 0u) { paint = encoded(paint); }
     return bordered(q, q.box - pos.xyxy, paint);
 }
 fn bordered(q: Quad, edges: vec4f, paint: vec4f) -> vec4f {
@@ -347,18 +357,18 @@ fn clippedInk(q: Quad, color: vec4f) -> vec4f {
     }
     v *= 1.0 - q.params.z;
     if (v.a == 0.0) { discard; }
-    if ((q.kind.x & 4u) != 0u) {
+    if ((q.kind.x & FLAG_DIM) != 0u) {
         let grey = dot(linear(v).rgb, vec3f(0.22897456, 0.69173852, 0.07928691)) * 0.5;
         v = encoded(vec4f(vec3f(grey), v.a));
     }
     return v;
 }
 fn shaded(q: Quad, fill: vec4f) -> vec4f {
-    let kind = q.kind.x & 3u;
+    let kind = q.kind.x & QUAD_KIND_BITS;
     var color: vec4f;
-    if (kind == 3u) {
+    if (kind == OutlineQuad) {
         color = outlineColor(q, fill);
-    } else if (kind == 1u) {
+    } else if (kind == ImageQuad) {
         color = imageColor(q);
     } else {
         color = boxColor(q, fill);
