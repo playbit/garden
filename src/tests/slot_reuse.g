@@ -111,6 +111,7 @@ fn tasks = {
     let b = spawn coro hold (clone rx) (i + 1)
     yield ()
     drop a
+    yield ()
     let begin, turn = channel int
     let c = spawn coro hold turn (i + 2)
     yield ()
