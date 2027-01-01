@@ -1,4 +1,4 @@
-# G4 managed child lifetime, 2026-12-17
+# 2026-12-17, G4 managed child lifetime
 
 **One hundred starts of a live revision added no seals or rows.** Bedrock
 kept the executable chosen for each worker, even when another selection

@@ -102,6 +102,12 @@ Equal file bytes alone cannot establish ancestry. Exclude delivery
 order, local slots and handle tokens from the identity. Two replicas
 can receive groups in opposite orders and reopen the same revision.
 
+For [source preparation](source-build.md#load-namespaces-on-demand),
+test lookup of a child, absence of a child and reading a file against
+the same retained view while another writer saves. A reader with a
+subtree grant should need neither a full export nor access to its
+parent. G name resolution belongs to the caller.
+
 | Operation | Result |
 |---|---|
 | Alias | Another name following the same live target |

@@ -28,6 +28,7 @@ fn record_symbol sig ref sys.compiler.input.Signature, t ref sys.compiler.layout
   let record = t.types[t.fields[arg.first].ty]
   let wide = if sig.n == 2 && record.size == 80 then 4 else 2
   var narrow = 12
+  if sig.n == 2 && record.size == 32 then narrow = 4
   if sig.n == 1 then {
     if record.size == 80 then narrow = 16
     if record.size == 72 then narrow = 14
@@ -42,6 +43,7 @@ fn record_symbol sig ref sys.compiler.input.Signature, t ref sys.compiler.layout
     if narrow == 14 then return "g_endpoint_teardown"
     return "g_mailbox_handoff"
   }
+  if narrow == 4 then return "g_cap_stream"
   if sig.n == 2 then return if wide == 4 then "g_object_release" else "g_mailbox_unbind"
   if sig.n == 3 then return "g_clone_install"
   if sig.n == 4 then return "g_cap_drop"

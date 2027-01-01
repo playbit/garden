@@ -18,6 +18,9 @@ extern uint32_t host_refuse;
 /* Request one recovery at a restartable memory check. */
 extern bool host_pressure;
 bool        host_refused(void);
+/* Called once, at the next request for the store's own memory, where a
+ * host short of it would reclaim (bedrock/room.c, room_check). */
+extern void (*host_store_short)(void);
 /* Called wherever the core asks whether it holds the lock, which is at
  * every change of a table or a queue: where a test has the other cells'
  * tasks write the memory they share with Bedrock. NULL for none. */
