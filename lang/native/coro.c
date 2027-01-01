@@ -1272,9 +1272,12 @@ int64_t app_local_clone(int64_t h) {
 
 /* The oldest operation at this end. Taking it removes every other case of
  * its select before the peer can run again. Closure (word == NULL) asks a
- * selector to retry in source order. */
+ * selector to retry in source order. It leaves a send that Bedrock has
+ * accepted to the TAKEN or CLOSED event that completes it. */
 static bool match(struct channel* ch, enum kind kind, uint64_t* word) {
     struct offer* a = (kind == TX ? &ch->senders : &ch->receivers)->first;
+    while (!word && a && task_at(a->task)->seq)
+        a = a->next;
     if (!a)
         return false;
     struct task* t = task_at(a->task);
