@@ -105,8 +105,12 @@ explicit build and in CI.
    up to 46 built tests finished sooner on a local instance that stays up.
    [Compiling and testing in one Garden](measurements/combined-test-batch.md) did
    after an edit, by about a second here and more on another Mac. Here a
-   compiler VM that stays up between builds has most of that for a tenth
-   of the code. Do that first, with the VM bound to its compiler's digest.
+   compiler VM that stays up between builds had most of that for a tenth
+   of the code, and [`GARDEN_KEEP_COMPILER`](source-build.md#keeping-the-vm-between-builds)
+   keeps one. It [saves about a quarter of a second](measurements/kept-compiler-vm.md)
+   on a Mac that is not overloaded. Half a second of each such build is the VM
+   reading the whole source tree, which
+   [loading namespaces on demand](source-build.md#load-namespaces-on-demand) would cut.
    The entry lists the 48 tests that qualify and what an ordinary
    supervisor still lacks: a program from new bytes, a budget and fresh
    data for each test, and its output.

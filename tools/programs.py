@@ -16,6 +16,10 @@ falls back to C.
 A binary is a development build's, wherever it came from. Its receipt gives no
 installed Garden a reason to run it. Set GARDEN_PROGRAM_CACHE to nothing to
 build from this tree alone.
+
+Set GARDEN_KEEP_COMPILER to 1 to leave the VM up for the next build, which then
+starts sooner. There is one for each person, and it ends after ten minutes
+without a build. Its record is in the directory of the shared programs.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -183,8 +187,9 @@ def share(programs, cache, checker):
 def build(programs, args, tree, directory, cache, checker, steady):
     """Compile the programs in one VM. Return how many were not built."""
     print(f"native {programs[0].root}" if len(programs) == 1 else f"native {len(programs)} programs of {args.tree}", flush=True)
-    status = compile_batch(["--tree", tree, "--inputs", args.inputs, "--out", directory,
-                            "--jobs", str(min(jobs(), len(programs))), *(p.root for p in programs)])
+    keep = os.environ.get("GARDEN_KEEP_COMPILER") == "1" and cache.path
+    vm = ["--keep", cache.path / "vm", "--jobs", jobs()] if keep else ["--jobs", min(jobs(), len(programs))]
+    status = compile_batch(["--tree", tree, "--inputs", args.inputs, "--out", directory, *vm, *(p.root for p in programs)])
     if not steady():
         checker = None
     images, failed = {}, len(programs)

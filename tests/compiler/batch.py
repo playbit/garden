@@ -5,9 +5,11 @@ Build Hello, Home and the compiler, rebuild the image's own cell with itself
 and compare every byte. Then plant a fault, a hang and a hoard in the compiler
 cell. Check that the first two cost one job each, and that the hoard, or a
 fault in the cell that reads the source, fails the batch. No batch leaves a
-stale result.
+stale result. A VM that is kept serves the next batch, unless it has another
+compiler, is in use, had a job refused or lost its driver.
 """
 from concurrent.futures import ThreadPoolExecutor
+import importlib.util
 from pathlib import Path
 import re
 import shutil
@@ -99,7 +101,7 @@ def planted(tmp):
     (tree / "cases.g").write_text(CASES)
     cpio = image(tmp / "plant.cpio", tmp / "plant/batch.main.bin")
     with ThreadPoolExecutor() as pool:
-        for check in [*(pool.submit(f, tmp, tree, cpio) for f in (recovery, reader, shortage)),
+        for check in [*(pool.submit(f, tmp, tree, cpio) for f in (recovery, reader, shortage, kept, kept_ends, idle)),
                       *(pool.submit(killed, tmp, tree, cpio, victim) for victim in ("vm", "driver"))]:
             check.result()
 
@@ -164,6 +166,128 @@ def killed(tmp, tree, cpio, victim):
         shutil.rmtree(disk.parent)
     assert not disk.exists()
     assert list(results(out)) == ["cases.good.bin"], list(results(out))
+
+
+def up(record):
+    """The process and directory of the VM that a record names, or None."""
+    home = record.read_text().split()[1]
+    found = subprocess.run(["pgrep", "-f", f"peer={home}/peer "], capture_output=True, text=True).stdout.split()
+    assert len(found) < 2, found
+    return (found[0], Path(home)) if found else None
+
+
+def gone(vm, files=False):
+    """The VM ended, and left files only if nobody was there to remove them."""
+    deadline = time.monotonic() + 30
+    while subprocess.run(["kill", "-0", vm[0]], capture_output=True).returncode == 0:
+        assert time.monotonic() < deadline, "the kept VM is still there"
+        time.sleep(.05)
+    assert vm[1].exists() == files, vm
+
+
+def kept(tmp, tree, cpio):
+    """One VM for many batches. Each is of its own tree and gives the bytes
+    of a new VM. One with another compiler takes its place."""
+    record, other = tmp / "kept.vm", tmp / "kept.src"
+    options = ("--image", cpio, "--jobs", "2", "--keep", record)
+    want = build(tmp / "kept-want", ["cases.good", "cases.last"], tree=tree)
+    shutil.copytree(tree, other)
+    text = (other / "cases.g").read_text()
+    vms = set()
+    for i in range(6):
+        out = build(tmp / "kept", ["cases.good", "cases.last"], *options, tree=tree)
+        assert out == want
+        vms.add(up(record))
+        (other / "cases.g").write_text(text.replace("good\\n", f"edit {i}\\n"))
+        edited = build(tmp / "kept-edit", ["cases.good", "cases.last"], *options, tree=other)
+        assert f"edit {i}".encode() in edited["cases.good.bin"] and edited["cases.last.bin"] == want["cases.last.bin"]
+        vms.add(up(record))
+    assert len(vms) == 1 and None not in vms, vms
+    # The planted compiler faults on this program. Its VM must not serve a
+    # build with the stock one, nor the other way around.
+    (vm,) = vms
+    stock = ("--jobs", "2", "--keep", record)
+    assert list(build(tmp / "kept-stock", ["cases.fault"], *stock, tree=tree)) == ["cases.fault.bin"]
+    gone(vm)
+    vm = up(record)
+    assert vm
+    assert list(build(tmp / "kept-plant", ["cases.fault"], *options, status=1, tree=tree)) == ["cases.fault.err"]
+    gone(vm)
+    # One of another size is another VM as well.
+    build(tmp / "kept", ["cases.good"], *options, tree=tree)
+    vm = up(record)
+    build(tmp / "kept", ["cases.good"], "--image", cpio, "--jobs", "1", "--keep", record, tree=tree)
+    gone(vm)
+    assert up(record)
+    build(tmp / "kept", ["cases.missing"], "--image", cpio, "--jobs", "1", "--keep", record, status=1, tree=tree)
+    assert up(record) is None
+
+
+def kept_ends(tmp, tree, cpio):
+    """What ends a VM that was to be kept: a batch with a job refused, one
+    that ran out of memory, and a driver or a VM that is killed. The next build
+    starts another. A VM in use serves nobody else."""
+    record = tmp / "ends.vm"
+    options = ("--image", cpio, "--jobs", "1", "--memory", "1024", "--deadline", "20", "--keep", record)
+    good = lambda: build(tmp / "ends", ["cases.good"], *options, tree=tree) and up(record)
+    vm = good()
+    out = stale(tmp / "ends-hoard", ["cases.hoard"])
+    run = subprocess.run(command(out, ["cases.hoard"], *options, tree=tree), capture_output=True, text=True, timeout=300)
+    assert run.returncode == 2 and "native-build: a cell ran out of memory" in run.stderr and not results(out), run
+    gone(vm)
+    for victim, end in (("driver", "-KILL"), ("driver", "-TERM"), ("vm", "-KILL")):
+        vm = good()
+        assert vm
+        roots = ["cases.last", "cases.hang", "cases.good"]
+        out = stale(tmp / f"ends-{victim}{end}", roots)
+        last = out / "cases.last.bin"
+        with subprocess.Popen(command(out, roots, *options, tree=tree), stderr=subprocess.PIPE, text=True) as driver:
+            deadline = time.monotonic() + 60
+            while not last.exists() or last.read_bytes() == b"stale":
+                assert time.monotonic() < deadline and driver.poll() is None
+                time.sleep(.02)
+            assert up(record) == vm
+            # Somebody else gets a VM of their own meanwhile.
+            build(tmp / f"ends-beside{end}", ["cases.good"], *options, tree=tree)
+            assert driver.poll() is None and up(record) == vm
+            subprocess.run(["kill", end, vm[0] if victim == "vm" else str(driver.pid)], check=True)
+            _, error = driver.communicate(timeout=60)
+        assert victim == "driver" or driver.returncode == 2 and "native-build: " in error, error
+        gone(vm, files=end == "-KILL" and victim == "driver")
+        assert list(results(out)) == ["cases.last.bin"], list(results(out))
+    # One that is killed while nobody uses it costs the next build nothing.
+    vm = good()
+    subprocess.run(["kill", "-9", vm[0]], check=True)
+    gone(vm, files=True)
+    assert good() not in (None, vm) and not vm[1].exists()
+    build(tmp / "ends", ["cases.missing"], *options, status=1, tree=tree)
+    assert up(record) is None
+
+
+def idle(tmp, tree, cpio):
+    """A VM that hears nothing ends by itself, after a batch and before one."""
+    source = tmp / "idle.src"
+    shutil.copytree(tree, source)
+    text = (source / "batch.g").read_text()
+    assert text.count("IDLE Duration = 600sec") == 1
+    (source / "batch.g").write_text(text.replace("IDLE Duration = 600sec", "IDLE Duration = 5sec"))
+    build(tmp / "idle", ["batch.main"], tree=source)
+    short, record = image(tmp / "idle.cpio", tmp / "idle/batch.main.bin"), tmp / "idle.vm"
+    build(tmp / "idle", ["cases.good"], "--image", short, "--jobs", "1", "--keep", record, tree=tree)
+    vm = up(record)
+    spec = importlib.util.spec_from_file_location("driver", "tools/native-build.py")
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    with (tmp / "silent").open("wb") as disk, tempfile.TemporaryDirectory(dir="/tmp", prefix="gbuild-") as home:
+        disk.truncate(1 << 30)
+        silent = subprocess.run([driver.SEED / "vzrun", driver.KERNEL, short, driver.LINE, "1024", "1", f"disk={disk.name}",
+                                 f"peer={home}/peer", "timeout=90"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert "the host went away" in silent.stdout, silent
+    if vm:
+        gone(vm, files=True)
+    home = Path(record.read_text().split()[1])
+    assert "batch: done" in (home / "log").read_text()
+    shutil.rmtree(home)
 
 
 def failures(tmp):
@@ -244,6 +368,7 @@ def main():
         assert "cell 0: exit 0:" in run.stdout and "hello" in run.stdout.lower(), run.stdout[-4000:]
     print("Hello, Home, the compiler and its own image: the same bytes at 1 and 8 jobs and after a native rebuild")
     print("a fault, a hang, a type error, a missing root, a broken tree, too little memory, a VM that stalls and a killed VM or driver: no stale result")
+    print("a kept VM: the bytes of a new one, and another for another compiler, a second build at once, a refusal or a killed driver")
 
 
 if __name__ == "__main__":
