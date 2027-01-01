@@ -90,7 +90,7 @@ address space, on a thread of its own, without any program changing.
 2. **Its own handles.** It holds what it was passed and what it makes.
    Nothing in G lets it name a handle of its spawner.
 3. **Its own coroutines, channels and data stacks,** each with the
-   [per-cell limits](lang.md#channels) (128 frames, 96 channels, 64 stacks).
+   [per-cell limits](lang.md#channels) (128 frames, 152 channels, 64 stacks).
 4. **Its own schedule.** It runs without waiting for its spawner and may
    run at the same time on another core. A program must be correct if it
    never does.
@@ -206,7 +206,7 @@ should cost the resources that project uses. A pair of coroutines passing
 an integer should do the same work with a thousand unrelated readers
 as with none, including after those readers go away.
 
-Today the [native scheduler](../lang/native/coro.c) reserves tables up to
+Today the [native scheduler](../lang/native/coro.c) holds its records to
 the [current limits](lang.md#channels). Neither limit affects the machine
 stack of a coroutine. Dropping the last reader can drop a queued reader,
 which drops its own messages, and dropping a finished task can do the same
@@ -227,10 +227,9 @@ still need admission control.
    owners, with a cursor to its next value. The list is empty before another
    coroutine runs. The order is depth first: the newest message first, its
    fields in order, all that one holds before the next, and the owner's own
-   end last. A Channel in the list can have no readers and no writers, which
-   is all that makes a record free. So nothing may allocate a record or its
-   storage until the list is empty, and the release loop doesn't. A writer
-   may still own the Channel. A canceled task that still owes a completion is
+   end last. Nothing is allocated until the list is empty, and a record there
+   is not free: a task has yet to give back its record, and a Channel still
+   counts a queued message. A writer may still own the Channel. A canceled task that still owes a completion is
    released when it ends.
 2. **Keep offers with the operation.** A plain send or receive needs one.
    A `select` needs space for its own cases in a frame live through the
@@ -243,20 +242,15 @@ still need admission control.
    [external completions](lang_plan.md#completion-dispatch) to their waits.
    Delete global matching and unlink searches. A diagnostic can still
    enumerate live records.
-4. **Grow records in stable pages.** Take pages of typed records from the
-   [cell pool](../cell/stack.c) as needed. Reuse free slots deterministically
-   without moving live records or scanning the population. Widen the
-   eight-bit local index, check kind, range, liveness and generation on
-   reuse, and prevent generation wrap. Keep a local clone on the same
-   record. Move side tables for saved deliveries and selected values to
-   their owners. Delete the native frame and Channel count constants and
-   their scratch arrays. Keep the proven bounds while integrating 2 and 3.
+4. **Delete the native counts.** Task and Channel records are in
+   [tables that grow](../lang/native/table.h), with saved deliveries and
+   selected values in their owners. After 2 and 3, delete the native frame and
+   Channel count constants and the scratch arrays of their size. Keep the
+   proven bounds until then.
 
-The first implementation may retain pages for reuse in the cell. Measure
-both live storage and retained peaks. Returning whole pages, replacing
-the two buffer arenas and changing [variable-size data stacks](stacks.md)
-are separate decisions. Track occupied buffer ranges independently of
-unbuffered Channels so reserving a buffer never walks all Channel records.
+A cell keeps the pages of its records for reuse. Measure both live storage
+and retained peaks. Returning whole pages, replacing the two buffer arenas
+and changing [variable-size data stacks](stacks.md) are separate decisions.
 
 ### One wait, one outcome
 

@@ -617,10 +617,30 @@ current's approval is damaged, that build runs without services until it is
 activated again with the key.
 
 **The approval guards source selections alone.** A packaged root
-(v2) is wired from its own role line, as before there were approvals.
-Someone who can write the disk can put one in current with a gateway of
-their own. That gateway can ask init to stage and activate, so it can
-obtain a chosen approval that the owner never gave.
+(v2) is wired from its own role line: its gateway can ask init to stage
+and activate, and its vault program gets the device secret. Garden.app
+ships one before the installation has a key, so no approval can cover it.
+The app names that root instead. Its runner puts `packaged=<root hash>`
+on the kernel's line, from the `disk.version` its signature covers, and
+Bedrock refuses any other packaged root in any slot. The root's hash
+covers Bedrock, init and every binary on the line. A boot whose current
+is refused runs good, and powers off if good is refused too.
+
+| Boot on a Mac | `packaged=` | Packaged roots that run |
+|---|---|---|
+| Garden.app by itself, with or without `buildport=0` | the root it ships | that one |
+| A development runner on a profile's own disk, with its lasting key | `none` | none |
+| Any other disk, or that profile with `buildport=0` | absent | any |
+
+The last row gets neither the installation's key nor the Keychain's
+device secret. Source roots are never refused by this word. In a boot
+without the key, after `buildport=0` or with a damaged `build-cache.key`,
+a source slot still runs its own Bedrock. So Garden.app offers the
+device secret only in a start with the key, when Bedrock is the app's
+own. The [vault stays locked](vault.md#unlocking) in any other. An installed
+Pi adds no such word, so a packaged root on its store still runs unchecked.
+`garden activate` of a refused root commits, and the restart then falls
+back to good.
 
 Without services the desktop and its files still open. Its gateway can
 still list cells and halt, but not inspect slots, stage or choose.

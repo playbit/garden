@@ -1,5 +1,11 @@
 # G same-cell rendezvous (`tests.ping_pong`), round trip
 
+M5 Max at a load of 84: 66.9 ns built by the native compiler with 96 channels
+a cell and 67.5 ns with 152, 40 alternating pairs. Through C 25.6 ns with 96
+and 25.4 ns with 144, 32 pairs at a load of 75. Medians.
+
+- [Dec 31, channels that Home holds](../home-channels.md#time)
+
 M4 Pro, eight alternating pairs. 20.46 ns with 68 channels a cell and
 20.19 ns with 96.
 
@@ -32,3 +38,8 @@ Idle M4 Pro: 50.8 ns built by the native compiler and 50.7 ns before owned
 values were released without recursion, 12 alternating pairs.
 
 - [Jan 1, iterative drops](../iterative-drop.md#time)
+
+M4 Pro, twelve alternating pairs built by the native compiler: 54.5 ns with
+records in fixed arrays and 56.5 ns in tables that grow.
+
+- [Jan 1, record tables](../native-record-tables.md#exchanges)

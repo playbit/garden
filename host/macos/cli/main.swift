@@ -59,11 +59,12 @@
 // built into, as _build/Garden.app/Contents/MacOS/garden, which
 // _build/garden links to. In a Garden.app that runs by itself (docs/vzrun.md
 // 9) there is none: the one instance, garden, is the app as a double click
-// starts it, its files are in the profile, ~/.garden or GARDEN_PROFILE's
-// directory, which stands in for the repository's, and what needs a
-// repository, the binaries and options of a boot's line, is refused; a
-// program is built from the instance's source graph (mcp.swift). A boot with no binary boots a root out of
-// the instance's boot space (docs/store.md, "The boot space"), which
+// starts it, its files are in the profile (GARDEN_PROFILE's directory, the
+// one the app names or ~/.garden), which stands in for the repository's, and
+// what needs a repository, the binaries and options of a boot's line, is
+// refused; a program is built from the instance's source graph (mcp.swift).
+// A boot with no binary boots a root out of the instance's boot space
+// (docs/store.md, "The boot space"), which
 // stage, roots, try, choose, activate and good work on. src is an operation on
 // the instance's source graph, which its source cell holds: the
 // operations of lang graph <store> (lang/cmdgraph.c), its words, its

@@ -518,7 +518,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
     if expected[0] == "home_link: met, and known again":
-        link, transport = (5, 13) if control else (26, 182)
+        link, transport = (5, 14) if control else (27, 187)
         starts = (link,) * 8
         nested = {transport: link}
     if expected[0] == "llm_talk: a conversation grew":

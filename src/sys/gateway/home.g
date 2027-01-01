@@ -175,7 +175,7 @@ fn allowed kind u32, p str -> bool = {
       if p.len < 4 then return true
       match load u32 p 0 {
         20 | 31 | 32 | 34 => false
-        35 => p.len >= 8 && load u32 p 4 == gateway.SOURCE_LINK | gateway.SOURCE_CHUNK
+        35 => p.len >= 8 && (load u32 p 4 == gateway.SOURCE_LINK | gateway.SOURCE_CHUNK || load u32 p 4 == gateway.SOURCE_FORMAT || load u32 p 4 == gateway.SOURCE_FORMAT | gateway.SOURCE_CHUNK)
         30 => p.len >= 8 && (load u32 p 4 == gateway.SOURCE_RUNTIME | gateway.SOURCE_IF_ROOT || load u32 p 4 == gateway.SOURCE_IF_ROOT)
         22 => p.len < 8 || load u32 p 4 & 0x100 == 0
         _ => true

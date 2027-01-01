@@ -15,7 +15,7 @@ Bytes of the deepest call chain in the linked objects, as
 | Channels a cell | Before | After |
 |---:|---:|---:|
 | 48 | 35,168 | 20,928 |
-| 96, the limit | 45,248 | 20,928 |
+| 96, the limit then | 45,248 | 20,928 |
 | 152 | 57,008 | 20,928 |
 | 250 | 77,584 | 20,928 |
 
