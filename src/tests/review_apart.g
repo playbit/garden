@@ -127,11 +127,12 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         }
       }
     } else if act == Take || act == Fork || act == Start || act == Empty then {
-      let status, now = branch.showing root (place c line.other).file
+      let other = (place c line.other).file
+      let status, now = branch.showing c other
       assert status == fs.Ok
       if act == Fork || act == Empty then got = (project.saved c (who line.branch) (fs.any ()) (if act == Empty then now[0..8] else now[0..now.len])).status else if act == Take then {
         let entry = place c line.branch
-        let there, was = branch.showing root entry.file
+        let there, was = branch.showing c entry.file
         assert there == fs.Ok
         got = branch.select_more c entry was (branch.joined was now)
       } else {
@@ -157,7 +158,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
       if let task = renaming then { let _ = await task }
       if act == Racing && got == fs.Conflict then got = fs.Ok
     } else if act == Judge || act == Answer || act == Choose then {
-      got = branch.look c root
+      got = branch.look c
       var opened = 0
       var all = false
       for n in (if branch.count () > 1 then -1 else 0)..branch.count () {
@@ -193,7 +194,7 @@ fn tell state ref sys.gateway.State, root ref std.fs.Root, c ref std.fs.Session,
         assert act == Choose || all == (act == Answer || opened == 0)
       }
       saving = got == fs.Ok
-    } else if act == Publish then got = branch.publish c root else if act == Resume then {
+    } else if act == Publish then got = branch.publish c else if act == Resume then {
       got = branch.resume c "abcdefghijklmnopqrstuvwxyz"[line.other..line.other + 1]
     } else if act == Older then {
       if line.other == 0 then older = record.write () else {

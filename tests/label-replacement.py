@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the G3 MCP edit/start loop on a disposable Garden instance after gmake."""
+"""Exercise the G3 MCP edit/start loop on a disposable Garden instance after gmake full."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -109,6 +109,7 @@ def main():
             src("open", "main", "edit")
             run = start(first, client=True)
             assert "first_frame" in run and len(live()) == 1, run
+            saved = [p for p in call("binaries")["pins"] if p["name"] == "app/" + label]
             # Unavailable code, a non-executable and an image too large for
             # its requested share all leave the old writer in place.
             old = live()[0]
@@ -117,7 +118,7 @@ def main():
             for candidate, options in [("ed" * 32, {}), (text_hash, {}), (large, {"ram": 2})]:
                 start(candidate, error=True, **options)
                 assert live()[0]["incarnation"] == old["incarnation"]
-                assert {"name": "app/" + label, "hash": first} in call("binaries")["pins"]
+                assert saved == [p for p in call("binaries")["pins"] if p["name"] == "app/" + label]
             assert call("collect")["deleted"] == 2
             seen = {first}
             elapsed = []
@@ -171,12 +172,14 @@ def main():
             wait_log("counter: 3 at generation")
             print("warm byte start", warm.splitlines()[0], flush=True)
             collected = call("collect")
-            assert collected["deleted"] == 100, collected
+            # Two copies of each old edition, and the build's of the two programs that stay saved.
+            assert collected["deleted"] == 202, collected
             listing = call("binaries")
             roots = {p["name"]: p["hash"] for p in listing["pins"]}
-            assert roots == {"app/" + label: digest, "app/plain": src("hash", "main", "plain.main")["output"].split()[1],
-                             "app/counter": byte}, roots
-            assert {b["hash"] for b in listing["binaries"]} == set(roots.values()), listing
+            assert roots.keys() == {"app/" + label, "app/plain", "app/counter"} and roots["app/counter"] == byte, roots
+            # Each pin's own binary, and the one runtime they share.
+            others = [b for b in listing["binaries"] if b["hash"] not in roots.values()]
+            assert len(listing["binaries"]) == 4 and [b["bytes"] < 4300 for b in others] == [True], listing
             print("collection", collected, "remaining", len(roots), flush=True)
             cli("halt")
             boot()

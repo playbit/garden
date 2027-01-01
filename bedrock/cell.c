@@ -731,8 +731,8 @@ static const struct program_binary* program_find(const uint8_t code[32]) {
     return NULL;
 }
 
-bool cell_program_read(struct program_binary* p) {
-    p->blocks = binary_blocks(p->object, p->size, NULL, false, NULL);
+bool cell_program_read(struct program_binary* p, const struct vm_runtime* runtime) {
+    p->blocks = binary_blocks(p->object, p->size, NULL, false, runtime);
     if (!p->blocks || p->size < sizeof p->interface)
         return false;
     const uint8_t* image = object_at(p->object)->host;
@@ -752,7 +752,7 @@ void cell_program_load(const char* path) {
         binary_dead(path, "program catalog full");
     struct program_binary* p = &programs[program_count];
     p->object = cell_image_load(path, &p->size);
-    if (!cell_program_read(p))
+    if (!cell_program_read(p, NULL))
         binary_dead(path, "invalid program interface or resource layout");
     if (p->asset_table)
         program_asset_mask |= 1u << program_count;
@@ -2314,8 +2314,7 @@ static int64_t root_read(
 /* The artifact is exactly the preimage of SYS_BINARY_RUNTIME. Check
  * the immutable bytes before CHECK can authorize retiring a live label.
  * Export addresses are little-endian and unaligned in this format. */
-static int64_t runtime_read(
-    struct cell* c, uint64_t handle, uint64_t size, struct vm_runtime* out) {
+int64_t cell_runtime_read(struct cell* c, uint64_t handle, uint64_t size, struct vm_runtime* out) {
     struct cap* cap = cap_lookup(&c->caps, handle, SYS_OBJ_MEMORY);
     if (!cap || size <= SYS_RUNTIME_HEADER || size > SYS_RUNTIME_MAX)
         return SYS_E_INVALID;
@@ -2358,6 +2357,20 @@ static int64_t runtime_read(
     if (!memcmp(out->id, vm_runtime_id, sizeof out->id))
         return SYS_E_INVALID; /* The embedded page always has a single backing. */
     return vm_runtime_room(out->id) ? 0 : SYS_E_FULL;
+}
+
+/* An Image checked its artifact against the digest and ISA its binary
+ * names, and holds both frozen objects through this admission. */
+static const struct vm_runtime* program_runtime(
+    const struct program_binary* p, struct vm_runtime* out) {
+    if (!p->runtime)
+        return NULL;
+    const uint8_t* image = object_at(p->object)->host;
+    memcpy(out->id, image + SYS_BINARY_RUNTIME, sizeof out->id);
+    memcpy(&out->isa, image + SYS_BINARY_ISA, sizeof out->isa);
+    out->code = object_at(p->runtime - 1)->host + SYS_RUNTIME_HEADER;
+    out->size = p->runtime_size - SYS_RUNTIME_HEADER;
+    return out;
 }
 
 /* SYS_CELL_CHECK: what a root's spawn would be refused for before a slot
@@ -2466,10 +2479,15 @@ static int64_t op_cell_spawn(struct cell* c, const struct sys_slot* s, uint64_t*
             return SYS_E_RIGHTS;
         if (d.entry.selected)
             return SYS_E_INVALID;
-        int64_t r = runtime_read(c, s->c, s->d, &runtime);
+        int64_t r = cell_runtime_read(c, s->c, s->d, &runtime);
         if (r < 0)
             return r;
         d.entry.runtime = &runtime;
+    } else if (d.entry.program) {
+        d.entry.runtime = program_runtime(d.entry.program, &runtime);
+        /* Before init retires the cell that this one replaces. */
+        if (d.entry.runtime && !vm_runtime_room(runtime.id))
+            return SYS_E_FULL;
     }
     if (a.flags & SYS_CELL_CHECK) {
         return root_check(c, &d);

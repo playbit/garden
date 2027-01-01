@@ -39,6 +39,9 @@ fn prepare service wchan arr byte, entry arr 32 byte, reply wchan Prepared -> bo
   send reply Prepared { status, program }
 }
 
+const NOTREADY str = "This program is not ready on this computer, and this Garden has no compiler."
+const TOOBUSY str = "Home is busy. Try again."
+
 fn note window int, message str = {
   if frame.iscode window then revision.tell (revision.page window) message else finder.note window message
 }
@@ -183,6 +186,8 @@ fn ready answer opt Prepared = {
     var prepared = value
     if prepared.status != 0 then {
       cancel ()
+      if prepared.status == sys.prepare.NOCOMPILER then return note window NOTREADY
+      if prepared.status == sys.prepare.BUSY then return note window TOOBUSY
       return note window (look.num "Preparation failed. Check the program source. Status " prepared.status)
     }
     if let program = prepared.entry then {
