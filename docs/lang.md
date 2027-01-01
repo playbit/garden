@@ -2517,7 +2517,12 @@ references in source order. This determines function and global order. A hidden 
 3. Run memory and suspension checks on otherwise unreached definitions.
    A template is type-checked at instantiation. An unused template is checked
    for syntax and qualified names.
-   The last two passes stop at the first failing root.
+
+An error holds back the roots that reach it and nothing else, so a name that is
+missing hides no error beside it. The first pass that finds errors in a
+definition prints them, and later passes add none to it. So another error in
+that definition, or a later pass's in what reaches it, can appear once the
+first is gone.
 
 A trailing block is checked where it is written, even if the function it is
 given to never calls it.
