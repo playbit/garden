@@ -1321,9 +1321,9 @@ def syntax_error(peer, root, data, namespace, source):
 
 
 def namespace_limits(peer):
-    for size in (4096, 4097, 4098, 1021, 1022):
-        # The last case has one intermediate directory and 1022 leaves.
-        names = [f"old.f{i:04}".encode() if size > 1022 else f"old.n{i:04}.f".encode()
+    for size in (4096, 4097, 4098, 2045, 2046):
+        # The last case has one intermediate directory and 2046 leaves.
+        names = [f"old.f{i:04}".encode() if size >= 4096 else f"old.n{i:04}.f".encode()
                  for i in range(size)]
         group = bytearray(b"\x04" + struct.pack("<I", size))
         texts = []
@@ -1334,12 +1334,12 @@ def namespace_limits(peer):
             group += name + b"\0" + digest(text) + struct.pack("<I", 1) + target + bytes(33)
         selector = b"\x05" + digest(group) + bytes(4)
         data = lex.unit(selector, group, *texts)
-        if size in (4096, 1021):
+        if size in (4096, 2045):
             compare(peer, digest(selector), data, names[0].decode())
         elif size > 4096:
             syntax_error(peer, digest(selector), data, "old", b"\n".join(t[1:] for t in texts))
         else:
-            test.exchange(peer, b"\xff" * 4 + digest(selector) + data, 0, "more than 1024 namespaces")
+            test.exchange(peer, b"\xff" * 4 + digest(selector) + data, 0, "more than 2048 namespaces")
     # The root is first on the wire. The other file is parsed first.
     a, z = b"\x01fn bad = {\n", b"\x01fn bad = 0x\n"
     child = b"\x04" + struct.pack("<I", 1) + b"a.bad\0" + digest(a) + bytes(4)
