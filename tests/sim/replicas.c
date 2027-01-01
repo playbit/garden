@@ -36,6 +36,7 @@
 #include "lib/sha256.h"
 
 #define DEVICES    3
+#define OTHER      DEVICES /* not a device here, but the project that copies come from */
 #define OPS_MAX    96
 #define SAVES_MAX  512 /* the records of a scenario */
 #define SETS       (SAVES_MAX / 64)
@@ -72,6 +73,9 @@ enum kind {
     EDIT,
     CREATE,
     FINISH,
+    AWAIT,
+    ARRIVE,
+    FORGE,
     RELEASE,
     COLLECT,
     SEND,
@@ -100,11 +104,12 @@ static const struct {
     [JOIN] = { "join", "rr", 3 },         [HOLD] = { "hold", "sb", 3 },
     [PIN] = { "pin", "sr", 3 },           [WRITE] = { "write", "spv", 4 },
     [EDIT] = { "edit", "sp", 6 },         [CREATE] = { "create", "sp", 3 },
-    [FINISH] = { "finish", "sv", 4 },     [RELEASE] = { "release", "s", 1 },
-    [COLLECT] = { "collect", "", 3 },     [SEND] = { "send", "di", 24 },
-    [SYNC] = { "sync", "di", 8 },         [LIE] = { "lie", "dil", 60 },
-    [RESTART] = { "restart", "", 4 },     [CUT] = { "cut", "ii", 12 },
-    [REFUSE] = { "refuse", "ii", 6 },
+    [FINISH] = { "finish", "sv", 4 },     [AWAIT] = { "await", "sp", 6 },
+    [ARRIVE] = { "arrive", "sv", 4 },     [FORGE] = { "forge", "si", 2 },
+    [RELEASE] = { "release", "s", 1 },    [COLLECT] = { "collect", "", 3 },
+    [SEND] = { "send", "di", 24 },        [SYNC] = { "sync", "di", 8 },
+    [LIE] = { "lie", "dil", 60 },         [RESTART] = { "restart", "", 4 },
+    [CUT] = { "cut", "ii", 12 },          [REFUSE] = { "refuse", "ii", 6 },
 };
 
 static const char* const names[] = { "Main", "Anna", "Ben", "Cleo", "Dee" };
@@ -337,7 +342,7 @@ struct replica {
     int64_t    room;  /* the files and folders that its open views can still get */
     int64_t    left;  /* the changes of files that its journal can still get */
 };
-static struct replica replica[DEVICES];
+static struct replica replica[DEVICES + 1];
 
 /* What the devices say that a journal holds, and that all open views of one
  * hold together, each with its root (sys.fs.GENERATIONS, sys.fs.tree.FILES). */
@@ -499,7 +504,7 @@ static bool boot(struct replica* r) {
     if (pipe(asked) || pipe(answers))
         fail("limit: no pipes: %s", strerror(errno));
     r->d->answer_size = 0;
-    for (int i = 0; i < DEVICES; i++) /* halted ones; a live one stays */
+    for (int i = 0; i <= OTHER; i++) /* halted ones; a live one stays */
         waitpid(-1, NULL, WNOHANG);
     r->pid = fork();
     if (r->pid < 0)
@@ -507,7 +512,7 @@ static bool boot(struct replica* r) {
     if (r->pid == 0) {
         close(asked[1]);
         close(answers[0]);
-        for (int i = 0; i < DEVICES; i++)
+        for (int i = 0; i <= OTHER; i++)
             if (replica[i].pid > 0 && i != n)
                 close(replica[i].asked), close(replica[i].answered);
         device_run(r->d, asked[0], answers[1]);
@@ -519,8 +524,8 @@ static bool boot(struct replica* r) {
     if (!answered(r))
         return !ended(r);
     struct command c = {
-        .op = 0, .a = n, .b = first_id(n + 1, r->boots), .c = 2, .number = r->boots
-    };
+        .op = 0, .a = n, .b = first_id(n == OTHER ? 1 : n + 1, r->boots), .c = 2, .number = r->boots
+    }; /* the other project has files with the same IDs */
     if (!ask(r, c))
         return false;
     int records;
@@ -916,11 +921,25 @@ static struct edit {
     struct set had; /* the records that the device had */
 } edits[DEVICES][SLOTS];
 
+/* A copy from the other project on its way to one. It goes where that was free,
+ * or over the file that was there, and not if that changed meanwhile. */
+static struct arrival {
+    bool       open;
+    bool       moved; /* what is at the place in that folder has been another */
+    bool       away;  /* the folder has been elsewhere, which needn't matter */
+    int32_t    path;
+    int64_t    parent, onto, number;
+    uint8_t    token[24];
+    struct set had; /* the records that the device had */
+} arrivals[DEVICES][SLOTS];
+
+static char* elsewhere; /* what the other project shows */
+
 static void let_go(struct replica* r) {
     for (int i = 0; i < SLOTS; i++) {
         free(held[r - replica][i]);
         held[r - replica][i] = NULL;
-        edits[r - replica][i].open = false;
+        edits[r - replica][i].open = arrivals[r - replica][i].open = false;
     }
 }
 
@@ -2245,7 +2264,9 @@ static void check_files(
     const char* to = o->kind == MOVE || o->kind == COPY ? paths[o->arg[2]] : path;
     size_t      k = a;
     const char* from = old; /* the branch that a copy is of */
-    if (brings)
+    if (brings && o->arg[0] < 0)
+        from = section(elsewhere, MAIN, &k);
+    else if (brings)
         from = section(before, branch_shown(r, names[o->arg[0] % NAMES], o->arg[0] >= NAMES), &k);
     int64_t      original = file_at(from, k, path), source = brings ? 0 : original;
     int64_t      replaced = copies || o->kind == MOVE ? file_at(old, a, to) : 0;
@@ -2331,7 +2352,7 @@ static void check_files(
 }
 
 static bool changes(int kind) {
-    return kind <= KIND || kind == WRITE || kind == FINISH;
+    return kind <= KIND || kind == WRITE || kind == FINISH || kind == ARRIVE;
 }
 
 static bool sends(int kind) {
@@ -2341,10 +2362,10 @@ static bool sends(int kind) {
 /* The command for a local operation. */
 static struct command command_of(struct replica* r, const struct op* o) {
     static const int code[KINDS] = {
-        [SAVE] = 1,     [FORK] = 2,  [PUBLISH] = 3, [CLOSE] = 4,   [RENAME] = 5,
-        [REMOVE] = 6,   [MOVE] = 7,  [COPY] = 8,    [KIND] = 9,    [LOOK] = 10,
-        [LATE] = 20,    [HOLD] = 11, [PIN] = 12,    [WRITE] = 13,  [RELEASE] = 15,
-        [COLLECT] = 17, [EDIT] = 26, [CREATE] = 27, [FINISH] = 28, [BRING] = 29
+        [SAVE] = 1,    [FORK] = 2,   [PUBLISH] = 3,  [CLOSE] = 4,    [RENAME] = 5, [REMOVE] = 6,
+        [MOVE] = 7,    [COPY] = 8,   [KIND] = 9,     [LOOK] = 10,    [LATE] = 20,  [HOLD] = 11,
+        [PIN] = 12,    [WRITE] = 13, [RELEASE] = 15, [COLLECT] = 17, [EDIT] = 26,  [CREATE] = 27,
+        [FINISH] = 28, [BRING] = 29, [AWAIT] = 30
     };
     struct command c = {
         .op = code[o->kind],
@@ -2364,12 +2385,19 @@ static struct command command_of(struct replica* r, const struct op* o) {
 }
 
 /* A receipt answers for the operation, after a lost reply or a restart too,
- * on the branch of the request and on no other. The file it names, or 0. */
+ * on the branch of the request and on no other. The file it names, or 0. It is
+ * -1 if a made-up record gave the branch a name that can't be asked for. */
 static int64_t check_receipt(struct replica* r, const struct op* o, int64_t number, int fresh) {
     if (o->kind == WRITE || o->kind == FINISH)
         return 0;
     bool    entry = o->kind == FORK || o->kind == PUBLISH || o->kind == CLOSE || o->kind == RENAME;
     int64_t where = entry ? -1 : o->arg[o->kind == BRING ? 2 : 0], file = 0;
+    if (o->kind == ARRIVE)
+        for (where = 0;
+             where < 2 * NAMES
+             && branch_shown(r, names[where % NAMES], where >= NAMES)
+                    != held_branch[r - replica][o->arg[0]];)
+            where++;
     for (int64_t at = -1; at < 2 * NAMES; at++) {
         if (at >= 0 && !branch_shown(r, names[at % NAMES], at >= NAMES))
             continue;
@@ -2386,7 +2414,7 @@ static int64_t check_receipt(struct replica* r, const struct op* o, int64_t numb
                 at == where ? "on its branch" : "on another branch",
                 fresh >= 0 ? "was written" : "was not");
     }
-    return file;
+    return fresh >= 0 && where == 2 * NAMES ? -1 : file;
 }
 
 /* After a restart a receipt still answers for each save the device made. */
@@ -2446,6 +2474,24 @@ static bool readable(const char* s, size_t n, int64_t file) {
         if (memmem(e.body, e.value_size, " unread ", 8) && under(s, n, e.id, file))
             return false;
     return true;
+}
+
+/* The folder that a path is in, or 0. */
+static int64_t folder_at(const char* s, size_t n, const char* path) {
+    char        folder[64];
+    const char* last = strrchr(path, '/');
+    snprintf(folder, sizeof folder, "%.*s", last ? (int)(last - path) : 0, path);
+    return last ? file_at(s, n, folder) : 1;
+}
+
+/* Did records come for the branch since the copy was on its way? What was at
+ * its place can have gone and come back. */
+static bool awaited(const struct replica* r, const struct arrival* w, int64_t branch) {
+    for (int i = 0; i < save_count; i++)
+        if (set_has(&r->have, i) && !set_has(&w->had, i)
+            && (saves[i].branch ? saves[i].branch : saves[i].file) == branch)
+            return true;
+    return false;
 }
 
 /* The answers that an operation may have when the store refuses nothing, a
@@ -2568,6 +2614,41 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                     return OCCUPIED;
             return onto && forgone(t, m, onto) ? done | OCCUPIED : done;
         }
+        case AWAIT:
+        case FORGE:
+        case ARRIVE: {
+            int                   d = (int)(r - replica);
+            const struct arrival* w = &arrivals[d][a[0]];
+            const char*           path = paths[o->kind == AWAIT ? a[1] : w->path];
+            if (!held[d][a[0]])
+                return OFFLINE;
+            if (pinned[d][a[0]])
+                return DENIED;
+            s = held[d][a[0]];
+            n = strlen(s);
+            uint32_t done = OK;
+            if (o->kind != AWAIT) {
+                const char* t = section(r->shown, held_branch[d][a[0]], &n);
+                done = !t || closing(r, held_branch[d][a[0]], t, n) ? MISSING : OK;
+                n = strlen(s);
+                if (w->moved || folder_at(s, n, path) != w->parent)
+                    done = CONFLICT;
+                else if (w->away || awaited(r, w, held_branch[d][a[0]]))
+                    done |= CONFLICT;
+                if (o->kind == FORGE) /* the place is looked at first */
+                    done = DENIED | (done & CONFLICT);
+            }
+            if (unlisted(s, n, path))
+                return done == OK ? unknown | CONFLICT : (unknown & ~OK) | CONFLICT | done;
+            int64_t      onto = file_at(s, n, path);
+            struct entry e;
+            if (!folder_at(s, n, path))
+                return MISSING | (o->kind != AWAIT ? CONFLICT : 0);
+            for (const char* at = s; onto && entry_next(&at, s + n, &e);)
+                if (e.parent == onto)
+                    return OCCUPIED | (done & CONFLICT);
+            return onto && forgone(s, n, onto) ? done | OCCUPIED : done;
+        }
         case FINISH: {
             /* It is saved over what was there when it was opened, or not at all. */
             int                d = (int)(r - replica);
@@ -2680,7 +2761,8 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
     enum { OK = 1, MISSING = 1 << 1, FULL = 1 << 4 };
     const int32_t* a = o->arg;
     int            d = (int)(r - replica);
-    if (sends(o->kind) || o->kind == RESTART || o->kind == EDIT || o->kind == CREATE)
+    if (sends(o->kind) || o->kind == RESTART || o->kind == EDIT || o->kind == CREATE
+        || o->kind == AWAIT || o->kind == FORGE)
         return may;
     if (set_size(&r->have) == journal_most && changes(o->kind))
         may |= FULL;
@@ -2703,7 +2785,7 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
         const bool open = o->kind == PIN || (o->kind == PUBLISH && in_session(d, into));
         return more <= (open ? r->room : files_most) ? may : may | FULL;
     }
-    bool    in_slot = o->kind == WRITE || o->kind == FINISH;
+    bool    in_slot = o->kind == WRITE || o->kind == FINISH || o->kind == ARRIVE;
     int     from = a[o->kind == HOLD];
     int64_t views[2] = { in_slot ? 0 : branch_shown(r, names[from % NAMES], from >= NAMES) };
     if (o->kind == BRING)
@@ -2741,7 +2823,13 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
         known = s && !unlisted(s, n, paths[a[1]]);
     } else if (o->kind == FINISH && !edits[d][a[0]].file)
         more = 1 + (strchr(edits[d][a[0]].name, '/') != NULL);
-    else if (o->kind == COPY || o->kind == BRING) {
+    else if (o->kind == ARRIVE) {
+        const char*  f = section(elsewhere, MAIN, &n);
+        struct entry e;
+        file = file_at(f, n, paths[arrivals[d][a[0]].path]);
+        for (const char* at = f; entry_next(&at, f + n, &e);)
+            more += under(f, n, e.id, file);
+    } else if (o->kind == COPY || o->kind == BRING) {
         const char* f = section(r->shown, views[0], &n);
         file = f ? file_at(f, n, paths[a[1]]) : 0;
         struct entry e;
@@ -2816,6 +2904,68 @@ static struct set late_covers(const struct replica* r, int64_t id) {
     return covers;
 }
 
+/* The other project, as if it had been made for this one copy: a file, or a
+ * folder with files in it. Every other time two of those have one content. */
+static void other_project(int32_t path, int32_t value) {
+    static const int32_t in[PATHS][2] = {
+        { 0, -1 }, { 1, -1 }, { 2, -1 }, { 3, -1 }, { 4, -1 }, { 5, -1 }, { 3, 4 }, { 5, -1 }
+    };
+    struct replica* r = &replica[OTHER];
+    halt(r);
+    r->boots = r->number = 0;
+    r->d->time = INT64_C(1700000000000000000); /* so the same file is the same contents */
+    r->d->disk.count = r->d->disk.durable = r->d->disk.used = 0;
+    bool alive = boot(r);
+    for (int i = 0; alive && i < 2 && in[path][i] >= 0; i++) {
+        alive = ask(
+            r,
+            (struct command){
+                1, 0, in[path][i], value + (value & 2 ? i : 0), ++r->number, 0, { 0 } });
+        if (alive && status_of(r) != 0)
+            fail("fault: the other project answers %d to a save", status_of(r));
+    }
+    if (!alive || !ask(r, (struct command){ .op = 19 }))
+        fail("fault: the other project ended");
+    free(elsewhere);
+    elsewhere = text_copy(r->d->answer, strlen(r->d->answer));
+}
+
+static uint8_t  used[INCOMING_MAX]; /* the last packet that was sent */
+static uint32_t used_size;
+
+/* What it sends is signed for this one place. */
+static uint32_t packet_for(struct replica* r, const struct arrival* w) {
+    struct replica* from = &replica[OTHER];
+    struct command  c = { .op = 31, .b = w->path, .len = 24 };
+    memcpy(c.data, w->token, 24);
+    if (!ask(from, c) || status_of(from) != 0)
+        fail("fault: the other project answers %d to a copy", status_of(from));
+    const char* hex = from->d->answer + 4;
+    uint32_t    n = (uint32_t)strcspn(hex, "\n") / 2;
+    if (n > INCOMING_MAX)
+        fail("limit: a copy of %u bytes", n);
+    for (uint32_t i = 0; i < n; i++) {
+        unsigned byte;
+        sscanf(hex + (size_t)2 * i, "%2x", &byte);
+        r->d->incoming[i] = (uint8_t)byte;
+    }
+    r->d->incoming_size = n;
+    return n;
+}
+
+/* The program that carries a packet can change a bit of it, or send one again
+ * that was for another place. */
+static uint32_t forged(struct replica* r, const struct arrival* w, int32_t how) {
+    uint32_t n = packet_for(r, w);
+    if (how < 900 || !used_size) {
+        uint32_t bit = (uint32_t)how * 7919 % (8 * n);
+        r->d->incoming[bit / 8] ^= (uint8_t)(1 << bit % 8);
+        return n;
+    }
+    memcpy(r->d->incoming, used, used_size);
+    return r->d->incoming_size = used_size;
+}
+
 /* Run what the operation asks of the device. False when the power went. */
 static bool act(struct replica* r, const struct op* o, int64_t* number) {
     struct replica* from = &replica[o->arg[0] % DEVICES];
@@ -2839,6 +2989,12 @@ static bool act(struct replica* r, const struct op* o, int64_t* number) {
         return true;
     }
     struct command c = command_of(r, o);
+    if (o->kind == ARRIVE || o->kind == FORGE) {
+        const struct arrival* w = &arrivals[r - replica][o->arg[0]];
+        uint32_t              size = o->kind == ARRIVE ? packet_for(r, w) : forged(r, w, o->arg[1]);
+        memcpy(used, r->d->incoming, used_size = size);
+        c = (struct command){ .op = 32, .a = o->arg[0], .b = size, .number = w->number };
+    }
     *number = c.number;
     return ask(r, c);
 }
@@ -2950,6 +3106,32 @@ static void keep_late(struct replica* r) {
         r->whole.bits[i] = whole.bits[i] | (r->whole.bits[i] & ~seen.bits[i]);
 }
 
+/* Contents written since then that no record names, so that no sweep would find
+ * them. A power cut can leave some, and so can a record that was refused on its
+ * way here. That one comes again, for the same contents. */
+static void check_named(const struct replica* r, uint32_t since, const char* what) {
+    const struct disk* disk = &r->d->disk;
+    for (uint32_t i = since; i < disk->count; i++) {
+        const struct commit* c = &disk->commit[i];
+        bool                 named = c->size < 64 || memcmp(disk->arena + c->at, "GRDNBLB1", 8);
+        for (uint32_t j = i + 1; j < disk->count; j++) /* written again, or dropped */
+            named |= !memcmp(disk->commit[j].key, c->key, 32);
+        for (uint32_t j = 0; !named && j < disk->count; j++) {
+            const struct commit* k = &disk->commit[j];
+            named = k->size > 64 && !memcmp(disk->arena + k->at, "GRDNFIL", 7)
+                 && (memmem(disk->arena + k->at, k->size, c->key, 32)
+                     || memmem(disk->arena + k->at, k->size, disk->arena + c->at, 64));
+        }
+        if (!named)
+            fail(
+                "left over: device %d, %s: the store keeps %u bytes that no record "
+                "names",
+                (int)(r - replica),
+                what,
+                c->size - 64);
+    }
+}
+
 static void perform(struct replica* r, const struct op* o) {
     char what[128];
     op_text(o, what, sizeof what);
@@ -2964,6 +3146,11 @@ static void perform(struct replica* r, const struct op* o) {
         return;
     if (o->kind == FINISH && !edits[n][o->arg[0]].open)
         return;
+    if (o->kind == ARRIVE || o->kind == FORGE) {
+        if (!arrivals[n][o->arg[0]].open)
+            return;
+        other_project(arrivals[n][o->arg[0]].path, o->arg[1]);
+    }
     if ((o->kind == CUT || o->kind == REFUSE) && (o->arg[0] >= ADDED || r->added == (int)o->kind))
         r->added = o->arg[0] >= ADDED ? (int)o->kind : -1;
     if (o->kind == CUT) { /* a save makes about four writes */
@@ -2982,6 +3169,7 @@ static void perform(struct replica* r, const struct op* o) {
         r->d->cut = r->d->writes + r->cut;
     if (r->refuse)
         r->d->refuse = r->d->writes + r->refuse;
+    uint32_t   since = r->d->disk.count;
     struct set had = r->have;
     char*      before = text_copy(r->shown, strlen(r->shown));
     int64_t    number = 0, file = 0, target = 0;
@@ -2993,7 +3181,9 @@ static void perform(struct replica* r, const struct op* o) {
             *finished = 0;
         done = (struct op){ WRITE, o->dev, { o->arg[0], 0, o->arg[1] } };
     }
-    if (o->kind == WRITE || o->kind == FINISH)
+    if (o->kind == ARRIVE) /* a copy from no branch here */
+        done = (struct op){ BRING, o->dev, { -1, arrivals[n][o->arg[0]].path, 0 } };
+    if (o->kind == WRITE || o->kind == FINISH || o->kind == ARRIVE)
         target = held_branch[n][o->arg[0]];
     else if (o->kind == BRING)
         target = branch_shown(r, names[o->arg[2] % NAMES], o->arg[2] >= NAMES);
@@ -3042,8 +3232,29 @@ static void perform(struct replica* r, const struct op* o) {
                     what,
                     (long long)e->file);
         }
+        if (o->kind == AWAIT || o->kind == ARRIVE || o->kind == FORGE)
+            arrivals[n][o->arg[0]].open = false;
+        if (o->kind == AWAIT && status == 0) {
+            const char*     s = held[n][o->arg[0]];
+            const char*     path = paths[o->arg[1]];
+            struct arrival* w = &arrivals[n][o->arg[0]];
+            *w = (struct arrival){
+                .open = true,
+                .moved = unlisted(s, strlen(s), path),
+                .path = o->arg[1],
+                .parent = folder_at(s, strlen(s), path),
+                .onto = file_at(s, strlen(s), path),
+                .number = number,
+                .had = r->have,
+            };
+            for (int i = 0; i < 24; i++) {
+                unsigned byte;
+                sscanf(r->d->answer + 4 + 2 * i, "%2x", &byte);
+                w->token[i] = (uint8_t)byte;
+            }
+        }
         if (o->kind == HOLD || o->kind == PIN || o->kind == RELEASE) {
-            edits[n][o->arg[0]].open = false;
+            edits[n][o->arg[0]].open = arrivals[n][o->arg[0]].open = false;
             free(held[n][o->arg[0]]);
             held[n][o->arg[0]] = NULL;
             if (status == 0 && o->kind != RELEASE) {
@@ -3089,13 +3300,26 @@ static void perform(struct replica* r, const struct op* o) {
                 what,
                 fresh >= 0 ? "wrote" : "did not write");
         int64_t named = check_receipt(r, o, number, fresh);
-        if (alive && fresh >= 0 && done.kind != WRITE && named != file)
+        if (alive && fresh >= 0 && done.kind != WRITE && named >= 0 && named != file)
             fail(
                 "receipt: device %d answered file %lld to %s and its receipt says %lld",
                 n,
                 (long long)file,
                 what,
                 (long long)named);
+        /* Asked again, it has been done. */
+        if (alive && o->kind == ARRIVE && status == 0 && held[n][o->arg[0]]) {
+            struct command again = { .op = 30, .a = o->arg[0], .b = done.arg[1], .number = number };
+            uint32_t       count = r->d->disk.count;
+            if (!ask(r, again) || status_of(r) != 0 || file_of(r) != file
+                || r->d->disk.count != count)
+                fail(
+                    "asked again: device %d, %s made file %lld and now answers %s",
+                    n,
+                    what,
+                    (long long)file,
+                    r->d->answer);
+        }
         int64_t opened = o->kind == FINISH ? edits[n][o->arg[0]].file : 0;
         if (alive && status == 0 && opened && file != opened)
             fail(
@@ -3106,7 +3330,7 @@ static void perform(struct replica* r, const struct op* o) {
         for (int i = 0; i < SLOTS && status == 0; i++)
             if (held[n][i] && held_branch[n][i] == target)
                 edits[n][i].changed |= differs(r, before, target, edits[n][i].file);
-        if (fresh >= 0 && (alive || (done.kind != WRITE && !set_any(&r->lost)))) {
+        if (fresh >= 0 && (alive || (done.kind != WRITE && named >= 0 && !set_any(&r->lost)))) {
             if (!alive) /* it happened whole, and only its answer went */
                 file = named;
             check_done(r, &done, before, fresh, file, target);
@@ -3129,8 +3353,20 @@ static void perform(struct replica* r, const struct op* o) {
     }
     r->lost = (struct set){ 0 };
     check_held(r);
+    for (int i = 0; i < SLOTS; i++) {
+        struct arrival* w = &arrivals[n][i];
+        const char*     s = held[n][i];
+        if (!w->open || !s)
+            continue;
+        if (folder_at(s, strlen(s), paths[w->path]) != w->parent)
+            w->away = true;
+        else
+            w->moved |= file_at(s, strlen(s), paths[w->path]) != w->onto;
+    }
     check_same(r);
     keep_late(r);
+    if (alive && !sends(o->kind))
+        check_named(r, since, what);
     free(before);
 }
 
@@ -3307,6 +3543,52 @@ static void plan_edit(struct maker* m, const struct replica* r, struct op o, int
     m->plan[m->planned++] = (struct op){ FINISH, dev, { slot, 2 * step + 62 + (int32_t)roll(2) } };
 }
 
+/* A copy from another project, and what happens to its place on the way: to
+ * what is there, to the folder around it or to what is in it, here or on
+ * another device. It can be undone again. */
+static void plan_arrival(struct maker* m, const struct replica* r, struct op o, int step) {
+    static const int32_t around[PATHS] = { 0, 1, 2, 6, 6, 7, 3, 5 };
+    int32_t              branch = pick_branch(m, r), slot = (int32_t)roll(SLOTS), dev = o.dev,
+                         path = roll(2) ? pick_path(m, r, branch) : (int32_t)roll(PATHS),
+                         near = roll(2) ? path : around[path], value = 2 * step + 60,
+                         who = roll(3) ? dev : (dev + 1 + (int32_t)roll(DEVICES - 1)) % DEVICES;
+    struct op*           next = m->plan;
+    if (roll(2)) /* there is something, or the folder for it */
+        *next++ = (struct op){ SAVE, dev, { branch, roll(2) ? path : around[path], value } };
+    *next++ = (struct op){ HOLD, dev, { slot, branch } };
+    *next++ = (struct op){ AWAIT, dev, { slot, path } };
+    switch (roll(8)) {
+        case 0: *next++ = (struct op){ SAVE, who, { branch, near, value + 2 } }; break;
+        case 1:
+            *next++ = (struct op){ REMOVE, who, { branch, near } };
+            if (roll(2))
+                *next++ = (struct op){ SAVE, who, { branch, near, value + 2 } };
+            break;
+        case 2:
+        case 3: {
+            int32_t away = (int32_t)roll(PATHS);
+            *next++ = (struct op){ MOVE, who, { branch, near, away } };
+            if (roll(3))
+                *next++ = (struct op){ MOVE, who, { branch, away, near } };
+            break;
+        }
+        case 4:  *next++ = (struct op){ CLOSE, who, { branch } }; break;
+        case 5:  *next++ = (struct op){ COLLECT, dev, { 0 } }; break;
+        default: break;
+    }
+    if (who != dev)
+        *next++ = (struct op){ SYNC, dev, { who, (int32_t)roll(900) } };
+    if (roll(4) == 0)
+        *next++ = (struct op){ REFUSE, dev, { (int32_t)roll(1000), (int32_t)roll(3) } };
+    *next++ =
+        roll(6)
+            ? (struct op){ ARRIVE,
+                           dev,
+                           { slot, roll(3) ? value + 4 + (int32_t)roll(4) : (int32_t)roll(4) } }
+            : (struct op){ FORGE, dev, { slot, (int32_t)roll(1000) } };
+    m->planned = (int)(next - m->plan);
+}
+
 /* The next operation, by the seed and what the devices show. Its text is
  * all that a replay needs. */
 static struct op pick(struct maker* m, int step) {
@@ -3338,6 +3620,10 @@ static struct op pick(struct maker* m, int step) {
     }
     if ((o.kind == EDIT || o.kind == CREATE) && !m->planned && roll(6)) {
         plan_edit(m, r, o, step);
+        o.kind = SAVE;
+    }
+    if (o.kind == AWAIT && !m->planned && roll(6)) {
+        plan_arrival(m, r, o, step);
         o.kind = SAVE;
     }
     if (o.kind == CLOSE && m->planned)
@@ -3385,10 +3671,11 @@ static struct op pick(struct maker* m, int step) {
 /* ---- a whole scenario ---- */
 
 static void reset(void) {
-    for (int i = 0; i < DEVICES; i++) {
+    for (int i = 0; i <= OTHER; i++) {
         struct replica* r = &replica[i];
         halt(r);
-        let_go(r);
+        if (i != OTHER)
+            let_go(r);
         free(r->shown);
         struct device* d = r->d;
         *r = (struct replica){ .d = d, .added = -1 };
@@ -3404,6 +3691,7 @@ static void reset(void) {
         free(facts[i].text);
     }
     fact_count = save_count = branch_count = lies = 0;
+    used_size = 0;
     digest = 0;
     memset(registers, 0, sizeof registers);
     memset(contained, 0, sizeof contained);
@@ -3692,7 +3980,7 @@ static bool execute(struct scenario* s, struct maker* m) {
     failure[0] = 0;
     reset();
     if (setjmp(failed)) {
-        for (int i = 0; i < DEVICES; i++)
+        for (int i = 0; i <= OTHER; i++)
             halt(&replica[i]);
         return false;
     }
@@ -3717,6 +4005,7 @@ static bool execute(struct scenario* s, struct maker* m) {
         totals->boots += (uint64_t)replica[i].boots;
         halt(&replica[i]);
     }
+    halt(&replica[OTHER]);
     return true;
 }
 
@@ -3945,7 +4234,7 @@ static int explore(struct share w) {
     pid_t part[PARTS_MAX];
     for (w.part = 0; w.part < w.parts; w.part++)
         if ((part[w.part] = fork()) == 0) {
-            for (int i = 0; i < DEVICES; i++) /* stores of its own */
+            for (int i = 0; i <= OTHER; i++) /* stores of its own */
                 replica[i].d = mmap(
                     NULL,
                     sizeof(struct device),
@@ -4052,7 +4341,7 @@ static int check(int count, char** paths, int parts, const char* out) {
 int main(int argc, char** argv) {
     signal(SIGPIPE, SIG_IGN);
     totals = mmap(NULL, sizeof *totals, PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
-    for (int i = 0; i < DEVICES; i++)
+    for (int i = 0; i <= OTHER; i++)
         replica[i].d = mmap(
             NULL, sizeof(struct device), PROT_READ | PROT_WRITE, MAP_ANON | MAP_SHARED, -1, 0);
     const char* how = argc > 1 ? argv[1] : "";

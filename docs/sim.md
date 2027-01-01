@@ -356,6 +356,7 @@ answer and what it may change.
 |---|---|
 | **an operation** | it succeeds unless what the device shows stands in its way, such as a name that is taken, and then says which. If the store refuses it, it says that there is no room or that the store failed. It does what was asked to its file or branch, and changes no other |
 | **a file open for writing** | it is saved over what was there when it was opened, wherever it has been moved since. If somebody saved it or removed it in the meantime, or took the name of a new one, the save is refused and says which. That is also so if the file looks as it did, since its device changed it and changed it back |
+| **a copy from another project** | all of it arrives or nothing does, in the folder it was sent to and with the contents it had. It can replace the file that was there when it was asked for, and is refused if another took the place, or left it and came back. Asked for again, it is not made twice. A packet that was changed, or signed for another place, is refused. What is refused leaves no contents in the store |
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
 | **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
@@ -397,6 +398,13 @@ with other things in between. `create` is an `edit` that wants no file there.
 `bring Anna a Ben` copies `a` from branch Anna to the same path in Ben, through
 two sessions as an app does.
 
+`await s0 d` reserves a place in a session for a copy from another project, and
+`arrive s0 7` brings it, with other things in between. Those are the two halves
+of `std.fs.copybetween`. The other project is made for this one copy, in a
+process of its own, and holds `d` with files of value 7 and up. Its files have
+the same File IDs as some here. `forge s0 <n>` sends the packet with one bit
+changed or, from 900 on, the last packet again.
+
 `send <device> <n>` brings one record from another device, `sync` all of them
 in an order that the number gives. `lie <device> <n> <how>` makes records up,
 one after another, until the device takes one. Each is a record that the other
@@ -427,9 +435,10 @@ Two runs of one build give the same.
   [its own tests](running.md#tests-by-subsystem).
 - **Accounts.** Devices are paired by an operator's grants. Membership, epochs
   and private contents are not here.
-- **Another filesystem.** Files are copied within a project and between its
-  branches, not from one project to another. What a copy brings is always
-  there already, so nothing tries a refused copy that has to take it back.
+- **The source of a copy.** The other project has no branches and nothing stops
+  it or changes it while it sends. Nothing is copied from a device to it.
+- **What a power cut leaves.** It can take the record of a save or copy and leave
+  the contents, which nothing finds then.
 - **Two stories.** Nobody tells two devices different things under one name. On
   a [paired link](kvts.md#5-in-a-cell) the other end can use a writer's name
   for two records, or a File ID for two files, and devices that heard different
