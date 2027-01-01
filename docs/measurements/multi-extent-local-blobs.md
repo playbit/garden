@@ -1,4 +1,4 @@
-# Multi-extent local blobs
+# 2026-12-01, multi-extent local blobs
 
 The large-file test writes 3 GiB and 20 GiB to the same disposable disk,
 reboots, reads both files in 2 MiB windows and verifies their hashes.

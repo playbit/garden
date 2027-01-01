@@ -195,6 +195,7 @@ fn received h ref std.gateway.Home, services ref Services, packet opt arr byte =
 -- each is a select's case beside a default (docs/lang.md 4, "Limits"),
 -- lost when 16 wait untaken in the service's queue, as it is when the
 -- Channel closed.
+-- workers.keeper runs as long as this does, on a boot that has the service.
 fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home, services ref Services = {
   if let a = h.account then {
     sharing.hasaccount = true
@@ -214,6 +215,11 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
   }
+  if let door = h.service then workers.offer door
+  let _ = if workers.offered then {
+    workers.open ()
+    Some (spawn coro workers.keeper)
+  } else None
   var frames = 0
   loop {
     use std.ui
@@ -270,6 +276,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           if let heard = event then {
             var e = heard
             agents.take g (ref e)
+            hosted.take (ref e)
             projects.take (ref e)
           } else projects.events = None
         }
@@ -281,6 +288,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv tests.reports report => tests.take report
         recv versions.reports report => versions.take report
         recv files.preparing result => files.built result
+        recv devices.desk.reports held => devices.answered held
         recv trial.results result => trial.ready result
         recv launch.results result => launch.ready result
         recv launch.started child => launch.open child
@@ -294,6 +302,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv activations picked => if let event = picked then frame.activate event else activations = None
         recv g.inbox a => real.take g (try a)
         recv services.poked event => if event then { } else services.poked = None
+        recv workers.news _ => { }
         recv services.account reply => if let packet = reply then accountreply packet else {
           members { count = (if visible.count == 0 then 0 else 1) }
           services.account = None
@@ -401,6 +410,7 @@ fn arrive = {
 
 fn carry w ref std.ui.Window = {
   appearance.tend ()
+  hosted.tend ()
   if launch.closing >= 0 then {
     launch.requestclose launch.closing
     launch.closing = -1
@@ -964,6 +974,7 @@ fn members rows std.instances.View = {
     }
   }
   visible = rows
+  workers.account (if rows.count > 0 then rows.generation else 0)
   data.machines = machines
   data.nmachines = if rows.count == 0 then 1 else int rows.count
   if key != 0 then restoremachine key

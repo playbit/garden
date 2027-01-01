@@ -94,7 +94,7 @@ def session(image, action):
         disk, path = Path(tmp) / "store", tmp + "/peer"
         with disk.open("wb") as f:
             f.truncate(driver.STORE_BYTES)
-        vm = subprocess.Popen([driver.SEED / "vzrun", driver.KERNEL, image, driver.LINE, "4096", "2",
+        vm = subprocess.Popen([driver.SEED / "vzrun", driver.KERNEL, image, driver.LINE, "2048", "2",
                                f"disk={disk}", f"peer={path}", "timeout=3600"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                               env=os.environ | {"GARDEN_BOOT_PARENT": str(os.getpid())})
         try:

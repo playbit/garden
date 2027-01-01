@@ -64,9 +64,15 @@ class Garden(project.Desktop):
         self.unlock()
 
     def unlock(self):
-        """What Garden.app does with the secret in the Mac's keychain."""
-        subprocess.run(["node", "host/macos/profile.mjs", BUILD / (self.name + ".vault"), self.secret],
-                       cwd=ROOT, check=True, timeout=20)
+        """What Garden.app does with the secret in the Mac's keychain
+        (docs/vault.md). The answer is 0, 6, the kind, a status and the tag."""
+        tag = os.urandom(4)
+        with socket.socket(socket.AF_UNIX) as vault:
+            vault.settimeout(20)
+            vault.connect(str(BUILD / (self.name + ".vault")))
+            vault.sendall(b"\0\x25\1" + tag + self.secret.read_bytes())
+            answer = vault.recv(8, socket.MSG_WAITALL)
+        assert answer == b"\0\6\1\0" + tag, f"the vault answered {answer.hex()}"
 
     def shot(self, name):
         super().shot(f"{name}-{self.who}")

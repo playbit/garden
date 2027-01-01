@@ -321,8 +321,11 @@ def pulled(anna, ben):
         print(f"{cut.who} lost power while linked, and has what {other.who} did since", flush=True)
 
 
-def measure(anna, ben, version, text, count):
+def measure(anna, ben, version, was, count):
     """From a save on one Mac to its text in a window on the other."""
+    # Another word, so that the test can see it being typed over the last one.
+    word = was.split()[-1]
+    text = was.removesuffix(word) + "take"
     anna.part()
     ben.part()
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
@@ -341,7 +344,7 @@ def measure(anna, ben, version, text, count):
         for writer, reader, sign in ((anna, ben, 1), (ben, anna, -1)):
             # Put the caret after a letter at the end of the text.
             if writer is anna:
-                writer.replace(f'fn greeting -> str = "{text}"', text.split()[-1], text.split()[-1] + " n")
+                writer.replace(f'fn greeting -> str = "{was}"', word, "take n")
             else:
                 writer.replace(f'fn greeting -> str = "{text} {count % 10}"', str(count % 10), "n")
             took = []

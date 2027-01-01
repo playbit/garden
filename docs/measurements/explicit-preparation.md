@@ -1,4 +1,4 @@
-# 2026-12-17 · Preparing an unfamiliar G program
+# 2026-12-17, preparing an unfamiliar G program
 
 Apple M5 Max, macOS 27.2, 16 KiB host pages. Virtualization.framework,
 no nesting, four vCPUs, 2 GiB, Linux 7.3.3 with 4 KiB guest pages, EL0.

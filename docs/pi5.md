@@ -145,9 +145,10 @@ commit and build on the board before using the
 [prepare, select or restart controls](running.md#edit-and-restart-the-pi-desktop-locally).
 Ethernet input is refused during review.
 
-For [touch-only recovery](running.md#touch-only-recovery), hold both
-top corners before the logo appears at startup. This menu is separate
-from the local build review. It works before the gateway starts.
+For [touch-only recovery](running.md#touch-only-recovery), wait with
+your hands off the glass. As soon as the Garden logo appears, press
+both top corners of the picture together. Lift when the menu opens,
+then tap a row. This menu is separate from the local build review.
 
 ## Exercise Garden over Ethernet
 

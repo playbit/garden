@@ -181,7 +181,7 @@ development program takes the same inputs from an editor inside Garden.
 flowchart LR
   A[Agent] -->|garden MCP| B[Assigned project branch]
   E[Editor in Garden] -->|Save| B
-  B -->|Pin directory revision| P[Prepare selected roots]
+  B -->|Pin directory revision| P[Load namespaces for selected roots]
   G[Owner] -->|Bounded execution grant| T[G supervisor]
   P -->|Prepared programs| T
   T -->|Fresh resources per run| C[Test cells]
@@ -190,6 +190,11 @@ flowchart LR
   T -->|Results for that revision| R
   R -->|Approved changes| X[Git export]
 ```
+
+Preparing Hello should still fit after I add a game too large to
+compile on this machine. [Load only the namespaces needed to resolve
+the request](source-build.md#load-namespaces-on-demand) at the pinned
+revision. Keep the tested revision with the result.
 
 Keep one warm development Garden for compatible work. Give each agent
 its own branch and bound total CPU and memory across agents. Keep the
@@ -744,8 +749,9 @@ Each entry with owners caches its reachable bits, computed at first
 acquisition. At last release, combine the remaining sets and drop images
 outside that union. Retain the immutable B values and direct indexes
 until all entries are idle. A new root owner can restore missing images
-after an exact table match. An image owns frozen bytes and any asset
-table, shared across selections. Two non-owning indexes find candidates
+after an exact table match. An image owns frozen bytes, any asset table
+and the runtime artifact of a program that is not linked against
+Bedrock's own, shared across selections. Two non-owning indexes find candidates
 by digest. Neither can resolve a code hash for a caller.
 
 **Start.** Keep `prog T` as the 32-byte code identity and preserve

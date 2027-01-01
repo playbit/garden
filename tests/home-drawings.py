@@ -44,12 +44,12 @@ def wait_console(marker, timeout=155):
         time.sleep(.1)
 
 
-def boot(launcher=HOME, *extra, fs="_build/apps/fs.g.bin"):
+def boot(launcher=HOME, *extra, fs="_build/apps/fs.g.bin", llm=()):
     garden("boot", "offscreen=1", MEMORY, "network=0", "service=0", "home=0", "gateway=1", "source=2", "gpu=3",
            "clipboard=4", "fs=5",
-           *extra, launcher, "_build/apps/gateway.g.bin",
+           *(["llm=6"] if llm else []), *extra, launcher, "_build/apps/gateway.g.bin",
            "_build/apps/source.bin", "_build/apps/gpu.g.bin", "_build/apps/clipboard.g.bin",
-           fs)
+           fs, *llm)
     wait_console(f"/garden/{launcher}.files,")
 
 
@@ -601,7 +601,8 @@ fn main = {{
     wait('"My Garden"')
     caption_menu(garden)
     click("Devices")
-    wait('"1 of 2 available offline"')
+    # Both sources are installed, but nothing holds their programs yet.
+    wait('"0 of 2 available offline"')
     click("Offline Drawings")
     wait('"Incompatible program"')
     open_drawing("Other")

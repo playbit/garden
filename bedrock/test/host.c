@@ -22,6 +22,7 @@
 bool     host_quiet;
 uint32_t host_refuse;
 bool     host_pressure;
+void (*host_store_short)(void);
 void (*host_between)(void);
 void (*host_unlocked)(void);
 void (*host_extent)(uint8_t*, uint64_t, bool);
@@ -125,7 +126,11 @@ int room_try(uint64_t bytes, enum room_use use, uint64_t* retry) {
 
 int room_has(uint64_t bytes, enum room_use use) {
     (void)bytes;
-    (void)use;
+    if (use == ROOM_STORE && host_store_short) {
+        void (*reclaim)(void) = host_store_short;
+        host_store_short = NULL;
+        reclaim();
+    }
     (void)memory_recount();
     return !host_refused();
 }
