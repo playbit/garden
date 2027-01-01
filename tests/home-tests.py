@@ -450,6 +450,10 @@ def stops(d, agent, thread):
 
 def review(d):
     page(d, "Evening")
+    d.click("Conversation")
+    # The newest run is of a later save than the one the request is for.
+    d.see('"An agent asks[^"]*"[\\s\\S]*"Review This..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
+    d.shot("conversation")
     d.click("Review This...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, in Evening"', 60)
     d.see('"Nothing here needs an answer[^"]*"', 60)

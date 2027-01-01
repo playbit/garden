@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One disposable Graviton parent for Nitro Sandboxes, with its end built in.
 
-python3 host/firecracker/parent.py up   --profile P --region R --subnet S [--minutes 90] [--type m8g.xlarge]
+python3 host/firecracker/parent.py up   --profile P --region R --subnet S [--minutes 90] [--type m8g.xlarge] [--ap ADDRESS]
 python3 host/firecracker/parent.py down --profile P --region R
 python3 host/firecracker/parent.py left --profile P --region R
 
@@ -17,9 +17,11 @@ with this Mac cut off, in those first minutes, it cannot: run `down`.
 runs `left`, which exits 0 only when nothing is left in that region of that
 account.
 
-The parent has no IAM role. Only this Mac's address reaches its SSH port.
+The parent has no IAM role. Only this Mac's address reaches its SSH port. With
+--ap, one access point reaches TCP 443 too (docs/hosting.md).
 """
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 import signal
@@ -157,6 +159,9 @@ def up(aws, args):
                     f"ResourceType=security-group,{tags}")["GroupId"]
         aws("ec2", "authorize-security-group-ingress", "--group-id", group, "--protocol", "tcp", "--port", "22",
             "--cidr", f"{mine}/32")
+        if args.ap:
+            aws("ec2", "authorize-security-group-ingress", "--group-id", group, "--protocol", "tcp", "--port", "443",
+                "--cidr", f"{args.ap}/32")
         launching = True
         made = aws("ec2", "run-instances", "--image-id", AMI, "--instance-type", args.type, "--count", "1",
                    "--key-name", NAME, "--network-interfaces",
@@ -274,6 +279,7 @@ def main():
     parser.add_argument("--profile", required=True)
     parser.add_argument("--region", required=True)
     parser.add_argument("--subnet", help="for up: the public subnet to launch in")
+    parser.add_argument("--ap", type=ipaddress.IPv4Address, help="for up: the access point, as the parent sees it")
     parser.add_argument("--type", default="m8g.xlarge")
     parser.add_argument("--minutes", type=int, default=90, help="until the machine ends itself")
     parser.add_argument("--pool", type=int, default=12288, help="MiB of the parent reserved for sandboxes")

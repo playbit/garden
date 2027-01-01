@@ -199,6 +199,85 @@ occupied execution slots and memory, ordinary Channel traffic and Hello.
 No job waits for management to read. A supervisor can still exhaust its
 own budget for retained objects.
 
+### 2.4 Completing a test group
+
+**D0 design.** Give the supervisor one private
+completion for [each test](system.md#judging-a-test). An ordinary launch
+still finishes at the end of that cell. Its children can outlive it.
+
+Today [init](../apps/init.c) requests `SYS_CELL_GROUP` for headless
+previews. When the root ends, [group_stop](../bedrock/cell.c) requests a
+stop for remaining cells charged to its share. The root then publishes
+its own completion. A stop request alone gives no guarantee that the
+other cells have released their resources. In the [batch study](measurements/combined-test-batch.md#what-the-result-can-say)
+a child holding its own Cell ran into the next batch.
+
+#### A. Finish the work before publishing the result
+
+Try the same scoped launch from G without handing Instance administration
+to a test. Use the existing owning Cell to
+retain the root outcome through teardown. Keep group membership tied to
+the launch and its resource share across Cell transfers and slot reuse.
+
+```mermaid
+sequenceDiagram
+  participant S as G supervisor
+  participant B as Bedrock
+  participant T as Test root
+  participant W as Workers
+  S->>B: Scoped start with fresh resources
+  B-->>S: Owning Cell
+  B->>T: Run
+  T->>W: Start workers on this share
+  W-->>T: Private results for the owner to check
+  T->>B: End
+  B->>B: Close admission and retain root outcome
+  B->>W: Stop remaining members
+  B->>B: Finish local teardown for every member
+  B-->>S: One completion if still held
+```
+
+Serialize closure with admission. A racing start either joins the group
+or fails. A grandchild holding its own Cell cannot escape. A deadline
+requests a stop while the supervisor keeps the Cell. Losing the last
+owner must still clean up. Never wait for an observer to read a result.
+
+Check the ordering carefully. [The live count](../bedrock/main.c) falls
+at `CELL_DONE`, before [capability release](../bedrock/cell.c). Publish
+only after the last member's local teardown. Recycle each execution slot
+independently. [Loans and grants elsewhere](concurrency.md#cell-completion-and-observation)
+keep their own lifetimes. Do not wait for all bytes on a share to disappear.
+
+Run two groups together. Race a spawn against shutdown, cancel the
+supervisor, fill its queue and reuse slots before collecting the result.
+Verify writer release and that the other group continues untouched.
+Remove the batch prototype's instance-wide cleanup sweep and guesses at
+child counts from slot logs. Keep inspection for debugging.
+
+#### B. Catch an unexpected failure
+
+Start strict for ordinary tests. Try a constant-size indication on the
+group that survives the first descendant fault or nonzero exit. Preserve
+the root's actual outcome and each owner's private result. A deliberate
+stop during cleanup is distinct from a fault. Cleanup must never erase
+an earlier failure. Keep test policy in G. No second consumer of a
+child's result, per-exit history or dependency on `SYS_BOOT_EXITED`.
+
+Compare against owner assertions alone. If a child faults and its parent
+discards the awaited result and prints the expected text, the test must fail.
+[cell_wait](../src/tests/cell_wait.g) deliberately checks a fault and
+several nonzero exits. Keep such cases under explicit owner checks
+during the study. Consuming a result alone cannot express intent.
+Count the cases before adding any mechanism for expectations. Test
+whether an expectation can cover exactly one Cell while a second,
+unrelated fault still fails the run. Avoid a permanent blanket exemption.
+
+Measure both experiments against ordinary starts and today's group stop
+with Hello, short jobs and deep or wide groups. Report latency through
+teardown, occupied slots and retained bytes with a slow or absent owner.
+[Experiment C](native_compiler_plan.md#shortening-the-development-cycle)
+can migrate assertions independently.
+
 ## Capacity inside one cell
 
 **Decided for native G, M14 (A6/A6b).** Opening another project in Home
@@ -206,8 +285,8 @@ should cost the resources that project uses. A pair of coroutines passing
 an integer should do the same work with a thousand unrelated readers
 as with none, including after those readers go away.
 
-Today the [native scheduler](../lang/native/coro.c) reserves tables up to
-the [current limits](lang.md#channels). A larger Channel table can cost
+Today the [native scheduler](../lang/native/coro.c) holds its records to
+the [current limits](lang.md#channels). A higher Channel limit can cost
 stack space in *every* coroutine. Dropping the last reader can drop a queued
 reader, which drops its own messages. Dropping a finished task can do the
 same through its result. The [stack check](../tools/native-stack.py) uses
@@ -243,20 +322,15 @@ still need admission control.
    [external completions](lang_plan.md#completion-dispatch) to their waits.
    Delete global matching and unlink searches. A diagnostic can still
    enumerate live records.
-4. **Grow records in stable pages.** Take pages of typed records from the
-   [cell pool](../cell/stack.c) as needed. Reuse free slots deterministically
-   without moving live records or scanning the population. Widen the
-   eight-bit local index, check kind, range, liveness and generation on
-   reuse, and prevent generation wrap. Keep a local clone on the same
-   record. Move side tables for saved deliveries and selected values to
-   their owners. Delete the native frame and Channel count constants and
-   their scratch arrays. Keep the proven bounds while integrating 1–3.
+4. **Delete the native counts.** Task and Channel records are in
+   [tables that grow](../lang/native/table.h), with saved deliveries and
+   selected values in their owners. After 1–3, delete the native frame and
+   Channel count constants and the scratch arrays of their size. Keep the
+   proven bounds until then.
 
-The first implementation may retain pages for reuse in the cell. Measure
-both live storage and retained peaks. Returning whole pages, replacing
-the two buffer arenas and changing [variable-size data stacks](stacks.md)
-are separate decisions. Track occupied buffer ranges independently of
-unbuffered Channels so reserving a buffer never walks all Channel records.
+A cell keeps the pages of its records for reuse. Measure both live storage
+and retained peaks. Returning whole pages, replacing the two buffer arenas
+and changing [variable-size data stacks](stacks.md) are separate decisions.
 
 ### One wait, one outcome
 
