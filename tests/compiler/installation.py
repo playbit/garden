@@ -221,24 +221,28 @@ def secret(at):
     source.sign(at.build)
     by_itself(at)
     runner = at.build / "Garden.app/Contents/MacOS/GardenVM"
-    key = at.profile / "build-cache.key"
+    key, console = at.profile / "build-cache.key", at.profile / "garden.console"
+
+    def said():
+        return console.read_text(errors="replace") if console.exists() else ""
+
     # This bundle has no Keychain entitlement, so asking is refused before the Keychain is reached.
     asked, withheld = "Garden device secret unavailable (-34018", "Garden device secret withheld (no installation key)"
 
     def start(says, **env):
         # A preparation over the access point offers the secret and opens no window.
         # Its parent holds the profile, as garden boot does. The guest isn't waited for.
-        with open(at.profile / "garden.boot.lock", "w") as lock, open(at.profile / "said", "w+") as log:
+        console.unlink(missing_ok=True)
+        with open(at.profile / "garden.boot.lock", "w") as lock:
             fcntl.lockf(lock, fcntl.LOCK_EX)
-            vm = subprocess.Popen([runner, "--prepare-source", "ap"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            vm = subprocess.Popen([runner, "--prepare-source", "ap"], stdin=subprocess.DEVNULL,
                                   env=dict(os.environ, GARDEN_PROFILE=str(at.profile), **env))
             try:
-                wait(lambda: vm.poll() is not None or "Garden device secret" in Path(log.name).read_text(), "the secret's line", 60)
+                wait(lambda: vm.poll() is not None or "Garden device secret" in said(), "the device secret's line", 60)
             finally:
                 vm.kill()
                 vm.wait()
-            said = Path(log.name).read_text()
-            assert says in said and (asked in said) != (withheld in said), said[-1500:]
+        assert says in said() and (asked in said()) != (withheld in said()), said()[-1500:]
 
     start(asked)
     start(withheld, GARDEN_BUILD_PORT="0")

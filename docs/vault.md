@@ -486,6 +486,14 @@ record. Home opens signed out and the vault keeps its stored items. The
 console records the failure’s OSStatus. Restarting Garden after restoring
 access retries the lookup.
 
+A start without the installation's key, after `buildport=0` or with a
+damaged `build-cache.key`, sends the empty record too and never asks the
+Keychain. A later start with the key opens the vault as before. Restore a
+damaged key from a backup. Without one, delete the file. The next start
+makes a new key and offers the same secret, but it refuses kept builds and
+earlier approvals, so a source root gets no vault until it is
+[approved again](system.md#approving-a-system-on-one-instance).
+
 An older standalone profile’s `account.unlock` file is ignored. Its vault
 stays locked until the person chooses **Reset vault** while signing in
 through Home. Copying the profile to another Mac or macOS user also
@@ -605,9 +613,8 @@ finds every item.
 ## What the vault does not protect
 
 - A host that controls the VM, a changed Bedrock or init, or the Linux kernel.
-  Garden.app refuses a packaged root other than its own. A source root
-  on the disk can still [bring its own Bedrock](system.md#approving-a-system-on-one-instance)
-  when the app starts without the installation's key.
+  Garden.app refuses a packaged root other than its own, and offers the
+  secret only [with the installation's key](system.md#approving-a-system-on-one-instance).
 - The vault cell's memory while it runs, which holds the instance key.
 - A client that is compromised while it runs. It can use its key items
   and read its data items for as long as it runs. It cannot take a key

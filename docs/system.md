@@ -628,9 +628,9 @@ is refused runs good, and powers off if good is refused too.
 The last row gets neither the installation's key nor the Keychain's
 device secret. Source roots are never refused by this word. In a boot
 without the key, after `buildport=0` or with a damaged `build-cache.key`,
-a source slot still runs its own Bedrock, and Garden.app still offers
-the device secret. Writing the disk is enough after `buildport=0`, and
-the damaged key takes writing the rest of the profile too. An installed
+a source slot still runs its own Bedrock. So Garden.app offers the
+device secret only in a start with the key, when Bedrock is the app's
+own. The [vault stays locked](vault.md#unlocking) in any other. An installed
 Pi adds no such word, so a packaged root on its store still runs unchecked.
 `garden activate` of a refused root commits, and the restart then falls
 back to good.
