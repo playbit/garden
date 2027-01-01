@@ -203,7 +203,8 @@ fn opened = {
   views.all[p.view].arrived = true
   p.tried = r.result
   let pane = files.bywindow p.window
-  if pane.place.id == views.top p.source && pane.editing == files.Browse then files.reveal pane (views.top p.view)
+  let here = pane.place.id == views.top p.source || views.talk pane.place.id && (views.node pane.place.id).view == p.source
+  if here && pane.editing == files.Browse then files.reveal pane (views.top p.view)
 }
 
 fn filled r ref worker.Report -> bool = {
@@ -253,9 +254,25 @@ fn standing pane ref files.Browser, v int = {
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
   std.ui.para text look.colors.text
-  if waits v then std.ui.para "Comparing the two versions..." look.colors.quiet
+  progress pane v
+}
+
+-- How the review that a person just asked for gets on, until it has a page.
+fn progress pane ref files.Browser, v int = {
+  let main = target v
+  if main < 0 then return
+  if waits v then return std.ui.para "Comparing the two versions..." look.colors.quiet
   if job.source != v || job.view != 0 then return
-  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble pane views.all[main].name views.all[v].name
+  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble pane views.all[main].name views.all[v].name
+}
+
+-- The branch's last review, which goes on where the person left it.
+fn last v int -> int = {
+  var found = -1
+  for i in views.PERSONAL + 1..views.all.len {
+    if views.all[i].source == v && !views.exact i && !views.all[i].closed && views.granted i then found = i
+  }
+  found
 }
 
 fn held there worker.Version -> int = match there {

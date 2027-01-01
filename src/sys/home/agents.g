@@ -154,15 +154,45 @@ fn view v int = {
         stop v
         ui.again ()
       }
-    } else if granted.len == LIMIT then ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet else {
-      let p = look.pushed 58 "Let Agents Edit" false
-      if p.clicked then {
-        if p.written then print "home: only a person can press Let Agents Edit\n" else {
-          allow v
-          ui.again ()
-        }
+    } else offer v
+  }
+}
+
+fn offer v int = {
+  if granted.len == LIMIT then return std.ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet
+  if tests.person 58 "Let Agents Edit" then {
+    allow v
+    std.ui.again ()
+  }
+}
+
+-- Over the composer of the branch's conversation: who gets what is written
+-- there, what an agent may do, and the same buttons as on the branch's page.
+fn permits v int = {
+  if !offered v then return
+  let held = allowed v
+  let t = views.thread v
+  var text = buffer 512 byte
+  if !held && t >= 0 && data.waiting t > 0 then data.addtext (ref text) "No agent has read this. "
+  if data.agent.len > 0 then data.addtext (ref text) data.agent else data.addtext (ref text) "An agent"
+  if held then {
+    data.addtext (ref text) " can open and save the files of "
+    data.addtext (ref text) views.all[v].name
+    data.addtext (ref text) (tests.left v)
+  } else {
+    data.addtext (ref text) " cannot open this branch. If you let agents edit, one gets this conversation and the files of "
+    data.addtext (ref text) views.all[v].name
+    data.addtext (ref text) ", and sends what it reads to its maker's servers."
+  }
+  std.ui.para text look.colors.quiet
+  std.ui.box { row = true, gap = 8 } {
+    if held then {
+      if look.button 57 "Stop Agents" false then {
+        stop v
+        std.ui.again ()
       }
-    }
+      tests.buttons v
+    } else offer v
   }
 }
 

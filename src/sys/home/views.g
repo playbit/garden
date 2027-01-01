@@ -599,10 +599,14 @@ fn view pane ref files.Browser, w int = {
   let n = node id
   ui.box { row = true, w = ui.FILL, h = 40, padx = 20, across = ui.Center } {
     files.caption (location id) look.colors.quiet
+    if n.kind == Talk then tools pane n.view
   }
   files.rule ()
   projects.shown n.view
-  if n.kind == Talk then return work.conversation pane w (thread n.view)
+  if n.kind == Talk then {
+    ui.box { w = ui.FILL, padx = 20 } { versions.runlist pane n.view }
+    return work.conversation pane w (thread n.view)
+  }
   if n.kind == File then return file pane id w
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
@@ -646,6 +650,27 @@ fn view pane ref files.Browser, w int = {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
+}
+
+-- What a person does with the work that a conversation is about.
+fn tools pane ref files.Browser, v int = {
+  use std.ui
+  if pane.editing != files.Browse || !granted v then return
+  ui.box { row = true, gap = 6 } {
+    if versions.runs v && files.button 60 "Run" ui.icons.Play false && !versions.job.busy then versions.want v ""
+    if files.button 61 "Files" ui.icons.Folder false then files.reveal pane (top v)
+    if review.wanted v && files.button 62 "Review..." ui.icons.Checkmark false then review.want 0 v pane.window
+  }
+}
+
+-- Below the last message: what waits for the person's decision, the last test
+-- and the last review.
+fn outcome pane ref files.Browser, v int = {
+  tests.requests pane v
+  tests.latest pane v
+  review.progress pane v
+  let r = review.last v
+  if r >= 0 then files.link pane (top r) (if all[r].merged then "Finished" else "Not finished") ""
 }
 
 fn spoken v int -> int = {
