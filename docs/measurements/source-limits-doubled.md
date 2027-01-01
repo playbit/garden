@@ -43,6 +43,30 @@ source cell answers the next one.
 850 and 950 are the largest sizes that were tried and fit. The time was there
 before. It grows with the square of the number of files.
 
+## A review of Garden's own tree
+
+It still fits in 2,048 MiB, with half of the room it had. The review's cell
+had this much left when it had its answer:
+
+| MiB of Source's share of 956 | Before | After |
+|---|---:|---:|
+| Source, `src/` imported | 290 | 410 |
+| Left, Garden's tree, seven comparisons | 246 | 122–124 |
+| Left, a project of a few small files | 640 | 518 |
+| **Review...** to the questions, s | 12.6, 11.4 | 12.4, 11.2 |
+
+About 480 MiB of what the two hold grows with the tree's G. That is what they
+hold here less Source at its start and the review of the small project. So a tree with a
+quarter more G than today's fills the rest, where before it took half more.
+At 277,000 bytes a day, 2.9 %, that is about nine days. The old limit of tokens would
+have ended such reviews at about the same time. Other projects, builds and
+imports have the room that the limits give.
+
+Here *before* is `92a3d4600` and *after* is `232001bca`. Both have
+[reviews that read a shared file once](project-review-tree.md) and programs
+by the native G compiler. Source and the review's cell are C. The tree is the
+3,800 tracked files of each.
+
 ## Method
 
 The cells' memory is from `garden cells` with only the gateway and Source
@@ -50,3 +74,8 @@ beside init. The least `mem=` starts each time from an empty disk with a fresh
 profile, as in [installing a desktop](../running.md#use-an-installed-development-desktop)
 with `network=0`. The reviews ran through a copy of `src/tests/source_review.g`
 with its `large` case made from the generated project.
+Garden's own tree went through `tests/home-tree.py`, both builds at the same
+time on the same Mac mini. For what was left, a temporary build of the
+review's cell looked for the largest Memory object, in steps of 1 MiB, that
+it could create before it answered. The small project is the one of that test
+with its G in `src/`, from one more run at `1ad104fd3` and `38c4d307a`.

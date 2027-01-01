@@ -2567,7 +2567,9 @@ folders, which is four of this tree today and three once it has more than
 4,095. A review needs two of them. When other windows leave too little, the
 review says that there is no room, and goes on with **Try Again** once one is
 closed.
-[How long a review takes](measurements/project-review-tree.md).
+[How long a review takes](measurements/project-review-tree.md). In a Garden with
+2 GiB, a tree with a [quarter more G](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree)
+than this one leaves Source too little memory to compare it.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
