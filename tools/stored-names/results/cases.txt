@@ -1,0 +1,98 @@
+a program                                    same   tree 0/8 named 0/8
+types, a constant and a generic              same   tree 0/8 named 0/8
+no such name                                 same   tree 2/2 named 2/1
+    tree:  lang: no definition named app.none
+no such namespace                            same   tree 2/2 named 2/1
+    tree:  lang: no definition named none.main
+a namespace                                  same   tree 2/2 named 2/1
+    tree:  lang: no definition named app.deep
+the empty name                               same   tree 2/2 named 2/1
+    tree:  lang: no definition named 
+a trailing dot                               same   tree 2/2 named 2/1
+    tree:  lang: no definition named app.
+a constructor                                same   tree 2/2 named 2/1
+    tree:  lang: no definition named lib.Circle
+a constant                                   same   tree 1/6 named 1/6
+    tree:  E008 lib.SIZE:0 Type a program needs a body, no result and at most one transferable argument
+a type                                       same   tree 1/6 named 1/6
+    tree:  E008 lib.Pair:0 Type a program needs a body, no result and at most one transferable argument
+a generic function                           same   tree 2/2 named 2/2
+a function with a result                     same   tree 1/6 named 1/6
+    tree:  E008 lib.count:0 Type a program needs a body, no result and at most one transferable argument
+a root definition                            same   tree 1/6 named 1/6
+    tree:  E008 top:0 Type a program needs a body, no result and at most one transferable argument
+app.deep.main: missing or altered: 54 reads, 28 refused, 16 built past damage outside the closure
+app.deep.main: entries and edges swapped or removed: 225 trees, 149 refused, 73 built past damage outside the closure
+no difference
+a retired callee                             same   tree 2/2 named 2/2
+    tree:  E007 app.main:1 Unresolved @lib.count (final)
+a retired callee, its namespace gone         same   tree 2/2 named 2/2
+    tree:  E007 app.two.main:1 Unresolved @lib.sub.count (final)
+a retired type, its namespace gone           same   tree 2/2 named 2/2
+    tree:  E007 app.two.typed:0 Unresolved @lib.sub.T (final)
+an unresolved name                           same   tree 2/2 named 2/2
+    tree:  E007 bare.main:1 Unresolved nothing (pending)
+an unresolved name with a field              same   tree 2/2 named 2/2
+    tree:  E007 bare.field:1 Unresolved nothing (pending)
+unresolved under a namespace                 same   tree 2/2 named 2/2
+    tree:  E007 bare.dotted:1 Unresolved app.two.nothing (final)
+unresolved under a full namespace            same   tree 2/2 named 2/2
+    tree:  E007 bare.full:1 Unresolved @lib.nothing (final)
+unresolved past a namespace                  same   tree 2/2 named 2/2
+    tree:  E007 bare.farther:1 Unresolved @lib.none (final)
+an unresolved type                           same   tree 2/2 named 2/2
+    tree:  E007 bare.upper:0 Unresolved lib.Nothing (final)
+unresolved under its own child               same   tree 2/2 named 2/2
+    tree:  E007 bare.own:1 Unresolved bare.child.nothing (pending)
+no difference
+a declaration without a body                 same   tree 2/2 named 2/2
+    tree:  E032 x.retired:0 Undefined retired has no body
+beside a declaration without a body          same   tree 0/8 named 0/8
+beside a broken program                      same   tree 0/8 named 0/8
+a broken program                             same   tree 2/2 named 2/2
+    tree:  E008 x.broken:1 Type expected int, got str
+a broken definition it reaches               same   tree 2/2 named 2/2
+    tree:  E008 x.far:1 Type expected int, got str
+several errors, in order                     same   tree 2/2 named 2/2
+    tree:  E008 y.two:1 Type expected int, got str
+E008 b.three:1 Type expected int, got str
+E008 y.one:1 Type expected int, got str
+no difference
+functions that call each other               same   tree 2/2 named 2/2
+    tree:  E017 r.even:1 Recursion r.even -> s.odd -> r.even
+types that hold each other                   same   tree 0/8 named 0/8
+r.main: missing or altered: 54 reads, 16 refused, 14 built past damage outside the closure
+r.main: entries and edges swapped or removed: 74 trees, 44 refused, 30 built past damage outside the closure
+no difference
+persistent data and its initializer          same   tree 0/8 named 0/8
+a program that starts another                same   tree 0/8 named 0/8
+its child changed                            same   tree 0/8 named 0/8
+the older tree, its child unchanged          same   tree 0/8 named 0/8
+p.main: missing or altered: 48 reads, 12 refused, 22 built past damage outside the closure
+p.main: entries and edges swapped or removed: 164 trees, 45 refused, 116 built past damage outside the closure
+no difference
+sourceof                                     same   tree 0/8 named 0/8
+a nearer name added later                    same   tree 0/8 named 0/8
+no difference
+the record as it should be                   same   tree 2/2 named 2/2
+    tree:  E007 z.main:1 Unresolved @z.gone (pending)
+a name its record calls unresolved           same   tree 2/1 named 2/1
+    tree:  lang: stored source references disagree with the namespace
+the same, farther out                        same   tree 2/2 named 2/2
+    tree:  E007 z.main:1 Unresolved @z.gone (pending)
+a builtin its tree defines                   same   tree 2/1 named 2/1
+    tree:  lang: stored source references disagree with the namespace
+a unit with a type's name                    same   tree 0/8 named 0/8
+a function with a type's name                same   tree 0/8 named 0/8
+a builtin this compiler lacks, unused        DIFFER tree 2/1 named 0/8
+    tree:  E032 ancient:0 Undefined ancient has no body
+lang: invalid stored source tree
+    named: 
+DIFFERENCES ABOVE
+a tree of text alone                         same   tree 2/7 named 2/7
+no such name in a tree of text alone         same   tree 2/2 named 2/1
+    tree:  lang: no definition named t.none
+no difference
+main, moved                                  same   tree 0/8 named 0/8
+the commit main was at                       same   tree 0/8 named 0/8
+no difference

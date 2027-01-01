@@ -62,6 +62,16 @@ enum share_result share_snapshot(
 /* As above, requiring a program. */
 enum share_result share_walk(
     struct graph* g, const uint8_t root[32], struct share_inventory* inv, char name[DEF_STR_MAX]);
+/* The closure of count definitions, at most three, by their full names in the
+ * stored tree at root, read as graph_tree_read(g, root, 0) reads the whole
+ * tree: 0, or the status said. Every definition read is the one the tree
+ * has under its name. A tree of text-only definitions is read whole. */
+int share_named(
+    struct graph*           g,
+    const uint8_t           root[32],
+    const char* const*      names,
+    uint32_t                count,
+    struct share_inventory* inv);
 struct share_roots {
     uint8_t  id[SHARE_PINS_MAX][32];
     uint8_t  flags[SHARE_PINS_MAX];

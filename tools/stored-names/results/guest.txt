@@ -1,0 +1,29 @@
+same   put zz.broken | 0 ee5a7023a85989aff943e1211cb73a5846fd13cc8eda2b3a1305c2878d6a7d0c 
+same   beside a broken program: tests.hello.main | 0 5b846e4f58d87b33911466da4d1f556675a6da81a698a5d5ad7823b55a3da079 
+same   a broken program: zz.broken.main | 2  E008 zz.broken.main:1 Type expected int, got str
+same   put zz.lib | 0 60216d3e8fd51da6cca65167b2ec234d8b253cb051fd8d04c47866e8c8a8c5ed 
+same   put zz.app | 0 232b044b21bf21740e54af5b371e9d524cd3c05abc860acd5d7c75c01302052e 
+same   a new program: zz.app.main | 0 8363a87b59fe2587036c268a15c7e0b686f713f1baab4459436048c575d16717 
+same   a broken definition it reaches: zz.app.reach | 2  E008 zz.lib.g:1 Type expected int, got str
+same   an unresolved name: zz.app.lost | 2  E007 zz.app.lost:1 Unresolved nothing (pending)
+same   a namespace: zz.app | 2  lang: no definition named zz.app
+same   a type: std.ui.Box | 1  E008 std.ui.Box:0 Type a program needs a body, no result and at most one transferable argument
+same   a constant: sys.home.MENUGAP | 1  E008 sys.home.MENUGAP:0 Type a program needs a body, no result and at most one transferable argument
+same   a constructor or constant: std.ui.Center | 2  lang: no definition named std.ui.Center
+same   src delete draft zz.lib.f | 0 c2f3e2c47a878fb02a61ab0afbb60f871164a5170390a6a452dcbab8dae9f63e 
+same   a retired callee: zz.app.main | 2  E007 zz.app.main:1 Unresolved @zz.lib.f (final)
+same   put zz.cycle | 0 0ff9868c01ba415ef74f868c8c159f77abf459da1a99c6aa021d2491714bbc28 
+same   recursive types: zz.cycle.main | 0 bf6dd04adb5ef10841a63575b150145a8b49c95a1284bd6c7d769860b8f26281 
+same   recursive functions: zz.cycle.loops | 2  E017 zz.cycle.even:1 Recursion zz.cycle.even -> zz.cycle.odd -> zz.cycle.even
+same   put zz.keep | 0 af1db24c82ef9958ed474fb46fa95370876750760fc357f24a302bdd2886155e 
+same   persistent data and an initializer: zz.keep.main | 0 54748b3258e6ca7bbe44382bb4cb9ac286968d1299a1a23dcda0457e38f75c18 
+same   put zz.par | 0 5cec3b02455bd728524e299e56a238c404a51346ea22957fb637757ce4735b75 
+same   a program with a child: zz.par.main | 0 2d2623a4e8f477017e1a30a5cdf792bc71390dbdc93fade08dd5eca1ea1c3e0e 
+same   put zz.par | 0 61721b4178270b3e69603969963702fb63d49b76b48a7146bba2e80e46daf25b 
+same   its child changed: zz.par.main | 0 22fa4c46c8d2d944c92eef84ed9a71c2dbd319717dd814e0b3ba8ca21680c43b 
+same   a program with a typed argument: sketch.open_file | 0 683949c98e30a3f712578fca807432bb58c68e2c41a230f2b301933751c27002 
+same   src runtime draft | 0 7da68213aecf9238a762296f802d5011cc77940a8cabdd4c79aa801ce8765ab8 
+same   src runtime main | 0 7da68213aecf9238a762296f802d5011cc77940a8cabdd4c79aa801ce8765ab8 
+same   main moves between builds | True 0 5b846e4f58d87b33911466da4d1f556675a6da81a698a5d5ad7823b55a3da079  0 ea043635fd924be553ba851869745abbaf3b0041b395b16906812cfa36003477 
+same   after restart | 0 22fa4c46c8d2d944c92eef84ed9a71c2dbd319717dd814e0b3ba8ca21680c43b 
+no difference

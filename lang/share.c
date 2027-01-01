@@ -60,6 +60,8 @@ int share_lookup(struct graph* g, const uint8_t hash[32], const uint8_t** bytes)
     return memcmp(actual, hash, 32) ? -1 : (int)n;
 }
 
+#define ASKED_MAX 4096u /* a slot is taken by the last to want it */
+
 /* The inventory stays live across the binding and program checks. */
 struct walk {
     struct share_entry   entries[SHARE_OBJECTS];
@@ -67,6 +69,17 @@ struct walk {
     const uint8_t*       objects[SHARE_OBJECTS];
     struct source_member members[SHARE_OBJECTS];
     int                  missing;
+    uint8_t              failed[32]; /* the object a lookup did not give */
+    /* A read by name: each model namespace's object in the tree, no bytes
+     * where the tree has none. */
+    struct ns_object trees[NS_MAX + 1];
+    bool             grown, disagrees;
+    /* Plain names of nothing already looked for in this read of the unit. */
+    struct {
+        uint32_t tok;
+        uint16_t ns;
+        bool     unit;
+    } asked[ASKED_MAX];
 };
 size_t graph_walk_bytes(void) {
     return sizeof(struct walk);
@@ -102,8 +115,10 @@ static int visit(struct graph* g, struct share_inventory* inv, const uint8_t has
     int      n = share_lookup(g, hash, &w->objects[i]);
     if (n == 0)
         w->missing = 1;
-    if (n <= 0)
+    if (n <= 0) {
+        memcpy(w->failed, hash, 32);
         return -1;
+    }
     /* Past the count, the entry names the object that did not fit. */
     memcpy(inv->entries[i].hash, hash, 32);
     if ((uint32_t)n > SHARE_BYTES - inv->bytes) {
@@ -398,6 +413,272 @@ enum share_result share_bind(
     if (!read_closure(g, roots, count, inv, name, DEFINITION))
         return g->walk->missing ? SHARE_MISSING : SHARE_ERROR;
     return SHARE_OK;
+}
+
+/* ---- a definition by its name in a stored tree ------------------------------ */
+
+static int disagree(struct graph* g) {
+    if (!g->walk->disagrees)
+        out_put(g->err, "lang: stored source references disagree with the namespace\n");
+    g->walk->disagrees = true;
+    return 0;
+}
+
+static int tree_open(struct graph* g, const uint8_t hash[32], struct ns_object* ns) {
+    const uint8_t* b;
+    uint32_t       len;
+    char           s[65];
+    graph_hex(hash, s);
+    return graph_object_get(g, g->r0, hash, KIND_NS, &b, &len) && graph_ns_parse(g, b, len, ns, s);
+}
+
+/* The definition or namespace named s. graph_ns_parse refuses a second. */
+static int item_named(const struct ns_object* ns, const char* s, uint32_t len, struct ns_item* it) {
+    uint32_t off = ns->entries_off;
+    for (uint32_t i = 0; i < ns->entries + ns->children; i++, off += it->size) {
+        graph_item_at(ns->b, ns->len, off, i >= ns->entries, it);
+        if (it->tag != TAG_FREE && it->name_len == len && !memcmp(it->name, s, len))
+            return 1;
+    }
+    return 0;
+}
+
+/* The source hash the tree at root gives the full name: 1, 0 for none, or
+ * -1 said. Reads only the namespaces the name is in. */
+static int tree_name(struct graph* g, const uint8_t root[32], const char* full, uint8_t hash[32]) {
+    struct ns_object ns;
+    struct ns_item   it;
+    const uint8_t*   at = root;
+    /* Bound: each turn consumes a word and its dot. */
+    for (;;) {
+        const char* dot = strchr(full, '.');
+        uint32_t    len = dot ? (uint32_t)(dot - full) : (uint32_t)strlen(full);
+        if (!tree_open(g, at, &ns))
+            return -1;
+        if (!item_named(&ns, full, len, &it) || it.tag != (dot ? TAG_NS : TAG_DEF))
+            return 0;
+        at = it.hash;
+        if (!dot) {
+            memcpy(hash, at, 32);
+            return 1;
+        }
+        full = dot + 1;
+    }
+}
+
+/* The tree's object of model namespace n, under its parent's. */
+static int tree_child(struct graph* g, uint32_t n) {
+    struct graph_ns*  ns = &g->m->ns[n];
+    struct ns_object* trees = g->walk->trees;
+    struct ns_item    it;
+    if (!trees[ns->parent].len
+        || !item_named(&trees[ns->parent], g->m->text + ns->name, ns->name_len, &it)
+        || it.tag != TAG_NS)
+        return disagree(g);
+    return tree_open(g, it.hash, &trees[n]);
+}
+
+/* Every definition of the closure is the tree's of that name, and stands
+ * in the tree's order, in which the checker numbers and reports them. A
+ * namespace is made after its parent. */
+static int tree_agrees(struct graph* g, const uint8_t root[32]) {
+    struct graph_model* m = g->m;
+    struct walk*        w = g->walk;
+    uint32_t*           list = (void*)g->passes;
+    if (!tree_open(g, root, &w->trees[1]))
+        return 0;
+    for (uint32_t n = 1; n < m->ns_count; n++) {
+        if (n > 1 && !tree_child(g, n))
+            return 0;
+        uint32_t count = 0, placed = 0;
+        for (uint32_t e = m->ns[n].first; e; e = m->e[e].next)
+            list[count++] = e;
+        m->ns[n].first = m->ns[n].last = m->ns[n].count = 0;
+        struct ns_item it;
+        uint32_t       off = w->trees[n].entries_off;
+        for (uint32_t i = 0; i < w->trees[n].entries && placed < count; i++, off += it.size) {
+            graph_item_at(w->trees[n].b, w->trees[n].len, off, 0, &it);
+            if (it.tag != TAG_DEF)
+                continue;
+            for (uint32_t k = placed; k < count; k++) {
+                const struct graph_entry* e = &m->e[list[k]];
+                if (e->name_len != it.name_len || memcmp(m->text + e->name, it.name, it.name_len))
+                    continue;
+                if (memcmp(e->source, it.hash, 32))
+                    return disagree(g);
+                graph_model_append(m, n, list[k]);
+                list[k] = list[placed++];
+                break;
+            }
+        }
+        if (placed != count)
+            return disagree(g);
+    }
+    return 1;
+}
+
+/* Whether the word at tok finds the stored definition hash of model
+ * namespace n, as names_build and plain_lookup have it. The root's functions
+ * without a body declare builtins and are no names, and a constant with a
+ * lower-case name is a unit, found only where a unit would do. */
+static int finds(struct graph* g, uint32_t n, const uint8_t hash[32], uint32_t tok, int unit) {
+    struct source_member m;
+    const uint8_t*       text;
+    uint32_t             len, quotes = 0;
+    if (!graph_source_member(g, hash, &m) || !graph_def_get(g, m.text, &text, &len)) {
+        g->walk->disagrees = true; /* said */
+        return 0;
+    }
+    unsigned first = T_COMMENT;
+    for (uint32_t i = 0; i < len;) {
+        struct tok t;
+        lex((const char*)text + i, len - i, 0, &t, 1, &quotes);
+        if (first == T_COMMENT)
+            first = t.kind;
+        if (t.kind == T_EQ || (first != T_COMMENT && first != T_FN))
+            break;
+        if (t.kind == T_EOF)
+            return n != 1;
+        i += t.off + t.len;
+    }
+    return first != T_CONST || unit || g->u.toks[tok].kind != T_LOWER;
+}
+
+/* What the tree has at a word in model namespace n: 0 when that says
+ * nothing new. A definition the closure lacks is one the record left out.
+ * A namespace it lacks is made, so that the name's diagnostic is the
+ * tree's, and the closure read again. */
+enum word { WORD_NONE, WORD_DEF, WORD_NEW, WORD_NS };
+static enum word tree_word(struct graph* g, uint32_t n, uint32_t tok, int unit, uint32_t* child) {
+    struct graph_model* m = g->m;
+    const char*         s = g->u.src + g->u.toks[tok].off;
+    uint32_t            len = g->u.toks[tok].len;
+    struct ns_item      it;
+    if (!item_named(&g->walk->trees[n], s, len, &it))
+        return WORD_NONE;
+    if (it.tag == TAG_DEF)
+        return finds(g, n, it.hash, tok, unit) ? WORD_DEF : WORD_NONE;
+    for (uint32_t c = 2; c < m->ns_count; c++) {
+        if (m->ns[c].parent == n && m->ns[c].name_len == len
+            && !memcmp(m->text + m->ns[c].name, s, len))
+        {
+            *child = c;
+            return WORD_NS;
+        }
+    }
+    uint32_t c = graph_model_ns_new(g, m, n, s, len);
+    if (!c) {
+        g->walk->disagrees = true; /* said */
+        return WORD_NEW;
+    }
+    memset(&g->walk->trees[c], 0, sizeof g->walk->trees[c]);
+    if (it.tag == TAG_BINARY) {
+        m->ns[c].is_binary = 1;
+        memcpy(m->ns[c].digest, it.hash, 32);
+    } else if (!tree_open(g, it.hash, &g->walk->trees[c])) {
+        g->walk->disagrees = true; /* said */
+    }
+    g->walk->grown = true;
+    return WORD_NEW;
+}
+
+/* Whether the same plain name was looked for from n before. */
+static bool asked(struct graph* g, uint32_t n, uint32_t tok, int unit) {
+    const struct tok* t = &g->u.toks[tok];
+    uint32_t          h = 2166136261u ^ n ^ (uint32_t)unit << 16;
+    for (uint32_t i = 0; i < t->len; i++)
+        h = (h ^ (uint8_t)g->u.src[t->off + i]) * 16777619u;
+    h = (h ^ h >> 15) % ASKED_MAX;
+    uint32_t          old = g->walk->asked[h].tok;
+    const struct tok* o = &g->u.toks[old];
+    bool same = old && g->walk->asked[h].ns == n && g->walk->asked[h].unit == !!unit
+             && o->len == t->len && !memcmp(g->u.src + o->off, g->u.src + t->off, t->len);
+    g->walk->asked[h].tok = tok;
+    g->walk->asked[h].ns = (uint16_t)n;
+    g->walk->asked[h].unit = unit;
+    return same;
+}
+
+void graph_absent(struct graph* g, uint32_t ns, uint32_t qual, uint32_t tok, int unit) {
+    const struct unit*        u = &g->u;
+    const struct graph_model* m = g->m;
+    if (!g->partial || g->walk->disagrees)
+        return;
+    uint32_t n = 1;
+    while (n < m->ns_count && !(m->ns[n].file && u->files[m->ns[n].file - 1].ns == ns))
+        n++;
+    if (!qual && !u->toks[tok].full && asked(g, n, tok, unit))
+        return;
+    uint32_t  head = qual ? u->nodes[qual].tok : tok, child = 0;
+    enum word found = WORD_NONE;
+    if (u->toks[head].full)
+        n = 1;
+    /* The rule's walk outward. A name passes over a namespace of its name,
+     * a qualifier's first word stops at the nearest of either. */
+    for (; n; n = u->toks[head].full ? 0 : m->ns[n].parent) {
+        found = tree_word(g, n, head, qual ? 0 : unit, &child);
+        if (found != WORD_NONE && !(found == WORD_NS && !qual))
+            break;
+    }
+    if (qual && found == WORD_NS) {
+        for (uint32_t q = u->nodes[qual].next; q && found == WORD_NS; q = u->nodes[q].next)
+            found = tree_word(g, child, u->nodes[q].tok, 1, &child);
+        if (found == WORD_NS)
+            found = tree_word(g, child, tok, 1, &child);
+        else if (found == WORD_DEF)
+            return; /* a definition is no qualifier: the name is of nothing */
+    } else if (qual) {
+        return;
+    }
+    if (found == WORD_DEF)
+        disagree(g);
+}
+
+int share_named(
+    struct graph*           g,
+    const uint8_t           root[32],
+    const char* const*      names,
+    uint32_t                count,
+    struct share_inventory* inv) {
+    uint8_t hashes[3][32];
+    char    name[DEF_STR_MAX];
+    for (uint32_t i = 0; i < count; i++) {
+        int found = tree_name(g, root, names[i], hashes[i]);
+        if (!found)
+            out_put3(g->err, "lang: no definition named ", names[i], "\n");
+        if (found <= 0)
+            return 2;
+        /* An older tree's definition is its text, which records no
+         * reference. Only the whole tree says what its names mean. */
+        const uint8_t* b;
+        uint32_t       len;
+        if (!graph_object_get(g, g->r0, hashes[i], 0, &b, &len))
+            return 2;
+        if (b[-1] == KIND_DEF)
+            return graph_tree_read(g, root, 0);
+    }
+    g->walk->disagrees = false;
+    memset(g->walk->failed, 0, 32);
+    if (!read_closure(g, hashes[0], count, inv, name, DEFINITION)) {
+        const uint8_t* b;
+        uint32_t       len;
+        if (!memcmp(g->walk->failed, graph_zero_hash, 32)
+            || graph_object_get(g, g->r0, g->walk->failed, 0, &b, &len))
+            out_put(g->err, "lang: invalid stored source closure\n");
+        return 2;
+    }
+    if (!tree_agrees(g, root))
+        return 2;
+    g->partial = true;
+    /* Bound: each turn but the last makes a namespace of the tree's. */
+    int status;
+    do {
+        g->walk->grown = false;
+        memset(g->walk->asked, 0, sizeof g->walk->asked);
+        status = graph_read_loaded(g, 0);
+    } while (!status && !g->walk->disagrees && g->walk->grown);
+    g->partial = false;
+    return status || g->walk->disagrees ? 2 : 0;
 }
 
 static void skip_summary(void* arg, const char* bytes, uint32_t len) {

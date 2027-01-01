@@ -635,6 +635,8 @@ void     resolve_all(struct checker* ck, resolve_edge_fn edge, void* arg);
 void     resolve_source(struct checker* ck, uint32_t d, resolve_edge_fn edge, void* arg);
 uint64_t source_fold_bytes(void);
 int      source_fold(struct checker* ck, char* passes);
+/* A name of a bound unit that resolves to nothing (lang/share.c). */
+void graph_absent(struct graph* g, uint32_t ns, uint32_t qual, uint32_t tok, int unit);
 /* The bound source hash of each named definition of a directory, as sourceof
  * gives it, a line each, or "-" for one that has none. Checks no body. */
 void source_roots(struct checker* ck, char* passes, char** names, int count, struct out* out);

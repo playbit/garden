@@ -385,6 +385,18 @@ static void refer(
     rs->u->ref_keep[n] = keep_of(rs, d, tok, lower, fields, unit);
 }
 
+/* The name at tok refers to nothing in this unit. A stored model may hold
+ * only part of its tree, so ask the graph whether the tree agrees. A word
+ * that is a builtin or a type passes over a unit of its name, as
+ * plain_lookup does. A builtin's declaration is no stored text. */
+static void absent(struct resolver* rs, uint32_t qual, uint32_t tok, int unit) {
+    if (!rs->u->bound || rs->declaration)
+        return;
+    int word = rs->u->toks[tok].kind != T_LOWER || sys_lookup(text(rs, tok), length(rs, tok))
+            || type_word_at(rs->ck, tok);
+    graph_absent(rs->u->bound, rs->ns, qual, tok, unit || qual || !word);
+}
+
 /* print expands to the prelude's printers, which no text names
  * (lang/ccall.c): a program that prints reaches them. */
 static void reach_printers(struct resolver* rs) {
@@ -411,6 +423,8 @@ static void plain_name(struct resolver* rs, uint32_t n, uint32_t tok, int fields
     uint32_t    d = plain_lookup(rs, tok, 0);
     rs->u->tok_local[tok] = (uint16_t)local;
     refer(rs, n, tok, d, hidden, lower, fields, 0);
+    if (d == 0 && !hidden)
+        absent(rs, 0, tok, 0);
     if (d == 0 && !hidden && len == 5 && memcmp(s, "print", 5) == 0) {
         reach_printers(rs);
     }
@@ -555,6 +569,8 @@ static void unresolved(
     }
     char     name[DEF_STR_MAX + 1];
     uint32_t len = 0;
+    if (as == AS_NAME)
+        absent(rs, qual0, tok, 1);
     if (!rs->report && !required) {
         return;
     }
@@ -683,6 +699,8 @@ static void unit_ref(struct resolver* rs, uint32_t n) {
     refer(rs, n, tok, d, 0, 0, 0, 1);
     if (d == 0 && named) {
         unresolved(rs, qual, tok, 0, AS_NAME);
+    } else if (d == 0) {
+        absent(rs, 0, tok, 1);
     }
 }
 

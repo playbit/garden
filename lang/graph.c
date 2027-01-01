@@ -1754,6 +1754,7 @@ int graph_valid(struct graph* g) {
 /* The readers of an operation, opened and closed around it. */
 static int readers_begin(struct graph* g) {
     g->closure_kept = false;
+    g->partial = false;
     graph_source_begin(g);
     if (!g->s)
         return 1;

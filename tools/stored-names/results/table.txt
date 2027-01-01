@@ -1,0 +1,48 @@
+tests.hello.main  cold                       1536 (1476-3138, n=3)              67 (65-76, n=3)            same
+tests.hello.main  warm                        494 (474-733, n=9)                14 (9-22, n=9)             same
+tests.hello.main  browse after build          390 (386-416, n=3)               447 (432-469, n=3)          same
+tests.hello.main  browse again                 11 (10-16, n=6)                   9 (8-11, n=6)             same
+tests.hello.main  warm after browse           514 (491-514, n=3)                11 (10-14, n=3)            same
+tests.hello.main  list after build            390 (386-433, n=3)               401 (378-410, n=3)          same
+tests.hello.main  draft after edit           1338 (1326-1380, n=3)              23 (20-25, n=3)            same
+tests.hello.main  draft warm                  478 (476-492, n=3)                14 (13-15, n=3)            same
+tests.hello.main  main beside draft           483 (475-485, n=3)                11 (11-12, n=3)            same
+tests.hello.main  main after commit           482 (482-499, n=3)                12 (11-14, n=3)            same
+tests.hello.main  the older commit            492 (468-493, n=3)                11 (10-12, n=3)            same
+tests.hello.main  older, after restart       1489 (1487-1494, n=3)              71 (68-80, n=3)            same
+tests.hello.main  MiB held, build only        290 (290-290, n=3)               206 (206-206, n=3)          same
+tests.hello.main  main, after restart        1373 (1366-1483, n=3)              26 (21-28, n=3)            same
+tests.hello.main  no such name                498 (472-509, n=6)                11 (7-16, n=6)             {'2 lang: no definition named tests.hello.mainx', '2 lang: no definition named none.main'}
+tests.hello.main  cells                         0 (0-0, n=3)                     0 (0-0, n=3)              same
+sketch.main       cold                       1822 (1790-1842, n=3)             476 (459-656, n=3)          same
+sketch.main       warm                        486 (451-540, n=9)                36 (30-68, n=9)            same
+sketch.main       browse after build          383 (364-398, n=3)               439 (434-470, n=3)          same
+sketch.main       browse again                 10 (9-13, n=6)                   10 (9-11, n=6)             same
+sketch.main       warm after browse           481 (481-489, n=3)                30 (29-31, n=3)            same
+sketch.main       list after build            372 (364-388, n=3)               387 (375-390, n=3)          same
+sketch.main       draft after edit           1717 (1708-1779, n=3)             372 (368-412, n=3)          same
+sketch.main       draft warm                  490 (477-512, n=3)                32 (32-35, n=3)            same
+sketch.main       main beside draft           482 (478-484, n=3)                36 (33-37, n=3)            same
+sketch.main       main after commit           492 (471-576, n=3)                36 (29-42, n=3)            same
+sketch.main       the older commit            492 (484-732, n=3)                66 (35-66, n=3)            same
+sketch.main       older, after restart       2074 (1767-2164, n=3)             457 (417-1113, n=3)         same
+sketch.main       MiB held, build only        290 (290-290, n=3)               208 (208-208, n=3)          same
+sketch.main       main, after restart        1747 (1652-3850, n=3)             434 (367-676, n=3)          same
+sketch.main       no such name                562 (486-997, n=6)                11 (9-36, n=6)             {'2 lang: no definition named sketch.mainx', '2 lang: no definition named none.main'}
+sketch.main       cells                         0 (0-0, n=3)                     0 (0-0, n=3)              same
+sys.home.main     cold                       4349 (4008-5032, n=3)            4207 (4063-4378, n=3)        same
+sys.home.main     warm                        563 (492-904, n=9)               328 (282-429, n=9)          same
+sys.home.main     browse after build          494 (342-519, n=3)               441 (424-461, n=3)          same
+sys.home.main     browse again                 10 (7-59, n=6)                   12 (10-15, n=6)            same
+sys.home.main     warm after browse           722 (506-940, n=3)               330 (289-342, n=3)          same
+sys.home.main     list after build            396 (339-576, n=3)               424 (407-501, n=3)          same
+sys.home.main     draft after edit           4938 (4167-5020, n=3)            3760 (3688-3893, n=3)        same
+sys.home.main     draft warm                  579 (543-618, n=3)               273 (272-278, n=3)          same
+sys.home.main     main beside draft           591 (558-730, n=3)               318 (273-343, n=3)          same
+sys.home.main     main after commit           566 (557-741, n=3)               280 (260-359, n=3)          same
+sys.home.main     the older commit            581 (568-778, n=3)               280 (263-342, n=3)          same
+sys.home.main     older, after restart       4883 (4658-5378, n=3)            3635 (3559-4002, n=3)        same
+sys.home.main     MiB held, build only        290 (290-290, n=3)               234 (234-234, n=3)          same
+sys.home.main     main, after restart        4933 (4853-5113, n=3)            3374 (3121-4184, n=3)        same
+sys.home.main     no such name                502 (487-595, n=6)                 9 (8-10, n=6)             {'2 lang: no definition named none.main', '2 lang: no definition named sys.home.mainx'}
+sys.home.main     cells                         0 (0-0, n=3)                     0 (0-0, n=3)              same

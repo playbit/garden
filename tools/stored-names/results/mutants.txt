@@ -1,0 +1,44 @@
+host.sh mutants: cases whose two answers differ, 1 without a bug
+mutant 1, source hashes not compared with the tree: 108
+mutant 2, unresolved names not looked up in the tree: 10
+mutant 3, the tree's order not restored: 59
+mutant 4, entries the tree lacks accepted: 1 (equivalent)
+a retired callee                             DIFFER tree 2/2 named 2/2
+    tree:  E007 app.main:1 Unresolved @lib.count (final)
+    named: E007 app.main:1 Unresolved @lib (final)
+a retired callee, its namespace gone         DIFFER tree 2/2 named 2/2
+    tree:  E007 app.two.main:1 Unresolved @lib.sub.count (final)
+    named: E007 app.two.main:1 Unresolved @lib (final)
+a retired type, its namespace gone           same   tree 2/2 named 2/2
+--
+unresolved under a namespace                 DIFFER tree 2/2 named 2/2
+    tree:  E007 bare.dotted:1 Unresolved app.two.nothing (final)
+    named: E008 bare.dotted:1 Type the head of a call is a name
+unresolved under a full namespace            DIFFER tree 2/2 named 2/2
+    tree:  E007 bare.full:1 Unresolved @lib.nothing (final)
+    named: E007 bare.full:1 Unresolved @lib (final)
+unresolved past a namespace                  DIFFER tree 2/2 named 2/2
+    tree:  E007 bare.farther:1 Unresolved @lib.none (final)
+    named: E007 bare.farther:1 Unresolved @lib (final)
+an unresolved type                           DIFFER tree 2/2 named 2/2
+    tree:  E007 bare.upper:0 Unresolved lib.Nothing (final)
+    named: E007 bare.upper:0 Unresolved lib.Nothing (pending)
+unresolved under its own child               DIFFER tree 2/2 named 2/2
+    tree:  E007 bare.own:1 Unresolved bare.child.nothing (pending)
+    named: E007 bare.own:1 Unresolved bare.child (pending)
+DIFFERENCES ABOVE
+a name its record calls unresolved           DIFFER tree 2/1 named 2/2
+    tree:  lang: stored source references disagree with the namespace
+    named: E007 z.main:1 Unresolved @z.gone (pending)
+the same, farther out                        same   tree 2/2 named 2/2
+--
+a builtin its tree defines                   DIFFER tree 2/1 named 0/8
+    tree:  lang: stored source references disagree with the namespace
+    named: 
+a unit with a type's name                    same   tree 0/8 named 0/8
+--
+a builtin this compiler lacks, unused        DIFFER tree 2/1 named 0/8
+    tree:  E032 ancient:0 Undefined ancient has no body
+lang: invalid stored source tree
+    named: 
+DIFFERENCES ABOVE

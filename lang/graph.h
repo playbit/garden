@@ -131,6 +131,7 @@ struct graph {
      * A checked closure can instead occupy the model and program_hash
      * at read_root until the next graph operation. */
     bool     closure_kept;
+    bool     partial; /* the model is a closure read from a tree by name (lang/share.c) */
     bool     read_kept;
     bool     read_resolved;
     uint8_t  read_root[32];

@@ -30,12 +30,12 @@ static void native_interface(struct checker* ck, struct native_request* r) {
     #include "tests/compiler/checked.h"
 #else
 /* Snapshot names before build_files reuses the graph workspace. */
+static const char* const native_runtime[] = {
+    "sys.runtime.memcmp", "sys.runtime.memcpy", "sys.runtime.memset"
+};
 static int native_roots(struct graph* g, const char* name, uint8_t roots[96]) {
-    static const char* const entries[] = {
-        "sys.runtime.memcmp", "sys.runtime.memcpy", "sys.runtime.memset"
-    };
     for (uint32_t i = 0; i < (name ? 1u : 3u); i++) {
-        const char*    entry = name ? name : entries[i];
+        const char*    entry = name ? name : native_runtime[i];
         const uint8_t* id = graph_model_source(g, entry);
         if (!id) {
             out_printf(g->err, "source: missing definition %s\n", entry);

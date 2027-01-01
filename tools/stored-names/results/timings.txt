@@ -1,0 +1,360 @@
+tree  tests.hello.main  cold                      3137.8 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       732.6 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       549.4 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       479.2 ms 5b846e4f58d8
+tree  tests.hello.main  browse after build         386.1 ms 75a7faf90d97:1392
+tree  tests.hello.main  browse again                10.1 ms 75a7faf90d97:1392
+tree  tests.hello.main  browse again                 9.5 ms 75a7faf90d97:1392
+tree  tests.hello.main  warm after browse          513.9 ms 5b846e4f58d8
+tree  tests.hello.main  list after build           433.0 ms 850649dc7437:1036
+tree  tests.hello.main  draft after edit          1337.5 ms d356692d195b
+tree  tests.hello.main  draft warm                 492.5 ms d356692d195b
+tree  tests.hello.main  main beside draft          482.8 ms 5b846e4f58d8
+tree  tests.hello.main  main after commit          481.9 ms d356692d195b
+tree  tests.hello.main  the older commit           492.9 ms 5b846e4f58d8
+tree  tests.hello.main  older, after restart      1487.0 ms 5b846e4f58d8
+tree  tests.hello.main  MiB held, build only       290.0 ms 
+tree  tests.hello.main  main, after restart       1483.3 ms d356692d195b
+tree  tests.hello.main  no such name               500.5 ms 2 lang: no definition named tests.hello.mainx
+tree  tests.hello.main  no such name               508.8 ms 2 lang: no definition named none.main
+tree  tests.hello.main  cells                        0.0 ms cell 1: source, waiting, 265 exits, incarnation 1; 290.0 of 960.0 MiB held
+named tests.hello.main  cold                        75.8 ms 5b846e4f58d8
+named tests.hello.main  warm                        22.4 ms 5b846e4f58d8
+named tests.hello.main  warm                        13.8 ms 5b846e4f58d8
+named tests.hello.main  warm                        14.7 ms 5b846e4f58d8
+named tests.hello.main  browse after build         468.7 ms 75a7faf90d97:1392
+named tests.hello.main  browse again                11.3 ms 75a7faf90d97:1392
+named tests.hello.main  browse again                10.2 ms 75a7faf90d97:1392
+named tests.hello.main  warm after browse           13.7 ms 5b846e4f58d8
+named tests.hello.main  list after build           400.9 ms 850649dc7437:1036
+named tests.hello.main  draft after edit            25.3 ms d356692d195b
+named tests.hello.main  draft warm                  14.7 ms d356692d195b
+named tests.hello.main  main beside draft           11.0 ms 5b846e4f58d8
+named tests.hello.main  main after commit           13.8 ms d356692d195b
+named tests.hello.main  the older commit            12.2 ms 5b846e4f58d8
+named tests.hello.main  older, after restart        80.2 ms 5b846e4f58d8
+named tests.hello.main  MiB held, build only       206.0 ms 
+named tests.hello.main  main, after restart         26.1 ms d356692d195b
+named tests.hello.main  no such name                10.8 ms 2 lang: no definition named tests.hello.mainx
+named tests.hello.main  no such name                11.6 ms 2 lang: no definition named none.main
+named tests.hello.main  cells                        0.0 ms cell 1: source, waiting, 223 exits, incarnation 1; 206.0 of 960.0 MiB held
+tree  sketch.main       cold                      1822.2 ms c90fff505a3d
+tree  sketch.main       warm                       486.8 ms c90fff505a3d
+tree  sketch.main       warm                       489.0 ms c90fff505a3d
+tree  sketch.main       warm                       486.1 ms c90fff505a3d
+tree  sketch.main       browse after build         398.3 ms 5da4c8f63071:1444
+tree  sketch.main       browse again                12.6 ms 5da4c8f63071:1444
+tree  sketch.main       browse again                 9.5 ms 5da4c8f63071:1444
+tree  sketch.main       warm after browse          488.9 ms c90fff505a3d
+tree  sketch.main       list after build           387.6 ms 381a3204e610:1292
+tree  sketch.main       draft after edit          1707.5 ms f1afe2100bf4
+tree  sketch.main       draft warm                 490.1 ms f1afe2100bf4
+tree  sketch.main       main beside draft          481.5 ms c90fff505a3d
+tree  sketch.main       main after commit          492.0 ms f1afe2100bf4
+tree  sketch.main       the older commit           492.2 ms c90fff505a3d
+tree  sketch.main       older, after restart      2164.4 ms c90fff505a3d
+tree  sketch.main       MiB held, build only       290.0 ms 
+tree  sketch.main       main, after restart       3849.8 ms f1afe2100bf4
+tree  sketch.main       no such name               997.1 ms 2 lang: no definition named sketch.mainx
+tree  sketch.main       no such name               724.6 ms 2 lang: no definition named none.main
+tree  sketch.main       cells                        0.0 ms cell 1: source, waiting, 262 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sketch.main       cold                       656.5 ms c90fff505a3d
+named sketch.main       warm                        68.5 ms c90fff505a3d
+named sketch.main       warm                        41.3 ms c90fff505a3d
+named sketch.main       warm                        39.3 ms c90fff505a3d
+named sketch.main       browse after build         469.7 ms 5da4c8f63071:1444
+named sketch.main       browse again                11.0 ms 5da4c8f63071:1444
+named sketch.main       browse again                10.4 ms 5da4c8f63071:1444
+named sketch.main       warm after browse           30.6 ms c90fff505a3d
+named sketch.main       list after build           387.2 ms 381a3204e610:1292
+named sketch.main       draft after edit           368.4 ms f1afe2100bf4
+named sketch.main       draft warm                  32.4 ms f1afe2100bf4
+named sketch.main       main beside draft           36.6 ms c90fff505a3d
+named sketch.main       main after commit           29.3 ms f1afe2100bf4
+named sketch.main       the older commit            66.0 ms c90fff505a3d
+named sketch.main       older, after restart      1113.1 ms c90fff505a3d
+named sketch.main       MiB held, build only       208.0 ms 
+named sketch.main       main, after restart        675.7 ms f1afe2100bf4
+named sketch.main       no such name                20.6 ms 2 lang: no definition named sketch.mainx
+named sketch.main       no such name                35.8 ms 2 lang: no definition named none.main
+named sketch.main       cells                        0.0 ms cell 1: source, waiting, 221 exits, incarnation 1; 208.0 of 960.0 MiB held
+tree  sys.home.main     cold                      4348.9 ms 246fcd16eda5
+tree  sys.home.main     warm                       552.5 ms 246fcd16eda5
+tree  sys.home.main     warm                       562.7 ms 246fcd16eda5
+tree  sys.home.main     warm                       903.7 ms 246fcd16eda5
+tree  sys.home.main     browse after build         519.2 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                37.8 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                58.9 ms 3cfa0339a523:2145
+tree  sys.home.main     warm after browse          939.6 ms 246fcd16eda5
+tree  sys.home.main     list after build           576.3 ms 7f65689ee361:20753
+tree  sys.home.main     draft after edit          4167.0 ms 156e9b904edd
+tree  sys.home.main     draft warm                 542.9 ms 156e9b904edd
+tree  sys.home.main     main beside draft          558.0 ms 246fcd16eda5
+tree  sys.home.main     main after commit          557.1 ms 156e9b904edd
+tree  sys.home.main     the older commit           567.6 ms 246fcd16eda5
+tree  sys.home.main     older, after restart      4658.5 ms 246fcd16eda5
+tree  sys.home.main     MiB held, build only       290.0 ms 
+tree  sys.home.main     main, after restart       4853.4 ms 156e9b904edd
+tree  sys.home.main     no such name               495.9 ms 2 lang: no definition named sys.home.mainx
+tree  sys.home.main     no such name               487.4 ms 2 lang: no definition named none.main
+tree  sys.home.main     cells                        0.0 ms cell 1: source, waiting, 273 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sys.home.main     cold                      4207.2 ms 246fcd16eda5
+named sys.home.main     warm                       327.5 ms 246fcd16eda5
+named sys.home.main     warm                       327.7 ms 246fcd16eda5
+named sys.home.main     warm                       429.4 ms 246fcd16eda5
+named sys.home.main     browse after build         461.2 ms 3cfa0339a523:2145
+named sys.home.main     browse again                15.2 ms 3cfa0339a523:2145
+named sys.home.main     browse again                11.4 ms 3cfa0339a523:2145
+named sys.home.main     warm after browse          329.7 ms 246fcd16eda5
+named sys.home.main     list after build           424.0 ms 7f65689ee361:20753
+named sys.home.main     draft after edit          3759.9 ms 156e9b904edd
+named sys.home.main     draft warm                 273.2 ms 156e9b904edd
+named sys.home.main     main beside draft          342.6 ms 246fcd16eda5
+named sys.home.main     main after commit          280.4 ms 156e9b904edd
+named sys.home.main     the older commit           280.3 ms 246fcd16eda5
+named sys.home.main     older, after restart      3634.8 ms 246fcd16eda5
+named sys.home.main     MiB held, build only       234.0 ms 
+named sys.home.main     main, after restart       3374.4 ms 156e9b904edd
+named sys.home.main     no such name                 9.3 ms 2 lang: no definition named sys.home.mainx
+named sys.home.main     no such name                 9.9 ms 2 lang: no definition named none.main
+named sys.home.main     cells                        0.0 ms cell 1: source, waiting, 248 exits, incarnation 1; 234.0 of 960.0 MiB held
+named tests.hello.main  cold                        67.3 ms 5b846e4f58d8
+named tests.hello.main  warm                        17.6 ms 5b846e4f58d8
+named tests.hello.main  warm                        13.0 ms 5b846e4f58d8
+named tests.hello.main  warm                        10.0 ms 5b846e4f58d8
+named tests.hello.main  browse after build         447.3 ms 75a7faf90d97:1392
+named tests.hello.main  browse again                10.5 ms 75a7faf90d97:1392
+named tests.hello.main  browse again                 8.5 ms 75a7faf90d97:1392
+named tests.hello.main  warm after browse           10.9 ms 5b846e4f58d8
+named tests.hello.main  list after build           410.2 ms 850649dc7437:1036
+named tests.hello.main  draft after edit            23.3 ms d356692d195b
+named tests.hello.main  draft warm                  12.9 ms d356692d195b
+named tests.hello.main  main beside draft           11.6 ms 5b846e4f58d8
+named tests.hello.main  main after commit           11.7 ms d356692d195b
+named tests.hello.main  the older commit            11.2 ms 5b846e4f58d8
+named tests.hello.main  older, after restart        71.4 ms 5b846e4f58d8
+named tests.hello.main  MiB held, build only       206.0 ms 
+named tests.hello.main  main, after restart         27.5 ms d356692d195b
+named tests.hello.main  no such name                15.8 ms 2 lang: no definition named tests.hello.mainx
+named tests.hello.main  no such name                11.9 ms 2 lang: no definition named none.main
+named tests.hello.main  cells                        0.0 ms cell 1: source, waiting, 223 exits, incarnation 1; 206.0 of 960.0 MiB held
+tree  tests.hello.main  cold                      1475.6 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       473.8 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       495.4 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       497.1 ms 5b846e4f58d8
+tree  tests.hello.main  browse after build         415.9 ms 75a7faf90d97:1392
+tree  tests.hello.main  browse again                10.4 ms 75a7faf90d97:1392
+tree  tests.hello.main  browse again                11.0 ms 75a7faf90d97:1392
+tree  tests.hello.main  warm after browse          491.0 ms 5b846e4f58d8
+tree  tests.hello.main  list after build           386.1 ms 850649dc7437:1036
+tree  tests.hello.main  draft after edit          1326.2 ms d356692d195b
+tree  tests.hello.main  draft warm                 478.4 ms d356692d195b
+tree  tests.hello.main  main beside draft          484.8 ms 5b846e4f58d8
+tree  tests.hello.main  main after commit          499.4 ms d356692d195b
+tree  tests.hello.main  the older commit           468.3 ms 5b846e4f58d8
+tree  tests.hello.main  older, after restart      1494.1 ms 5b846e4f58d8
+tree  tests.hello.main  MiB held, build only       290.0 ms 
+tree  tests.hello.main  main, after restart       1366.4 ms d356692d195b
+tree  tests.hello.main  no such name               495.8 ms 2 lang: no definition named tests.hello.mainx
+tree  tests.hello.main  no such name               505.1 ms 2 lang: no definition named none.main
+tree  tests.hello.main  cells                        0.0 ms cell 1: source, waiting, 265 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sketch.main       cold                       476.0 ms c90fff505a3d
+named sketch.main       warm                        35.0 ms c90fff505a3d
+named sketch.main       warm                        34.4 ms c90fff505a3d
+named sketch.main       warm                        34.2 ms c90fff505a3d
+named sketch.main       browse after build         433.9 ms 5da4c8f63071:1444
+named sketch.main       browse again                 9.2 ms 5da4c8f63071:1444
+named sketch.main       browse again                10.3 ms 5da4c8f63071:1444
+named sketch.main       warm after browse           30.3 ms c90fff505a3d
+named sketch.main       list after build           390.4 ms 381a3204e610:1292
+named sketch.main       draft after edit           371.9 ms f1afe2100bf4
+named sketch.main       draft warm                  32.3 ms f1afe2100bf4
+named sketch.main       main beside draft           35.8 ms c90fff505a3d
+named sketch.main       main after commit           41.6 ms f1afe2100bf4
+named sketch.main       the older commit            65.9 ms c90fff505a3d
+named sketch.main       older, after restart       457.0 ms c90fff505a3d
+named sketch.main       MiB held, build only       208.0 ms 
+named sketch.main       main, after restart        433.8 ms f1afe2100bf4
+named sketch.main       no such name                 8.9 ms 2 lang: no definition named sketch.mainx
+named sketch.main       no such name                10.8 ms 2 lang: no definition named none.main
+named sketch.main       cells                        0.0 ms cell 1: source, waiting, 221 exits, incarnation 1; 208.0 of 960.0 MiB held
+tree  sketch.main       cold                      1842.3 ms c90fff505a3d
+tree  sketch.main       warm                       495.3 ms c90fff505a3d
+tree  sketch.main       warm                       539.5 ms c90fff505a3d
+tree  sketch.main       warm                       486.4 ms c90fff505a3d
+tree  sketch.main       browse after build         382.6 ms 5da4c8f63071:1444
+tree  sketch.main       browse again                11.9 ms 5da4c8f63071:1444
+tree  sketch.main       browse again                11.2 ms 5da4c8f63071:1444
+tree  sketch.main       warm after browse          481.4 ms c90fff505a3d
+tree  sketch.main       list after build           363.5 ms 381a3204e610:1292
+tree  sketch.main       draft after edit          1778.9 ms f1afe2100bf4
+tree  sketch.main       draft warm                 511.9 ms f1afe2100bf4
+tree  sketch.main       main beside draft          484.3 ms c90fff505a3d
+tree  sketch.main       main after commit          576.4 ms f1afe2100bf4
+tree  sketch.main       the older commit           732.3 ms c90fff505a3d
+tree  sketch.main       older, after restart      2073.9 ms c90fff505a3d
+tree  sketch.main       MiB held, build only       290.0 ms 
+tree  sketch.main       main, after restart       1747.2 ms f1afe2100bf4
+tree  sketch.main       no such name               489.0 ms 2 lang: no definition named sketch.mainx
+tree  sketch.main       no such name               486.0 ms 2 lang: no definition named none.main
+tree  sketch.main       cells                        0.0 ms cell 1: source, waiting, 259 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sys.home.main     cold                      4377.8 ms 246fcd16eda5
+named sys.home.main     warm                       302.0 ms 246fcd16eda5
+named sys.home.main     warm                       291.5 ms 246fcd16eda5
+named sys.home.main     warm                       282.3 ms 246fcd16eda5
+named sys.home.main     browse after build         423.8 ms 3cfa0339a523:2145
+named sys.home.main     browse again                13.5 ms 3cfa0339a523:2145
+named sys.home.main     browse again                13.7 ms 3cfa0339a523:2145
+named sys.home.main     warm after browse          289.3 ms 246fcd16eda5
+named sys.home.main     list after build           407.0 ms 7f65689ee361:20753
+named sys.home.main     draft after edit          3687.9 ms 156e9b904edd
+named sys.home.main     draft warm                 271.9 ms 156e9b904edd
+named sys.home.main     main beside draft          273.4 ms 246fcd16eda5
+named sys.home.main     main after commit          259.8 ms 156e9b904edd
+named sys.home.main     the older commit           263.3 ms 246fcd16eda5
+named sys.home.main     older, after restart      3558.8 ms 246fcd16eda5
+named sys.home.main     MiB held, build only       234.0 ms 
+named sys.home.main     main, after restart       3120.7 ms 156e9b904edd
+named sys.home.main     no such name                 9.2 ms 2 lang: no definition named sys.home.mainx
+named sys.home.main     no such name                 8.4 ms 2 lang: no definition named none.main
+named sys.home.main     cells                        0.0 ms cell 1: source, waiting, 246 exits, incarnation 1; 234.0 of 960.0 MiB held
+tree  sys.home.main     cold                      4007.6 ms 246fcd16eda5
+tree  sys.home.main     warm                       522.6 ms 246fcd16eda5
+tree  sys.home.main     warm                       500.6 ms 246fcd16eda5
+tree  sys.home.main     warm                       492.0 ms 246fcd16eda5
+tree  sys.home.main     browse after build         341.9 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                 6.7 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                 7.1 ms 3cfa0339a523:2145
+tree  sys.home.main     warm after browse          506.2 ms 246fcd16eda5
+tree  sys.home.main     list after build           339.3 ms 7f65689ee361:20753
+tree  sys.home.main     draft after edit          4937.8 ms 156e9b904edd
+tree  sys.home.main     draft warm                 578.6 ms 156e9b904edd
+tree  sys.home.main     main beside draft          590.9 ms 246fcd16eda5
+tree  sys.home.main     main after commit          566.3 ms 156e9b904edd
+tree  sys.home.main     the older commit           580.7 ms 246fcd16eda5
+tree  sys.home.main     older, after restart      4883.1 ms 246fcd16eda5
+tree  sys.home.main     MiB held, build only       290.0 ms 
+tree  sys.home.main     main, after restart       4932.6 ms 156e9b904edd
+tree  sys.home.main     no such name               506.7 ms 2 lang: no definition named sys.home.mainx
+tree  sys.home.main     no such name               497.9 ms 2 lang: no definition named none.main
+tree  sys.home.main     cells                        0.0 ms cell 1: source, waiting, 273 exits, incarnation 1; 290.0 of 960.0 MiB held
+tree  tests.hello.main  cold                      1536.0 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       494.1 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       487.5 ms 5b846e4f58d8
+tree  tests.hello.main  warm                       489.5 ms 5b846e4f58d8
+tree  tests.hello.main  browse after build         389.7 ms 75a7faf90d97:1392
+tree  tests.hello.main  browse again                11.4 ms 75a7faf90d97:1392
+tree  tests.hello.main  browse again                16.4 ms 75a7faf90d97:1392
+tree  tests.hello.main  warm after browse          514.0 ms 5b846e4f58d8
+tree  tests.hello.main  list after build           390.2 ms 850649dc7437:1036
+tree  tests.hello.main  draft after edit          1380.3 ms d356692d195b
+tree  tests.hello.main  draft warm                 475.8 ms d356692d195b
+tree  tests.hello.main  main beside draft          475.2 ms 5b846e4f58d8
+tree  tests.hello.main  main after commit          482.1 ms d356692d195b
+tree  tests.hello.main  the older commit           492.1 ms 5b846e4f58d8
+tree  tests.hello.main  older, after restart      1488.6 ms 5b846e4f58d8
+tree  tests.hello.main  MiB held, build only       290.0 ms 
+tree  tests.hello.main  main, after restart       1373.4 ms d356692d195b
+tree  tests.hello.main  no such name               471.5 ms 2 lang: no definition named tests.hello.mainx
+tree  tests.hello.main  no such name               479.6 ms 2 lang: no definition named none.main
+tree  tests.hello.main  cells                        0.0 ms cell 1: source, waiting, 268 exits, incarnation 1; 290.0 of 960.0 MiB held
+named tests.hello.main  cold                        64.9 ms 5b846e4f58d8
+named tests.hello.main  warm                        13.7 ms 5b846e4f58d8
+named tests.hello.main  warm                        10.2 ms 5b846e4f58d8
+named tests.hello.main  warm                         9.0 ms 5b846e4f58d8
+named tests.hello.main  browse after build         431.9 ms 75a7faf90d97:1392
+named tests.hello.main  browse again                 7.7 ms 75a7faf90d97:1392
+named tests.hello.main  browse again                 8.5 ms 75a7faf90d97:1392
+named tests.hello.main  warm after browse            9.5 ms 5b846e4f58d8
+named tests.hello.main  list after build           378.1 ms 850649dc7437:1036
+named tests.hello.main  draft after edit            19.6 ms d356692d195b
+named tests.hello.main  draft warm                  14.1 ms d356692d195b
+named tests.hello.main  main beside draft           10.6 ms 5b846e4f58d8
+named tests.hello.main  main after commit           10.7 ms d356692d195b
+named tests.hello.main  the older commit            10.4 ms 5b846e4f58d8
+named tests.hello.main  older, after restart        67.8 ms 5b846e4f58d8
+named tests.hello.main  MiB held, build only       206.0 ms 
+named tests.hello.main  main, after restart         20.8 ms d356692d195b
+named tests.hello.main  no such name                 8.2 ms 2 lang: no definition named tests.hello.mainx
+named tests.hello.main  no such name                 7.3 ms 2 lang: no definition named none.main
+named tests.hello.main  cells                        0.0 ms cell 1: source, waiting, 223 exits, incarnation 1; 206.0 of 960.0 MiB held
+tree  sketch.main       cold                      1790.1 ms c90fff505a3d
+tree  sketch.main       warm                       464.0 ms c90fff505a3d
+tree  sketch.main       warm                       454.9 ms c90fff505a3d
+tree  sketch.main       warm                       450.8 ms c90fff505a3d
+tree  sketch.main       browse after build         364.4 ms 5da4c8f63071:1444
+tree  sketch.main       browse again                 8.6 ms 5da4c8f63071:1444
+tree  sketch.main       browse again                 8.9 ms 5da4c8f63071:1444
+tree  sketch.main       warm after browse          480.9 ms c90fff505a3d
+tree  sketch.main       list after build           371.6 ms 381a3204e610:1292
+tree  sketch.main       draft after edit          1717.4 ms f1afe2100bf4
+tree  sketch.main       draft warm                 477.1 ms f1afe2100bf4
+tree  sketch.main       main beside draft          478.4 ms c90fff505a3d
+tree  sketch.main       main after commit          471.4 ms f1afe2100bf4
+tree  sketch.main       the older commit           484.3 ms c90fff505a3d
+tree  sketch.main       older, after restart      1767.1 ms c90fff505a3d
+tree  sketch.main       MiB held, build only       290.0 ms 
+tree  sketch.main       main, after restart       1651.5 ms f1afe2100bf4
+tree  sketch.main       no such name               634.2 ms 2 lang: no definition named sketch.mainx
+tree  sketch.main       no such name               486.6 ms 2 lang: no definition named none.main
+tree  sketch.main       cells                        0.0 ms cell 1: source, waiting, 268 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sketch.main       cold                       459.3 ms c90fff505a3d
+named sketch.main       warm                        35.7 ms c90fff505a3d
+named sketch.main       warm                        44.8 ms c90fff505a3d
+named sketch.main       warm                        30.2 ms c90fff505a3d
+named sketch.main       browse after build         439.0 ms 5da4c8f63071:1444
+named sketch.main       browse again                10.6 ms 5da4c8f63071:1444
+named sketch.main       browse again                 9.5 ms 5da4c8f63071:1444
+named sketch.main       warm after browse           29.3 ms c90fff505a3d
+named sketch.main       list after build           374.8 ms 381a3204e610:1292
+named sketch.main       draft after edit           412.2 ms f1afe2100bf4
+named sketch.main       draft warm                  35.0 ms f1afe2100bf4
+named sketch.main       main beside draft           32.9 ms c90fff505a3d
+named sketch.main       main after commit           36.5 ms f1afe2100bf4
+named sketch.main       the older commit            34.7 ms c90fff505a3d
+named sketch.main       older, after restart       417.1 ms c90fff505a3d
+named sketch.main       MiB held, build only       208.0 ms 
+named sketch.main       main, after restart        366.6 ms f1afe2100bf4
+named sketch.main       no such name                10.8 ms 2 lang: no definition named sketch.mainx
+named sketch.main       no such name                 9.2 ms 2 lang: no definition named none.main
+named sketch.main       cells                        0.0 ms cell 1: source, waiting, 224 exits, incarnation 1; 208.0 of 960.0 MiB held
+tree  sys.home.main     cold                      5031.7 ms 246fcd16eda5
+tree  sys.home.main     warm                       642.7 ms 246fcd16eda5
+tree  sys.home.main     warm                       641.9 ms 246fcd16eda5
+tree  sys.home.main     warm                       864.4 ms 246fcd16eda5
+tree  sys.home.main     browse after build         493.7 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                 9.7 ms 3cfa0339a523:2145
+tree  sys.home.main     browse again                10.0 ms 3cfa0339a523:2145
+tree  sys.home.main     warm after browse          722.5 ms 246fcd16eda5
+tree  sys.home.main     list after build           395.5 ms 7f65689ee361:20753
+tree  sys.home.main     draft after edit          5020.4 ms 156e9b904edd
+tree  sys.home.main     draft warm                 617.9 ms 156e9b904edd
+tree  sys.home.main     main beside draft          729.5 ms 246fcd16eda5
+tree  sys.home.main     main after commit          741.1 ms 156e9b904edd
+tree  sys.home.main     the older commit           777.6 ms 246fcd16eda5
+tree  sys.home.main     older, after restart      5378.1 ms 246fcd16eda5
+tree  sys.home.main     MiB held, build only       290.0 ms 
+tree  sys.home.main     main, after restart       5112.8 ms 156e9b904edd
+tree  sys.home.main     no such name               521.5 ms 2 lang: no definition named sys.home.mainx
+tree  sys.home.main     no such name               595.3 ms 2 lang: no definition named none.main
+tree  sys.home.main     cells                        0.0 ms cell 1: source, waiting, 270 exits, incarnation 1; 290.0 of 960.0 MiB held
+named sys.home.main     cold                      4062.6 ms 246fcd16eda5
+named sys.home.main     warm                       292.2 ms 246fcd16eda5
+named sys.home.main     warm                       361.3 ms 246fcd16eda5
+named sys.home.main     warm                       342.1 ms 246fcd16eda5
+named sys.home.main     browse after build         440.8 ms 3cfa0339a523:2145
+named sys.home.main     browse again                10.3 ms 3cfa0339a523:2145
+named sys.home.main     browse again                10.1 ms 3cfa0339a523:2145
+named sys.home.main     warm after browse          341.5 ms 246fcd16eda5
+named sys.home.main     list after build           500.6 ms 7f65689ee361:20753
+named sys.home.main     draft after edit          3892.8 ms 156e9b904edd
+named sys.home.main     draft warm                 277.9 ms 156e9b904edd
+named sys.home.main     main beside draft          318.4 ms 246fcd16eda5
+named sys.home.main     main after commit          359.2 ms 156e9b904edd
+named sys.home.main     the older commit           341.5 ms 246fcd16eda5
+named sys.home.main     older, after restart      4002.3 ms 246fcd16eda5
+named sys.home.main     MiB held, build only       234.0 ms 
+named sys.home.main     main, after restart       4184.5 ms 156e9b904edd
+named sys.home.main     no such name                 8.0 ms 2 lang: no definition named sys.home.mainx
+named sys.home.main     no such name                 8.5 ms 2 lang: no definition named none.main
+named sys.home.main     cells                        0.0 ms cell 1: source, waiting, 245 exits, incarnation 1; 234.0 of 960.0 MiB held

@@ -836,9 +836,10 @@ static int source_build(
                               == SHARE_OK
                    ? 0
                    : 2)
-        : draft ? graph_tree_read(g, draft, 0)
-        : graph_where_get(g, q->where, &snapshot)
-            ? graph_tree_read(g, snapshot.root, 0)
+        : draft || graph_where_get(g, q->where, &snapshot)
+            ? q->flags & SOURCE_RUNTIME
+                ? share_named(g, draft ? draft : snapshot.root, native_runtime, 3, &closure)
+                : share_named(g, draft ? draft : snapshot.root, &name, 1, &closure)
             : 2;
     if (private_build && lookup_expired()) {
         diagnostic_size = 0;
