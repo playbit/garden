@@ -2612,10 +2612,15 @@ program's minute is over. While init itself waits for a build that somebody
 asked for on the agent port, the minute waits too.
 
 An agent can ask for a review of a revision that was tested on the branch.
-The request has that revision, the one it shares with Main, the run and a
-message, and never changes. A later request for the branch replaces it.
-The page shows the message with the result, and says when there are newer
-saves. **Review This...** opens a [review](#several-versions-of-one-project)
+The request has that revision, the one it shares with Main, one run and a
+message, and never changes. A later request for the branch replaces it. The
+run is the last at that revision unless the agent names another. The page shows
+the message with the run's result, and says when there are newer saves. It also
+says how many other runs at that revision did not pass and names the last of
+them, among the results that Home still has. Say `tests.edit.main` passed as
+run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
+page shows that one and **Another run at that version did not pass:
+tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds
