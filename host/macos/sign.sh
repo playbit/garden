@@ -52,7 +52,8 @@ cp host/macos/Garden.entitlements "$entitlements"
 "$plist" -c "Add :com.apple.application-identifier string $appID" "$entitlements"
 "$plist" -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"
 "$plist" -c 'Delete :GardenProfile' "$app/Contents/Info.plist" 2>/dev/null || true
-[ -z "$own" ] || "$plist" -c "Add :GardenProfile string $own" "$app/Contents/Info.plist"
+# plutil takes the name as it is. A PlistBuddy command has quoting of its own.
+[ -z "$own" ] || plutil -replace GardenProfile -string "$own" "$app/Contents/Info.plist"
 
 # The CLI first: code nested in a bundle is signed before the bundle, whose
 # signature seals it. The bundle's own is vzrun's, with the virtualization

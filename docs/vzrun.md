@@ -958,34 +958,6 @@ none, whatever the Finder shows for it.
   other Mac makes files of those, which the bundle's seal does not
   know.
 
-### An app with its own profile
-
-A start from the Dock gives an app nothing of the person's environment. An app
-that is to live beside another Garden therefore carries its profile's name,
-as `GardenProfile` in `Info.plist`, which `sign.sh` writes and the signature
-seals. It is a path, whole or from the home folder.
-
-```mermaid
-flowchart LR
-  I["Info.plist, signed<br/>GardenProfile = .garden-personal"] --> V["GardenVM<br/>Dock, open"]
-  I --> C["the bundled garden<br/>a shell, the skill's link"]
-  V -->|starts| A["garden agent"] -->|starts| M["garden mcp"]
-  V --> P["~/.garden-personal"]
-  C --> P
-  A --> P
-  M --> P
-```
-
-To make such an app, after `host/macos/package.sh`:
-
-```sh
-host/macos/sign.sh "$IDENTITY" Garden_Developer_ID.provisionprofile .garden-personal
-ditto _build/release/Garden.app ~/Applications/Garden.app
-```
-
-Keep the same name in every later build of that app: another name is
-another profile, with another disk and another vault.
-
 ```mermaid
 flowchart TD
   S["GardenVM, no arguments,<br/>Resources holds disk.tar.xz"] --> R{"the profile's lock<br/>is another's?"}
@@ -1028,3 +1000,31 @@ stays in the backup and the new disk starts without the person's edits.
 The [update plan](source_plan.md#keeping-personal-work-across-updates)
 separates installing a runner, merging source and choosing a boot root.
 [Compiler qualification](measurements/bundled-compiler.md)
+
+### An app with its own profile
+
+A start from the Dock gives an app nothing of the person's environment. An app
+that is to live beside another Garden therefore carries its profile's name,
+as `GardenProfile` in `Info.plist`, which `sign.sh` writes and the signature
+seals. It is a path, whole or from the home folder.
+
+```mermaid
+flowchart LR
+  I["Info.plist, signed<br/>GardenProfile = .garden-personal"] --> V["GardenVM<br/>Dock, open"]
+  I --> C["the bundled garden<br/>a shell, the skill's link"]
+  V -->|starts| A["garden agent"] -->|starts| M["garden mcp"]
+  V --> P["~/.garden-personal"]
+  C --> P
+  A --> P
+  M --> P
+```
+
+To make such an app, after `host/macos/package.sh`:
+
+```sh
+host/macos/sign.sh "$IDENTITY" Garden_Developer_ID.provisionprofile .garden-personal
+ditto _build/release/Garden.app ~/Applications/Garden.app
+```
+
+Keep the same name in every later build of that app: another name is
+another profile, with another disk and another vault.
