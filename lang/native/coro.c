@@ -1618,7 +1618,8 @@ static void channel_event(const struct sys_event* e) {
                 int64_t h = t->offers[j].h;
                 if (h >= 0 || kind_of(h) != TX)
                     continue;
-                int64_t tx = channel_at(index_of(h))->tx;
+                struct channel* ch = channel_of(h, TX); /* none once it has closed */
+                int64_t         tx = ch ? ch->tx : 0;
                 if (tx && (!e->endpoint || (uint64_t)tx == e->endpoint)) {
                     t->retry = true;
                     ready(t);
