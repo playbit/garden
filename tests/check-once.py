@@ -21,6 +21,22 @@ cat "$2" > /dev/null 2>&1
 """
 
 
+# The tool, but a TERM comes when the program runs and Popen has not returned.
+EARLY = """
+import os, runpy, signal, subprocess, sys
+start = subprocess.Popen._execute_child
+def early(self, *words, **named):
+    start(self, *words, **named)
+    print(self.pid, flush=True)
+    os.kill(os.getpid(), signal.SIGTERM)
+    os.kill(os.getpid(), signal.SIGTERM)
+subprocess.Popen._execute_child = early
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 class Trees:
     """Two directories with the same program and scenario, and one cache."""
 
@@ -34,8 +50,8 @@ class Trees:
             (tree / "scenario").write_text("one")
         self.a, self.b = tmp / "a", tmp / "b"
 
-    def start(self, tree, *words, **env):
-        return subprocess.Popen([sys.executable, "-B", TOOL, "./program", *(words or ("check", "scenario"))], cwd=tree,
+    def start(self, tree, *words, build=os.getpid(), **env):
+        return subprocess.Popen([sys.executable, "-B", TOOL, str(build), "./program", *(words or ("check", "scenario"))], cwd=tree,
                                 env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
     def run(self, tree, *words, status=0, **env):
@@ -52,6 +68,17 @@ class Trees:
         while self.runs() < runs:
             assert time.monotonic() < end, "the program did not start"
             time.sleep(0.01)
+
+
+def gone(pid):
+    end = time.monotonic() + 30
+    try:
+        while time.monotonic() < end:
+            os.kill(pid, 0)
+            time.sleep(0.01)
+    except ProcessLookupError:
+        return
+    raise AssertionError("the program outlived its check")
 
 
 def reused(t):
@@ -113,14 +140,38 @@ def stopped(t):
         pid = int(t.ran.read_text().split()[0])
         t.hold.unlink()
         if end != signal.SIGKILL:
-            try:
-                os.kill(pid, 0)
-                raise AssertionError(f"the program outlived signal {end}")
-            except ProcessLookupError:
-                pass
+            gone(pid)
         second.communicate(timeout=30)
         assert second.returncode == 0 and t.runs() == 2
         shutil.rmtree(t.env["GARDEN_PROGRAM_CACHE"])
+
+
+def canceled(t):
+    """A check ends with its build, whether it runs or waits for another. The
+    shell between the two does not."""
+    builds = [subprocess.Popen(["sleep", "60"]) for _ in range(2)]
+    t.hold.touch()
+    first = t.start(t.a, build=builds[0].pid)
+    t.until(1)
+    second = t.start(t.b, build=builds[1].pid)
+    assert "waits" in second.stderr.readline()
+    for build, check in zip(reversed(builds), (second, first)):
+        assert check.poll() is None
+        build.kill()  # not reaped yet, as by a busy parent
+        check.wait(timeout=30)
+        assert check.returncode == 128 + signal.SIGTERM, check.returncode
+        build.wait()
+    gone(int(t.ran.read_text()))
+    for build in (builds[0].pid, 1):  # gone already
+        t.start(t.a, build=build).wait(timeout=30)
+    early = subprocess.run([sys.executable, "-B", "-c", EARLY, TOOL, str(os.getpid()), "./program", "check", "scenario"], cwd=t.a,
+                           env=t.env, stdout=subprocess.PIPE, text=True, timeout=30)
+    assert early.returncode == 128 + signal.SIGTERM, early.returncode
+    gone(int(early.stdout))
+    t.hold.unlink()
+    t.ran.unlink(missing_ok=True)
+    t.run(t.b)
+    assert t.runs() == 1, "a canceled check left a pass or its lock"
 
 
 def ignored(t):
@@ -151,10 +202,25 @@ def edited(t):
     t.run(t.a)
     t.run(t.b)
     assert t.runs() == 3
+    # Nor does one that changes while its check waits for an equal one.
+    t.hold.touch()
+    first = t.start(t.a, "explore", "scenario")
+    t.until(4)
+    (t.b / "scenario").write_text("two")
+    second = t.start(t.b, "explore", "scenario")
+    assert "waits" in second.stderr.readline()
+    (t.b / "scenario").write_text("three")
+    t.hold.unlink()
+    for process in (first, second):
+        process.communicate(timeout=30)
+        assert process.returncode == 0
+    assert t.runs() == 5, "a pass of the files from before the wait"
 
 
 if __name__ == "__main__":
-    for case in (reused, failed, together, stopped, ignored, edited):
+    for end in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(end, signal.SIG_DFL)  # a script's & ignores some, and a check would too
+    for case in (reused, failed, together, stopped, canceled, ignored, edited):
         with tempfile.TemporaryDirectory() as tmp:
             case(Trees(Path(tmp)))
     print("check-once: ok")
