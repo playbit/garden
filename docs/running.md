@@ -3329,7 +3329,7 @@ permission.
 ### Garden's own tree as a project
 
 After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
-about three minutes and 1 GB of disk. It installs Garden as above and
+about four minutes and 1 GB of disk. It installs Garden as above and
 [imports](home.md#agents-in-a-projects-branch) the tracked files of `HEAD`
 with `garden project import`. Before that a link, an empty folder and `.git`
 must each be refused by name, with no project made. Two branches then change
@@ -3339,9 +3339,15 @@ compared with the Mac's files byte for byte. A revision from before a later
 save must still come back exactly, and one of another branch must be refused.
 The test prints [how long each step took](measurements/project-import.md).
 
+[A review](home.md#several-versions-of-one-project) then puts each branch into
+Main, [with its times](measurements/project-review-tree.md). The second has to
+settle the document that both changed. Main, exported through a new branch,
+must have what the two reviews decided.
+
 Two small projects are then built. One has the shape of Garden's tree
 ([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
-beside its program. A project of notes alone goes through a review. At the end
+beside its program. The first then goes through a review of a definition, an
+asset and a document. A project of notes alone goes through a review. At the end
 two imports into one project start together, and Main must show the files of
 one of them alone.
 

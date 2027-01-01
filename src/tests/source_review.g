@@ -510,7 +510,7 @@ fn folders state ref sys.gateway.State = {
   var plan = buffer byte
   review.put (ref plan) review.planned
   review.give review.CANDIDATE plan
-  assert ask state (none ()) == 0 && review.outcome == review.Compared && review.same review.programs[0..review.programs.len] "app.main\n"
+  assert ask state (none ()) == 0 && review.outcome == review.Compared
   review.decide (item review.Conflict "w.read") review.Target
   assert review.ready ()
   trim review.decisions

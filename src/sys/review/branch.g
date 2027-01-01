@@ -179,36 +179,56 @@ fn has c ref std.fs.Session, all str, part str -> std.fs.Status, bool = {
   return status, same both part
 }
 
+-- Sets that were replaced leave their bytes behind. Past this, view reads all
+-- of its sets again.
+const ROOM int = 2 * project.BYTES
+
+-- The shared revision that top was read from.
+global rooted Hash
+
 -- Give sys.review a target, a source and what they share, and checked too
 -- when judging. Everything is read here, so an input that is missing or has
 -- two versions of a file stops a review before the candidate changes. In a
 -- join after the first, mine, the candidate is what takes something in.
--- Every join is judged against the candidate that the first one read.
+-- A set that is this revision already is not read again.
 fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine bool, judging bool -> std.fs.Status = {
   use std.fs
-  let joins = judging && loaded > 0 && sets[CANDIDATE].present
-  if !joins then reset ()
+  forget ()
+  comparison = 0
+  let later = judging && loaded > 0
+  if revisions.len > ROOM then {
+    for side in 0..4 { drop side }
+    trim revisions
+  }
+  if !judging then drop CANDIDATE
   let known, base = fs.common c target source
   if known != fs.Ok then return stop "base" known
   if base.len <= 8 then return stop "base" fs.Missing
   for i in 0..4 {
-    if i > SOURCE && (!judging || joins) then break
+    if i > SOURCE && !judging then break
     let side = if i == TARGET && mine then CANDIDATE else if i == SOURCE && !same source (record.bytes record.current.source) then TARGET else i
     let what = if side == BASE then "base" else if side == TARGET then "target" else if side == SOURCE then "source" else "candidate"
     var bytes = buffer byte
     if i == BASE then put (ref bytes) base else if i == TARGET then put (ref bytes) target else if i == SOURCE then put (ref bytes) source else put (ref bytes) checked
+    let name = sha256 bytes
+    if same origins[i] name && (i != BASE || later || same rooted name) then continue
     let pinned = pin c bytes
     if pinned != fs.Ok then return stop what pinned
-    let status, grant = fs.exact root (sha256 bytes)
+    let status, grant = fs.exact root name
     if status != fs.Ok then return stop what status
     var s = try grant
     stopped_in = side
-    if i == BASE && !joins then {
-      for b in project.root s { push top b }
-      if top.len > 0 then push top 47
+    if i == BASE && !later then {
+      var folder = project.root s
+      if folder.len > 0 then push folder 47
+      if !same folder top then reset ()
+      trim top
+      for b in folder { push top b }
+      rooted = name
     }
     let read = project.read s i
     if read != fs.Ok then return read
+    origins[i] = name
   }
   fs.Ok
 }
@@ -398,6 +418,7 @@ fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
     drop TARGET
     sets[TARGET] = sets[CANDIDATE]
     sets[CANDIDATE] = Span { }
+    origins[CANDIDATE] = arr 32 byte
   }
   planning = if planning == Other then This else if planning == This then Merge else Over
   fs.Ok

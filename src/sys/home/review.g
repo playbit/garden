@@ -449,7 +449,7 @@ fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   } else if k == u32 review.FromSource then {
     data.add128 (ref out) "Changed in "
     data.add128 (ref out) theirs
-  } else data.add128 (ref out) (if k == u32 review.OnBoth then "The same change in both" else if k == u32 review.Conflict || k == u32 review.Whole then "Changed differently in both" else if k == u32 review.Competing then "Both added this name" else if k == u32 review.Rebound then "Now means something else" else if k == u32 review.Unread then (if row[0].whole then "Not all of this could be checked" else "The result has an error") else "Moved")
+  } else data.add128 (ref out) (if k == u32 review.OnBoth then "The same change in both" else if k == u32 review.Conflict || k == u32 review.Whole then "Changed differently in both" else if k == u32 review.Competing then "Both added this name" else if k == u32 review.Rebound then "Now means something else" else if k == u32 review.Unread then if row[0].whole then "Not all of it could be checked" else "It has an error" else "Moved")
   out
 }
 
@@ -474,6 +474,7 @@ fn item i int, into str, branch str, w int = {
     var name = buffer 160 byte
     for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
     if row.header then for b in ", its comments" { push name b }
+    if row.kind == u32 review.Unread then for b in "The result" { push name b }
     if line 1 (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) name (says rows[i..i + 1] into branch) open then {
       job.picked = if open then -1 else i
       ui.again ()
@@ -490,9 +491,9 @@ fn item i int, into str, branch str, w int = {
       choice 4 "Keep Result" "" worker.Accept i
     }
     if row.kind == u32 review.Unread then {
-      if row.whole then ui.para "Some version is not complete as G, so each file was compared as a whole. This is what is missing or wrong:" look.colors.text
+      if row.whole then ui.para "Some version cannot be read as G, so each file was compared as a whole. This is why:" look.colors.text
       ui.para (part row.pieces[review.CANDIDATE]) look.colors.text
-      if answers then ui.para (if row.whole then "Keep the result if that is as it should be, as when a build makes a file. Or correct it in its file below." else "Correct it in its file below, or keep the result with this error.") look.colors.quiet
+      if answers then ui.para "Correct it in its file below. Or keep the result as it is, for example when a build makes what is missing." look.colors.quiet
       return
     }
     ui.box { row = true, w = ui.FILL, gap = 8 } {

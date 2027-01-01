@@ -37,20 +37,32 @@ fn ask p ref Port, message str -> int = {
   if collect p then status else FAILED
 }
 
+type Replied = rec digest sys.review.Hash, status int
+
+global replied opt Replied
+
 -- Have Source compare the sets in sys.review. False when the answer never
 -- came, and otherwise its outcome says what came of it. A side without G is
--- compared by file, whatever Source said.
+-- compared by file, whatever Source said. The same question as the last time
+-- has the answer that sys.review still holds.
 fn compare p ref Port, picks sys.review.Picks -> bool = {
   use sys.review
   let text = review.request picks
   let digest = sha256 text
+  if let r = replied then if review.same r.digest digest then {
+    review.compared digest r.status
+    return true
+  }
+  replied = None
   var sent = 0
   loop {
     let status = ask p (std.gateway.review text digest sent)
     sent = std.gateway.next sent text.len
     if sent == text.len then {
       review.compared digest status
-      return review.outcome != review.Unavailable && review.outcome != review.Failed
+      if review.outcome == review.Unavailable || review.outcome == review.Failed then return false
+      replied = Some Replied { digest, status }
+      return true
     }
     if status != std.gateway.SOURCE_CONTINUE then return false
   }

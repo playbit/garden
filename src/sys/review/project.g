@@ -27,6 +27,7 @@ global above buffer PATHS byte
 
 -- All that a project can keep.
 const MOST int = 16384
+
 const PATHS int = 1024
 
 -- The files go to Source, which takes this much: SOURCE_IMPORT_MAX in
@@ -105,7 +106,7 @@ fn listed wanted str -> int = {
 fn held n int -> int = {
   for side in 0..4 {
     let i = seek side (path n)
-    if i >= 0 && sys.review.entries[i].file == entries[n].file && std.fs.same sys.review.entries[i].revision entries[n].revision then return i
+    if i >= 0 && review.entries[i].file == entries[n].file && std.fs.same review.entries[i].revision entries[n].revision then return i
   }
   -1
 }
@@ -235,7 +236,7 @@ fn read s ref std.fs.Session, side int -> std.fs.Status = {
   release side
   let status = walk s "" Comparing
   if status != fs.Ok then return status
-  let start = sys.review.entries.len
+  let start = review.entries.len
   var size = 0
   for n in order {
     let e = entries[n]
@@ -244,8 +245,8 @@ fn read s ref std.fs.Session, side int -> std.fs.Status = {
     if e.size < 0 || size > BYTES then return stop n fs.Full
     let known = held n
     if known >= 0 then {
-      let one = sys.review.entries[known]
-      push sys.review.entries one
+      let one = review.entries[known]
+      push review.entries one
       continue
     }
     var bytes = buffer byte
@@ -255,9 +256,9 @@ fn read s ref std.fs.Session, side int -> std.fs.Status = {
       if file.status == fs.Ok then { let _ = fs.close s file.file 0 { } }
       if got != fs.Ok then return stop n got
     } else put (ref bytes) e.digest
-    push sys.review.entries sys.review.Entry { piece (ref revisions) (path n), piece (ref revisions) bytes, e.file, e.revision, e.blob }
+    push review.entries review.Entry { piece (ref revisions) (path n), piece (ref revisions) bytes, e.file, e.revision, e.blob }
   }
-  sets[side] = Span { true, start, sys.review.entries.len }
+  sets[side] = Span { true, start, review.entries.len }
   fs.Ok
 }
 
@@ -414,11 +415,12 @@ fn named s ref std.fs.Session, path str -> int = {
 }
 
 -- Make a candidate hold the set of sys.review that was planned for it. It
--- starts from both, the target and the source together, so a file that only one side changed is there
--- already and one that both changed has two versions until it is saved. A
--- save that both lacks and that is not the plan's is a person's. That file
--- stays, and stops the plan with Conflict where it has another version
--- too. Writing the same plan again finishes one that was interrupted.
+-- starts from both, the target and the source together, so a file that only
+-- one side changed is there already and one that both changed has two
+-- versions until it is saved. A save that both lacks and that is not the
+-- plan's is a person's. That file stays, and stops the plan with Conflict
+-- where it has another version too. Writing the same plan again finishes one
+-- that was interrupted.
 --
 -- A name that has another file than in both, or none, is a person's work,
 -- as after a rename. Two files that the sides gave one name have a name
@@ -438,9 +440,9 @@ fn write s ref std.fs.Session, both ref std.fs.Session, root ref std.fs.Root -> 
     var path = buffer byte
     var id = 0
     var seen = fs.any ()
-    var want = sys.review.Entry { }
+    var want = review.Entry { }
     if next < plan.end then {
-      want = sys.review.entries[next]
+      want = review.entries[next]
       next = next + 1
       put (ref path) revisions[want.path.start..want.path.end]
       let here = listed path

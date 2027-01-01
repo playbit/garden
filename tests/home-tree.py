@@ -280,30 +280,34 @@ def apart(d, source, scratch, base):
 
 def reviewed(d, source, scratch):
     """Both branches go into Main, one after the other. A build makes
-    sys.platform, which Git does not track, so Source can check no version of
-    this tree. Files are compared whole, and a person keeps the result."""
-    def begin(branch, questions):
-        agents.page(d, branch)
+    sys.platform, which Git does not track, so each result has an error that a
+    person keeps."""
+    def begin(branch, questions, *names):
+        d.outline("Weather")
+        d.see(f'"Weather"[\\s\\S]*"Main"[\\s\\S]*"{branch}"')
+        d.click(branch)
+        d.see(f'"Weather   /   {branch}"')
         d.click("Review...")
         timed("Compared", lambda: d.see(f'"Weather   /   Review of {branch}"[\\s\\S]*"{questions}"', 120))
         d.shot("review-" + branch)
+        tree = d("tree")
+        for name in names:
+            assert f'"{name}"' in tree, (name, tree)
 
     def finish():
-        d.see('"[^"]*platform')
-        timed("Answered", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
+        d.see('"E007 [^"]*platform')
+        timed("Kept the result", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
         timed("Finished", lambda: (d.click("Finish Review"), d.see('"Main has this result[^"]*"', 60)))
 
-    begin("Evening", "One question is open.")
-    tree = d("tree")
-    assert tree.count('"Changed in Evening"') == 3 and all(f'"{path}"' in tree for path in (SOURCE, ASSET, DOC)), tree
+    begin("Evening", "One question is open.", SOURCE + ", its comments", ASSET, DOC)
+    assert d("tree").count('"Changed in Evening"') == 3
     finish()
-    begin("Night", "3 questions are open.")
-    timed("Gave a file to Night", lambda: (d.click("Use Night"), d.see('"2 questions are open."', 60)))
-    timed("Gave a file to Main", lambda: (d.click("Use Main"), d.see('"One question is open."', 60)))
+    begin("Night", "2 questions are open.", "Changed differently in both", DOC)
+    timed("Took a file from Night", lambda: (d.click("Use Night"), d.see('"One question is open."', 120)))
     finish()
     out = scratch / "out"
     export(d, branch(d, "Morning"), out)
-    expect(source, out, {SOURCE: lambda t: t + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: "Two.\n" + t})
+    expect(source, out, {SOURCE: lambda t: "-- Two.\n" + t + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: "Two.\n" + t})
     print("Main has what two reviews decided, byte for byte", flush=True)
 
 

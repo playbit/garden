@@ -341,8 +341,25 @@ review reports both again. A decision for one side of a conflict or a
 whole file stands once the candidate has that side's text, unless both
 sides have the same text. Compiling or running a candidate settles
 nothing. A candidate with errors, or text that is not G, stays editable.
-[sys.review](../src/sys/review.g) compares files that Source does not
-read by their whole bytes.
+Its error is a question of its own, which a person can answer for exactly
+the files that the candidate has. That is how a project can be reviewed whose
+build makes some of its G, as [Garden's own](home.md#several-versions-of-one-project) does.
+
+Source gets the G files and `bindings` of the folder that has `bindings`,
+`src` or the whole project, and the names of the other files there that a
+constant uses. [sys.review](../src/sys/review.g) compares everything else by
+the SHA-256 of its bytes. The four revisions of one review are mostly the same
+files. The filesystem says so by file and revision, so each text is read
+once, held once and sent to Source once.
+
+```mermaid
+flowchart LR
+  B["Base<br/>3,715 files"] -->|"G under src"| R["Texts read"]
+  T["Target"] -->|"only files with another revision"| R
+  C["Source and candidate"] -->|"only files with another revision"| R
+  B & T & C -->|"SHA-256 of each other file"| W["Compared whole"]
+  R -->|"base in full, then what differs"| S["Source"]
+```
 
 **What follows from an edit** is told apart from the edit. Ben changes
 `ACCENT`. Nobody edits `HIGHLIGHT`, and it changes color too. Anna writes
@@ -452,11 +469,10 @@ flowchart LR
   input or file, and `sys.review.branch.stopped_in` the side to settle the
   file on. Nothing joins the candidate then.
 - **Merging the same revision again** finds that the target has it.
-- **The result can run first.** `branch.whole` is the candidate as it was
-  read for judging, artwork included. Home
-  [starts a preview](m6.md#running-files-that-home-sends) from those bytes,
-  so a later save changes neither what is judged nor what runs, until the
-  next `look`. Running settles nothing and leaves Main alone. Source names
+- **The result can run first.** Home
+  [starts a preview](m6.md#running-files-that-home-sends) from one exact
+  revision of the candidate, as of any other branch, so a later save does not
+  change what runs. Running settles nothing and leaves Main alone. Source names
   the candidate's programs that a window can run in `sys.review.programs`.
 
 Two computers that are apart when each starts the project's first review

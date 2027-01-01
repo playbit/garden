@@ -82,6 +82,10 @@ global entries buffer Entry
 -- Each is a part of entries, in the order of the paths.
 global sets arr 4 Span
 
+-- The revision of a project that each set is, by the digest of its name, or
+-- zero when the set came from elsewhere.
+global origins arr 4 Hash
+
 -- The folder that the G source is in, with a slash, or nothing. Source reads
 -- what is there and knows it by the rest of its path. A review has one, which
 -- view takes from the revision that both sides share.
@@ -144,6 +148,7 @@ fn reset = {
   trim entries
   trim top
   sets = arr 4 Span
+  origins = arr 4 Hash
   comparison = 0
 }
 
@@ -174,6 +179,7 @@ fn drop side int = {
   let old = sets[side]
   if !old.present then return
   sets[side] = Span { }
+  origins[side] = arr 32 byte
   var moving = buffer Entry
   for e in entries { push moving e }
   trim entries
