@@ -4,9 +4,14 @@ E007 lib.start:1 Unresolved made.NUMBER (pending)
 E007 lib.start:1 Unresolved made.PLACE (pending)
 E007 lib.Item:0 Unresolved made.Place (pending)
 E007 lib.both:1 Unresolved made.NUMBER (pending)
+E007 lib.Place:0 Unresolved made.Place (pending)
+E007 lib.take:0 Unresolved made.Place (pending)
 E008 lib.text:1 Type expected int, got str
 E008 lib.each:1 Type expected int, got str
 E008 lib.no_source:1 Type sourceof takes the name of a function or type
+E038 lib.unused:3 Unused i
+E038 lib.unused:1 Unused a
+E038 lib.unused:2 Unused b
 E022 lib.holds:2 Shrunk kept under v, by forget
 E022 b.main:2 Shrunk left under v
 $ fmt

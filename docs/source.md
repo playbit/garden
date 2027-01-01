@@ -1029,8 +1029,9 @@ reply object, waiting for each `PART` to be taken before reuse. See
   checks. Section 12 covers definitions no program reaches. An error, an
   unresolved name included, holds back only what reaches it. Each
   definition's errors are said once, by the first pass that finds any. So
-  another error in that definition, or a later pass's in what reaches it,
-  can appear once the first is gone.
+  another error in that definition, or one in what uses it, can appear once
+  the first is gone. In a tree with a name defined twice, so can any that the
+  first pass does not look for.
 - **Where an operation reads** is a session by its name, a ref by its
   name, which is its head, or a commit by the 64 digits of its hash. A
   session never has a ref's name, so a name is one or the other.

@@ -41,3 +41,29 @@ fn holds = {
 
 fn source = print (sourceof size)[0]
 fn no_source = print (sourceof 1)[0]
+
+-- What calls a function whose types failed can look wrong only because of
+-- that, so its errors wait, also the last one, which is its own.
+type Place = made.Place
+
+fn take n u64, m opt int -> made.Place = {
+  print n
+  assert m == None
+}
+
+fn gen v T, f (fn T -> int) -> int = f v
+
+fn calls -> int = {
+  let a = take 0xffffffffffffffff None
+  print (gen a { v => 1 })
+  size true
+}
+
+type Map = rec mem Place, v view byte in mem
+
+-- One unused local hides no other.
+fn unused = {
+  let a = 1
+  let b = 2
+  for i in 0..2 { }
+}

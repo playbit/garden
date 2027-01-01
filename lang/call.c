@@ -443,6 +443,7 @@ static uint32_t call_fn(
     struct checker* ck, uint32_t n, uint32_t d, uint32_t args, uint32_t expected, int start) {
     uint32_t sig = fn_sig(ck, d);
     if (sig == TY_ERR) {
+        said_elsewhere(ck); /* the arguments have no types to meet */
         for (uint32_t a = args; a != 0; a = at(ck, a)->next) {
             if (at(ck, a)->kind != N_BLOCK) {
                 check_expr(ck, a, 0, 0, NULL);

@@ -145,6 +145,7 @@ uint32_t type_of_def(struct checker* ck, uint32_t d) {
     }
     uint32_t s = ck->defs[d].type;
     if (s == 0 || s == TY_ERR) {
+        said_elsewhere(ck);
         return TY_ERR;
     }
     if (ck->structural) {

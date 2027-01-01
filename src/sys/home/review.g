@@ -496,7 +496,7 @@ fn item i int, into str, branch str, w int = {
       if row.whole then ui.para (if none then "Some version has no G where the others have it, so each file was compared as a whole." else "Some version cannot be read as G, so each file was compared as a whole. This is why:") look.colors.text
       if !none then {
         ui.para (part why) look.colors.text
-        ui.para (if why.cut then "Only the beginning is shown." else "There can be more in the definitions named here, and in what uses them.") look.colors.quiet
+        ui.para (if why.cut then "Only the beginning is shown." else "There can be more, for example in the definitions named here and in what uses them.") look.colors.quiet
       }
       if answers then ui.para "Correct it in its file below. Or keep the result as it is, for example when a build makes what is missing." look.colors.quiet
       return

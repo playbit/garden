@@ -349,9 +349,11 @@ struct checker {
  * pass that finds one in it. Later passes count more, and print none. */
 enum said {
     SAID_NOTHING,
-    SAID_ELSEWHERE, /* nothing, but it uses what has an error (said_elsewhere) */
+    SAID_UNUSED, /* only that locals are unused, which puts nothing else in doubt */
     SAID_NOW,
-    SAID_BEFORE
+    /* From here on nothing more is said of it in this check: */
+    SAID_ELSEWHERE, /* it met what failed in another, so an error can be that one's */
+    SAID_BEFORE,    /* an earlier pass or use said its errors */
 };
 
 /* ---- lang/check.c ----------------------------------------------------- */
@@ -384,11 +386,9 @@ void check_structural(struct checker* ck);
  * <kind> <details>. */
 void check_error(struct checker* ck, int code, const char* kind, const char* fmt, ...);
 
-/* In the tree's check: the definition being checked met a type that failed,
- * its own or another's. Whether one did, or an error was said in it, so that
- * a local without a use, or a number that only lacks a type, proves nothing. */
+/* In the tree's check: the definition being checked met what failed in
+ * another. Its errors wait until that one is gone. */
 void said_elsewhere(struct checker* ck);
-bool said_unsure(const struct checker* ck);
 
 /* E007 for a name that resolves to nothing, with what it waits for at the
  * end of its details (lang.md 5): "(pending)" when a definition of the

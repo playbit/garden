@@ -18,14 +18,16 @@ time, each on a new disk.
 
 A tree without errors costs what it did. `lang check src` took 7.2–7.4 s of CPU
 before and after, two runs each. The same tree without `sys.platform` took
-7.5 s. The most seen was 18.2 s, with an error in `std.ui.box`, which most of
-Home reaches. All of those programs are then held back, and the definitions
-that only they reached are checked one at a time.
+7.2–7.5 s. An error that more definitions reach holds back more programs, and
+what only those reached is then checked from fewer, smaller roots. With one in
+`std.ui.box`, which most of Home reaches, it took 7.9 s, and with one in the
+prelude's `printflush` 11.8 s, one run each.
 
 Memory was measured on main at `82adc8abd`, which has the
 [source limits doubled](source-limits-doubled.md), with this change. When it
 answers, the review's cell can still create a Memory object of 110 MiB, in both
-reviews. Without this change it was 122–124 MiB, on another Mac.
+reviews. Without this change it was 122–124 MiB, on another Mac. The table of
+what refers to what came later. It takes about 1.5 MB more with this tree.
 
 ## Setup
 

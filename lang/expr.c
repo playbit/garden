@@ -339,14 +339,10 @@ static uint32_t check_literal(struct checker* ck, uint32_t n, uint32_t expected,
         return TY_ERR;
     }
     uint64_t mag = 0;
-    bool     guessed = t == 0;
-    if (guessed) {
+    if (t == 0) {
         t = TY_INT;
     }
     if (!tok_u64(ck->u, e->tok, &mag) || !int_fits(type_scalar(ck, t), negative, mag)) {
-        if (guessed && said_unsure(ck)) {
-            return TY_ERR;
-        }
         char buf[TYPE_STR_MAX];
         check_error(
             ck,

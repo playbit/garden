@@ -2309,9 +2309,10 @@ computer that has the project. Home keeps only what is on screen.
   shown. An edit since then asks again.
 - **Changes that need no answer** are already in the result.
 - **What Source could not check** is a question too. It has the compiler's
-  errors, also those beside a name that is missing. Only the definitions they
-  name, and what uses those, can have more. **Keep Result** takes exactly the
-  files that the result has then, and a later save asks again. When a version cannot even be read as G, no
+  errors, also those beside a name that is missing. The definitions they
+  name, and what uses those, can have more. So can others when a name is
+  defined twice. **Keep Result** takes exactly the files that the result has
+  then, and a later save asks again. When a version cannot even be read as G, no
   definitions can be compared. The review then goes file by file and says so.
 - **The result** is a branch. Its files open, run and save like those of
   any other version. A save there is judged again by itself.
