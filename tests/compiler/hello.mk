@@ -3,6 +3,12 @@
 $(B)/native/suite/%.control.o: $(B)/native/suite/%.control.c tests/compiler/hello.mk Makefile
 	@$(APP_CC) -c $< -o $@
 
+# The same Hello through C.
+$(B)/native/control.o: $(APP_LANG) $(SRC_TREE) tests/compiler/hello.mk Makefile
+	@mkdir -p $(@D)
+	@$(APP_LANG) build src tests.hello.main > $(@:.o=.c)
+	@$(APP_CC) -c $(@:.o=.c) -o $@
+
 $(B)/native/observe.o: tests/compiler/observe.c tests/compiler/hello.mk Makefile cell/cell.h cell/sys.h cell/task.h
 	@mkdir -p $(@D)
 	@$(APP_CC) -c $< -o $@

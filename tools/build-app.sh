@@ -13,10 +13,11 @@
 # With GARDEN_BUILD=_build/web it builds for make's web target, from that
 # directory's record and into it (Makefile, TARGET).
 #
-# It runs what the whole build runs for that binary: for a program the app
-# language's compiler, then the C compiler, the link with the cell runtime
-# and llvm-objcopy. A repository C build refreshes its binary leaf. The
-# script prints the binary's path. With what, it reads from
+# It runs what the whole build runs for that binary: for a program
+# tools/programs.py, which compiles it in a VM unless the binary there is
+# already of that source, and for a C cell the C compiler, the link with the
+# cell runtime and llvm-objcopy. A repository C build refreshes its binary
+# leaf. The script prints the binary's path. With what, it reads from
 # _build/app.env, which make writes (Makefile, "the record"): no flag is
 # written here. The repository build supplies the compiler and runtime.
 # The script requires a fresh build record when the Makefile, compiler
@@ -78,38 +79,6 @@ program_paths() {
     }'
 }
 
-# A boot of a program needs the ones it can start too (tools/selection.py).
-# Build those that are missing, are another version's or were linked before
-# the compiler or runtime there is now, which their code hash does not say.
-build_children() {
-  PATHS=$paths python3 - "$b" "$binary" "$APP_BACKEND" "$APP_LANG" $APP_OBJS cell/cell.ld <<'PYTHON'
-from pathlib import Path
-import os
-import subprocess
-import sys
-
-build, root, *inputs = map(Path, sys.argv[1:])
-since = max(path.stat().st_mtime_ns for path in inputs)
-paths = dict(line.split() for line in os.environ["PATHS"].splitlines())
-todo = [root]
-for binary in todo:
-    for line in binary.with_suffix(".deps").read_text().splitlines()[1:]:
-        kind, code, name = line.split()
-        if kind != "prog" or name not in paths:
-            continue
-        child = build / paths[name]
-        # The program's code hash in its trailer (struct sys_program, cell/sys.h).
-        if (not child.is_file() or not child.with_suffix(".deps").is_file()
-                or child.stat().st_mtime_ns < since
-                or child.read_bytes()[-132:-100].hex() != code):
-            made = subprocess.run(["tools/build-app.sh", name], stdout=subprocess.DEVNULL)
-            if made.returncode:
-                sys.exit(f"tools/build-app.sh: {name}, which {root} can start, does not build")
-        if child not in todo:
-            todo.append(child)
-PYTHON
-}
-
 if [ "$#" -eq 3 ] && [ "$1" = --list ]; then
   program_paths "$2" "$3"
   exit 0
@@ -159,12 +128,12 @@ since=$b/app.since
 . "./$record"
 [ -x "$APP_BACKEND" ] || die "no $APP_BACKEND: run make"
 tree=$APP_SRC
-work=$b
-for tool in "${APP_CC%% *}" "$APP_NM" "$APP_OBJCOPY"; do
-  command -v "$tool" > /dev/null || die "$tool not found (AGENTS.md section 5: brew install llvm lld)"
-done
 if [ -n "$program" ]; then
   [ -x "$APP_LANG" ] || die "no $APP_LANG, the app language's compiler: run make once"
+else
+  for tool in "${APP_CC%% *}" "$APP_NM" "$APP_OBJCOPY"; do
+    command -v "$tool" > /dev/null || die "$tool not found (AGENTS.md section 5: brew install llvm lld)"
+  done
 fi
 for object in $APP_OBJS; do
   [ -f "$object" ] || die "no $object, of the cell runtime: run make once"
@@ -212,41 +181,25 @@ if [ -n "$program" ]; then
     die "$program: $ns has no function main"
   fi
   binary=$b/$path
+  # Make checks this binary again: a source put back later with its old time
+  # would not tell it to. The check costs lang's reading, not a compile.
+  rm -f "$b/src.programs" "$b/tests.programs"
+  # A boot of it needs the programs it can start too (tools/selection.py).
+  printf '%s\n' "$paths" | python3 -B tools/programs.py --build "$b" --tree "$tree" --children "$program=$path" >&2
+  echo "$binary"
+  exit 0
 fi
 
-tmp="$(mktemp -d "$work/build-app.XXXXXX")"
+tmp="$(mktemp -d "$b/build-app.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
-
-if [ -n "$program" ]; then
-  source=$tmp/$name.g.c
-  "$APP_LANG" build "$tree" "$program" "$tmp/app.deps" > "$source"
-fi
 "$APP_BACKEND" --direct "$record" "$source" "$tmp"
 mkdir -p "${binary%/*}"
-if [ -z "$program" ]; then
-  python3 tools/c-entries.py --one "$b/c-entries.ok" "$tmp/app.bin" "$binary"
-else
-  # Serialize the two renames across concurrent builds of the same app.
-  python3 - "$tmp" "$binary" <<'PYTHON'
-from fcntl import flock, LOCK_EX
-from pathlib import Path
-import os
-import sys
-
-work, target = map(Path, sys.argv[1:])
-directory = os.open(target.parent, os.O_RDONLY)
-flock(directory, LOCK_EX)
-(work / "app.deps").replace(target.with_suffix(".deps"))
-(work / "app.bin").replace(target)
-os.close(directory)
-PYTHON
-fi
+python3 tools/c-entries.py --one "$b/c-entries.ok" "$tmp/app.bin" "$binary"
 # The whole build made this binary from an executable it keeps, and takes
 # a binary newer than that for done. This binary is newer and may be of a
-# source that is put back later with the C it gives unchanged, which make
-# would not see: without the executable make links and copies again.
+# source that is put back later with the object it gives unchanged, which
+# make would not see: without the executable make links and copies again.
 elf=$b/elf_app/${binary#"$b"/}
 rm -f "${elf%.bin}.elf"
-[ -z "$program" ] || build_children
 echo "$binary"

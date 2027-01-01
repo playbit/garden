@@ -1,0 +1,16 @@
+# Another device takes the file at the place away and puts it back, and this
+# one hears of each. A file beside it doesn't matter.
+0 look Main r0
+0 fork Anna r0
+0 save Anna a 2
+0 hold s0 Anna
+0 await s0 b
+0 save Anna e 4
+0 arrive s0 7
+1 sync 0 0
+0 await s0 a
+1 move Anna a c
+0 sync 1 0
+1 move Anna c a
+0 sync 1 0
+0 arrive s0 7

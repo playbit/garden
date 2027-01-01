@@ -138,7 +138,7 @@ inspect the slot result to detect that error.
 | 42 | `ASSETS_BIND` | Instance, WRITE; a blob table with WRITE and no other capability | appends Spaces, the image's catalog, init's own frozen catalog with exclusive READ and DELEGATE and no bindings, and buffered, binder-owned pager SEND endpoints to the table, up to 60; Bedrock holds them while it lives, and the share that takes the frozen table pays one object for each | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 | 43 | `ASSET_OPEN` | a blob table, READ | a READ handle to a bound catalog or Space | [Executables with blob constants](source-build.md#executables-with-blob-constants) |
 | 44 | `ASSET_PAGE` | fault slot and a pager bound to the running cell's asset table | requests a block-aligned byte offset and parks for a verified read-only Space | [First touch](file_system.md#first-touch-of-a-public-range) |
-| 48 | `PROGRAM_IMAGE` | init's Instance, WRITE | looks up a live image by exact identity or checks and holds frozen bytes and assets | [Executable lifetime](system.md#executable-lifetime) |
+| 48 | `PROGRAM_IMAGE` | init's Instance, WRITE | looks up a live image by exact identity or checks and holds frozen bytes, assets and the runtime artifact the bytes name | [Executable lifetime](system.md#executable-lifetime) |
 | 49 | `PROGRAM_SELECT` | init's Instance, WRITE | verifies the table of Images and direct indexes and returns a Program for entry zero | [Executable lifetime](system.md#executable-lifetime) |
 
 ## 3) Errors

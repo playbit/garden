@@ -201,7 +201,8 @@ Each is a change of its own with its own review.
    middle wins as often as chance says. **Not done:** a review by a human cryptographer.
 3. **Pair in Home. Done**, between two Gardens on one Mac with `garden link`.
    [`tests/home-link.py`](running.md#projects-shared-between-two-gardens) has the story,
-   with Carol linked instead of Ben, a **They Don't** and a lost disk.
+   with Carol linked instead of Ben, a **They Don't** and a lost disk. Without Carol it
+   also passes [on two Macs](running.md#projects-shared-between-two-macs) over a cable.
 4. **Nearby.** Bonjour and TCP in Garden.app. **Accept** the opening story with two
    signed apps, no accounts and no internet. Repeat with the permission refused,
    after sleep, and on another network. The

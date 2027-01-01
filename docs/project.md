@@ -384,7 +384,9 @@ catalog starts use it, so rolling back a system root restores its runtime
 offline. A [direct app start](running.md#replace-one-cells-runtime) can
 select a different runtime by the digest at `SYS_BINARY_RUNTIME`. Init
 reads the exact artifact from the byte cache and holds it frozen across
-the check, retirement of the old cell and start of the new one.
+the check, retirement of the old cell and start of the new one. Each
+[selected program](system.md#executable-lifetime) runs on the artifact its
+own Image holds, or on Bedrock's when it was linked against that.
 
 ```mermaid
 flowchart LR
@@ -660,13 +662,12 @@ beyond the clone rights decision remains open.
     its instance today (docs/source.md 4, sessions). Which edits stay
     private and which become public remains open.
 - **What does G still need?** New apps use [G](lang.md). Garden already
-  [builds them locally](source-build.md) through C. A language that can
+  [builds them locally](source-build.md) to machine code. A language that can
   produce a flat freestanding aarch64 binary against the cell ABI can
   also target Garden. Which operations need new language support to
   implement the whole system in G? The
   [QUIC release qualification](sharing_plan.md#quic-release-qualification)
-  exercises a move to G against an independent peer. When G should
-  emit machine code directly is a separate question.
+  exercises a move to G against an independent peer.
 - **Placement and movement.** Each cell runs in one single-threaded Linux
   task. Moving running cells between hosts requires a portable snapshot and
   a placement lease. [Movement invariants](concurrency.md) ·

@@ -4,8 +4,8 @@ Run after gmake native-seed.
 First the cache alone: damage, eviction, publishers at once and publishers
 that are killed. Then small programs through the compiler VM: a second tree, a
 renamed type, sourceof, a changed compiler, bad entries, an edit during the
-build and two builds at once. Every shared program is compared with one built
-without the cache. --host leaves the VM out.
+build, a VM that is kept and two builds at once. Every shared program is
+compared with one built without the cache. --host leaves the VM out.
 """
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -437,17 +437,41 @@ def shared(tmp):
     assert one.said.count("E001 shared.WORD") == 1 and "3 of 3 programs were not built" in one.said, one.said
     one.write("shared", 'const WORD str = "x"\n')
 
-    # A cache that cannot be written, or that goes away, fails no build.
-    one.forget()
-    os.chmod(cache.path, 0o500)
-    one.write("plain", text % "closed")
-    one.write("note", NOTE % "Closed.")
-    assert one.build() == 2 and one.build() == 0
-    os.chmod(cache.path, 0o700)
-    one.write("plain", text % "deleted")
-    one.write("note", NOTE % "Deleted.")
-    assert one.build(during=lambda: shutil.rmtree(cache.path)) == 2 and one.build() == 0
+    # A cache that cannot be written, or that goes away, fails no build. Nor
+    # does the record of a kept VM, which would be there.
+    for keep in ("0", "1"):
+        os.environ["GARDEN_KEEP_COMPILER"] = keep
+        Cache.open()
+        one.forget()
+        os.chmod(cache.path, 0o500)
+        one.write("plain", text % f"closed {keep}")
+        one.write("note", NOTE % f"Closed {keep}.")
+        assert one.build("plain", "note") == 2 and one.build("plain", "note") == 0
+        os.chmod(cache.path, 0o700)
+        one.write("plain", text % f"deleted {keep}")
+        one.write("note", NOTE % f"Deleted {keep}.")
+        assert one.build("plain", "note", during=lambda: shutil.rmtree(cache.path)) == 2 and one.build("plain", "note") == 0
+        assert not (cache.path / "vm").exists()
     print("a refused program, an unreadable tree and a lost cache: the rest is built, an error is said once")
+
+    # A VM that is kept gives the same programs, to another tree as well.
+    os.environ["GARDEN_KEEP_COMPILER"] = "0"
+    one.write("plain", text % "not kept")
+    assert one.build("plain") == 1 and not (cache.path / "vm").exists()
+    os.environ["GARDEN_KEEP_COMPILER"] = "1"
+    vms = set()
+    for tree, word in ((one, "kept"), (two, "again"), (one, "once more")):
+        tree.write("plain", text % word)
+        tree.write("note", NOTE % word)
+        assert tree.build("plain", "note") == 2 and word.encode() in tree.read("plain")
+        vms.add((cache.path / "vm").read_text())
+    assert len(vms) == 1, vms
+    got = one.read("plain"), one.read("note")
+    one.forget()
+    assert one.build("plain", "note", cache=False) == 2 and (one.read("plain"), one.read("note")) == got
+    del os.environ["GARDEN_KEEP_COMPILER"]
+    programs.compile_batch(["--tree", one.src, "--out", tmp / "ends", "--keep", cache.path / "vm", "--jobs", programs.jobs(), "gone.main"])
+    print("a kept VM: three batches of two trees, the same bytes")
 
     # Two trees at once with nothing in the cache: one VM.
     shutil.rmtree(cache.path)
@@ -467,6 +491,7 @@ def main():
     if sys.argv[1:2] == ["--publisher"]:
         return publisher(*sys.argv[2:])
     os.chdir(ROOT)
+    os.environ.pop("GARDEN_KEEP_COMPILER", None)
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory).resolve()
         entries(tmp)

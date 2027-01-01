@@ -525,11 +525,9 @@ fn logged id int, incarnation u64, result int, s str = {
   r.code = code
   r.late = r.state == Stopped && !job.stopping && monotime () - job.began >= (std.gateway.TEST_SECONDS - 1) * 1sec
   r.checked = whole && job.known && want.len > 0
-  r.passed = code == 0 && whole && job.known && (want.len == 0 || versions.lines.matches (line want) (line own))
+  r.passed = code == 0 && whole && job.known && (want.len == 0 || versions.lines.same want own)
   finish ()
 }
-
-fn line text str -> str = if text.len > 0 && text[text.len - 1] == 10 then text[0..text.len - 1] else text
 
 -- ---- Asking for a review ----
 

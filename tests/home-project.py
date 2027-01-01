@@ -139,9 +139,12 @@ class Desktop:
         return float(self.see(BOX + '"' + re.escape(label) + '"')[4])
 
     def outline(self, *names):
-        """Follow names down the browser's list on the left."""
+        """Follow names down the browser's list on the left. What a long list
+        left above its top comes back with the wheel."""
         select_window(self, "My Garden")
         for name in names:
+            if not self.place(self("tree"), name, True):
+                self("input", "move 150 400", "wheel 0 2400")
             self.click(name, first=True)
 
     def keys(self, text):
@@ -158,15 +161,16 @@ class Desktop:
             if i + 4 < len(text):
                 wait(lambda: self("tree").count(typed) > before, "what was typed: " + typed)
 
-    def replace(self, line, word, text):
+    def replace(self, line, word, text, controls=True):
         """Double-click a word in the front editor and type over it. A line is
-        drawn in pieces side by side."""
+        drawn in pieces side by side. A file with constants has controls."""
         def at():
             return self.see(BOX + '"' + re.escape(line.replace('"', '\\"')) + '"').groups()
 
         # A window that just opened still moves into its place. The controls
         # push the text down once the compiler has read it.
-        self.see('"View Source"')
+        if controls:
+            self.see('"View Source"')
         was = None
         while (now := at()) != was:
             was = now
