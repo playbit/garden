@@ -6,7 +6,6 @@ type Item = rec place made.Place, n int
 persist kept buffer int
 
 fn forget = trim kept
-
 fn size n int -> int = n + 1
 
 -- What uses them is checked as far as it can be: this is clean.
@@ -31,7 +30,6 @@ fn each f (fn) = {
 }
 
 fn one = each { print 1 }
-
 fn two = each { print 2 }
 
 -- Two programs reach this. It is said once.
@@ -42,5 +40,4 @@ fn holds = {
 }
 
 fn source = print (sourceof size)[0]
-
 fn no_source = print (sourceof 1)[0]

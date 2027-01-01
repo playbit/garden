@@ -2523,6 +2523,7 @@ missing hides no error beside it. The first pass that finds errors in a
 definition prints them, and later passes add none to it. So another error in
 that definition, or a later pass's in what reaches it, can appear once the
 first is gone.
+A tree with a name defined twice gets the first pass alone.
 
 A trailing block is checked where it is written, even if the function it is
 given to never calls it.

@@ -548,7 +548,9 @@ int run_find_program(
  * once per use (lang/check.c, check_def), so one that nothing in the tree
  * uses is held to its syntax and to its qualified names alone. No program
  * holds it, and main is not one: step 2 refuses a generic main.
- * An error of no definition, a full table, ends the check.
+ * An error of no definition, a full table, ends the check. So does step 1
+ * in a tree whose names do not build, as when one is defined twice: no root
+ * can begin there.
  * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
  * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
  * some 65,536 instances and blocks, where the unit holds 65,535
@@ -565,10 +567,11 @@ int run_tree(struct checker* ck, char* after, struct out* out) {
     uint32_t       count = ck->def_count;
     uint32_t       defs = 0;
     uint32_t       programs = 0;
+    bool           tables = ck->errors == 0; /* check_begin's, which each root begins with */
     memset(said, SAID_NOTHING, sizeof said);
     ck->said = said;
     bool failed = every_definition(ck, after, &defs) != 0;
-    if (failed && (ck->errors == 0 || said[0] != SAID_NOTHING)) {
+    if (!tables || (failed && (ck->errors == 0 || said[0] != SAID_NOTHING))) {
         return 1;
     }
     said_before(ck);

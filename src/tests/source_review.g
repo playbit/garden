@@ -202,16 +202,16 @@ fn check state ref sys.gateway.State = {
 fn beside state ref sys.gateway.State = {
   use sys.review
   review.reset ()
-  for side in 0..3 {
+  for side in 0..4 {
     var set = buffer byte
-    review.add (ref set) "app.g" (if side == review.SOURCE then "fn main = exit (made.SIZE + half 2)\n\nfn half n int -> int = n / true\n" else "fn main = exit (made.SIZE + half 2)\n\nfn half n int -> int = n / 2\n")
+    review.add (ref set) "app.g" (if side >= review.SOURCE then "fn main = exit (made.SIZE + half 2)\n\nfn half n int -> int = n / true\n" else "fn main = exit (made.SIZE + half 2)\n\nfn half n int -> int = n / 2\n")
     review.add (ref set) "bindings" "G1\n"
     review.give side set
   }
   assert ask state (none ()) == 1 && review.outcome == review.Unchecked && review.open () == 1
   item review.Unread ""
   item review.FromSource "app.half"
-  assert review.same review.said "E007 app.main:1 Unresolved made.SIZE (final)\nE008 app.half:1 Type expected int, got bool\n"
+  assert review.same review.said "E007 app.main:1 Unresolved made.SIZE (pending)\nE008 app.half:1 Type expected int, got bool\n"
   print "review: named an error beside a name that a build makes\n"
 }
 

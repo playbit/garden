@@ -6,8 +6,8 @@
 -- starts: a signature that is not the builtin's, exit's rec of a rec,
 -- monotime's span and send's second variable; a builtin left out, cpuHz; and
 -- a qualified name of nothing that the checker alone would read as a type
--- variable, map.T. One program's check says those. The tree's own stops
--- at the name of nothing, which its walk of every definition says first.
+-- variable, map.T. The tree's check says the name of nothing first, in its
+-- walk of every definition.
 
 type Duration = int
 type MonoTime = point Duration
