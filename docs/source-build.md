@@ -3,10 +3,10 @@
 The [native G compiler](../src/sys/compiler/guest.g) builds applications
 and selectable runtimes in a fresh Garden cell on each miss. Source
 independently checks the graph, prepares the input and verifies the
-result. Init owns the executable cache and decides what runs. The host
-still builds the image's G programs through C. The [image build plan](native_compiler_plan.md#building-the-image-in-garden)
-moves them to the same G compiler in a [minimal Garden VM](#building-outside-garden). A running
-installation already supplies its own execution environment.
+result. Init owns the executable cache and decides what runs. The Makefile
+builds the [image's G programs](running.md#g-programs) with the same compiler
+in a [minimal Garden VM](#building-outside-garden). A running installation
+already supplies its own execution environment.
 
 ## Verified installations
 
@@ -232,6 +232,49 @@ silence for a minute longer than a job's deadline. The driver checks only
 sizes. Its caller admits each binary against the checked program, as Source
 does.
 
+### Keeping the VM between builds
+
+With `GARDEN_KEEP_COMPILER=1`, [`tools/programs.py`](../tools/programs.py) leaves its VM
+up, and the next build with that setting compiles in it. This
+[saves the start of a VM](measurements/kept-compiler-vm.md) for each build after
+the first. Every batch still brings its whole source tree and target inputs, and
+every program compiles in a cell of its own. Nothing of one batch is left for the next.
+
+```sh
+export GARDEN_KEEP_COMPILER=1
+```
+
+```mermaid
+flowchart TD
+    B["Build"] --> L{"Is another build<br/>using the kept VM?"}
+    L -->|yes| O["A VM for this build alone"]
+    L -->|no| D{"Was it made of this<br/>image, kernel, runner,<br/>driver and size?"}
+    D -->|no, or it has ended| N["End it, start one"]
+    D -->|yes| S["Send the tree and the names"]
+    N --> S
+    S -->|"every program built"| K["Keep it, ten minutes at most"]
+    S -->|"one refused, a failure,<br/>or the build is killed"| E["It ends"]
+```
+
+- **There is one** for each person, which all worktrees use in turn. Its record is the file
+  `vm` in the directory of the [shared programs](#programs-shared-between-worktrees), so
+  there is none without that directory. A lock on the record is held by the build that
+  uses the VM.
+- **The compiler is this checkout's.** The record holds a digest of all that the VM
+  was started from. A VM with any other digest is ended and replaced. So two worktrees with
+  different compilers that build in turn gain nothing.
+- **A refusal ends the VM.** A cell that ran out of memory looks like one with a fault,
+  and only the console of a VM that has ended tells them apart.
+  `lang check` has refused most wrong programs before the VM sees them.
+- **A build that is killed** takes the VM with it, as without this setting.
+- **Left alone**, the VM ends ten minutes after its last batch, and in any case a day after
+  it started. It holds half a GiB to one GiB until then. Its directory in `/tmp`, one
+  or two MiB, stays until the next build with this setting. If the directory of the
+  shared programs is deleted, no build finds that VM again. It still ends by itself, but
+  its directory stays.
+
+`tools/native-build.py --keep FILE` does the same with a record of your own.
+
 ### What determines a result
 
 The same files under the tree and the same tools give the same bytes. The path
@@ -307,9 +350,9 @@ image along with faults, hangs, refusals and a killed VM.
 
 ### Programs shared between worktrees
 
-[`tools/programs.py`](../tools/programs.py) builds the programs of the tests.
-A second worktree at the same source boots no compiler. It takes what the
-first one built from `~/Library/Caches/garden-programs`.
+[`tools/programs.py`](../tools/programs.py) builds Garden's own programs
+and the tests. A second worktree at the same source boots no compiler. It
+takes what the first one built from `~/Library/Caches/garden-programs`.
 
 ```mermaid
 flowchart TD
@@ -349,11 +392,12 @@ flowchart TD
 - **Trust** stays within one person's account. The directory is closed to others
   and is refused if it is not. A receipt is a development build's. It gives an
   installed Garden no reason to run a program, which init still
-  [checks and publishes](#compiling-without-a-linux-service) by itself.
+  [checks and publishes](#verified-installations) by itself.
 
 Set `GARDEN_PROGRAM_CACHE` to a directory to use that one, or to nothing for a
-build from this tree alone. Programs that came from the cache are then built
-again. CI does this. [Measurements](measurements/program-cache.md)
+build from this tree alone. CI does this. `tools/programs.py` then builds the
+programs that came from the cache again. Make asks it only after a change, so
+remove `_build/*.programs` first in a tree that is built already. [Measurements](measurements/program-cache.md)
 
 ### The retained seed
 
@@ -594,6 +638,37 @@ the answer without changing the caller. If the new namespace lacks
 revision. A file hash alone cannot key a bound result. Keep reusable
 immutable programs under their existing identities. Start without a
 persistent declaration index, invalidation graph or serialized syntax.
+
+#### Reading from a pinned folder
+
+**Design, tried in a [prototype](measurements/pinned-namespace-reads.md).**
+The preparer asks for one listing or one file at a time. Its caller has a
+read-only session on the source folder of one revision and answers from it.
+The compiler makes no filesystem call, and the filesystem knows no G.
+
+| In the folder | What the caller says |
+|---|---|
+| A folder with a G file below it, on a path that a G name can spell, or with an alias there | A namespace |
+| Any other folder | Nothing. It takes no name from an outer namespace |
+| An alias named like a G file | A file. Reading it answers `Invalid` or `Denied` |
+| An alias with another name | A namespace. Listing it answers `Invalid` or `Denied` |
+| A name that two branches made | A file or a namespace under the plain name. Asking for it answers `Conflict` |
+| An asset that a constant names | List every folder on the way first. Each listing shows the contested names in it |
+
+Only an entry that no listing has is absent. Once the preparer asks for a
+file or a folder, every status but `Ok` stops that root, `Missing`
+included. List a file's own folder before declaring its definitions, as a
+definition cannot have the name of a namespace (`E028`).
+
+Whoever holds the project's root lists the folders above the source folder
+before narrowing to it. The narrowed session cannot see that two branches
+made the source folder itself.
+
+The prototype looks below each folder of a listing to tell the first two
+rows apart. It visits everything in a folder that has no G file, on every
+preparation, and a failure there stops programs that never consult the
+folder. In production the preparer should ask only about a folder that a
+lookup or a declaration reaches, and take no for an answer. This is not built.
 
 **Failure scope for a requested root**
 

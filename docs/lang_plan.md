@@ -18,10 +18,11 @@ Settled here unless marked as open.
   For development builds it runs the [native G compiler](native_compiler_plan.md)
   in a separate cell. The repository build and the SDK use `lang mains src`
   to discover each namespace’s `main` function. [Source plan, G1 and G2](source_plan.md#where-they-meet)
-- **Compile G programs in Garden.** The [image build](native_compiler_plan.md#building-the-image-in-garden)
-  is moving to the same G compiler. Today the host still emits C11 for
-  each program. Keep checked arithmetic, explicit wrapping, bounds
-  checks and initialized values on both paths during the transition.
+- **Compile G programs in Garden.** The [image build](running.md#g-programs)
+  uses the same G compiler. The host emits C11 only for
+  [what the native plan lists](native_compiler_plan.md#3-keep-image-programs-native).
+  Keep checked arithmetic, explicit wrapping, bounds checks and
+  initialized values on both paths while those remain.
 - **Every number stays in `cell/sys.h`.** The emitted C includes it. The
   compiler holds the `sys` surface (op name to signature) and parses no
   header.
@@ -38,9 +39,10 @@ Settled here unless marked as open.
 
 ## 2) The compiler
 
-The host bootstrap still follows this path. [Building in Garden](source-build.md)
-describes the installed compiler. A check, a review, an asset lookup
-and a source share stop before the C emitter, so its limits cannot refuse them.
+The host compiler follows this path. The image's programs stop at the last
+checks here, and the [native compiler](source-build.md) makes their binaries.
+A check, a review, an asset lookup and a source share stop there too, so the
+C emitter's limits cannot refuse them.
 
 ```mermaid
 flowchart LR
@@ -73,6 +75,14 @@ identical input. The [host driver](../lang/main.c) and the
 | A11, A12–A12c | Array types and slices in memory, in roots and across cells. [Types](lang.md#types) · [Slices](lang.md#slices) |
 
 ## 3) Remaining work
+
+### Native waits and resource lifetime
+
+**A6/A6b.** Follow the [cell plan](cells_plan.md#capacity-inside-one-cell)
+for iterative cleanup, stable records and resource-specific waits. Keep
+the existing Channel and task types, [selection rules](lang.md#channels)
+and ordinary failure model. A service budgets for incoming work before
+accepting it. No new fallible spawn or Channel constructors are needed.
 
 ### Data stacks for live values
 
@@ -200,13 +210,14 @@ ownership, error reporting, batching and backpressure when comparing.
 
 ### Completion dispatch
 
-Finding a Channel by the handle in a CQ event is separate from finding
-aliases. Measure [dispatch](../lang/crtbedrock/events.c) with the target
-early and late in the table. Compare the bounded scan with a small local
-index that checks the full handle. Only if the cost warrants it, try an
-opaque request context echoed on the completion. Check stale events
-after slot reuse, batching, cancellation, close and moves. Count lookup
-work, bytes per cell and doorbells. Keep the scan if it wins overall.
+Use the [native dispatch](../lang/native/coro.c) as the control. A
+Channel completion can name a handle or sequence. Find its owner among the
+relevant registrations, including accepted sends and deliveries still
+owed after withdrawal. Validate the full identity before reusing a slot.
+Finding aliases remains a [separate question](cells_plan.md#independent-readers).
+Compare an early and a late target with many unrelated records. Count
+lookup work, bytes per cell and doorbells. Exercise batching, close,
+moves and stale events after reuse. Keep the Bedrock interface unchanged.
 
 ### A9 Developing Garden in Garden
 
