@@ -265,8 +265,9 @@ def first(d):
     assert tree.count("E001") == 1 and "source: the" not in tree and '"Good night"' in tree, tree
     d.shot("broken")
     agent("thread_save", thread=thread, path="broken.g", text="fn whole -> int = 1\n", revision=now["revision"])
-    wait(lambda: "did not build" not in d("tree"), "the end of what an earlier save said")
-    print("A version that did not build said so once, and the next save ended that", flush=True)
+    d.see('"An earlier save did not build[^"]*"')
+    assert "E001" not in d("tree")
+    print("A version that did not build said so once, and after a newer save it was an earlier one", flush=True)
     # A review reads the G by definition, whatever else the branch keeps.
     page(d, "Evening")
     d.click("Review Changes...")

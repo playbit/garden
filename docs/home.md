@@ -2360,7 +2360,8 @@ reviews stay under its row. A Home that never saw the branch open calls it
 ago counts, then builds exactly those files and starts the program in
 them. With several programs it asks which. A version that does not build starts
 nothing and changes nothing. Its page and its conversation say so, with what the
-compiler said, until the next save.
+compiler said, until the next **Try It**. After a newer save they say only that an
+earlier one did not build.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was
@@ -2373,7 +2374,7 @@ flowchart LR
   A["Anna, revision A3"] -->|Try It| P["Running program"]
   P -->|Its Files| R["Revision A3, read-only"]
   R -->|New Branch| M["My copy"]
-  M -->|Run| Q["Tried beside the first"]
+  M -->|Try It| Q["Tried beside the first"]
   M -->|Review| T["Main"]
 ```
 

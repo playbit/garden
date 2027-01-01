@@ -167,13 +167,15 @@ fn source pane ref files.Browser, i int = {
   if made >= 0 then files.reveal pane (views.top made)
 }
 
--- A save after the run stopped at a file may have settled that file, and one
--- after a build failed may have mended it. What the compiler said scrolls, so
+-- A save after the run stopped at a file may have settled that file. One after
+-- a build failed may have mended it, or came while it was built. What the compiler said scrolls, so
 -- that it leaves room for the page below.
 fn trouble pane ref files.Browser, v int = {
   use std.ui std.fs
   let r = ref job.report
-  if (r.status == fs.Conflict || r.rejected) && !std.ap.equal (revision v) begun then return
+  let older = !std.ap.equal (revision v) begun
+  if older && r.status == fs.Conflict then return
+  if older && r.rejected then return ui.para "An earlier save did not build, so nothing started. Try It builds what is saved now." look.colors.quiet
   if r.status != fs.Ok then {
     var text = buffer 512 byte
     if r.stopped.len > 0 then {

@@ -113,7 +113,7 @@ fn untested answer int -> str = if answer == REJECTED then "This could not be bu
 -- The files were built and the program was not started. A desktop whose
 -- gateway cannot start programs answers INVALID.
 fn refused answer int -> str = {
-  if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and try again." else "This was built, but it could not be started. Try again."
+  if answer == REJECTED then "This could not be built." else if answer == -1 then "Programs cannot be started from this desktop." else if answer == -5 then "Too many programs are running. Close one, and try again." else "This was built, but it could not be started. Try again."
 }
 
 fn stopped status std.fs.Status -> Report = {
