@@ -749,8 +749,9 @@ Each entry with owners caches its reachable bits, computed at first
 acquisition. At last release, combine the remaining sets and drop images
 outside that union. Retain the immutable B values and direct indexes
 until all entries are idle. A new root owner can restore missing images
-after an exact table match. An image owns frozen bytes and any asset
-table, shared across selections. Two non-owning indexes find candidates
+after an exact table match. An image owns frozen bytes, any asset table
+and the runtime artifact of a program that is not linked against
+Bedrock's own, shared across selections. Two non-owning indexes find candidates
 by digest. Neither can resolve a code hash for a caller.
 
 **Start.** Keep `prog T` as the 32-byte code identity and preserve
