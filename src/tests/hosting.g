@@ -53,6 +53,12 @@ global dropped bool
 
 const WORDS str = "hello from a worker\n"
 
+-- What a program wrote instead, if anything.
+global words buffer 256 byte
+
+-- The guest starts again when it has the program.
+global restarts bool
+
 -- What was asked, by kind, and how many conversations there were.
 global asked arr 8 int
 
@@ -69,6 +75,8 @@ fn reset = {
   past = 0
   mute = false
   dropped = false
+  trim words
+  restarts = false
   hasty = false
   busy = 0
   taken = 0
@@ -280,6 +288,7 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
   if kind == hosting.LAUNCH then {
     let q = try decode hosting.Launch request
     if w.row.state != hosting.Ready then return hosting.E_ENDED
+    if restarts then w.row.boot = stamp 101
     if !ap.equal w.row.boot q.boot then return hosting.E_STALE
     if let _ = w.launch then return hosting.E_SPENT
     let here = if let binary = w.binary then ap.equal binary q.hash else false
@@ -292,7 +301,7 @@ fn apply mine sys.hosting.Id, kind u32, request str, answers ref Wire, heard boo
   if heard then say answers hosting.LAUNCHED (encode l)
   if l.state == hosting.Waiting || l.state == hosting.Pending then return GOES
   if l.state == hosting.Completed && heard && !dropped then {
-    var kept = log WORDS
+    var kept = log (if words.len > 0 then words[0..words.len] else WORDS)
     if mute then store kept 0 0
     say answers hosting.OUTPUT kept[0..(if mute then hosting.HEAD else kept.len)]
   }

@@ -96,7 +96,7 @@ fn choices = {
           ui.label (origin p r.branch r.revision) look.colors.quiet 11 false
         }
         ui.label (tests.verdict r) look.colors.quiet 11 false
-        if workers.offered && files.button 1 "Prepare..." ui.icons.Play false then {
+        if workers.offered && sending.ready () && files.button 1 "Prepare..." ui.icons.Play false then {
           let _ = sending.prepare r.filesystem r.branch r.revision r.program
         }
       }

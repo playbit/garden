@@ -33,8 +33,11 @@ type Written = rec program opt cap Memory, lines opt cap Memory
 global written Written
 
 -- Build a test and make an offer of it. False while another one is under way.
+-- One job at a time, and not while Home builds its own test.
+fn ready -> bool = workers.generation != 0 && workers.current () < 0 && !workers.wish.waits && workers.build != workers.Needed && workers.build != workers.Building
+
 fn prepare filesystem arr 16 byte, branch int, revision std.fs.Digest, program str -> bool = {
-  if workers.generation == 0 || workers.current () >= 0 || workers.wish.waits || workers.build == workers.Needed || workers.build == workers.Building then return false
+  if !ready () then return false
   offer = Offer { stage = Asked, seen = workers.generation, filesystem = filesystem, branch = branch, revision = revision }
   data.add128 (ref offer.program) program
   std.ui.again ()
