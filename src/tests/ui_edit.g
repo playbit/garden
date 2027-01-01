@@ -9,7 +9,7 @@
 -- run: ui_edit: a line's keys moved its caret by graphemes, by words and to its ends, Shift moved the head alone, a move with a selection went to its end on that side, and each key came to what the table says
 -- run: ui_edit: Backspace and Delete took the selection, whatever was held with them, else a grapheme, a word or the row to its edge, a typed character took the selection's place, and what a shorter text left was erased
 -- run: ui_edit: a base and its mark, an emoji with its modifier, a family of three and a flag were each one step of the caret and one deletion, a place inside one or inside a character's bytes went to its end, and Inter's arrow kept the place between its two characters
--- run: ui_edit: words were letters and digits with an apostrophe or a full stop between them, past ASCII too, an emoji was none, and a place in no word was its one grapheme
+-- run: ui_edit: words were letters and digits with an apostrophe or a full stop between them, or a comma between digits, past ASCII too, an emoji was none, and a place in no word was its one grapheme
 -- run: ui_edit: a text as long as its array took no more, typed or pasted, but what fit to a code point; a paste lost its line ends in a line; and controls, separators and what is no UTF-8 were no text
 -- run: ui_edit: typing was a step a word and its spaces and a step after a pause, a deletion, a paste and what was typed over a selection each one, redo did again what was undone until an edit, a refused paste kept what could be done again, and a key from before the last one was a step
 -- run: ui_edit: an undo in one field took out its own last step and a redo did it again after another field was typed in, typing in one, the other and the first was a step each, and a 65th step took the place of the other field's oldest
@@ -309,7 +309,8 @@ fn graphemes = {
 }
 
 -- A word is letters, digits and the low line, with an apostrophe or a
--- full stop that has one on both sides, and a letter past ASCII is one;
+-- full stop that has one on both sides, or a comma that has a digit on
+-- both sides, as in 1,000, and a letter past ASCII is one;
 -- a full-width form counts as its ASCII character, and other full-width
 -- and half-width punctuation and signs are none;
 -- an emoji is none. The next word's end and the last word's start pass
@@ -331,6 +332,28 @@ fn words = {
   edit.unbind (ref line)
   begin (ref line) text "a..b 'c' x."
   assert edit.wordend text 0 == 1 && edit.wordend text 1 == 4 && edit.wordend text 4 == 7 && edit.wordend text 7 == 10 && edit.wordstart text 11 == 9 && edit.wordstart text 9 == 6
+  edit.unbind (ref line)
+  begin (ref line) text "1,000 a,b 3.14 1,a 2,,3 4,"
+  assert edit.ed.len == 26
+  assert edit.wordend text 0 == 5 && edit.wordend text 5 == 7 && edit.wordend text 7 == 9 && edit.wordend text 9 == 14 && edit.wordend text 14 == 16 && edit.wordend text 16 == 18
+  assert edit.wordend text 18 == 20 && edit.wordend text 20 == 23 && edit.wordend text 23 == 25
+  assert edit.wordstart text 14 == 10 && edit.wordstart text 10 == 8 && edit.wordstart text 8 == 6 && edit.wordstart text 6 == 0
+  let c1, c2 = edit.wordat text 0
+  let c3, c4 = edit.wordat text 1
+  let c5, c6 = edit.wordat text 3
+  let c7, c8 = edit.wordat text 7
+  let c9, c10 = edit.wordat text 11
+  let c11, c12 = edit.wordat text 16
+  let c13, c14 = edit.wordat text 20
+  let c15, c16 = edit.wordat text 25
+  assert c1 == 0 && c2 == 5 && c3 == 0 && c4 == 5 && c5 == 0 && c6 == 5 && c7 == 7 && c8 == 8 && c9 == 10 && c10 == 14
+  assert c11 == 16 && c12 == 17 && c13 == 20 && c14 == 21 && c15 == 25 && c16 == 26
+  edit.unbind (ref line)
+  begin (ref line) text "１，０００ ａ，ｂ"
+  assert edit.ed.len == 25
+  let c17, c18 = edit.wordat text 3
+  let c19, c20 = edit.wordat text 19
+  assert c17 == 0 && c18 == 15 && c19 == 19 && c20 == 22 && edit.wordend text 0 == 15
   edit.unbind (ref line)
   begin (ref line) text "你好，世界！Ｇ＿１（ｘ）"
   assert edit.ed.len == 36
@@ -357,7 +380,7 @@ fn words = {
   let y, z = edit.wordat text 13
   assert w == 3 && x == 6 && y == 13 && z == 16
   edit.unbind (ref line)
-  print "ui_edit: words were letters and digits with an apostrophe or a full stop between them, past ASCII too, an emoji was none, and a place in no word was its one grapheme\n"
+  print "ui_edit: words were letters and digits with an apostrophe or a full stop between them, or a comma between digits, past ASCII too, an emoji was none, and a place in no word was its one grapheme\n"
 }
 
 -- A field's text is at most its array: a paste goes in as far as it
@@ -756,6 +779,20 @@ fn presses = {
   begin (ref line) text "one two "
   edit.press text (x64 text 8 + 640) 6 2
   assert sel 4 7
+  edit.release ()
+  edit.unbind (ref line)
+  begin (ref line) text "1,000 a,b"
+  edit.press text (x64 text 0 + 1) 6 2
+  assert sel 0 5
+  edit.release ()
+  edit.press text (x64 text 3 + 1) 6 2
+  assert sel 0 5
+  edit.release ()
+  edit.press text (x64 text 6 + 1) 6 2
+  assert sel 6 7
+  edit.release ()
+  edit.press text (x64 text 8 + 1) 6 2
+  assert sel 8 9
   edit.release ()
   edit.unbind (ref line)
   print "ui_edit: a press put the caret at the nearest edge, its second took a word and its third all, a drag selected from the press by each, and a drag ended at a text its program wrote and where the text became another and was no other field's\n"
