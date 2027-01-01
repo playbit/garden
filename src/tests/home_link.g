@@ -1,3 +1,5 @@
+-- run: fspeer: in step, 0 waiting, 0 refused
+-- run: fspeer: in step, 0 waiting, 0 refused
 -- run: home_link: met, and known again
 -- run: home_link: Carol gets nothing
 -- run: home_link: a lost approval undoes nothing
@@ -53,6 +55,11 @@ global noise u64
 
 global seed u64 = 7
 
+-- The wire takes nothing for a moment before each BURST of chunks.
+global slow bool
+
+const BURST int = 40
+
 -- Chunks on the wire, and those that had a word in them that anybody may read.
 global chunks int
 
@@ -74,6 +81,7 @@ fn main = {
   shares (ref anna) (ref ben)
   noisy (ref anna) (ref ben)
   busy (ref anna) (ref ben)
+  fills (ref anna) (ref ben)
   ben = again ben
   see (ref ben) Live
   see (ref ben) Offered
@@ -367,6 +375,111 @@ fn busy a ref Person, b ref Person = {
   see b Bare
   leave a (offer 1 "Weather") friend
   see b Offered
+}
+
+-- Each has saves that the other lacks, and one of them is far larger than all
+-- the room on the way. Both send at once, and the wire is slower than they are.
+-- No transport may end because there is no room for what it has to say, and the
+-- two may not wait for each other for good.
+fn fills a ref Person, b ref Person = {
+  let songs = offer 30 "Songs"
+  leave b (offer 1 "Weather") 0
+  slow = true
+  let _ = spawn coro project ANNA (carry a songs a.news.friends[0].id)
+  let _ = spawn coro project BEN (carry b songs b.news.friends[0].id)
+  let late = monotime () + 30sec
+  while stores[ANNA].got < SAVES || stores[BEN].got < SAVES {
+    std.time.sleep 10ms
+    if monotime () >= late then {
+      say4 stores[ANNA].got stores[BEN].got stores[ANNA].starts stores[BEN].starts
+      panic "home_link: the saves do not arrive"
+    }
+  }
+  slow = false
+  var before = 0
+  while before != chunks {
+    before = chunks
+    std.time.sleep 1sec
+  }
+  assert stores[ANNA].starts == 1 && stores[BEN].starts == 1
+  assert stores[ANNA].ends == 0 && stores[BEN].ends == 0
+  leave a songs 0
+  leave b songs 0
+  while stores[ANNA].ends == 0 || stores[BEN].ends == 0 { std.time.sleep 10ms }
+}
+
+const SAVES int = 41
+const LARGE int = 1024 * 1024
+
+-- What a project received, and how many transports it got and lost.
+type Store = rec
+  starts int,
+  ends int,
+  slot int,
+  size int,
+  taken int,
+  got int
+
+global stores arr PEOPLE Store
+
+fn savesize slot int -> int = if slot == SAVES / 2 then LARGE else 200
+
+fn text slot int, offset int -> byte = byte (u64 (slot + offset) & 255)
+
+-- The project's own cell, as far as its transport sees it. Its saves are in the
+-- first slots and those of the other end come after them.
+fn project who int, links rchan sys.fs.peer.Ends = {
+  let me = ref stores[who]
+  for ends in links {
+    me.starts = me.starts + 1
+    let e = ends
+    for bytes in e.asks {
+      if !send e.answers (encode (reply who me (try decode sys.fs.peer.Frame bytes))) then break
+    }
+    me.ends = me.ends + 1
+  }
+}
+
+fn reply who int, me ref Store, q sys.fs.peer.Frame -> sys.fs.peer.Frame = {
+  var r = sys.fs.peer.Frame { }
+  match q.op {
+    0 => {
+      r.data[0] = byte (who + 1)
+      r.data[16] = 9
+      r.digest[0] = 9
+    }
+    1 => if q.index < SAVES then {
+      r.index = q.index + 1
+      r.offset = q.index
+      r.size = savesize q.index
+      r.digest[0] = byte who
+      r.digest[1] = byte q.index
+    } else r.index = -1
+    2 => {
+      let left = savesize q.index - q.offset
+      r.size = if left < sys.fs.peer.PART then left else sys.fs.peer.PART
+      for i in 0..r.size { r.data[i] = text q.index (q.offset + i) }
+    }
+    3 => {
+      me.slot = q.index - 1
+      me.size = q.size
+      me.taken = 0
+      assert q.digest[0] != byte who && q.size == savesize me.slot
+    }
+    4 => {
+      assert q.offset == me.taken
+      for i in 0..q.size { assert q.data[i] == text me.slot (q.offset + i) }
+      me.taken = me.taken + q.size
+    }
+    5 => {
+      assert me.taken == me.size
+      r.index = SAVES + me.got
+      me.got = me.got + 1
+    }
+    6 => { }
+    _ => panic "home_link: a question that a project here has no answer to"
+  }
+  r
 }
 
 -- Whether a transport is still there after this long.
@@ -819,6 +932,7 @@ fn random -> u64 = {
 fn wire who int, sent rchan arr byte -> int = {
   for bytes in sent {
     chunks = chunks + 1
+    if slow && chunks % BURST == 0 then std.time.sleep 20ms
     if holds bytes "Weather" || holds bytes "Diary" then panic "home_link: a project's name is on the wire"
     if holds bytes "Heron" || holds bytes "Owl" || holds bytes " " then readable = readable + 1
     if who == ANNA && bytes.len > 700 && bytes[0] == 0x7e && bytes[bytes.len - 1] == 0x7e then lists = lists + 1
