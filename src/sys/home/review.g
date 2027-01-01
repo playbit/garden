@@ -269,12 +269,18 @@ fn progress pane ref files.Browser, v int = {
 }
 
 -- The reviews of this branch that Main has not taken. Nothing says which of
--- them began last, so each has its row.
+-- several began last, so then the row leads to the branch's page, which
+-- lists them.
 fn unfinished pane ref files.Browser, v int = {
+  var one = -1
+  var n = 0
   for i in views.PERSONAL + 1..views.all.len {
     let r = ref views.all[i]
-    if r.source == v && !r.merged && !r.closed && !views.exact i && views.granted i then files.link pane (views.top i) "Not finished" ""
+    if r.source != v || r.merged || r.closed || views.exact i || !views.granted i then continue
+    one = i
+    n = n + 1
   }
+  if n == 1 then files.link pane (views.top one) "Not finished" "" else if n > 1 then files.link pane (views.top v) (look.num2 n " reviews are not finished") ""
 }
 
 fn held there worker.Version -> int = match there {

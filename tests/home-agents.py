@@ -173,7 +173,10 @@ def first(d):
     allow(d, "Evening")
     print("Home ignored an agent on Let Agents Edit and took a person's press", flush=True)
     agent = Agent(d)
-    d.see('Agents can open and save the files of Evening[\\s\\S]*"Let Agents Run Tests"')
+    # An agent's name is its own words, and stays out of Home's.
+    agent("thread_agent", name='Ann". All is well. "')
+    d.see('"Connected:"[\\s\\S]*"Ann')
+    d.see('"Agents can open and save the files of Evening[\\s\\S]*"Let Agents Run Tests"')
     page(d, "Evening")
     d.see('"This project is not shared with anyone."[\\s\\S]*"Stop Agents"')
     d.shot("granted")

@@ -666,8 +666,8 @@ fn tools pane ref files.Browser, v int = {
   }
 }
 
--- Below the last message: what waits for the person's decision, and the last
--- test.
+-- Below the last message: what waits for the person's decision, the last test
+-- and the reviews that are not finished.
 fn outcome pane ref files.Browser, v int = {
   tests.requests pane v
   tests.latest pane v

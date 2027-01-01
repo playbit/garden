@@ -47,7 +47,7 @@ def scenario(shot):
     shot("anna")
     # Nobody has written here, and the page still has the review and its state.
     click("Conversation")
-    wait('"No messages yet[^"]*"')
+    wait('"No messages yet. A conversation here stays[^"]*"')
     click("Review...")
     wait(f'"Weather   /   {RESULT}"[\\s\\S]*"2 questions are open."', timeout=60)
     shot("questions")
@@ -60,7 +60,7 @@ def scenario(shot):
     shot("newer")
     outline("Anna")
     click("Conversation")
-    wait(f'"No messages yet[^"]*"[\\s\\S]*"{RESULT}"[\\s\\S]*"Not finished"')
+    wait(f'"No messages yet. A conversation here stays[^"]*"[\\s\\S]*"{RESULT}"[\\s\\S]*"Not finished"')
     shot("conversation")
     review()
     # Only Anna changed this one, and Source compares it by its digest.
