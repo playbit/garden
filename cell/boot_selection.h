@@ -48,7 +48,7 @@ static inline int64_t boot_retain(struct sys_boot_slot* h, const struct prepared
         return INIT_E_TOOBIG;
     if (!selection_complete(s))
         return INIT_E_BUILD;
-    h->version = SYS_BOOT_SLOT_APPROVED;
+    h->version = SYS_BOOT_SLOT_SELECTION;
     h->program_count = s->count;
     for (uint32_t i = 0; i < s->count; i++) {
         const struct prepared_entry* p = &s->entries[i];
