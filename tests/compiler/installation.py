@@ -4,6 +4,7 @@ Run after gmake. Every story has its own disk and copy of the image. Name storie
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import fcntl
 import os
 import re
 import runpy
@@ -16,6 +17,8 @@ import source
 from source import BUILD, ROOT
 
 sys.path.insert(0, str(ROOT / "tests"))
+from desktop.recovery import wait
+
 RUNTIME = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
 HASH = RUNTIME["HASH"]
 APP = "probe.main"
@@ -200,6 +203,68 @@ def refused(at):
     assert b"init has the installation and its compiler" in at.console.read_bytes()
 
 
+def by_itself(at):
+    """Make the test's bundle one that boots by itself. Return the file that makes it so."""
+    resources = at.build / "Garden.app/Contents/Resources"
+    shutil.copyfile(at.build / "linux/Image", resources / "Image")
+    shutil.copyfile(at.build / "initramfs.cpio", resources / "initramfs.cpio")
+    shutil.copyfile(resources / "disk.version", at.profile / "disk.version")
+    starter = resources / "disk.tar.xz"  # empty, since the profile has its disk
+    starter.touch()
+    return starter
+
+
+def secret(at):
+    """Garden.app asks the Keychain for the device secret only in a start with the installation's key."""
+    pack(at.build, compiler=True)
+    (at.build / "Garden.app/Contents/Resources/disk.version").write_text("0" * 64 + "\n")
+    source.sign(at.build)
+    by_itself(at)
+    runner = at.build / "Garden.app/Contents/MacOS/GardenVM"
+    key, console = at.profile / "build-cache.key", at.profile / "garden.console"
+
+    def said():
+        return console.read_text(errors="replace") if console.exists() else ""
+
+    # This bundle has no Keychain entitlement, so asking is refused before the Keychain is reached.
+    asked, withheld = "Garden device secret unavailable (-34018", "Garden device secret withheld (no installation key)"
+
+    def start(says, **env):
+        # A preparation over the access point offers the secret and opens no window.
+        # Its parent holds the profile, as garden boot does. The guest isn't waited for.
+        console.unlink(missing_ok=True)
+        with open(at.profile / "garden.boot.lock", "w") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX)
+            vm = subprocess.Popen([runner, "--prepare-source", "ap"], stdin=subprocess.DEVNULL,
+                                  env=dict(os.environ, GARDEN_PROFILE=str(at.profile), GARDEN_BOOT_PARENT=str(os.getpid()), **env))
+            try:
+                wait(lambda: vm.poll() is not None or "Garden device secret" in said(), "the device secret's line", 60)
+                vm.terminate()  # so that it removes its copy of the image
+                vm.wait(30)
+            finally:
+                vm.kill()
+                vm.wait()
+        assert says in said() and (asked in said()) != (withheld in said()), said()[-1500:]
+
+    start(asked)
+    start(withheld, GARDEN_BUILD_PORT="0")
+    start(asked)
+    saved = key.read_bytes()
+    key.write_bytes(saved[:31])
+    start(withheld)
+    # Without a file the next start makes a new key.
+    key.unlink()
+    start(asked)
+    assert len(key.read_bytes()) == 32 and key.read_bytes() != saved
+    # A disk kept elsewhere gets a key for this boot alone, under which nothing planted is approved.
+    disk = at.profile / "disk.img"
+    disk.rename(at.profile / "moved.img")
+    disk.symlink_to(at.profile / "moved.img")
+    start(asked)
+    disk.unlink()
+    (at.profile / "moved.img").rename(disk)
+
+
 def packaged(at):
     """With a lasting key the one packaged root that runs is the one that the runner's own bundle ships."""
     pack(at.build, compiler=True)
@@ -262,14 +327,9 @@ def packaged(at):
     log = boot(ok=False)
     assert f"slot good {refusal}" in log and "no root in current to boot, powering off" in log, log[-1500:]
 
-    # Garden.app by itself can offer the device secret without the key, so it names its root then too.
-    resources = version.parent
-    shutil.copyfile(at.build / "linux/Image", resources / "Image")
-    shutil.copyfile(at.build / "initramfs.cpio", resources / "initramfs.cpio")
-    starter = resources / "disk.tar.xz"  # what makes a bundle boot by itself. The profile has its disk.
-    starter.touch()
-    shutil.copyfile(version, at.profile / "disk.version")
-    alone = subprocess.run([resources.parent / "MacOS/garden", "boot", "network=0", other], capture_output=True, text=True,
+    # Garden.app by itself names its root without the key too.
+    starter = by_itself(at)
+    alone = subprocess.run([at.build / "Garden.app/Contents/MacOS/garden", "boot", "network=0", other], capture_output=True, text=True,
                            env=dict(os.environ, GARDEN_PROFILE=str(at.profile)), stdin=subprocess.DEVNULL, timeout=60)
     starter.unlink()
     log = alone.stdout + alone.stderr
@@ -280,7 +340,7 @@ def packaged(at):
     runs(boot(), other, "current")
 
 
-STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused, packaged)}
+STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused, packaged, secret)}
 
 
 def run(name):

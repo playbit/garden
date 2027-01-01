@@ -41,32 +41,7 @@ log=$out/notarytool.log
   || _err "no $app that runs by itself: run host/macos/package.sh first"
 rm -f "$zip" "$log"
 
-# The app ID in the signed entitlement selects the vault's private Keychain
-# group. Developer ID updates keep that group across certificate renewals.
-info=$out/provision.plist
-entitlements=$out/Garden.entitlements
-security cms -D -i "$provision" -o "$info"
-plist=/usr/libexec/PlistBuddy
-team=$("$plist" -c 'Print :TeamIdentifier:0' "$info")
-prefix=$("$plist" -c 'Print :ApplicationIdentifierPrefix:0' "$info")
-bundle=$("$plist" -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")
-appID=$prefix.$bundle
-allowed=$("$plist" -c 'Print :Entitlements:com.apple.application-identifier' "$info")
-[ "$allowed" = "$appID" ] || [ "$allowed" = "$prefix.*" ] || _err "$3 authorizes $allowed, expected $appID"
-[ "$("$plist" -c 'Print :ProvisionsAllDevices' "$info")" = true ] || _err "$3 is not a Developer ID profile"
-cp "$provision" "$app/Contents/embedded.provisionprofile"
-cp host/macos/Garden.entitlements "$entitlements"
-"$plist" -c "Add :com.apple.application-identifier string $appID" "$entitlements"
-"$plist" -c "Add :com.apple.developer.team-identifier string $team" "$entitlements"
-
-# The CLI first: code nested in a bundle is signed before the bundle, whose
-# signature seals it. The bundle's own is vzrun's, with the virtualization
-# and app ID entitlements. The notary service takes only code signed with
-# the hardened runtime and a timestamp of Apple's.
-codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/garden"
-codesign --force --options runtime --timestamp --sign "$identity" \
-  --entitlements "$entitlements" "$app"
-codesign --verify --strict --deep "$app"
+host/macos/sign.sh "$identity" "$provision"
 
 # ditto makes the zip: one made by zip(1) is not a bundle the service reads.
 # Without extended attributes: macOS puts com.apple.provenance on every file

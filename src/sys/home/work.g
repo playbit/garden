@@ -117,6 +117,7 @@ fn reply pane ref files.Browser = {
   let focused = active && p.keyed
   ui.box { w = ui.FILL, padx = 14, pady = 10, gap = 7, color = look.colors.chrome } {
     if bound && !views.granted view then ui.para (views.state view) look.colors.quiet else if closed t then ui.para (if data.threads[t].state == data.Landed then "Merged into main. This conversation is closed." else "Discarded branch. This conversation is closed.") look.colors.quiet else {
+      if bound then agents.permits view
       ui.box { row = true, w = ui.FILL, across = ui.Center } {
         ui.cuttitle (if bound then "Message" else if t == data.MAIN then "Ask Agent" else "Reply to Agent") look.colors.text ui.Start
         if d.field.len > 0 then ui.label "Draft" look.colors.quiet 11 false
@@ -204,8 +205,9 @@ fn conversation pane ref files.Browser, w int, t int = {
   }
   let bound = views.talk pane.place.id
   if t < 0 then {
-    ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 12 } {
+    ui.box { w = ui.FILL, h = ui.FILL, pad = 18, gap = 12, scroll = true } {
       ui.para "No messages yet. A conversation here stays with this branch when either is renamed." look.colors.quiet
+      if bound then views.outcome pane (views.node pane.place.id).view
     }
     return
   }
@@ -264,6 +266,10 @@ fn conversation pane ref files.Browser, w int, t int = {
             ui.again ()
           }
         } else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+      }
+      if bound then {
+        ui.key 5000
+        ui.box { w = ui.FILL, gap = 10 } { views.outcome pane (views.node pane.place.id).view }
       }
       if !bound && data.diffs[t] == data.Filled && data.changecount t > 0 then {
         let total = data.changecount t

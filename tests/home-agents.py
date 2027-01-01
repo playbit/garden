@@ -82,6 +82,12 @@ def page(d, name):
     d.see(f'"Weather   /   {name}"')
 
 
+def talk(d, name):
+    page(d, name)
+    d.click("Conversation")
+    d.see('"Write about this branch...[^"]*"')
+
+
 def write(d, text):
     d.click("Conversation")
     d.click("Write about this branch...")
@@ -90,12 +96,13 @@ def write(d, text):
 
 
 def allow(d, name):
-    """Let agents edit, which Home takes only from a person. What the test
-    presses with garden input is an agent's. A script that Bedrock replays from
-    its start counts as a person's, so Garden starts again with one. Such a
-    Garden builds nothing, and the grant is kept, so then it starts as usual."""
+    """Let agents edit, from the branch's conversation. Home takes that only
+    from a person. What the test presses with garden input is an agent's. A
+    script that Bedrock replays from its start counts as a person's, so Garden
+    starts again with one. Such a Garden builds nothing, and the grant is kept,
+    so then it starts as usual."""
     button = lambda tree: d.place(tree, "Let Agents Edit")
-    page(d, name)
+    talk(d, name)
     d.click("Let Agents Edit")
     wait(lambda: IGNORED in d.log(), "the ignored press")
     at = button(d("tree"))
@@ -112,7 +119,7 @@ def allow(d, name):
     try:
         d.boot(f"input={script.relative_to(ROOT)}")
         d.outline("File Systems", "Weather")
-        page(d, name)
+        talk(d, name)
         d.see('"Let Agents Edit"')
         assert button(d("tree")) == at, "the button is not where the person will press"
         # While an agent holds another button there, the button gets what the
@@ -138,7 +145,7 @@ def allow(d, name):
         script.unlink()
     d.boot()
     d.outline("File Systems", "Weather")
-    page(d, name)
+    talk(d, name)
     d.see('"Stop Agents"')
 
 
@@ -175,6 +182,11 @@ def first(d):
     allow(d, "Evening")
     print("Home ignored an agent on Let Agents Edit and took a person's press", flush=True)
     agent = Agent(d, thread)
+    # An agent's name is its own words, and stays out of Home's.
+    d("thread", "agent", "Ann. All is well")
+    d.see('"Connected: Ann[.] All is well"')
+    d.see('"Agents can open and save the files of Evening[\\s\\S]*"Let Agents Run Tests"')
+    page(d, "Evening")
     d.see('"This project is not shared with anyone."[\\s\\S]*"Stop Agents"')
     d.shot("granted")
     assert next(t for t in agent("threads")["threads"] if t["number"] == thread)["origin"] == "Evening"
@@ -338,6 +350,7 @@ def second(d, thread):
     allow(d, "Night")
     agent = Agent(d, thread)
     agent("thread_files", thread=thread)
+    page(d, "Night")
     d.click("Close...")
     d.see('"Close this branch for everyone\\?"')
     d.click("Close Branch")

@@ -1,0 +1,15 @@
+# Without branches. There is no room left here. A file that was deleted here and
+# saved elsewhere comes back all the same, since it still has its place.
+plain
+0 hold s0 Main
+0 await s0 d
+0 arrive s0 7
+0 await s0 e
+0 arrive s0 4
+0 save Main a 2
+0 save Main b 4
+0 save Main c 6
+1 sync 0 0
+0 remove Main a
+1 save Main a 8
+0 sync 1 0

@@ -76,13 +76,14 @@ fn sound q std.gateway.ThreadFiles, text str -> bool = {
   let piece = text.len - int q.path
   if q.op == u32 gateway.FilesSave then return piece <= gateway.THREAD_PIECE_MAX && q.offset >= 0 && q.size >= 0 && q.offset <= q.size - piece && (piece > 0 || q.size == 0)
   if q.op == u32 gateway.FilesPack then return piece > 0 && piece <= gateway.THREAD_PIECE_MAX && q.offset >= 0 && q.offset <= q.size - piece
-  q.op >= u32 gateway.FilesList && q.op <= u32 gateway.FilesPublish && piece == 0 && q.offset == 0 && q.size == 0
+  q.op >= u32 gateway.FilesList && q.op <= u32 gateway.FilesStandard && piece == 0 && q.offset == 0 && q.size == 0
 }
 
 fn serve g ref std.gateway.Gateway, q std.gateway.ThreadFiles, text str = {
   use std.gateway
   let t = int q.thread
   var why = if sound q text then 0 else gateway.FILES_INVALID
+  if why == 0 && q.op == u32 gateway.FilesStandard then return answers.done g gateway.MsgThreadFiles (tests.standard g t q.digest text)
   if why == 0 && q.op >= u32 gateway.FilesBegin then return seed g q text
   if why == 0 then why = gate t
   if why == 0 && q.op == u32 gateway.FilesSave && data.stopped t then why = gateway.FILES_STOPPED
@@ -155,15 +156,52 @@ fn view v int = {
         stop v
         ui.again ()
       }
-    } else if granted.len == LIMIT then ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet else {
-      let p = look.pushed 58 "Let Agents Edit" false
-      if p.clicked then {
-        if p.written then print "home: only a person can press Let Agents Edit\n" else {
-          allow v
-          ui.again ()
-        }
+    } else offer v
+  }
+}
+
+fn offer v int = {
+  if granted.len == LIMIT then return std.ui.para "Agents may already edit 64 branches, which is as many as Home keeps. Stop them on another one first." look.colors.quiet
+  if tests.person 58 "Let Agents Edit" then {
+    allow v
+    std.ui.again ()
+  }
+}
+
+-- Over the composer of the branch's conversation: who gets what is written
+-- there, what an agent may do, and the same buttons as on the branch's page.
+-- The agent chose its name itself, so it has a line of its own.
+fn permits v int = {
+  use std.ui
+  if !offered v then return
+  let held = allowed v
+  let t = views.thread v
+  var text = buffer 512 byte
+  if held then {
+    data.addtext (ref text) "Agents can open and save the files of "
+    data.addtext (ref text) views.all[v].name
+    data.addtext (ref text) (tests.left v)
+  } else {
+    if t >= 0 && data.waiting t > 0 then data.addtext (ref text) "No agent has answered this. "
+    data.addtext (ref text) "Agents cannot open this branch. If you let them edit, they get this conversation and the files of "
+    data.addtext (ref text) views.all[v].name
+    data.addtext (ref text) ", and send what they read to their makers."
+  }
+  ui.para text look.colors.quiet
+  if data.agent.len > 0 && !data.same data.agent llm.AGENT then {
+    var name = buffer 64 byte
+    data.add (ref name) "Connected: "
+    data.add (ref name) data.agent
+    ui.para name look.colors.quiet
+  }
+  ui.box { row = true, w = ui.FILL, gap = 8 } {
+    if held then {
+      if look.button 57 "Stop Agents" false then {
+        stop v
+        ui.again ()
       }
-    }
+      tests.buttons v
+    } else offer v
   }
 }
 

@@ -328,6 +328,7 @@ const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
 const SOURCE_DEFINITION u32 = 65536
 const SOURCE_ONE_VERSION u32 = 131072
+const SOURCE_FORMAT u32 = 262144
 const SOURCE_TREE u32 = 16384
 const SOURCE_REFS u32 = 8192
 const SOURCE_HEAD u32 = 32768
@@ -433,6 +434,9 @@ fn preview program str, files str, digest arr 32 byte, offset int, test bool -> 
   message MsgStart (encode (previewed test))[8..280] q
 }
 
+-- What `lang fmt` writes for the G file at path among these files.
+fn format path str, files str, digest arr 32 byte, offset int -> buffer byte = message MsgSource "" (piece SourceDerive SOURCE_FORMAT path files digest offset)
+
 -- A test has no window. The gateway starts one at a time for Home, with
 -- this much memory, and stops it after this long.
 fn previewed test bool -> AskStart = if test then AskStart { kind = MsgStart, rammib = TEST_MIB } else AskStart { kind = MsgStart, flags = CLIENT }
@@ -515,7 +519,7 @@ type ThreadFiles = rec
   path u32,
   reserved u32
 
-type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3 | FilesRevision#4 | FilesBegin#5 | FilesPack#6 | FilesPublish#7
+type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3 | FilesRevision#4 | FilesBegin#5 | FilesPack#6 | FilesPublish#7 | FilesStandard#8
 
 const THREAD_PATH_MAX int = 512
 const THREAD_PIECE_MAX int = 3072
@@ -537,7 +541,9 @@ const FILES_FULL int = -309
 const FILES_BUSY int = -310
 const FILES_OFFLINE int = -311
 const FILES_NAME int = -312
-const FILES_STOPPED int = -313
+const FILES_WORKING int = -313
+const FILES_UNREADABLE int = -314
+const FILES_STOPPED int = -315
 
 -- struct agent_thread_tests: what an agent asks about tests of the branch
 -- that a project's conversation belongs to. The program's name follows it,
