@@ -211,7 +211,7 @@ flowchart LR
     T["Source tree"] -->|"its .g files"| D["native-build.py"]
     I["target.bin, runtime.bin, sdk"] --> D
     subgraph VM["Garden VM, one for the batch"]
-        P["batch cell"] -->|"the files once, then names"| S["prepare: the whole tree"]
+        P["batch cell"] -->|"the files once, then names"| S["prepare: what each root consults"]
         S -->|"Hello's records"| C1["compile: Hello"]
         S -->|"Home's records"| C2["compile: Home"]
     end
@@ -268,9 +268,10 @@ that uses the printer is refused with `unsupported prelude printer`.
 **A diagnostic has no identity.** `lang check` gives none for a refused
 program. Compile it again. Two more things to know about `ROOT.err`:
 
-- A tree that does not parse, a duplicate name, a bad blob ID or a file name
-  that is no namespace refuses every root, whichever file it is in.
-  `lang check` refuses them all too. Such a report can hold the tree's path.
+- A file that does not parse, a duplicate name or a bad blob ID refuses each
+  root that consults the file, and every root when it is the prelude. `lang
+  check` refuses them all, and a file name that is no namespace too. Such a
+  report can hold the tree's path.
 - `the compiler cell passed its deadline`, `faulted`, `could not start` and
   `ended without a result` describe the run. Never keep them.
 
@@ -497,11 +498,12 @@ takes a [project revision](revisions.md) in. Its output is the records of
 
 ```mermaid
 flowchart LR
-    F["Files as frames"] --> P["Parse and declare every file"]
-    P --> W["From the root, bind and write<br/>each definition it reaches"]
+    F["Files as frames"] --> I["Name every file, read none"]
+    I --> W["From the root, bind and write<br/>each definition it reaches"]
+    W <-->|"a name may be in it"| P["Parse and declare that file"]
     W -->|"text and edges"| G["Hash each group of definitions<br/>that need each other"]
     G --> R["Records of the closure"]
-    P -.->|"syntax or declaration error"| X["Every root refused"]
+    P -.->|"syntax or declaration error"| X["Each root that consults it refused"]
     W -.->|"a use that names nothing"| Y["This root refused"]
 ```
 
@@ -509,10 +511,19 @@ The frontend that checks programs parses, declares and binds the names.
 Preparing adds the stored text, in which each name is written absolute,
 and the hash of each group. Roots share what they both reach.
 
-**Preparing is no check.** Every file is parsed, and every definition
-declared, because what a name means depends on all the names around it.
-An error there refuses every root. A definition that no root reaches is
-not bound, so an unknown name in it goes unseen. An unknown name in one
+**A file is read when a name may be in it.** A lookup that comes to a
+namespace with an unread file wants that file and has no answer yet. The
+walk of that definition goes on to collect what else it wants, then starts
+again with those files declared. All files go into one unit, and a token,
+node or definition keeps its number as the unit grows. What a walk finds
+after the first unknown name is a guess. It may read a file too early. It
+binds nothing and refuses nothing. When a unit is full, `/batch` starts a
+fresh one for the program that had no room, and then one that reads no file
+on a guess.
+
+**Preparing is no check.** An error in a file that no root consults goes
+unseen, and a file whose name is no namespace is passed over. So is an
+unknown name in a definition that no root reaches. An unknown name in one
 that is reached stays as written, for the compiler to report. Run
 `_build/lang check src`, or the G [frontend](../tests/compiler/frontend.py),
 to check a whole tree.

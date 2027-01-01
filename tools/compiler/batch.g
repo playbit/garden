@@ -97,11 +97,13 @@ fn prepare trees rchan Tree, names rchan Name, reply wchan Prepared = {
   var errors = buffer byte
   var held = Name { }
   var refused = false
+  var careful = false
   var again = true
   while again {
     again = false
     let started = monotime ()
     let ok = compiler.prepare.directory input[source.base..source.length] input[0..source.base] errors { tree =>
+      tree.careful = careful
       let opened = monotime ()
       var total = 0
       var tried = 0
@@ -110,11 +112,14 @@ fn prepare trees rchan Tree, names rchan Name, reply wchan Prepared = {
         var why = buffer byte
         let size = compiler.prepare.closure tree held.bytes[0..held.size] why
         -- Programs share what was read. One that finds no room left starts
-        -- a tree of its own.
-        if size == 0 && tree.full && tried != 0 then {
+        -- a tree of its own, and then one that reads nothing on a guess.
+        if size == 0 && tree.full && !(careful && tried == 0) then {
+          careful = tried == 0
           again = true
           break
         }
+        careful = false
+        tree.careful = false
         let id = held.id
         held.size = 0
         tried = tried + 1

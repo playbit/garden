@@ -589,6 +589,65 @@ fn alias s ref std.fs.Session, start std.fs.Revision, name str, to str, path str
   digest info
 }
 
+-- The program is what it was, though a guess of it failed with this.
+fn despite was pinned_prepare.Outcome, revision std.fs.Digest, named str, status std.fs.Status, path str = {
+  let o = prepared revision "apart.main"
+  if !o.ok then print "pinned: a guess stopped it at " o.why "\n"
+  alike was o true true
+  assert o.passed > 0
+  refused revision named status path
+}
+
+-- Until far is listed, deep could be deep.g, which the preparer then wants on
+-- a guess. Nothing that is wrong with it is this program's business, and all
+-- of it is that of one who names it.
+const APART str = "fn main = { use far.deep; print (deep.value ()) \"\\n\" }\n"
+
+fn guesses s ref std.fs.Session = {
+  use std.fs
+  var lab = fs_project_branches.view (fs_project_branches.entry s "Lab").file
+  var base = fs_project_branches.view (fs_project_branches.fork s "Apart" (fs_project_branches.selected (ref lab)) 300).file
+  fs_client.save (ref base) "lab/far/deep.g" "fn value -> int = 1\n" 301
+  fs_client.save (ref base) "lab/apart.g" APART 302
+  let start = fs_project_branches.selected (ref base)
+  let was = prepared (kept s "Apart") "apart.main"
+  assert was.ok && was.passed == 0
+  despite was (alias s start "Apart file" "lab/physics.g" "lab/deep.g" 305) "deep.value" fs.Invalid "deep.g"
+  despite was (alias s start "Apart file out" "docs/plan.md" "lab/deep.g" 310) "deep.value" fs.Denied "deep.g"
+  despite was (alias s start "Apart folder out" "docs" "lab/deep" 315) "deep.value.x" fs.Denied "deep"
+  var a = fs_project_branches.view (fs_project_branches.fork s "Apart hers" start 320).file
+  var b = fs_project_branches.view (fs_project_branches.fork s "Apart his" start 321).file
+  fs_client.save (ref a) "lab/deep.g" "fn value -> int = 3\n" 322
+  alike was (prepared (kept s "Apart hers") "apart.main") true true
+  fs_client.save (ref b) "lab/deep.g" "fn value -> int = 4\n" 323
+  let both = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
+  var made = fs_branch_merge.fork2 s "Apart both" both 324
+  despite was (digest (ref made)) "deep.value" fs.Conflict "deep.g"
+  fs_client.save (ref a) "lab/deep.g" "const NONE str = blob \"./none.wgsl\"\n\nfn value -> int = 3\n" 325
+  despite was (kept s "Apart hers") "deep.value" fs.Missing "none.wgsl"
+  -- It fills the unit, and what is certain then has no room beside it.
+  var large = buffer byte
+  for c in "fn value -> int = 1" { push large c }
+  for _ in 0..1600000 {
+    push large 43
+    push large 49
+  }
+  push large 10
+  let file = fs.open (ref a) "lab/deep.g" fs.WRITE (fs.any ())
+  assert file.status == fs.Ok
+  var pos = 0
+  while pos < large.len {
+    let end = if large.len - pos < fs.CHUNK then large.len else pos + fs.CHUNK
+    fs_client.put (ref a) file.file pos large[pos..end]
+    pos = end
+  }
+  assert (fs.close (ref a) file.file fs.SYNC (fs_client.id 326)).status == fs.Ok
+  let full = kept s "Apart hers"
+  alike was (prepared full "apart.main") true true
+  assert !(prepared full "deep.value").ok
+  print "pinned: a file or folder that is wanted on a guess stops nobody, and does stop who names it\n"
+}
+
 -- Saves land between the steps of one preparation. It gives what it would
 -- have given alone, and the next one gives something else.
 fn saved s ref std.fs.Session, trunk ref std.fs.Session = {
@@ -602,7 +661,7 @@ fn saved s ref std.fs.Session, trunk ref std.fs.Session = {
       fs_client.save trunk "lab/games/pong/physics.g" "fn speed -> int = 7\n" 172
     }
   }
-  assert during.calls > 2
+  assert during.steps > 2
   alike was during true true
   alike was (prepared (keep s "Lab during" trunk 173) "games.pong.main") false false
   print "pinned: a shader, bindings and a nearer name saved during a preparation show in the next one only\n"
@@ -686,6 +745,7 @@ fn first s ref std.fs.Session = {
   disputed s
   folders s
   aliased s
+  guesses s
   short s
   saved s (ref trunk)
   abandoned s

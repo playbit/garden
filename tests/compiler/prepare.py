@@ -30,6 +30,10 @@ spec = importlib.util.spec_from_file_location("driver", "tools/native-build.py")
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
 
+HASHES, UNREAD, CERTAIN = 1, 2, 4  # of a request
+APART_FROM_WHOLE = []  # what the three ways did not answer alike
+
+
 def control(tree, roots):
     """The C graph's closure of each root, or its refusal of the tree."""
     result = []
@@ -46,7 +50,20 @@ def prepared(peer, tree, roots, hashes=False):
 
 
 def ask(peer, base, frames, roots, hashes=False):
-    body = bytes([hashes]) + lex.unit(base, frames, *(root.encode() for root in roots))
+    """The answers for a whole directory. One that gives a listing or a file
+    at a time has the same, and so has one that can give nothing on a guess."""
+    whole = request(peer, base, frames, roots, hashes)
+    for mode in UNREAD, UNREAD | CERTAIN:
+        apart = request(peer, base, frames, roots, hashes | mode)
+        if apart != whole:
+            at = next((i for i, pair in enumerate(zip(whole, apart)) if pair[0] != pair[1]), None)
+            APART_FROM_WHOLE.append((mode, roots[at or 0]))
+            print("mode", mode, roots[at or 0], "whole", str(whole[at or 0])[:200], "apart", str(apart[at or 0])[:200], flush=True)
+    return whole
+
+
+def request(peer, base, frames, roots, how):
+    body = bytes([how]) + lex.unit(base, frames, *(root.encode() for root in roots))
     peer.sendall(struct.pack("<I", len(body)) + body)
     result = []
     while len(result) < len(roots):
@@ -383,6 +400,22 @@ DEMAND = {
         ({"app/other.g": None, "app/other/more.g": VALUE % 4}, {"app.main": None}, ()),
         ({"app/other/more.g": BAD}, {"app.main": None}, ("app/other/more.g",)),
     ],
+    # app.a blocks a.B. What a walk took a.B for before it had read app.g is
+    # no answer, whichever definition names it and whoever asks first.
+    "guesses": [
+        ({"a.g": "type B = int\nfn x = {}\n", "app.g": "fn a = {}\n", "app/inner.g": "fn f v a.B = print v\nfn g = f 7\nfn main = {\n  @a.x ()\n  g ()\n}\ntype R = rec v a.B\nfn r v R = {}\n"},
+         {"app.inner.main": None, "a.x": None, "app.inner.r": None, "app.inner.f": None}, ()),
+    ],
+    # A kind, a parameter and a name in a file that is known look nowhere else.
+    "literals": [
+        ({"app.g": BAD, "app/deep.g": "fn hold v cap Memory = {}\ntype Pair A B = rec a A, b B\ntype Maybe Z = opt Z\nfn both p Pair int int = {}\n"},
+         {"app.deep.hold": None, "app.deep.Pair": None, "app.deep.Maybe": None, "app.deep.both": None}, ("app.g",)),
+    ],
+    # The later of two definitions is the duplicate, a constructor's too.
+    "twice": [
+        ({"app.g": "type A = enum Red | Blue\ntype Red = int\nfn main = {}\n"}, {"app.main": b"E006 app.Red:0 Duplicate Red is defined twice\n"}, None),
+        ({"app.g": "type Red = int\ntype A = enum Red | Blue\nfn main = {}\n"}, {"app.main": b"E006 app.A:0 Duplicate Red is defined twice\n"}, None),
+    ],
     # Errors that no root consults, in a file beside, above and below.
     "unread": [
         ({"app.g": MAIN + "fn fine = {}\n", "other.g": VALUE % 1, "bad.g": BAD, "other/bad.g": BAD, "zoo/a/b.g": "print 1\n"},
@@ -434,7 +467,7 @@ DEMAND = {
     ],
     # No name can spell these paths, so none consults them.
     "unnamed": [
-        ({"app.g": MAIN, "other.g": VALUE % 1, "Other.g": BAD, "app/9.g": BAD, "app/a-b.g": BAD, "x" * 70 + ".g": BAD}, {"app.main": None}, ("Other.g", "app/9.g", "app/a-b.g", "x" * 70 + ".g")),
+        ({"app.g": MAIN, "other.g": VALUE % 1, "Other.g": BAD, "app/9.g": BAD, "app/a-b.g": BAD, "prelude/deep.g": VALUE % 2, "x" * 70 + ".g": BAD}, {"app.main": None, "prelude.deep.value": b"prelude.deep.value: no such definition\n"}, ("prelude/deep.g", "Other.g", "app/9.g", "app/a-b.g", "x" * 70 + ".g")),
     ],
 }
 OTHER = """fn value -> int = 1
@@ -565,6 +598,40 @@ def demand(peer, tmp):
     return not bad
 
 
+def wide(peer, tmp):
+    """A long definition is not walked once for each file that it leads to. These took 16, 6 and 31 s."""
+    prelude = Path("src/prelude.g").read_text()
+    trees = {
+        # It names 1,000 files.
+        "names": {"app.g": "fn main = {\n" + "".join(f"  print (z.f{i}.v ())\n" for i in range(1000)) + "}\n",
+                  **{f"z/f{i}.g": f"fn v -> int = {i}\n" for i in range(1000)}},
+        # A type that it uses is an alias of an alias, in 200 files.
+        "aliases": {"app.g": "fn take a z.f0.T = {}\nfn main = {\n" + "  take 1\n" * 8000 + "}\n",
+                    **{f"z/f{i}.g": f"type T = z.f{i + 1}.T\n" for i in range(199)}, "z/f199.g": "type T = int\n"},
+        # Each call leads to 1,000 types and then to ten files.
+        "types": {"app.g": "fn main = {\n" + "  h.k 1\n" * 4000 + "}\n", "h.g": "fn k v ref t.T0 -> int = 1\n",
+                  "t.g": "".join(f"type T{i} = rec n opt ref T{i + 1}\n" for i in range(1000)) + "type T1000 = rec n opt ref c0.T\n",
+                  **{f"c{i}.g": f"type T = rec n opt ref c{i + 1}.T\n" for i in range(10)}, "c10.g": "type T = int\n"},
+    }
+    ok = True
+    for name, files in trees.items():
+        tree = tmp / f"wide-{name}"
+        for path, text in {"prelude.g": prelude, **files}.items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_text(text)
+        frames, took, want = driver.frames(tree), 0, control(tree, ["app.main"])
+        for mode in 0, UNREAD:
+            start = time.monotonic()
+            got = request(peer, bytes(tree) + b"/", frames, ["app.main"], mode)
+            took = max(took, time.monotonic() - start)
+            same = got == want
+            if not same:
+                break
+        print(f"wide {name}: {took:.2f} s", "" if same else "DIFFERS", str(got)[:120] if not same else "", flush=True)
+        ok &= same and took < 3
+    return ok
+
+
 def small(peer, tmp):
     ok = []
     for tree, roots in fixtures(tmp):
@@ -596,10 +663,12 @@ def main():
             checks = [lambda peer: compare(peer, args.tree, ["tests.hello.main", "sys.home.main", "nothing.main"]),
                       lambda peer: identities(peer, args.tree), lambda peer: identities(peer, batch.SEED / "src"),
                       lambda peer: small(peer, tmp), lambda peer: demand(peer, tmp), lambda peer: orders(peer, args.tree),
-                      lambda peer: room(peer, args.tree),
+                      lambda peer: room(peer, args.tree), lambda peer: wide(peer, tmp),
                       *(lambda peer, i=i: texts(peer, tmp, files[i::3]) for i in range(3))]
         results = [pool.submit(session, image, check) for check in checks]
-        return 0 if all([result.result() for result in results]) else 1
+        same = all([result.result() for result in results])
+        print(f"a listing or a file at a time: {len(APART_FROM_WHOLE)} answers differ")
+        return 0 if same and not APART_FROM_WHOLE else 1
 
 
 if __name__ == "__main__":

@@ -229,12 +229,30 @@ def room(tmp):
     (tree / "big").mkdir()
     body = "+".join("a" * 20)
     for i in range(24):
-        (tree / f"big/f{i}.g").write_text("fn main = print (f1 2)\n" + "".join(f"fn f{j} a int -> int = {body}\n" for j in range(4000)))
+        (tree / f"big/f{i}.g").write_text(f"fn main = print {i} (f1 2)\n" + "".join(f"fn f{j} a int -> int = {body}\n" for j in range(4000)))
     (tree / "all.g").write_text("fn main = print " + " ".join(f"(big.f{i}.f1 2)" for i in range(24)) + "\n")
     roots = [f"big.f{i}.main" for i in range(12)] + ["all.main"] + [f"big.f{i}.main" for i in range(12, 24)]
     out = build(tmp / "roomy", roots, status=1, tree=tree)
     assert sorted(out) == sorted([root + ".bin" for root in roots if root != "all.main"] + ["all.main.err"]), sorted(out)
     assert b"source" in out["all.main.err"], out["all.main.err"]
+    # No answer is another program's, before or after a fresh unit.
+    assert len(set(out.values())) == len(out)
+    for root in roots[0], roots[11], roots[13], roots[-1]:
+        assert build(tmp / f"alone-{root}", [root], tree=tree)[root + ".bin"] == out[root + ".bin"], root
+
+
+def guessed(tmp):
+    """deep.value is far.deep.value. Before far is known it could be that of
+    deep.g, which is too large to read."""
+    tree = tmp / "guessed"
+    shutil.copytree(SEED / "src", tree)
+    (tree / "far").mkdir()
+    (tree / "app.g").write_text("fn main = { use far.deep; print (deep.value ()) }\n")
+    (tree / "far/deep.g").write_text("fn value -> int = 1\n")
+    (tree / "other.g").write_text("fn main = print 2\n")
+    (tree / "deep.g").write_text("fn value -> int = 1" + "+1" * 1600000 + "\n")
+    out = build(tmp / "guess", ["deep.value", "app.main", "other.main"], status=1, tree=tree)
+    assert sorted(out) == sorted(["deep.value.err", "app.main.bin", "other.main.bin"]), {k: v[:200] for k, v in out.items()}
 
 
 def main():
@@ -246,7 +264,7 @@ def main():
         many = pool.submit(build, tmp / "many", [COMPILER, HOME, HELLO], "--jobs", "8")
         web = pool.submit(build, tmp / "web", [HELLO, HOME], "--inputs", WEB)
         native = pool.submit(rebuild, tmp)
-        checks = [pool.submit(f, tmp) for f in (planted, broken, room, failures, stalls)]
+        checks = [pool.submit(f, tmp) for f in (planted, broken, room, guessed, failures, stalls)]
         programs = one.result()
         assert sorted(programs) == sorted(root + ".bin" for root in (HELLO, HOME, COMPILER))
         assert programs == many.result() == native.result()

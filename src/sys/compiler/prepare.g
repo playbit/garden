@@ -57,13 +57,17 @@ type Counts = rec
   retries int
 
 -- A refused file keeps its report for every root that consults it. full
--- says that a limit of the unit was met. A fresh tree may have the room.
+-- says that a limit of the unit was met. A fresh tree may have the room,
+-- and a careful one reads no file on a guess. stuck is the definition
+-- whose types were being read when the first name was unknown.
 -- Without frames the caller has the directory. A closure that needs more of
--- it returns 0 with wanted, a namespace to list or to give the file of.
+-- it returns 0 with wanted, the first of the namespaces to list or to give
+-- the file of. Every later one is a guess.
 type Tree = rec
   source str,
   framed bool,
   wanted int,
+  guess bool,
   base str,
   unit ref lex.Unit,
   text ref buffer byte,
@@ -72,6 +76,8 @@ type Tree = rec
   pending ref buffer u32,
   reports ref buffer byte,
   full bool,
+  careful bool,
+  stuck u32,
   variants int,
   seeding int,
   counts Counts,
@@ -97,14 +103,13 @@ type Tree = rec
 -- word/word.g as the name of a namespace with a dot after it. A path
 -- that is none names nothing, so no name can consult it.
 fn namespace path str, text ref buffer byte -> bool = {
-  let start = text.len
   var word = 0
   var depth = 1
   for i in 0..path.len - 1 {
     let c = path[i]
     push text (if c == 47 then byte 46 else c)
     if c == 47 || c == 46 then {
-      if i == word || start + i - word == start && lex.same path[0..i] "prelude" then return false
+      if i == word || lex.same path[0..i] "prelude" then return false
       word = i + 1
       depth = depth + 1
       if depth > 9 || c == 46 && i + 2 != path.len then return false
@@ -176,31 +181,31 @@ fn file s ref snapshot.Snapshot, text ref buffer byte, frame int, path str -> bo
   true
 }
 
--- List or read the namespace that a lookup needs. False when its file is
--- refused, with the reason.
--- A definition cannot have the name of a namespace, so the directory of
--- a file is listed before the file is declared.
+-- List or read the namespaces that a walk wanted. False when the first is
+-- refused, with the reason. Only that one is no guess. A careful tree
+-- leaves the guesses, since each takes room from what the program needs.
 fn supply t ref Tree, out ref buffer byte -> bool = {
   let s = t.snapshot
-  let id = s.need
+  let first = s.need
+  t.wanted = first
+  t.guess = false
   s.need = 0
-  if !t.framed && (s.listing || s.spaces[id].flags & snapshot.WAITING != 0) then {
-    s.listing = s.listing || s.spaces[id].flags & snapshot.LISTED == 0
-    t.wanted = id
-    return false
+  if s.spaces[first].flags & snapshot.REFUSED == 0 then {
+    if !t.framed then return false
+    while t.wanted != 0 {
+      if listing t then listed t
+      if reading t then {
+        let path = s.spaces[t.wanted].frame + FRAME
+        let stop = path + int (load u32 t.source (path - FRAME))
+        give t t.source[path..stop] t.source[stop..stop + int (load u32 t.source (path - FRAME + 4))]
+      }
+      next t
+    }
+    return true
   }
-  if s.spaces[id].flags & snapshot.LISTED == 0 then {
-    s.spaces[id].flags = s.spaces[id].flags | snapshot.LISTED
-    t.counts.listed = t.counts.listed + 1
-  }
-  if s.listing then return true
-  if s.spaces[id].flags & snapshot.WAITING != 0 then {
-    let path = s.spaces[id].frame + FRAME
-    let stop = path + int (load u32 t.source (path - FRAME))
-    give t id t.source[path..stop] t.source[stop..stop + int (load u32 t.source (path - FRAME + 4))]
-  }
-  if s.spaces[id].flags & snapshot.REFUSED == 0 then return true
-  var i = s.spaces[id].report
+  while t.wanted != 0 { next t }
+  t.stuck = 0
+  var i = s.spaces[first].report
   while t.reports[i] != 0 {
     push out t.reports[i]
     i = i + 1
@@ -208,19 +213,35 @@ fn supply t ref Tree, out ref buffer byte -> bool = {
   false
 }
 
--- The file of a namespace that is wanted, by its path in the directory.
-fn give t ref Tree, id int, path str, body str = {
+-- Go on to the next wanted namespace, whether this one was supplied or not.
+-- A guess that fails is no answer, so the caller passes over it. It is
+-- wanted again if the program does need it.
+fn next t ref Tree = {
+  let ns = ref t.snapshot.spaces[t.wanted]
+  ns.flags = ns.flags & (255 ^ (snapshot.LIST | snapshot.READ))
+  t.wanted = ns.wanted
+  t.guess = true
+}
+
+-- Give the file of the wanted namespace, by its path in the directory.
+fn give t ref Tree, path str, body str = {
   let s = t.snapshot
+  let id = t.wanted
   let report = t.reports.len
   declare t id path body
-  s.spaces[id].flags = s.spaces[id].flags & snapshot.LISTED | (if t.reports.len == report then snapshot.DECLARED else snapshot.REFUSED)
+  s.spaces[id].flags = s.spaces[id].flags & (255 ^ snapshot.WAITING) | (if t.reports.len == report then snapshot.DECLARED else snapshot.REFUSED)
   s.spaces[id].report = report
   if t.reports.len != report then push t.reports 0
 }
 
 -- Whether the wanted namespace is to be listed. The caller enters what its
--- directory holds and says so, or gives the file if this is false.
-fn listing t ref Tree -> bool = t.snapshot.listing
+-- directory holds and says so, and then gives the file if that is wanted.
+fn listing t ref Tree -> bool = t.snapshot.spaces[t.wanted].flags & snapshot.LIST != 0
+
+fn reading t ref Tree -> bool = {
+  let flags = t.snapshot.spaces[t.wanted].flags
+  flags & snapshot.READ != 0 && flags & snapshot.WAITING != 0 && !(t.guess && t.careful)
+}
 
 fn listed t ref Tree = {
   let ns = ref t.snapshot.spaces[t.wanted]
@@ -370,9 +391,12 @@ fn opened data str, framed bool, base str, out ref buffer byte, use_tree (fn ref
   var stack = render.Stack { }
   var tree = Tree { source = data, framed = framed, base = base, unit = ref u, text = ref text, owners = owners, names = ref quiet, pending = ref waiting, reports = ref reports, scope = ref scope, bindings = ref b, snapshot = ref s, parser = ref p, types = ref table, work = ref work, output = ref output, stack = ref stack, nodes = ref nodes, edges = ref edges, objects = ref objects, data = ref bytes, members = ref members, texts = ref known, order = ref order }
   if s.spaces[1].flags & snapshot.WAITING != 0 then {
-    s.need = 1
-    s.listing = false
-    if !supply tree out then return false
+    snapshot.want s 1 snapshot.READ
+    let _ = supply tree out
+    if s.spaces[1].flags & snapshot.REFUSED != 0 then {
+      snapshot.want s 1 snapshot.READ
+      return supply tree out
+    }
   }
   use_tree tree
   true
@@ -496,13 +520,28 @@ fn range t ref Tree, i int -> int, int = {
   end, if i + 1 == t.nodes.len then p.nodes.len else int t.snapshot.definitions[i + 1].node
 }
 
+-- Whether a name in a type is one of its own parameters.
+fn parameter p ref parse.Parser, source ref parse.Input, decl parse.Node, n parse.Node -> bool = {
+  if n.a != 0 || source.tokens[int n.token - 1].kind == lex.Full then return false
+  var id = decl.b
+  while id != 0 {
+    let own = p.nodes[int id]
+    if lex.same (parse.spelling source (int own.token)) (parse.spelling source (int n.token)) then return true
+    id = own.next
+  }
+  false
+}
+
 -- A walk reads the types in the signature of each definition it refers to,
 -- and through those the types they name. Bind them first. Names in a body
--- wait for its own walk, which knows its use directives. False when one
--- needs a namespace. Nothing is then marked, so the next walk starts over.
-fn seed t ref Tree, owner u32 -> bool = {
+-- wait for its own walk, which knows its use directives. A definition is
+-- seeded for good once nothing is unknown, and until then once in each
+-- attempt.
+-- An earlier attempt may have left a guess here.
+fn seed t ref Tree, owner u32 = {
   let root = int owner - 1
-  if t.nodes[root].seed < 0 then return true
+  if t.nodes[root].seed < 0 || t.nodes[root].seed == t.seeding then return
+  let certain = t.snapshot.need == 0
   let r = t.scope
   let p = t.parser
   let current = r.current
@@ -510,13 +549,12 @@ fn seed t ref Tree, owner u32 -> bool = {
   let imports = r.imports
   r.count = 0
   r.imports = 0
-  t.seeding = t.seeding + 1
   t.nodes[root].seed = t.seeding
   var source = parse.Input { t.text[0..t.text.len], t.unit.tokens[0..t.unit.tokens.len] }
   var top = 1
   if t.pending.len == 0 then push t.pending (u32 root) else t.pending[0] = u32 root
   var next = 0
-  while next < top && t.snapshot.need == 0 {
+  while next < top {
     let i = int t.pending[next]
     next = next + 1
     let d = t.snapshot.definitions[i]
@@ -528,12 +566,17 @@ fn seed t ref Tree, owner u32 -> bool = {
       while limit < end && t.unit.tokens[limit].kind != lex.Equal { limit = limit + 1 }
     }
     r.current = u32 (i + 1)
+    var kind = 0
     for id in int d.node..stop {
       let n = p.nodes[id]
+      if n.kind == parse.Constructor && lex.same (parse.spelling source (int n.token)) "cap" then kind = int n.a
       if n.kind != parse.NamedType || int n.token >= limit then continue
+      if id == kind && n.a == 0 && t.unit.tokens[int n.token - 1].kind != lex.Full then continue
+      if first.kind == parse.Type && parameter p source first n then continue
+      r.refs[int n.token] = 0
+      t.owners[int n.token] = 0
       t.names.owner = 0
       unit.reference t.names r t.bindings t.snapshot t.parser source n resolve.Visit false
-      if t.snapshot.need != 0 then break
       if t.names.owner == 0 then continue
       let target = int t.names.owner - 1
       if t.nodes[target].seed < 0 || t.nodes[target].seed == t.seeding then continue
@@ -545,22 +588,37 @@ fn seed t ref Tree, owner u32 -> bool = {
   r.current = current
   r.count = count
   r.imports = imports
-  if t.snapshot.need != 0 then return false
-  for i in 0..top { t.nodes[int t.pending[i]].seed = -1 }
+  if t.snapshot.need == 0 then {
+    for i in 0..top { t.nodes[int t.pending[i]].seed = -1 }
+  } else if certain then t.stuck = owner
+}
+
+-- A chain of types shows one file at a time. False as from supply, and then
+-- the next closure goes on from here.
+fn follow t ref Tree, out ref buffer byte -> bool = {
+  while t.stuck != 0 {
+    let owner = t.stuck
+    t.stuck = 0
+    t.seeding = t.seeding + 1
+    seed t owner
+    if t.snapshot.need != 0 && !supply t out then return false
+  }
   true
 }
 
--- Write a definition once every name in it is known. A walk that needs a
--- namespace stops, and starts again when that is supplied. Each start but
--- the first has one namespace more, so there is an end to them.
+-- Write a definition once every name in it is known. A walk that wants
+-- namespaces starts again when they are supplied. Each start but the first
+-- has one namespace more at least, so there is an end to them. A chain of
+-- types shows one file at a time, so follow it before the next walk.
 fn read t ref Tree, i int, out ref buffer byte -> bool = {
   loop {
     t.snapshot.need = 0
+    t.stuck = 0
     t.counts.tries = t.counts.tries + 1
     let ok = attempt t i out
     if t.snapshot.need == 0 then return ok
     t.counts.retries = t.counts.retries + 1
-    if !supply t out then return false
+    if !supply t out || !follow t out then return false
   }
   false
 }
@@ -578,10 +636,12 @@ fn clean t ref Tree, i int = {
 
 -- Bind the names of one definition, then write its text and its edges. An
 -- unresolved name stays as written, for the compiler to judge.
+-- The rest is a guess then, and nothing that it finds is kept.
 fn attempt t ref Tree, i int, out ref buffer byte -> bool = {
   if t.nodes[i].dirty then clean t i
   t.nodes[i].dirty = true
-  if !seed t (u32 (i + 1)) then return false
+  t.seeding = t.seeding + 1
+  seed t (u32 (i + 1))
   var source = parse.Input { t.text[0..t.text.len], t.unit.tokens[0..t.unit.tokens.len] }
   let d = t.snapshot.definitions[i]
   var args = buffer bind.Argument
@@ -598,8 +658,9 @@ fn attempt t ref Tree, i int, out ref buffer byte -> bool = {
   t.scope.operand = resolve.Visit
   let why = resolve.definition t.work t.types t.scope t.bindings args sites t.snapshot t.parser source i { n op field =>
     names.owner = 0
+    names.preparing = t.snapshot.need != 0
     unit.reference names t.scope t.bindings t.snapshot t.parser source n op field
-    if t.snapshot.need != 0 || names.owner != 0 && !seed t names.owner then return false
+    if names.owner != 0 then seed t names.owner
     let token = int n.token
     let binds = op == resolve.BindValue || op == resolve.Local
     if !binds && !names.walked && n.kind == parse.Name && n.a == 0 && t.scope.refs[token] == 0 && (token == 0 || t.unit.tokens[token - 1].kind != lex.Full) then {
@@ -784,13 +845,16 @@ fn take t ref Tree, id u32, out ref buffer byte -> bool = {
 -- after which to call this again. Records are in
 -- the order in which Source freezes them (lang/share.c).
 fn closure t ref Tree, root str, out ref buffer byte -> int = {
-  t.wanted = 0
-  let top = t.snapshot.spaces[1].flags
+  let s = t.snapshot
+  if t.wanted != 0 then t.stuck = 0
+  while t.wanted != 0 { next t }
+  let top = s.spaces[1].flags
   if !t.framed && (top & snapshot.LISTED == 0 || top & (snapshot.WAITING | snapshot.REFUSED) != 0) then {
-    t.snapshot.need = 1
-    t.snapshot.listing = top & snapshot.LISTED == 0
+    s.need = 0
+    snapshot.want s 1 (if top & snapshot.LISTED == 0 then snapshot.LIST else snapshot.READ)
     if !supply t out then return 0
   }
+  if !follow t out then return 0
   var sym = bind.Symbol { }
   loop {
     t.snapshot.need = 0

@@ -1,5 +1,5 @@
 -- A program's records from one pinned revision. The preparer says which
--- namespace to list or read next (sys.compiler.prepare.unread), and this
+-- namespaces to list or read next (sys.compiler.prepare.unread), and this
 -- does it on a session that reaches the source folder of that revision and
 -- nothing else. What the G source names beside G is pinned with it.
 type Outcome = rec
@@ -15,6 +15,9 @@ type Outcome = rec
   assets int,
   trips int,
   calls int,
+  steps int,
+  guesses int,
+  passed int,
   why buffer 1024 byte,
   missed std.fs.Status,
   lost buffer 1024 byte
@@ -84,43 +87,67 @@ fn shows r ref pinned_reads.Reader, folder str -> std.fs.Status = {
   fs.Ok
 }
 
--- One listing or one file. Any failure ends the preparation.
-fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Outcome -> bool = {
+-- What the preparer wants, in order. It is certain of the first alone, and a
+-- failure there ends the preparation. What it guesses may be nothing that
+-- the program consults. So a guess that fails is passed over, whatever the
+-- failure is, and counts only if it is wanted first at a later call.
+fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Outcome, step (fn int) -> bool = {
+  use sys.compiler.prepare
+  while t.wanted != 0 {
+    out.steps = out.steps + 1
+    step out.steps
+    if t.guess then out.guesses = out.guesses + 1
+    if (prepare.listing t && !list t r out) || (prepare.reading t && !read t r out) then {
+      if !t.guess then return false
+      out.passed = out.passed + 1
+      out.status = std.fs.Ok
+      trim out.why
+    }
+    prepare.next t
+  }
+  true
+}
+
+fn list t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Outcome -> bool = {
   use sys.compiler.prepare std.fs
   let above = folder t
-  if prepare.listing t then {
-    var n = 0
-    loop {
-      let a = pinned_reads.asked r (pinned_reads.question pinned_reads.List n above)
-      if a.status != fs.Ok then return refuse out a.status above
-      if a.count == 0 then break
-      n = n + a.count
-      var pos = 0
-      while pos < a.names.len {
-        let end = pos + 2 + int a.names[pos + 1]
-        var path = buffer 1040 byte
-        name (ref path) above
-        if above.len > 0 then push path 47
-        -- A folder without a G file is no namespace (docs/lang.md). What is
-        -- there and cannot be read is entered by its own name, an alias and
-        -- both sides of a contested name. Who consults it is then refused,
-        -- and nothing further out takes the name.
-        let word = a.names[pos + 2..end]
-        let at_, rest = pinned_reads.marked word
-        name (ref path) word[0..at_]
-        name (ref path) word[rest..word.len]
-        let what = a.names[pos]
-        let source = path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g"
-        let folder = what == pinned_reads.FOLDER || what == pinned_reads.ALIAS && !source
-        if folder then name (ref path) ".g"
-        if what != pinned_reads.BARE && !prepare.enter t path folder then return refuse out fs.Full path
-        pos = end
-      }
+  var n = 0
+  loop {
+    let a = pinned_reads.asked r (pinned_reads.question pinned_reads.List n above)
+    if a.status != fs.Ok then return refuse out a.status above
+    if a.count == 0 then break
+    n = n + a.count
+    var pos = 0
+    while pos < a.names.len {
+      let end = pos + 2 + int a.names[pos + 1]
+      var path = buffer 1040 byte
+      name (ref path) above
+      if above.len > 0 then push path 47
+      -- A folder without a G file is no namespace (docs/lang.md). What is
+      -- there and cannot be read is entered by its own name, an alias and
+      -- both sides of a contested name. Who consults it is then refused,
+      -- and nothing further out takes the name.
+      let word = a.names[pos + 2..end]
+      let at_, rest = pinned_reads.marked word
+      name (ref path) word[0..at_]
+      name (ref path) word[rest..word.len]
+      let what = a.names[pos]
+      let source = path.len > 2 && std.ap.equal path[path.len - 2..path.len] ".g"
+      let folder = what == pinned_reads.FOLDER || what == pinned_reads.ALIAS && !source
+      if folder then name (ref path) ".g"
+      if what != pinned_reads.BARE && !prepare.enter t path folder then return refuse out fs.Full path
+      pos = end
     }
-    prepare.listed t
-    show above
-    return true
   }
+  prepare.listed t
+  show above
+  true
+}
+
+fn read t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Outcome -> bool = {
+  use sys.compiler.prepare std.fs
+  let above = folder t
+  let lost = out.lost.len
   var path = buffer 1040 byte
   name (ref path) (if t.wanted == 1 then "prelude" else above)
   name (ref path) ".g"
@@ -133,7 +160,11 @@ fn supply t ref sys.compiler.prepare.Tree, r ref pinned_reads.Reader, out ref Ou
     let a = pinned_reads.asked r (pinned_reads.question pinned_reads.Look 0 file)
     Found { (if a.status == fs.Ok && !a.file then fs.Missing else a.status), a.size, a.digest }
   }
-  prepare.give t t.wanted path text
+  if t.guess && out.lost.len > lost then {
+    trim out.lost
+    return false
+  }
+  prepare.give t path text
   true
 }
 
@@ -213,31 +244,42 @@ fn constant text str -> bool = {
 
 fn pinned s std.fs.Session, root str -> Outcome = watched s root { _ => }
 
--- step runs before each time that the preparer goes on, with the count.
+-- step runs before each listing or file, with the count. A program that finds
+-- no room is prepared again with no file read on a guess.
 fn watched s std.fs.Session, root str, step (fn int) -> Outcome = {
   use sys.compiler.prepare
   trim shown
   var out = Outcome { }
   var r = pinned_reads.reader s
   var errors = buffer byte
-  let ok = prepare.unread "" errors { t =>
-    loop {
-      out.calls = out.calls + 1
-      step out.calls
-      out.size = prepare.closure t root errors
-      if out.size != 0 || t.wanted == 0 then break
-      if !supply t (ref r) (ref out) then break
+  var ok = false
+  var careful = false
+  loop {
+    var full = false
+    trim errors
+    ok = prepare.unread "" errors { t =>
+      t.careful = careful
+      loop {
+        out.calls = out.calls + 1
+        out.size = prepare.closure t root errors
+        if out.size != 0 || t.wanted == 0 then break
+        let more = supply t (ref r) (ref out) { n => step n }
+        if !more then break
+      }
+      full = t.full
+      finish t (ref out)
+      var chain = arr 64 byte
+      store chain 0 out.root
+      if out.size != 0 then {
+        let names = pinned_reads.asked (ref r) (pinned_reads.question pinned_reads.Look 0 "bindings")
+        if names.status == std.fs.Ok then store chain 32 names.digest
+        out.ok = names.status == std.fs.Ok || names.status == std.fs.Missing
+        if !out.ok then { let _ = refuse (ref out) names.status "bindings" }
+        out.inputs = sha256 chain
+      }
     }
-    finish t (ref out)
-    var chain = arr 64 byte
-    store chain 0 out.root
-    if out.size != 0 then {
-      let names = pinned_reads.asked (ref r) (pinned_reads.question pinned_reads.Look 0 "bindings")
-      if names.status == std.fs.Ok then store chain 32 names.digest
-      out.ok = names.status == std.fs.Ok || names.status == std.fs.Missing
-      if !out.ok then { let _ = refuse (ref out) names.status "bindings" }
-      out.inputs = sha256 chain
-    }
+    if out.size != 0 || out.status != std.fs.Ok || !full || careful then break
+    careful = true
   }
   if out.status == std.fs.Ok && out.size == 0 && out.lost.len > 0 && errors.len > 4 && std.ap.equal errors[0..4] "E010" then {
     out.status = out.missed

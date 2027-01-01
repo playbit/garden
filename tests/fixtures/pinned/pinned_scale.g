@@ -252,6 +252,9 @@ fn prepare revision std.fs.Digest, data str, capture bool, out ref buffer byte =
   number out "assets" o.assets
   number out "trips" o.trips
   number out "calls" o.calls
+  number out "steps" o.steps
+  number out "guesses" o.guesses
+  number out "passed" o.passed
   digest out "root" o.root
   digest out "inputs" o.inputs
   if o.why.len > 0 then {
