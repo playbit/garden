@@ -490,8 +490,8 @@ class Service:
                     elif kind == AGENT_COMPLETED:
                         code, flags = struct.unpack_from("<qQ", data, 16)
                         # If this service ended here, the next one would read
-                        # both from the same log. Bedrock gives a new cell the
-                        # lowest free slot, and then the output is gone.
+                        # both from the same log. Bedrock keeps that for a
+                        # while after another cell got the slot.
                         output = None
                         with contextlib.suppress(*BROKEN, asyncio.TimeoutError):
                             output = await asyncio.wait_for(guest.log(target), 10)

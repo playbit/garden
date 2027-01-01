@@ -243,9 +243,9 @@ last lines, 8 KiB at most. It is kept for `retain` seconds after the end. **A
 completed launch without `OUTPUT` lost it.** One that printed nothing has an
 `OUTPUT` without text. The exit code is certain in both. An output is lost when
 
-- others took the slot of the program and those of 32 more that ended, before
-  any of these logs was read,
-- the guest ends or does not answer in the 10 seconds after the program ended,
+- others took the slot of the program, and then those of 32 more started here
+  that ended and whose logs nobody has read either,
+- the guest ends, starts again or does not answer in the 10 seconds after the program ended,
 - or nobody asked within `retain` seconds.
 
 A program with more to say hands it over on a stream of its own.
