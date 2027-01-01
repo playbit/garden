@@ -150,13 +150,14 @@ fn main = {
   workers.open ()
   var binary = buffer 100000 byte
   for n in 0..100000 { push binary (byte (n * n % 251)) }
-  workers.supply binary
+  workers.supply binary SAYS
   let service = spawn coro hosting.serve opened
   let keeping = spawn coro workers.keeper
   grants ()
   vectors ()
   logs ()
   simple ()
+  compared ()
   silent ()
   crowd ()
   full ()
@@ -182,6 +183,35 @@ fn main = {
   drop keeping
 }
 
+const SAYS str = "-- A test's source.\n-- run: hello from a worker\n-- run: bedrock: cell 0: exit 0\n\nfn main = { }\n"
+
+-- What a test wrote against what its source says. A source that says
+-- nothing leaves it open, and so does a log that is cut.
+fn compared = {
+  use sys.home.workers std.compute
+  for n in 0..5 {
+    begin "what it wrote and what its source says"
+    workers.supply "a program" (match n {
+      0 => "-- run: hello from a <n>\n"
+      1 => "-- run: hello from a worker\n-- run: and more\n"
+      2 => "-- It runs: hello from a worker\n"
+      _ => SAYS
+    })
+    if n == 3 then hosting.past = 1
+    if n == 4 then hosting.code = 1
+    workers.start number (arr 16 byte)
+    settle Over
+    let r = ref workers.jobs[0].result
+    assert r.end == compute.Exited && !compute.passed r
+    assert r.said == (if n < 2 then compute.Other else if n < 4 then compute.Unchecked else compute.Same)
+  }
+  var long = buffer 4096 byte
+  for b in "-- run: " { push long b }
+  for _ in 0..compute.OUTPUT { push long 97 }
+  assert !workers.says long
+  workers.supply "a program" SAYS
+}
+
 -- The tool that Home starts, from the first question to the usage.
 fn simple = {
   use sys.home.workers
@@ -197,7 +227,8 @@ fn simple = {
   assert workers.rows.len == 1 && asked sys.hosting.CONNECT == 1
 }
 
--- A log is cut when more was written than came.
+-- A log is cut when more was written than came. Bedrock's own line, here
+-- the last one, is not the program's.
 fn logs = {
   for n in 0..4 {
     for more in 0..2 {
@@ -210,11 +241,12 @@ fn logs = {
       for k in 0..n {
         store record (32 + 272 * k) (u32 1)
         record[36 + 272 * k] = 97
+        if k == n - 1 then store record (292 + 272 * k) (u32 1)
       }
       var r = hosting.Reply { }
       hosting.expect (ref r) hosting.OUTCOME
       assert hosting.take (ref r) record[0..11] && hosting.take (ref r) record[11..record.len]
-      assert r.output.len == n && r.cut == (more == 1) && !hosting.unlogged (ref r)
+      assert r.output.len == n && r.own.len == (if n > 0 then n - 1 else 0) && r.cut == (more == 1) && !hosting.unlogged (ref r)
     }
   }
 }
@@ -232,8 +264,8 @@ fn silent = {
   settle Second
   let quiet = ref workers.jobs[0].result
   let lost = ref workers.jobs[1].result
-  assert std.compute.passed quiet && quiet.output.len == 0 && !quiet.lost
-  assert std.compute.passed lost && lost.output.len == 0 && lost.lost
+  assert quiet.code == 0 && quiet.said == std.compute.Other && quiet.output.len == 0 && !quiet.lost
+  assert lost.code == 0 && lost.said == std.compute.Unchecked && lost.output.len == 0 && lost.lost
 }
 
 fn crowd = {
@@ -308,7 +340,7 @@ fn leaves = {
   workers.built 1 "no such name"
   while workers.wish.waits { time.sleep 5ms }
   assert workers.failed && workers.jobs.len == 0 && asked sys.hosting.ACQUIRE == 0
-  workers.supply "a program again"
+  workers.supply "a program again" SAYS
 }
 
 fn larger = {
@@ -338,7 +370,7 @@ fn pushed = {
 }
 
 fn launched = {
-  use std.compute sys.home.workers
+  use sys.home.workers std.compute
   begin "the answer to the launch is lost"
   hosting.fault.after = sys.hosting.LAUNCH
   hosting.code = 3
@@ -346,7 +378,7 @@ fn launched = {
   var g = issue ()
   assert ready (compute.ask g compute.Acquire)
   assert done (compute.ask g compute.Run)
-  assert workers.jobs[0].result.cut && workers.jobs[0].result.code == 3 && !compute.passed (ref workers.jobs[0].result)
+  assert workers.jobs[0].result.cut && workers.jobs[0].result.said == compute.Unchecked && workers.jobs[0].result.code == 3 && !compute.passed (ref workers.jobs[0].result)
   assert asked sys.hosting.LAUNCH == 1
   let _ = compute.ask g compute.Release
 }

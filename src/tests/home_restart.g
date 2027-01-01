@@ -11,7 +11,7 @@ fn main = {
   let doors, opened = channel std.service.Open 1
   workers.offer doors
   workers.open ()
-  workers.supply "a program that the worker only pretends to run"
+  workers.supply "a program that the worker only pretends to run" "-- run: hello from a worker\n"
   for w in 0..kept.len { push hosting.workers kept[w] }
   hosting.account = home_workers.filled 9
   let service = spawn coro hosting.serve opened
@@ -25,7 +25,7 @@ fn main = {
   } else {
     over 2
     let j = ref workers.jobs[1]
-    assert j.ran == workers.Finished && std.ap.equal j.result.output hosting.WORDS && hosting.workers[1].released
+    assert j.ran == workers.Finished && std.compute.passed (ref j.result) && std.ap.equal j.result.output hosting.WORDS && hosting.workers[1].released
     assert asked sys.hosting.ACQUIRE == 0 && asked sys.hosting.LAUNCH == 0
     print "home_restart: the outcome was found\n"
   }
