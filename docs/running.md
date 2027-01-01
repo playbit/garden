@@ -213,7 +213,8 @@ The starter tests below also hold back the reader for 32 completions.
 To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the installation's key or compiler, in both a checkout and an
-installed Garden.
+installed Garden. Garden.app by itself still boots no
+[packaged root](system.md#approving-a-system-on-one-instance) but its own.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,
@@ -814,6 +815,10 @@ incompatible data can still require the saved Pi OS configuration and
 a backup. Keep `garden/pi-os.txt` and the original images intact.
 
 #### Keep a fallback across power loss
+
+The [independent loader experiment](../host/pi5/loader/README.md)
+runs one Linux kernel on a disposable pair. The installed path below
+continues to use the Linux selector.
 
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
@@ -2489,7 +2494,9 @@ python3 -Bu tests/source-runtime.py
    compiler, under another key, under a damaged one and on an image that
    the runner did not approve. A binary pushed from another machine does
    not count as a build. Bedrock and the runner refuse an altered
-   manifest and a typed `cachekey=`.
+   manifest and a typed `cachekey=` or `packaged=`. Its case `packaged`
+   puts other packaged roots on the disk and boots only the one the
+   bundle names.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately

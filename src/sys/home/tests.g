@@ -125,8 +125,8 @@ fn sound q std.gateway.ThreadTests, text str -> bool = {
   let named = !std.ap.equal q.revision (arr 32 byte)
   if q.op == u32 gateway.TestsResults then return text.len == 0 && !named
   if q.op == u32 gateway.TestsStop then return q.run != 0 && text.len == 0 && !named
-  if q.run != 0 || !named then return false
-  if q.op == u32 gateway.TestsRun then return message.len == 0 && program text
+  if !named then return false
+  if q.op == u32 gateway.TestsRun then return q.run == 0 && message.len == 0 && program text
   q.op == u32 gateway.TestsReview && q.name == 0 && message.len > 0 && message.len <= gateway.TEST_MESSAGE_MAX && readable message
 }
 
@@ -179,7 +179,7 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadTests, text str = {
     cancel ()
     return done g 0
   }
-  if q.op == u32 gateway.TestsReview then return done g (request t q.revision text)
+  if q.op == u32 gateway.TestsReview then return done g (request t (int q.run) q.revision text)
   let r = numbered (int q.run)
   if r < 0 || !here results[r].filesystem results[r].branch t then return done g gateway.FILES_MISSING
   done g (tell g t r)
@@ -584,18 +584,19 @@ fn settle = {
   std.ui.again ()
 }
 
--- The revision's last run on this branch goes with it.
-fn request t int, revision std.fs.Digest, message str -> int = {
-  var newest = -1
+-- One run of that revision on this branch goes with it, the last if run is 0.
+fn request t int, run int, revision std.fs.Digest, message str -> int = {
+  var chosen = -1
   for i in 0..results.len {
     let r = ref results[i]
-    if ended r && here r.filesystem r.branch t && std.ap.equal r.revision revision && (newest < 0 || r.number > results[newest].number) then newest = i
+    if !ended r || !here r.filesystem r.branch t || !std.ap.equal r.revision revision || run != 0 && r.number != run then continue
+    if chosen < 0 || r.number > results[chosen].number then chosen = i
   }
-  if newest < 0 then return std.gateway.TESTS_UNTESTED
+  if chosen < 0 then return std.gateway.TESTS_UNTESTED
   settle ()
   let v = views.find { filesystem = data.threads[t].filesystem, branch = data.threads[t].branch }
   if over v revision then return std.gateway.TESTS_MERGED
-  let r = ref results[newest]
+  let r = ref results[chosen]
   var w = Review { filesystem = r.filesystem, branch = r.branch, base = r.base, revision = revision, run = r.number }
   for b in message { push w.message b }
   var place = -1
@@ -737,11 +738,34 @@ fn asking pane ref files.Browser, v int, w ref Review = {
       data.addtext (ref text) (verdict (ref results[i]))
       ui.para text look.colors.quiet
     }
+    failures w
     ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
       ui.para w.message look.colors.text
     }
     if review.wanted v && files.button 1 "Review This..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
   }
+}
+
+-- The agent chose the run that the request shows, so Home says what else
+-- was run at that version on this branch and did not pass.
+fn failures w ref Review = {
+  var count = 0
+  var last = -1
+  for i in 0..results.len {
+    let r = ref results[i]
+    if r.number == w.run || r.passed || r.state == Building || r.state == Running || r.branch != w.branch then continue
+    if !std.ap.equal r.filesystem w.filesystem || !std.ap.equal r.revision w.revision then continue
+    count = count + 1
+    if last < 0 || r.number > results[last].number then last = i
+  }
+  if last < 0 then return
+  var said = buffer 512 byte
+  if count == 1 then data.addtext (ref said) "Another run" else data.addtext (ref said) (look.num "" count)
+  data.addtext (ref said) (if count == 1 then " at that version did not pass: " else " other runs at that version did not pass. The last was ")
+  data.addtext (ref said) results[last].program
+  data.addtext (ref said) ", "
+  data.addtext (ref said) (verdict (ref results[last]))
+  std.ui.para said look.colors.text
 }
 
 fn verdict r ref Result -> buffer 64 byte = {
