@@ -31,7 +31,7 @@ type Frame = rec
 -- ten increasing binary precedences can wait for a right operand.
 -- The token buffer lives as long as the parser and the resolved tree.
 -- Borrow its prefix so expansion can append without copying either table.
-type Input = rec source view byte, tokens view lex.Token
+type Input = rec source str, tokens view lex.Token
 
 type Fault = enum#byte OK#0 | Unexpected#1 | TypeParameter#2 | Lexical#3 | Nesting#4 | Limit#5 | UnknownType#6 | TypeArgument#7 | Syntax#8 | Literal#9 | TagOverflow#10 | Obsolete#11
 

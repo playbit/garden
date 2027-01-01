@@ -68,29 +68,6 @@ fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Pa
   definitions s data "" files u p text out
 }
 
--- Parse one file and add its definitions, unless it is refused.
-fn file s ref snapshot.Snapshot, input ref parse.Input, f File, index int, standalone bool, path str, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
-  p.pos = f.token
-  p.comments = 0
-  p.last = 0
-  p.site = parse.Site { f.prefix, f.end, f.text, (if standalone then 0 else 1) }
-  let report = out.len
-  parse.file p input path (Some (ref out))
-  if p.fault != parse.OK then return 1
-  if out.len != report then return 0
-  var id = p.first
-  while id != 0 {
-    let n = p.nodes[int id]
-    let name = text.len
-    parse.put text input.source[f.prefix..f.end]
-    parse.put text (parse.spelling input (int n.token))
-    if s.definitions.len == 65535 then return 2
-    push s.definitions snapshot.Definition { name = name, end = text.len, token = int n.token, node = id, text = index }
-    id = n.next
-  }
-  0
-}
-
 -- An empty file or directory still introduces a namespace. A diagnostic
 -- names a file by its path after base.
 fn definitions s ref snapshot.Snapshot, data str, base str, files ref buffer File, u ref lex.Unit, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
@@ -99,11 +76,27 @@ fn definitions s ref snapshot.Snapshot, data str, base str, files ref buffer Fil
   var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
   for i in 0..files.len {
     let f = files[i]
+    let standalone = i == 0 && s.standalone
+    p.pos = f.token
+    p.comments = 0
+    p.last = 0
+    p.site = parse.Site { f.prefix, f.end, f.text, (if standalone then 0 else 1) }
     var path = buffer byte
     parse.put path base
     parse.put path data[f.path..f.stop]
-    let status = file s input f i (i == 0 && s.standalone) path[0..path.len] p text out
-    if status != 0 then return status
+    parse.file p input path[0..path.len] (Some (ref out))
+    if p.fault != parse.OK then return 1
+    if out.len != 0 then continue
+    var id = p.first
+    while id != 0 {
+      let n = p.nodes[int id]
+      let name = text.len
+      parse.put text input.source[f.prefix..f.end]
+      parse.put text (parse.spelling input (int n.token))
+      if s.definitions.len == 65535 then return 2
+      push s.definitions snapshot.Definition { name = name, end = text.len, token = int n.token, node = id, text = i }
+      id = n.next
+    }
   }
   if out.len != 0 then return 1
   let source = text[0..text.len]
@@ -114,13 +107,13 @@ fn definitions s ref snapshot.Snapshot, data str, base str, files ref buffer Fil
   }
   for f in files {
     if f.prefix == f.end || namespace s source source[f.prefix..f.end - 1] != 0 then continue
-    if s.space_count == snapshot.SPACES then {
+    if s.spaces.len == 1024 then {
       parse.put out "lang: more than 1024 namespaces\n"
       return 2
     }
     var depth = 0
     for c in source[f.prefix..f.end] { if c == 46 then depth = depth + 1 }
-    snapshot.add s { start = f.prefix, end = f.end, depth = depth }
+    push s.spaces snapshot.Namespace { start = f.prefix, end = f.end, depth = depth }
   }
   0
 }
@@ -143,15 +136,13 @@ type Issue = rec
 type Names = rec
   preparing bool,
   walked bool,
-  owner u32,
   imports ref buffer Import,
   aliases ref buffer Import,
   issues ref buffer Issue,
   messages ref buffer byte
 
 fn namespace s ref snapshot.Snapshot, data str, name str -> int = {
-  if s.found.len != 0 then return snapshot.consult s data name
-  for i in 2..s.space_count {
+  for i in 2..s.spaces.len {
     let ns = s.spaces[i]
     if ns.end - ns.start == name.len + 1 && lex.same data[ns.start..ns.end - 1] name then return i
   }
@@ -169,9 +160,9 @@ fn site out ref buffer byte, code str, input ref parse.Input, d snapshot.Definit
 
 -- A stored tree keeps a function without a body. The compiler refuses the
 -- program that reaches one.
-fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, stored bool, first int, out ref buffer byte -> str = {
+fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, stored bool, out ref buffer byte -> str = {
   var collisions = buffer byte
-  for i in first..s.definitions.len {
+  for i in 0..s.definitions.len {
     let d = s.definitions[i]
     let decl = p.nodes[int d.node]
     let word = parse.spelling input (int decl.token)
@@ -227,7 +218,7 @@ fn declarations b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser
     b.slots[pos] = bind.Symbol { u32 (i + 1), decl.token }
   }
   parse.put out collisions[0..collisions.len]
-  bind.variants b s input p first { i word reserved =>
+  bind.variants b s input p { i word reserved =>
     var d = s.definitions[i]
     let ns = s.spaces[d.ns]
     var path = buffer byte
@@ -367,7 +358,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   if importing then local = bound
   if qualifier == 0 && !importing && local != 0 && bound == local then {
     r.refs[first] = local
-    r.refs[r.half + first] = r.values[int (local & 0x7fffffff) - 1]
+    r.refs[input.tokens.len + first] = r.values[int (local & 0x7fffffff) - 1]
     return
   }
   var space = 0
@@ -386,7 +377,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
   }
   if !alias && local != 0 && qualifier == 0 && !importing then {
     r.refs[first] = local
-    r.refs[r.half + first] = r.values[int (local & 0x7fffffff) - 1]
+    r.refs[input.tokens.len + first] = r.values[int (local & 0x7fffffff) - 1]
     return
   }
   let alias_space = space
@@ -447,7 +438,6 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       if !importing && (last || field) && !builtin then {
         if !names.preparing then resolve.reach r s sym.owner (if op == resolve.ProgramOperand && decl.kind != parse.Function then resolve.Visit else op)
         r.refs[token] = sym.token + 1
-        names.owner = sym.owner
         if let owners = b.owners then owners[token] = sym.owner
         return
       }
@@ -2354,7 +2344,7 @@ fn check_unit s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   for n in p.nodes { if n.kind == parse.Variant then count = count + 1 }
   if count > 65535 then return 2
   var b = bind.create (count + 1)
-  let problem = declarations b s p input false 0 out
+  let problem = declarations b s p input false out
   if problem.len != 0 then {
     parse.put out problem
     return 1

@@ -36,7 +36,6 @@ fn answer data str, tx wchan arr byte = {
         put (clone tx) 0 dst[0..(if hashes then 32 else size)]
       }
     }
-    print "counts listed " tree.counts.listed " files " tree.counts.files " bytes " tree.counts.bytes " tokens " tree.unit.tokens.len " nodes " tree.parser.nodes.len " definitions " tree.nodes.len " walks " tree.counts.tries " retries " tree.counts.retries "\n"
     print "prepare us open " (int ((opened - started) / 1us)) " roots " (int ((monotime () - opened) / 1us)) " bytes " total "\n"
   }
   if !ok then put tx 2 errors[0..errors.len]

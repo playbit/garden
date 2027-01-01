@@ -374,9 +374,10 @@ Run three independent comparisons toward
 | Project reads | One pinned filesystem revision | Supply ordinary scoped lookups and reads. Run a small root from a project beyond the current whole-tree limits without framing the project. Exercise external bindings, changed artwork, a concurrent save, a conflicted read and restart. |
 | Stored names | A ref or draft pinned once | Walk namespace entries to the selected source hash and reuse the [verified closure reader](../lang/share.c). Compare with [whole-tree reads](../apps/source.c), including missing or inconsistent records, older pins, retired builtins, persistent initializers and children. Establish which stored forms support direct lookup. |
 
-The project reads have [a fixture](source-build.md#reading-a-pinned-folder)
-and [measurements](measurements/pinned-namespace-reads.md). Its external
-bindings are names and hashes only. Their definitions stay in Source.
+The project reads have [measurements](measurements/pinned-namespace-reads.md)
+and [rules for the caller](source-build.md#reading-from-a-pinned-folder). The
+prototype pins external bindings as names and hashes. It does not fetch
+their definitions or build the prepared program.
 
 Compare canonical records, source and code hashes, requirements, diagnostics
 and executable bytes under the same compiler and target. Account for the
