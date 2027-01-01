@@ -764,7 +764,7 @@ class Service:
             await asyncio.sleep(3600)
 
 
-def check(home, config, system):
+def check_instance(home, config, system):
     """Refuse an instance here that would else end this service at its first wake."""
     if "instance" not in system:
         return
@@ -779,6 +779,14 @@ def check(home, config, system):
     # A worker's directory goes with the worker, and the disk under it may.
     if home in Path(instance["store"]).resolve().parents:
         raise ValueError(f"its store is not to be in {home}")
+
+
+def check_limits(config):
+    """Refuse a limit that would else be missed at the account's first request."""
+    for account, limits in config["accounts"].items():
+        for name in ("workers", "daily", "seconds"):
+            if not isinstance(limits.get(name), int):
+                sys.exit(f"service.py: account {account} needs a whole number as {name}")
 
 
 async def main(home, config, path):
@@ -803,9 +811,10 @@ if __name__ == "__main__":
         sys.exit(f"service.py: {home} is too long for a Unix socket")
     home.mkdir(mode=0o700, exist_ok=True)
     config = json.loads(Path(sys.argv[2]).read_text())
+    check_limits(config)
     for name, system in config["systems"].items():
         try:
-            check(home, config, system)
+            check_instance(home, config, system)
         except (KeyError, TypeError, ValueError) as error:
             sys.exit(f"service.py: {name}: {error!r}")
     lock = open(home / "lock", "w")
