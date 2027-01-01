@@ -272,13 +272,16 @@ it if the merge changed the inputs.
 a directory, and `garden thread export` writes an exact revision back.
 
 Use a single integration checkout while GitHub holds upstream. Import
-a known commit as the project base. Edit only the Garden branch. Export
-the reviewed changes against that base as a patch or commit for a PR.
-Verify exact paths, bytes, file modes, additions and deletions. Refuse
-unrepresentable entries before losing information. If upstream moved,
-preserve the proposal, review the merge and test the result. No live
-two-way mirror or Git credentials in a test. Prove the round trip in a
-temporary repository, including an untouched binary and a conflicting edit.
+a known commit as the project base. Edit only the Garden branch. [Carry the
+reviewed revision to Git](running.md#send-a-garden-revision-to-git) with
+[garden-git.py](../tools/garden-git.py), which commits the exported files
+as they are, on the commit they started from. If upstream moved, keep
+the proposal, take the merged candidate back into Garden, and review and
+run it there. No live two-way mirror or Git credentials in a test.
+
+An agent [submits the review](home.md#agents-in-a-projects-branch) through
+`garden`. Still open: finishing that review in Home for a project as large
+as Garden, then one change carried from an agent to a PR.
 
 ### Acceptance and retirement
 

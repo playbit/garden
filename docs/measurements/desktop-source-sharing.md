@@ -1,4 +1,4 @@
-# Desktop source sharing, 2026-12-11
+# 2026-12-11, desktop source sharing
 
 Apple M5 Max (Mac17,7), macOS 27.2 with 16 KiB pages. Two offscreen
 2 GiB Virtualization.framework guests running Garden Linux 7.3.3, 4 KiB

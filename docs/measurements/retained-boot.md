@@ -1,4 +1,4 @@
-# Reopening the approved graph, December 17, 2026
+# 2026-12-17, reopening the approved graph
 
 M5 Max, 16 KiB host pages, macOS 27.2, Garden Linux 7.3.3, four vCPUs,
 2 GiB RAM, EL0 cells, no nesting. Run on a Mac from the repository root.

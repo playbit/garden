@@ -540,7 +540,7 @@ flowchart LR
     O -->|hold both top corners| B
     B -->|read selection| S
     P[Cold start] -->|ordinary boot| S
-    P -->|hold top corners| M[Startup menu]
+    P -->|press both top corners at logo| M[Startup menu]
     M -->|Start Garden or timeout| S
     M -->|Previous desktop| V[Confirmed owner checks retained build]
     V -->|valid and committed| S
@@ -559,11 +559,22 @@ invoke the restart chord.
 
 ### Touch-only recovery
 
-On an editable Pi 5, hold both **top** corners of the built-in screen
-before the Garden logo appears and keep holding until the menu opens.
-Lift both fingers and tap one row. The menu runs before Home, the GPU
-service and the network operator start. The KVM and injected contacts
-cannot select a row.
+On an editable Pi 5, start with your hands off the glass. **As soon as
+the Garden logo appears**, press both top corners of the picture together,
+about 8 mm in from each edge. Hold until the menu opens. Lift both fingers,
+then tap and release one row. The [panel can miss contacts held through
+startup](measurements/pi5-protected-home.md#touch-recovery-on-the-glass).
+If Home appears, no row was selected. To reach Pi OS from a running
+standalone desktop, briefly press and release the board power button.
+
+Bedrock gives the gesture up to 2.5 seconds, including retries if the
+touchscreen is missing from the first scan. Once the panel is present,
+a confirmed desktop starts immediately. The first modeset for Home ends
+gesture detection. The next page flip still confirms the foundation.
+An earlier gesture stops the desktop and restarts Bedrock into the menu.
+An unconfirmed or unreadable selection waits for the gesture before
+charging an attempt or rejecting the selection. Only the built-in panel
+can select a row.
 
 * **Start Garden** continues the ordinary boot. Waiting ten seconds
   does the same. Opening the menu spends no boot attempt.
@@ -2333,7 +2344,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Prefilled Channel at program spawn | Run `./run.sh incognito=1 _build/tests/channel_boot.g.bin`. The [launcher](../src/tests/channel_boot.g) fills both boot slots before spawning the [reader](../src/tests/channel_home.g). They check FIFO order, both pairs of transferred endpoints and writer closure. A second worker reads through a clone and drops the last reader. The launcher checks that a send fails before giving the worker its exit code on a separate Channel. Expect child exits 0 and 23, `channel_boot: ok` and launcher exit 0. |
 | Transfer-only Channel writer | Run `./run.sh incognito=1 _build/tests/channel_promotion.g.bin _build/tests/channel_promotion.bin`. The accepted message keeps a transfer-only writer when a parked send also offers it through a nested queue. The C peer receives 42. Both cells exit 0. [G test](../src/tests/channel_promotion.g) · [C peer](../tests/channel_promotion.c) |
 | Coroutine stack reuse and quota | `co_cache` measures repeated workers, `co_share` checks a sibling's quota, and `co_tail` parks a small worker between two large invocations. |
-| Starter-supplied spaces | `python3 tests/start/check.py` after `gmake full` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. A [display owner](../tests/start/quitter.c) that ends before [init's first grant](../tests/start/refused.c) is started again with the same grants. Pass `--help` for the historical-disk checks. |
+| Starter-supplied spaces | `python3 tests/start/check.py` after `gmake full` and `gmake _build/storeverify`. Runs a private test init, checks grant moves and retries, and boots both ways with an abandoned label behind a recovery backlog. A [named child](../tests/start/admission.c) leaves its table's WRITE grant queued. After completion, replacement must fail until the message is discarded. A [display owner](../tests/start/quitter.c) that ends before [init's first grant](../tests/start/refused.c) is started again with the same grants. The run goes on when a vault, llm cell, QUIC provider or AP client ends as early, with [stand-ins](../tests/start/standin.c) for the other roles. Pass `--help` for the historical-disk checks. |
 | The vault | Run `python3 tools/sharing/test-vault-clients.py` for ordinary grants, reboot, quota and retirement. Boot `vault` twice on one store for its operations, limits, tag checks and port records. `vault_bench` times a signature through it. Run `python3 tools/sharing/test-vault.py --host "$(ipconfig getifaddr en0)"` with the [AP test peer](../ap/guest.md#run-two-gardens) for a refused replacement, power cuts around the confirming write, a vault cell that ends and a scan of the disk image. [Checks and what each covers](vault.md#tests) |
 | Conversations with a model | `./run.sh incognito=1 _build/tests/llm_talk.g.bin` runs `sys.llm`'s conversations and queue in a second cell with a scripted engine, without a GPU or weights. It covers growth, refusals, dropping a conversation at each stage and one that stops reading, which takes 30 s. |
 | The llm cell's wiring | Boot `llm_probe` as `llm=` beside Home. It opens the GPU stream and answers each conversation without model weights. [Run recipe](../src/tests/llm_probe.g) |
@@ -2343,6 +2354,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The llm cell's engine | Boot `llm_engine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llm_ask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G Cell completion | `./run.sh incognito=1 _build/tests/cell_wait.g.bin` exercises a [late wait, transfers, competing cases, cancellation and drop](../src/tests/cell_wait.g). Expect a stranded child to exit 2, one deliberate child fault, `cell_wait: ok` and cell 0 exiting 0. Run `start_fail.g.bin` for the separate startup diagnostic and `spawn_count.g.bin` for reuse of a named child. |
+| The output of a watched program after its slot is reused | After `gmake full`, run `python3 tests/last-output.py`. It boots a disposable instance on `_build/garden.sock`. Several clients at once start short programs with a watch, some with a child, and read every output. Sixteen that read late lose none, and 100 that never read leave no slot in use. The ring test covers which log is given up. |
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
 | G independent start | After `gmake full`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
 | Explicit preparation | After `gmake full`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
@@ -2360,7 +2372,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | G Display and scene Memory loans | Run `./run.sh incognito=1 first=0 frames=3 _build/tests/display_lend.g.bin`. The [supervisor](../src/tests/display_lend.g) owns the initial Display. Expect three presentations, a deliberate fault after the second, `display_lend: ok` and the first cell exiting 0. The frames in `_build/frames/` show one, two and three bars. |
 | G typed Memory | Run `./run.sh incognito=1 _build/tests/typed_memory.g.bin` for a live read-only clone and publication between cells. Run `./run.sh incognito=1 _build/tests/map_tile.g.bin` for the [pixel loop comparison](measurements/typed-memory.md). |
 | G timings and UI | `map_bench`, `link_bench`, `slice_bench`, `spawn_bench`, `wgpu_bench`. Run `python3 tests/resource-start.py` for the gradient. For a window run `ui_assets` or `ui_demo` as a compositor client. [Kit recipe and expected output](../src/tests/ui_demo.g) |
-| The UI library, drawn | `python3 tests/ui-gallery.py` boots `sys.ui_gallery` twice, opens its Motion page, moves it and moves it back, goes through the library's pages (sizes, a drawer that comes in and goes out, a chip that leaves, a list scrolled a hundred rows and back with its scrollbar shown, widened under the pointer and dragged, kept blocks, a button and a row hovered and pressed while the page's count of descriptions stands, a menu opened, ended with Escape, its row's menu opened beside it and a row of that chosen, a menu ended by another page's press, one at the window's edge kept on the display, the Scopes page with a card faded and shown again, its groups' opacities read from the tree, and the Fields page typed into, a line capitalized by its program, copied and pasted back, a secret that says nothing of itself, and a field given the keys and submitted, and the Canvas page, whose chart is one canvas in the tree that shows what its list draws, drawn again for new data and not when it moves, and the Effects page, whose shimmer has the display show a frame a tick, the 90 of a wavelength and no other, the same 90 in both boots, while the gallery's cell takes no turn, until a click ends it and the display rests, and the Images page, whose image the tree has as three boxes of an image and the display as its pixels, and the next image after a click, and the Backdrop page, whose eight boxes the tree has as boxes of a backdrop with their blurs, the pixels under each pane blurred by more nearer one colour and under the one blurred most a grey, its bar of glass faded and shown again, and the wheel turned over the list under the bar, which shows the row that came under it, and the Live page, whose canvas the tree has as one canvas and the display as the picture the gallery's own device drew on a texture the compositor shows, the next picture after a click, and after another the picture of a texture half the size over the same rectangle), steps the display's scale from a half to four, and compares each frame's hash between the boots; `--out DIR` keeps the frames. `./run.sh incognito=1 _build/tests/ui_library.g.bin` reads the kit's own records with no compositor: shares within a minimum and a maximum, the rows a list describes, how often a kept block is described, the puts of a box that comes in, moves and goes out, menus at the scene's four surfaces, and the groups of boxes that fade. `./run.sh incognito=1 _build/tests/ui_fields.g.bin` does the same for the kit's text fields, with keys and the pointer as the messages a compositor sends: which field has the keys, a submit for each Enter, what a program hears of the clipboard's chords, and the fewest puts a caret, a selection and a secret's dots take. `./run.sh incognito=1 _build/tests/ui_edit.g.bin` holds the editing itself with no description: each key of `std.ui.edit`'s table, graphemes and words, a text at its array's end, what a paste sheds, the rows of a field of many lines, and the steps that undo. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_scopes.g.bin` draws groups with an opacity and with rounded clips in its own cell and reads the pixels back: group pictures for overlapping draws with opacity, a rounded clip inside two others, and non-normal blends even for one draw, what each of a frame's limits leaves, and that a tile's corners hold whatever a frame is short of. `python3 tests/ui-gallery.py --text-selection --out DIR` compares selection frames from two offscreen boots, reads the copied rows through a separate clipboard client, checks the gallery took no turn and types into the focused field to dismiss the highlight. `./run.sh incognito=1 _build/tests/ui_selection.g.bin` exercises exact packet source, long clusters, interactive ancestors and malformed offsets. `python3 tests/ui-gallery.py --text-pixels --out DIR` saves the Device pixels page at 1×, 1.5× and 2×, at rest and scrolled half a unit. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_pixels.g.bin` compares all pixels of a 60-glyph row in three retained packets and three canvas commands, painted by the compositor and in the program, with one draw at each scale, then checks missing row references and boxes that meet under moving groups. `tests/scene_pixels/precision.g.bin` in the same command checks both axes of a shared edge at a fractional scroll, distant packet origins cancelled by 26.6 placements, and zero-area shadows under an opacity. `tests/scene_pixels/edges.g.bin` checks a distant box edge against a nearby reference, including borders and rounded corners, and checks the shared edge of adjacent groups, embedded cells and canvases at 1.5× on both axes. `tests/scene_pixels/targets.g.bin` compares a 2× frame drawn on a 1× picture with its scene-unit reference, then checks the join of root tiles and local display-list clips on each axis. `tests/scene_pixels/visibility.g.bin` checks that a canvas or outline still paints a partly visible pixel on either axis when its fractional inspector rectangle is empty, including an outline in an opacity group. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_fx.g.bin` draws the effect paint's shimmer in its own cell and reads the pixels back: what is refused, a box and a run of glyphs as their colour's times the wave at four ticks, under an opacity, at two pixels a unit and between draws of the painter's own pipeline, and that a shimmer keeps a display ticking only while it shows and changes. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_backdrop.g.bin` draws boxes of the backdrop paint in its own cell and reads the pixels back: what is refused, an edge under glass against the Gaussian's integral at four blurs and at two pixels a unit, a tint, round corners and a border, a pane that reads another, a pane whose picture makes the painter's textures grow while the one before it waits to be drawn, a pane away from the target's corner against the integral each way, a group at an opacity that has no texture for the glass in it, the ninth pane of a frame, and that a frame with no glass keeps no texture for it. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_list.g.bin` gives canvases display lists in its own cell: what is refused, the room a scene's lists have, the pixels a list draws, the same as `std.paint` draws from it in the program, and a canvas under an opacity; `./run.sh incognito=1 _build/tests/ui_canvas.g.bin` holds the kit's canvas: one node and a list, a block run once a version and not when the canvas moves, and what a description has no room for; `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/list_record.g.bin _build/apps/gpu.g.bin` has a client write list records that are wrong, one of them in the ring's last bytes, and checks that the compositor refuses each and takes the whole ones around them. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_release.g.bin` lets images go in its own cell: one let go is no name for a record and stays for the box that shows it, its place goes to another once no node names it, 400 shown and let go in turn take two places, and one that two scenes sent is the other's when one lets it go. `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/image_churn.g.bin _build/apps/gpu.g.bin` has a client show 400 of the kit's images and let each go as the next is shown, none refused, and keep images until the compositor refuses one for no room: the same bytes sent again are the one held, one let go while a box shows it keeps its room until the box shows it no more, and each refusal is for the reason it should be. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/readback.g.bin` reads back a texture of a program's own GPU device as the bytes an image is sent with, a pattern in which no two rows are the same and then a color a render pass cleared it to, and prints what the read back and the hash cost at two sizes. `./run.sh incognito=1 _build/tests/scene_states.g.bin` puts a hovered and a pressed node through the scene's store: the look by the node's curve, pressed before hovered, a group's nodes together, what a tree's change does to them, and the records it refuses. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/quiet_pair.input _build/apps/compositor.g.bin _build/tests/quiet_pair.g.bin _build/apps/gpu.g.bin` has a box turn quiet and loud under a scripted pointer and checks that it hears the pointer go exactly when it heard it come. `./run.sh incognito=1 _build/tests/scene_surface.g.bin` puts surfaces through the scene's store and host: where a frame places one and what a pick and a wheel find there, which surfaces a new one ends, one put under an ended one, the fifth refused, an end told once, and the keys that are the compositor's while one shows. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/surface_pointer.input _build/apps/compositor.g.bin _build/tests/surface_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer and keys around its surfaces: the wheel scrolling a surface's list over a deeper list of its tile, nothing beside the surface, a press there ending it with nothing of that button heard whatever is pressed next, a key held through a surface, and Escape. `./run.sh incognito=1 _build/tests/scene_bars.g.bin` holds a scroll group's bar: its rail and thumb by the group's sizes and scroll, its rows in a frame and what a pick finds on them, its going, and a frame of seven full scenes with eight groups' bars. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/bar_pointer.input _build/apps/compositor.g.bin _build/tests/bar_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer around its lists' bars: nothing on a bar, a scroll by a press beside the thumb and by its drag while the left button holds it, a bar pressed as it goes, and a list's bar that stays while the pointer is on a list inside it. `./run.sh incognito=1 _build/tests/scene_motion.g.bin` holds a spring and the cubic curves to their equations at every tick, with a retarget, a late frame, rest, an exit and a colour; `./run.sh incognito=1 _build/tests/math.g.bin` checks the functions under them. `python3 tests/scene-motion.py` checks that a motion costs its client no turn and that the Display rests when it does. `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin` checks a box's coverage against the pixel's area at each scale. `python3 tests/scene-modes.py`, after `tools/build-app.sh` of `tests.scene_modes.central.main`, `.worker.main` and `.in_program.main`, runs one scene through the compositor, a worker cell and the program's own cell and compares the frame's hash. [Gallery](../src/sys/ui_gallery.g) · [The kit's rules](../src/tests/ui_library.g) · [Fields](../src/tests/ui_fields.g) · [Editing](../src/tests/ui_edit.g) · [Scopes](../src/tests/scene_scopes.g) · [Display lists](../src/tests/scene_list.g) · [The kit's canvas](../src/tests/ui_canvas.g) · [List records](../src/tests/list_record.g) · [Painter checks](../src/tests/canvas.g) · [The scene three ways](../src/tests/scene_modes.g) |
+| The UI library, drawn | `python3 tests/ui-gallery.py` boots `sys.ui_gallery` twice, opens its Motion page, moves it and moves it back, goes through the library's pages (sizes, a drawer that comes in and goes out, a chip that leaves, a list scrolled a hundred rows and back with its scrollbar shown, widened under the pointer and dragged, kept blocks, a button and a row hovered and pressed while the page's count of descriptions stands, a menu opened, ended with Escape, its row's menu opened beside it and a row of that chosen, a menu ended by another page's press, one at the window's edge kept on the display, the Scopes page with a card faded and shown again, its groups' opacities read from the tree, and the Fields page typed into, a line capitalized by its program, copied and pasted back, a secret that says nothing of itself, and a field given the keys and submitted, and the Canvas page, whose chart is one canvas in the tree that shows what its list draws, drawn again for new data and not when it moves, and the Effects page, whose shimmer has the display show a frame a tick, the 90 of a wavelength and no other, the same 90 in both boots, while the gallery's cell takes no turn, until a click ends it and the display rests, and the Images page, whose image the tree has as three boxes of an image and the display as its pixels, and the next image after a click, and the Backdrop page, whose eight boxes the tree has as boxes of a backdrop with their blurs, the pixels under each pane blurred by more nearer one colour and under the one blurred most a grey, its bar of glass faded and shown again, and the wheel turned over the list under the bar, which shows the row that came under it, and the Live page, whose canvas the tree has as one canvas and the display as the picture the gallery's own device drew on a texture the compositor shows, the next picture after a click, and after another the picture of a texture half the size over the same rectangle), steps the display's scale from a half to four, and compares each frame's hash between the boots; `--out DIR` keeps the frames. `./run.sh incognito=1 _build/tests/ui_library.g.bin` reads the kit's own records with no compositor: shares within a minimum and a maximum, the rows a list describes, how often a kept block is described, the puts of a box that comes in, moves and goes out, menus at the scene's four surfaces, and the groups of boxes that fade. `./run.sh incognito=1 _build/tests/ui_fields.g.bin` does the same for the kit's text fields, with keys and the pointer as the messages a compositor sends: which field has the keys, a submit for each Enter, what a program hears of the clipboard's chords, and the fewest puts a caret, a selection and a secret's dots take. `./run.sh incognito=1 _build/tests/blend_modes.g.bin` compares the blend mode numbers in the painter's shader with `std.scene.Blend`, with no window or GPU. `./run.sh incognito=1 _build/tests/ui_edit.g.bin` holds the editing itself with no description: each key of `std.ui.edit`'s table, graphemes and words, a text at its array's end, what a paste sheds, the rows of a field of many lines, and the steps that undo. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_scopes.g.bin` draws groups with an opacity and with rounded clips in its own cell and reads the pixels back: group pictures for overlapping draws with opacity, a rounded clip inside two others, and non-normal blends even for one draw, what each of a frame's limits leaves, and that a tile's corners hold whatever a frame is short of. `python3 tests/ui-gallery.py --text-selection --out DIR` compares selection frames from two offscreen boots, reads the copied rows through a separate clipboard client, checks the gallery took no turn and types into the focused field to dismiss the highlight. `./run.sh incognito=1 _build/tests/ui_selection.g.bin` exercises exact packet source, long clusters, interactive ancestors and malformed offsets. `python3 tests/ui-gallery.py --text-pixels --out DIR` saves the Device pixels page at 1×, 1.5× and 2×, at rest and scrolled half a unit. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_pixels.g.bin` compares all pixels of a 60-glyph row in three retained packets and three canvas commands, painted by the compositor and in the program, with one draw at each scale, then checks missing row references and boxes that meet under moving groups. `tests/scene_pixels/precision.g.bin` in the same command checks both axes of a shared edge at a fractional scroll, distant packet origins cancelled by 26.6 placements, and zero-area shadows under an opacity. `tests/scene_pixels/edges.g.bin` checks a distant box edge against a nearby reference, including borders and rounded corners, and checks the shared edge of adjacent groups, embedded cells and canvases at 1.5× on both axes. `tests/scene_pixels/targets.g.bin` compares a 2× frame drawn on a 1× picture with its scene-unit reference, then checks the join of root tiles and local display-list clips on each axis. `tests/scene_pixels/visibility.g.bin` checks that a canvas or outline still paints a partly visible pixel on either axis when its fractional inspector rectangle is empty, including an outline in an opacity group. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_fx.g.bin` draws the effect paint's shimmer in its own cell and reads the pixels back: what is refused, a box and a run of glyphs as their colour's times the wave at four ticks, under an opacity, at two pixels a unit and between draws of the painter's own pipeline, and that a shimmer keeps a display ticking only while it shows and changes. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_backdrop.g.bin` draws boxes of the backdrop paint in its own cell and reads the pixels back: what is refused, an edge under glass against the Gaussian's integral at four blurs and at two pixels a unit, a tint, round corners and a border, a pane that reads another, a pane whose picture makes the painter's textures grow while the one before it waits to be drawn, a pane away from the target's corner against the integral each way, a group at an opacity that has no texture for the glass in it, the ninth pane of a frame, and that a frame with no glass keeps no texture for it. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_list.g.bin` gives canvases display lists in its own cell: what is refused, the room a scene's lists have, the pixels a list draws, the same as `std.paint` draws from it in the program, and a canvas under an opacity; `./run.sh incognito=1 _build/tests/ui_canvas.g.bin` holds the kit's canvas: one node and a list, a block run once a version and not when the canvas moves, and what a description has no room for; `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/list_record.g.bin _build/apps/gpu.g.bin` has a client write list records that are wrong, one of them in the ring's last bytes, and checks that the compositor refuses each and takes the whole ones around them. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/scene_release.g.bin` lets images go in its own cell: one let go is no name for a record and stays for the box that shows it, its place goes to another once no node names it, 400 shown and let go in turn take two places, and one that two scenes sent is the other's when one lets it go. `./run.sh incognito=1 compositor=0 gpu=2 _build/apps/compositor.g.bin _build/tests/image_churn.g.bin _build/apps/gpu.g.bin` has a client show 400 of the kit's images and let each go as the next is shown, none refused, and keep images until the compositor refuses one for no room: the same bytes sent again are the one held, one let go while a box shows it keeps its room until the box shows it no more, and each refusal is for the reason it should be. `./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/readback.g.bin` reads back a texture of a program's own GPU device as the bytes an image is sent with, a pattern in which no two rows are the same and then a color a render pass cleared it to, and prints what the read back and the hash cost at two sizes. `./run.sh incognito=1 _build/tests/scene_states.g.bin` puts a hovered and a pressed node through the scene's store: the look by the node's curve, pressed before hovered, a group's nodes together, what a tree's change does to them, and the records it refuses. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/quiet_pair.input _build/apps/compositor.g.bin _build/tests/quiet_pair.g.bin _build/apps/gpu.g.bin` has a box turn quiet and loud under a scripted pointer and checks that it hears the pointer go exactly when it heard it come. `./run.sh incognito=1 _build/tests/scene_surface.g.bin` puts surfaces through the scene's store and host: where a frame places one and what a pick and a wheel find there, which surfaces a new one ends, one put under an ended one, the fifth refused, an end told once, and the keys that are the compositor's while one shows. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/surface_pointer.input _build/apps/compositor.g.bin _build/tests/surface_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer and keys around its surfaces: the wheel scrolling a surface's list over a deeper list of its tile, nothing beside the surface, a press there ending it with nothing of that button heard whatever is pressed next, a key held through a surface, and Escape. `./run.sh incognito=1 _build/tests/scene_bars.g.bin` holds a scroll group's bar: its rail and thumb by the group's sizes and scroll, its rows in a frame and what a pick finds on them, its going, and a frame of seven full scenes with eight groups' bars. `./run.sh incognito=1 compositor=0 gpu=2 input=tests/bar_pointer.input _build/apps/compositor.g.bin _build/tests/bar_pointer.g.bin _build/apps/gpu.g.bin` has a client check what it hears of a scripted pointer around its lists' bars: nothing on a bar, a scroll by a press beside the thumb and by its drag while the left button holds it, a bar pressed as it goes, and a list's bar that stays while the pointer is on a list inside it. `./run.sh incognito=1 _build/tests/scene_motion.g.bin` holds a spring and the cubic curves to their equations at every tick, with a retarget, a late frame, rest, an exit and a colour; `./run.sh incognito=1 _build/tests/math.g.bin` checks the functions under them. `python3 tests/scene-motion.py` checks that a motion costs its client no turn and that the Display rests when it does. `./run.sh gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin` checks a box's coverage against the pixel's area at each scale. `python3 tests/scene-modes.py`, after `tools/build-app.sh` of `tests.scene_modes.central.main`, `.worker.main` and `.in_program.main`, runs one scene through the compositor, a worker cell and the program's own cell and compares the frame's hash. [Gallery](../src/sys/ui_gallery.g) · [The kit's rules](../src/tests/ui_library.g) · [Fields](../src/tests/ui_fields.g) · [Editing](../src/tests/ui_edit.g) · [Scopes](../src/tests/scene_scopes.g) · [Display lists](../src/tests/scene_list.g) · [The kit's canvas](../src/tests/ui_canvas.g) · [List records](../src/tests/list_record.g) · [Painter checks](../src/tests/canvas.g) · [Blend mode numbers](../src/tests/blend_modes.g) · [The scene three ways](../src/tests/scene_modes.g) |
 
 To check pointer coordinates across a scale change, replay a stationary
 hover and a held drag in Clicker. At raw (120,120), node 10 receives a
@@ -3345,6 +3357,106 @@ beside its program. A project of notes alone goes through a review. At the end
 two imports into one project start together, and Main must show the files of
 one of them alone.
 
+### Send a Garden revision to Git
+
+The integration owner does this in one checkout of the upstream repository,
+with ordinary Git and `gh`. An agent needs neither. [Plan](source_plan.md#develop-garden-as-a-project)
+
+```mermaid
+flowchart LR
+  C["Commit 4b275fb"] -->|seed| D["Directory"]
+  D -->|import once| R0["Garden revision R0"]
+  R0 -->|edit, run, review| R1["Garden revision R1"]
+  R0 -->|export| B["before/"]
+  R1 -->|export| A["after/"]
+  B --> P["propose"]
+  A --> P
+  C --> P
+  P --> F["Branch fix, one commit on 4b275fb"]
+```
+
+Seed the base and import it once. The import prints Main's revision, `$R0`:
+
+```sh
+tools/garden-git.py seed 4b275fb /tmp/garden-4b275fb
+garden project import Garden /tmp/garden-4b275fb
+```
+
+When an agent has [asked for a review](home.md#agents-in-a-projects-branch),
+read the request with the `garden_thread_tests` tool of `garden mcp`. **Stop
+Agents** and a finished review both end it, so read it before either. Its
+`review` has the `revision` that was tested, `$R1`, the `base`, which must be
+`$R0`, and the `message`. With the branch's thread, here 2:
+
+```sh
+garden thread export 2 before $R0
+garden thread export 2 after $R1
+tools/garden-git.py propose --base 4b275fb --revision $R1 \
+  --message message.txt --branch fix before after
+git show fix
+git push origin fix
+```
+
+`message.txt` has the request's message. Home [cannot finish a
+review](home.md#agents-in-a-projects-branch) of a project as large as Garden
+yet. Until it can, a person reviews `fix` before the push. The tool has these
+rules:
+
+- A directory holds each path's exact Git bytes as an ordinary file, and a
+  symlink as a file with its target. No filter converts them. The tool
+  follows no link.
+- `after` is committed as it is. Nothing in a directory says which revision
+  it came from or that it is whole, so take it from an export that finished,
+  and read the `A`, `M` and `D` lines before you push.
+- G files are not put in the standard layout. When a reviewed one is not in
+  it, the next `gmake` in a checkout of the commit rewrites that file. Put it
+  in the layout in Garden, then review and run that revision. A change made
+  after the review is not what was reviewed.
+- `before` must be the base commit byte for byte. A revision that started
+  from another commit is refused, since its difference would take back what
+  upstream did in between.
+- A path keeps its mode from the base. A new one is `100644`. State another
+  with `--mode 100755:PATH`. This is required for new paths when an
+  executable or symlink is gone, as after a rename, and for a new file that
+  starts with `#!`.
+- Links, pipes, empty folders, `.git`, names that are not UTF-8 and
+  submodules are refused by name. So is a seed that the disk cannot hold,
+  such as two names that differ in case on a Mac.
+- A new symlink target is the plain relative path of a file or folder in
+  the tree, such as `../src/a.g`. A target that is itself a symlink is
+  refused.
+- The new branch appears last, with the whole commit. After an interruption
+  run the same command again. It returns the commit it already made and
+  never replaces another. The checkout, its index and other branches stay
+  as they are. Nothing is pushed.
+
+`git format-patch -1 --binary fix` gives the change as a patch.
+
+If upstream moved, the proposal keeps its commit. Merge it for review:
+
+```sh
+tools/garden-git.py merge fix origin/main candidate
+```
+
+When the merged tree is the one that was reviewed, it says so. Otherwise it
+writes the merged files to `candidate` and commits nothing. Then:
+
+1. Note the commit that `merge` prints as `base`. Use it below, since
+   `origin/main` moves with the next fetch and a candidate proposed on a
+   later commit would take back what came between.
+2. Seed that commit and bring it into the project as the new base.
+3. Import `candidate` on a Garden branch. Review and run that revision.
+4. `propose` it on that commit, with the new base as `before`, a new
+   `--branch` and the `--mode` options that `merge` printed.
+
+Git does this merge, with the merge attributes and settings of the checkout.
+When it finds a conflict the tool names the files. Seed the newer commit and
+[settle them in Garden](#reviewing-a-branch-in-home).
+
+`python3 tests/garden-git.py` takes 20 seconds. It checks each rule in
+temporary repositories, kills the tool before and after every call to Git,
+and takes this checkout's own tree through a round trip to the same tree ID.
+
 ### Editing a supplied text file
 
 After `gmake`, open Weather station’s icon as text in a disposable Garden.
@@ -3375,6 +3487,12 @@ rejects its contents. If a remote revision arrives before its bytes,
 use **Check** to retry those bytes. A later revision can still wake
 the editor. Only the UI task updates the field. Closing the
 editor releases both sessions.
+
+The same channel can bring the editor a Channel to a
+[language model](llm_plan.md#6-any-program-can-use-a-model). Select text and
+choose **Rewrite...** to say what should change. The new text shows below
+the file as it is written. You can edit it before **Replace**, which one undo
+takes back. Without a model the button does not show.
 
 The editor accepts one body of up to 4096 bytes of UTF-8 field text with
 tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
@@ -3409,6 +3527,32 @@ The supplier checks the bytes before and after closing.
   prog0=/garden/_build/programs/sys/home/launch/starter.g.bin \
   prog1=/garden/_build/programs/sys/text_editor.g.bin \
   _build/apps/fs.g.bin _build/tests/text_editor/launch.g.bin
+```
+
+### Rewriting a passage with the model
+
+After `gmake` and `tools/build-app.sh tests.text_editor.model.main`,
+`python3 -B tests/editor-rewrite.py` opens Home's Clock document in the text
+editor while a thread of Home's waits for the same model. That
+[script](../src/tests/text_editor/model.g) plays the model behind the llm
+cell's own queue, so it takes no weights. The editor says that one answer is
+ahead, then shows the new text. The test replaces, undoes and saves it, has
+answers fail, stops one, and closes the editor while it queues. The thread
+must have its whole answer both times. `--out` keeps screenshots.
+
+`tools/build-app.sh tests.text_editor.rewrite.main`, then
+`./run.sh incognito=1 _build/tests/text_editor/rewrite.g.bin`, checks what
+the editor [offers for an answer](../src/tests/text_editor/rewrite.g): its
+outer space, a code fence and the length limit.
+
+With the [weights](llm_plan.md#trying-it) and `src/` in the store
+`llmstore`, this boots the desktop's Home with the G model. Choose
+**Settings...**, **Date & Time**, an offset and **Edit as Text**.
+
+```sh
+_build/garden boot -n llmstore service=0 home=0 gateway=1 source=2 gpu=3 clipboard=4 fs=5 llm=6 \
+  _build/programs/sys/home/drawings.g.bin _build/apps/gateway.g.bin _build/apps/source.bin \
+  _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/fs.g.bin _build/apps/llm.g.bin
 ```
 
 ### Constants in the text editor
@@ -3635,11 +3779,18 @@ three passes. The first frees a 120-queue cycle. The second keeps
 rest through a dormant receiver. Both start with a handle and end
 after pair teardown. The trial also checks refusals with earlier work
 pending, a charged Space drop and a table drop with no queue to drain.
-[The last two cases](bedrock_plan.md#clone-through-pair-teardown) clone
+[Two cases](bedrock_plan.md#clone-through-pair-teardown) clone
 a duplex endpoint, drop the source and then drop the returned handle.
 In `clone_chain`, the RECV clone keeps all queues until the second drop.
 In `clone_mixed`, the SEND clone keeps the first pair while the first
 drop drains 60 queues. The second drop releases that pair.
+
+For each [bounded stream](bedrock_plan.md#bounded-clone-and-drop-streams)
+the harness times 64 requests and reports ns per request. `stream_channel`
+reuses a slot, chains two clones, retries a stale handle and drains
+120 queues on the final drop. `stream_space` exercises snapshot charges,
+denied rights, stale drops and references to zero or failed results.
+The trial compares all 64 prefixes of each stream outside the timer.
 Look for `discard comparison passed`.
 
 The seventh trial checks marks, discovery order, discard candidates

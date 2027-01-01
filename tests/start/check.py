@@ -20,13 +20,13 @@ def command(directory, disk, words):
                "2048", "4", f"share={directory}", f"disk={disk}"]
 
 
-def boot(directory, disk, words, *markers, fault_slot=None):
-    result = subprocess.run(command(directory, disk, words), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+def boot(directory, disk, words, *markers, fault_slot=None, ports=(), end="bedrock: all cells exited"):
+    result = subprocess.run([*command(directory, disk, words), *ports], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             text=True, timeout=55, check=True)
     log = result.stdout
     faults = re.findall(r"^bedrock: cell ([0-9]+): fault:", log, re.MULTILINE)
     expected_faults = [] if fault_slot is None else [str(fault_slot)]
-    if any(s not in log for s in (*markers, "bedrock: all cells exited")) or faults != expected_faults or "FAILED" in log:
+    if any(s not in log for s in (*markers, end)) or faults != expected_faults or "FAILED" in log:
         raise RuntimeError(log)
     print(words, *markers, sep=" | ", flush=True)
     return log
@@ -49,13 +49,54 @@ def build(directory, name):
     shutil.copyfile(out / "app.bin", directory / (name + ".bin"))
 
 
+def early_ends(directory):
+    """A role that ends before init could send it anything ends as one that ends later."""
+    def early(roles, *markers, **options):
+        # role=program, =program without a role, or a role alone: a stand-in, which ends after
+        # init's last message to it, or with ! a program that ends at once.
+        words, binaries = [], []
+        for k, item in enumerate(roles.split()):
+            role, _, program = item.lstrip("!").partition("=")
+            if role:
+                words.append(f"{role}={k}")
+            if not program:
+                kind = "quitter" if item[0] == "!" else "standin"
+                shutil.copyfile(directory / (kind + ".bin"), directory / f"{kind}-{role}.bin")
+                program = f"/garden/{kind}-{role}.bin"
+            binaries.append(program)
+        disk = directory / "early.img"
+        disk.unlink(missing_ok=True)
+        fresh(disk)
+        log = boot(directory, disk, " ".join([*words, f"first={len(binaries)} --", *binaries, "/garden/refused.bin"]),
+                   *markers, **options)
+        # Each such program once, and init with their code.
+        assert log.count(": exit 1:") == roles.count("!") + 1, log
+
+    gpu = ("gpu=1", "wgpu=null")
+    # A filesystem ends with init.
+    stopped = "bedrock: init ended: the run ends"
+    early("!vault")
+    early("!quic !quic_client")
+    early("fs !fsclient gpu !llm", ports=gpu, end=stopped)
+    early("gateway source quic vault !gardenap", ports=[f"agent={(directory / 'ap.sock').relative_to(ROOT)}"])
+    early("home gateway source gpu fs !fsclient !vault !llm !quic !gardenap",
+          "standin: Home's account, vault and llm Channels are closed", ports=gpu, end=stopped)
+    # Init reads of the AP client's end while it looks up a missing blob, before it starts Home.
+    early("=/garden/tests/llm_tok.g.bin compositor gateway source fs=/garden/apps/fs.g.bin !fsclient !vault quic !gardenap home",
+          "cell 0 is not started: required resources unavailable",
+          "standin: Home got the vault's Channel and no account", end=stopped)
+    # And of the vault's end, before it reaches the vault's binary.
+    early("fs=/garden/apps/fs.g.bin !fsclient =/garden/tests/llm_tok.g.bin !vault",
+          "cell 2 is not started: required resources unavailable", end=stopped)
+
+
 def run(directory, args):
     for name in ("init", "completion", "watched", "worker", "owned", "tree", "recovered", "orphan", "admission",
-                 "quitter", "refused"):
+                 "quitter", "refused", "standin"):
         build(directory, name)
     for name in ("apps/init.bin", "tests/wait.bin", "tests/text.g.bin", "tests/spawn_count.g.bin",
                  "tests/spawnbinding.bin", "tests/snap_roots.g.bin", "tests/counter.g.bin", "tests/counter.bin",
-                 "tests/owner.bin"):
+                 "tests/owner.bin", "tests/llm_tok.g.bin", "apps/fs.g.bin"):
         (directory / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(BUILD / name, directory / name)
     disk = directory / "test.img"
@@ -98,6 +139,8 @@ def run(directory, args):
                "cell 0 closed its boot Channel before it took its grants",
                "quitter: the second start holds the Display and the Input")
     assert log.count("bedrock: cell 0: exit 1:") == 2, log
+
+    early_ends(directory)
 
     # Boot names include their terminating NUL in SYS_BOOT_PATH_MAX (232).
     for length in (231, 232):
