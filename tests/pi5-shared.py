@@ -29,7 +29,7 @@ def wrong_owner(profile, image):
         line = (f"console=hvc0 share=garden desktop={image} source=0{first} -- "
                 "/garden/_build/apps/source.bin /garden/_build/tests/hello.bin")
         run = subprocess.run(["_build/vzrun", "_build/linux/Image", "_build/initramfs.cpio", line,
-                              "4096", "4", f"share={Path.cwd()}", f"disk={disk}",
+                              "2048", "4", f"share={Path.cwd()}", f"disk={disk}",
                               f"agent={profile}/agent.sock"], env=dict(os.environ, GARDEN_PROFILE=str(profile),
                               GARDEN_BUILD_PORT="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              text=True, timeout=45)
