@@ -68,16 +68,16 @@ fn parse_files s ref snapshot.Snapshot, data str, u ref lex.Unit, p ref parse.Pa
   definitions s data "" files u p text out
 }
 
--- Parse one file and add its definitions, unless it or an earlier one of
--- the unit is refused.
+-- Parse one file and add its definitions, unless it is refused.
 fn file s ref snapshot.Snapshot, input ref parse.Input, f File, index int, standalone bool, path str, p ref parse.Parser, text ref buffer byte, out ref buffer byte -> int = {
   p.pos = f.token
   p.comments = 0
   p.last = 0
   p.site = parse.Site { f.prefix, f.end, f.text, (if standalone then 0 else 1) }
+  let report = out.len
   parse.file p input path (Some (ref out))
   if p.fault != parse.OK then return 1
-  if out.len != 0 then return 0
+  if out.len != report then return 0
   var id = p.first
   while id != 0 {
     let n = p.nodes[int id]
