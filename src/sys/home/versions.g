@@ -75,7 +75,7 @@ fn take event opt worker.Report = {
   job.report = r
   let s = ref relay.slots[relay.RUN]
   if !r.ran || s.cell < 0 then return
-  if running.len == 16 then keep 1
+  if running.len == 16 then drop ()
   var started = Running { view = job.view, revision = begun, cell = s.cell, incarnation = s.incarnation }
   data.add128 (ref started.program) r.programs
   push running started
@@ -120,16 +120,26 @@ fn listed = {
     }
   }
   if gone then data.cellsagain ()
-  keep 0
+  keep ()
   if running.len < before then std.ui.again ()
 }
 
--- Forget the programs that ended well, and the first few.
-fn keep first int = {
+-- Forget the programs that ended well.
+fn keep = {
   var rest = buffer 16 Running
-  for i in first..running.len {
+  for i in 0..running.len {
     if running[i].missed < 2 || running[i].code != 0 then push rest running[i]
   }
+  running = rest
+}
+
+-- Make room for one more: of the first that failed, or of the first of all.
+fn drop = {
+  var out = 0
+  while out < running.len && running[out].code == 0 { out = out + 1 }
+  if out == running.len then out = 0
+  var rest = buffer 16 Running
+  for i in 0..running.len { if i != out then push rest running[i] }
   running = rest
 }
 
@@ -152,10 +162,13 @@ fn logged id int, inc u64, result int, s str = {
 fn forget v int = {
   var rest = buffer 16 Running
   for i in 0..running.len {
-    if running[i].view != v || running[i].code == 0 then push rest running[i]
+    if running[i].missed == 0 || !shows v (ref running[i]) then push rest running[i]
   }
   running = rest
 }
+
+-- A revision's page has what any version runs of it.
+fn shows v int, r ref Running -> bool = r.view == v || views.exact v && std.ap.equal r.revision (revision v)
 
 -- ---- On a version's page ----
 
@@ -172,7 +185,7 @@ fn runlist pane ref files.Browser, v int = {
   }
   for i in 0..running.len {
     let r = ref running[i]
-    if r.view != v && !(views.exact v && std.ap.equal r.revision (revision v)) then continue
+    if !shows v r then continue
     ui.key i
     ui.box { row = true, w = ui.FILL, h = 30, gap = 6, across = ui.Center } {
       look.icon (if r.code == 0 then ui.icons.Play else ui.icons.Circle) look.colors.text
@@ -185,7 +198,7 @@ fn runlist pane ref files.Browser, v int = {
       }
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then source pane i
       let c = data.cellindex r.cell
-      if c >= 0 && data.cells[c].incarnation == r.incarnation && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
+      if c >= 0 && data.cells[c].incarnation == r.incarnation && home.running.controllable c && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
     }
   }
 }
