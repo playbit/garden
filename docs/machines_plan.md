@@ -417,25 +417,24 @@ shows the acting account, size and maximum duration. The worker appears
 in Instances and in another authorized Home. The result stays in my
 project after the worker goes away, with the usage that was recorded.
 Record it now. Collect no payment. The provider also supports a
-[configured named instance](hosting.md#a-named-instance). The production
-service and a choice of arbitrary branch tests in Home remain open.
+[configured named instance](hosting.md#a-named-instance). A test of a
+[pinned project version](home.md#hosted-workers) runs there too. The
+production service remains open.
 
-**First useful hosted run.** Today [Home's keeper](../src/sys/home/workers.g)
-builds `tests.hello.main` locally at the graph's main root and uploads it.
+**First useful hosted run.** [Home's keeper](../src/sys/home/workers.g)
+uploads a test that was built locally. A small one took
+[7.2 s there and 0.13 s here](measurements/current/hosted-project-test.md),
+so a worker is for work that this computer cannot do as well.
 Qualify that path from an installed Home through an admitted AP stream
 to one internal Nitro parent. The [Graviton runs](measurements/hosted-graviton.md)
 and the local AP fixture exercise different parts of this path. Verify the
 AP-to-provider connection, account isolation, quotas, recorded usage,
 lost replies, independent expiry and teardown before offering it to others.
 
-Then let a person run the same [project test](home.md#agents-in-a-projects-branch)
-locally or on a Playbit worker. Show the destination, inputs leaving the
-instance, acting account and budget before sending. Local stays usable
-offline. Editing or running locally grants no hosted use. Pin the same
-program, assets, expected output and revision. Keep the verdict and
-usage beside that revision in the existing review, even after another
-save. Compare time and local CPU from edit to result. Move compilation
-to the worker for batches and measure cold, unchanged and one-edit runs.
+Then bring the choice of a worker to the place where a person starts a
+[project test](home.md#agents-in-a-projects-branch). Let a test bring its
+assets. Move compilation to the worker for batches and measure cold,
+unchanged and one-edit runs.
 Avoid a separate cloud-only test command, project or result format.
 
 Computing is a resource a program can be given. The provider supplies

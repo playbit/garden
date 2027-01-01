@@ -236,18 +236,19 @@ fn faults = {
   let why = sending.why ()
   print "sending: " why
   assert hosting.asked[int sys.hosting.ACQUIRE] == asked + 1
+  -- The test reads each page, and presses what ends it.
   print "sending: unfit\n"
-  std.time.sleep 8sec
-  sending.withdraw ()
+  while sending.offer.stage != sending.Nothing { std.time.sleep 50ms }
 
   assert offer row
   print "sending: offered\n"
-  std.time.sleep 15sec
+  while sending.offer.stage != sending.Nothing { std.time.sleep 50ms }
   hosting.ends = false
+  assert offer row
   number = sending.send ()
   running number
   print "sending: running\n"
-  std.time.sleep 8sec
+  while home.workers.shown { std.time.sleep 50ms }
   hosting.ends = true
   same row (ended number)
   print "sending: done\n"

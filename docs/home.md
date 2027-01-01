@@ -1995,6 +1995,27 @@ the last 2 KiB, and the service can lose it. The result then says so and
 does not call it empty. Another account sees neither the job nor its worker,
 and the first one picks its job up again when it signs in.
 
+**From your projects** lists tests that ran on this computer, each with its
+branch and exact version. **Prepare...** builds the test from just that
+version's files, as a run here does. The page then says what one more press
+agrees to: the account, how many KB go out, the worker, and the most time and
+capacity that it can use. The program's bytes, its name and the request leave.
+The source, what the test should print and the rest of the project stay. Only
+a person's press on **Send and Run** counts, for the account that the page
+showed. Another account's sign-in takes the offer away.
+
+The run is a row among the [tests of its branch](#agents-in-a-projects-branch), also in a
+review, with the same version, output, verdict and digest of its input. It adds
+the account and what was used. It does not take one of the runs that agents
+have left. [`sys.home.sending`](../src/sys/home/sending.g) writes the row
+before the keeper asks for a worker, and the keeper's job has the row's number.
+A row without a job after a restart says that nothing was sent. When the
+outcome is lost, or the ten minutes end first, the row says that nobody knows
+and is no failure.
+
+A test that needs artwork, files, other programs of its project or more than
+256 KiB stays on this computer. The page says so and sends nothing.
+
 The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded
 Channel that is good for one worker and one run. It names no account,
 size, program or duration, and a second or concurrent request gets a
