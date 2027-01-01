@@ -665,9 +665,9 @@ fn tools pane ref files.Browser, v int = {
   use std.ui
   if pane.editing != files.Browse || !granted v then return
   ui.box { row = true, gap = 6 } {
-    if versions.runs v && files.button 60 "Run" ui.icons.Play false && !versions.job.busy then versions.want v ""
+    if versions.runs v && files.button 60 "Try It" ui.icons.Play false && !versions.job.busy then versions.want v ""
     if files.button 61 "Files" ui.icons.Folder false then files.reveal pane (top v)
-    if review.wanted v && files.button 62 "Review..." ui.icons.Checkmark false then review.want 0 v pane.window
+    if review.wanted v && files.button 62 "Review Changes..." ui.icons.Checkmark false then review.want 0 v pane.window
   }
 }
 
@@ -771,7 +771,7 @@ fn footer pane ref files.Browser = {
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
         if all[n.view].selector.branch != std.fs.MAIN && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
-        if review.wanted n.view && files.button 57 "Review..." icons.Checkmark true then review.want 0 n.view pane.window
+        if review.wanted n.view && files.button 57 "Review Changes..." icons.Checkmark true then review.want 0 n.view pane.window
       }
     }
     if n.kind == Project then {

@@ -444,7 +444,7 @@ fn status v int, into str, branch str = {
       data.addtext (ref text) (look.num2 r.open " questions are open.")
     } else {
       data.addtext (ref text) (if asks () then "Every question is answered." else "Nothing here needs an answer.")
-      data.addtext (ref text) " Run the result to try it, then finish to put it into "
+      data.addtext (ref text) " Try the result, then apply it to "
       data.addtext (ref text) into
       data.addtext (ref text) "."
     }
@@ -592,7 +592,7 @@ fn footer pane ref files.Browser, v int = {
   let ok = job.report.status == std.fs.Ok
   if ok && stale v && files.button 58 "Compare Again" icons.Reload true then { let _ = tell { } }
   if !ok && files.button 58 "Try Again" icons.Reload false then want v views.all[v].source pane.window
-  if ok && job.report.ready && !stale v && files.button 59 "Finish Review" icons.Checkmark true then {
+  if ok && job.report.ready && !stale v && files.button 59 "Apply Changes" icons.Checkmark true then {
     let _ = tell { step = worker.Publish }
   }
 }

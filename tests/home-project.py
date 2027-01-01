@@ -205,7 +205,7 @@ class Desktop:
         """Run a version and wait for its window to say text."""
         self.outline(version)
         self.see('"Weather   /   ' + version + '"')
-        self.click("Run")
+        self.click("Try It")
         self.see('visible \\S+ [^\\n]*"' + text + '"', 60)
 
 
@@ -238,7 +238,7 @@ def begin(d):
     d.shot("both")
     print("Main and Evening ran side by side, beside an earlier save of Evening", flush=True)
     d.outline("Evening")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"One question is open."', 60)
     d.shot("question")
 
@@ -255,7 +255,7 @@ def finish(d):
     d.run("Review of Evening", "Good evening")
     d.shot("result")
     d.outline("Review of Evening")
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     d.shot("finished")
     d.click("Open Main")

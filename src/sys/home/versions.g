@@ -129,7 +129,7 @@ fn keep first int = {
 
 fn button v int = {
   if !runs v then return
-  if files.button 60 "Run" std.ui.icons.Play false && !job.busy then want v ""
+  if files.button 60 "Try It" std.ui.icons.Play false && !job.busy then want v ""
 }
 
 fn runlist pane ref files.Browser, v int = {

@@ -249,7 +249,7 @@ def first(d):
     page(d, "Evening")
     d.see('"notes"')
     d.shot("saved")
-    d.click("Run")
+    d.click("Try It")
     d.see('"Good night"')
     d.shot("ran")
     page(d, "Evening")
@@ -258,7 +258,7 @@ def first(d):
     d.shot("answered")
     # A review reads the G by definition, whatever else the branch keeps.
     page(d, "Evening")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"app.greeting"', 60)
     d.shot("review")
     page(d, "Main")

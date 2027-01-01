@@ -93,7 +93,7 @@ does this for one file: the control and the text are one draft, the
 frontend gives the checked value and exact range, and a draft can be
 tried, saved against its base or merged with an update. In Home the
 [text editor](home.md#several-versions-of-one-project) has the same
-controls for a file on a branch, **Run** tries the saved revision and a
+controls for a file on a branch, **Try It** tries the saved revision and a
 review takes a branch's sizes into Main. Left are using a kept revision in
 place of the running one, and a way from a running program's window to the
 constant behind what it shows.
@@ -277,7 +277,7 @@ revision, target, explanation and test evidence. The unit of review is
 the whole project change, including assets, documentation and deletions.
 Use the source graph to show changed definitions and callers. A function
 hash alone cannot identify the change. [Garden's own tree](measurements/project-review-tree.md)
-can now be reviewed through **Finish Review** in Home.
+can now be reviewed through **Apply Changes** in Home.
 
 **Target.** Let another person with access open the proposal by link,
 comment on the exact change, try it and request a revision. Keep earlier

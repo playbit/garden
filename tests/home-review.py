@@ -48,7 +48,7 @@ def scenario(shot):
     # Nobody has written here, and the page still has the review and its state.
     click("Conversation")
     wait('"No messages yet. A conversation here stays[^"]*"')
-    click("Review...")
+    click("Review Changes...")
     wait(f'"Weather   /   {RESULT}"[\\s\\S]*"2 questions are open."', timeout=60)
     shot("questions")
     home.wait_console("review: Anna saved again")
@@ -90,7 +90,7 @@ def scenario(shot):
     shot("again")
     click("Keep Result")
     wait('"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=40)
-    wait('"Finish Review"')
+    wait('"Apply Changes"')
     shot("ready")
     print("An edited result was judged again", flush=True)
 
@@ -99,17 +99,17 @@ def scenario(shot):
     home.wait_console("review: Main changed")
     review()
     wait('"Main changed since this was compared[^"]*"')
-    assert '"Finish Review"' not in garden("tree")
+    assert '"Apply Changes"' not in garden("tree")
     shot("stale")
     click("Compare Again")
     wait('"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=60)
     shot("compared")
-    click("Finish Review")
+    click("Apply Changes")
     wait('"Main has this result[^"]*"', timeout=40)
     shot("finished")
     outline("Anna")
     wait('"Main does not have the latest saves from here."')
-    wait('"Review..."')
+    wait('"Review Changes..."')
     shot("outstanding")
     outline("Main")
     wait('"Weather   /   Main"[\\s\\S]*"weather.g"')
@@ -123,7 +123,7 @@ def scenario(shot):
     # Closing the branch leaves the next review of it unfinished.
     select_window(garden, "My Garden")
     outline("Anna")
-    click("Review...")
+    click("Review Changes...")
     wait(f'"Weather   /   {RESULT}[^"]*"[\\s\\S]*"(?:Every question is answered|Nothing here needs an answer)[^"]*"', timeout=60)
 
     # Two that nobody finished are one line, which leads to where both are.
