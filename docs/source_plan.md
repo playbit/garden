@@ -374,6 +374,11 @@ Run three independent comparisons toward
 | Project reads | One pinned filesystem revision | Supply ordinary scoped lookups and reads. Run a small root from a project beyond the current whole-tree limits without framing the project. Exercise external bindings, changed artwork, a concurrent save, a conflicted read and restart. |
 | Stored names | A ref or draft pinned once | Walk namespace entries to the selected source hash and reuse the [verified closure reader](../lang/share.c). Compare with [whole-tree reads](../apps/source.c), including missing or inconsistent records, older pins, retired builtins, persistent initializers and children. Establish which stored forms support direct lookup. |
 
+The project reads have [measurements](measurements/pinned-namespace-reads.md)
+and [rules for the caller](source-build.md#reading-from-a-pinned-folder). The
+prototype pins external bindings as names and hashes. It does not fetch
+their definitions or build the prepared program.
+
 Compare canonical records, source and code hashes, requirements, diagnostics
 and executable bytes under the same compiler and target. Account for the
 intentional change to unrelated errors separately. Check Hello, Sketch,
@@ -615,8 +620,7 @@ and [supply the argument in G](system.md#what-a-program-needs).
 Shipped. [Build protocol](source-build.md) · [Cache test and measurement mode](../tests/build-cache.py)
 · [Workspace](measurements/g2-build-workspace.md) · [Cold and warm starts](measurements/g2-init-cache.md)
 
-Use the installed compiler for [image programs](native_compiler_plan.md#building-the-image-in-garden)
-as well. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
+[Image programs](running.md#g-programs) come from the same compiler. Extract [validation without C output](native_compiler_plan.md#1-check-without-emitting)
 for checking, sharing, review and asset discovery. Preserve the program
 and argument identities that Source checks independently.
 
