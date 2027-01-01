@@ -3288,7 +3288,9 @@ checkout's.
 puts Home, the AP client, garden-ap and that service together. It drops
 the connection right after a launch and then changes the account. The
 peer is garden-ap's [test peer](../ap/guest.md), which needs a route from
-`playbit.host/1` to the socket in `GARDEN_TEST_SERVICES`.
+`playbit.host/1` to the socket in `GARDEN_TEST_SERVICES`. With `--socket PATH`
+the service is one that runs already, such as one on
+[another machine](hosting.md#reaching-it-from-an-access-point).
 
 ### Settling saves made apart in Home
 
