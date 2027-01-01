@@ -322,6 +322,7 @@ def second(d, thread):
     d.boot()
     agent = Agent(d)
     wait(lambda: "app.g" in str(quiet(agent, thread)), "the grant after a restart")
+    d.see('"Work"[\\s\\S]*"Weather   /   Night"[\\s\\S]*"Your review is not finished"')
     d.outline("File Systems", "Weather")
     page(d, "Night")
     d.see('"Stop Agents"')

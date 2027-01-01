@@ -2435,6 +2435,40 @@ since it started, or if the branch has a conversation, and otherwise gives
 only its number. It shows eight such branches of a project
 at a time.
 
+##### Work in progress
+
+My Garden begins with **Work**: up to five branches of the projects on this
+computer, each with one line that says how it stands. A press opens its
+conversation. Home stores nothing for this. It reads the conversations, the
+requests and the reviews that it keeps anyway, so a restart changes nothing.
+
+| The line says | When |
+|---|---|
+| Asks you to review its changes | An agent asked, and Main does not have that version |
+| Your review is not finished | A review of the branch was begun |
+| Your message waits. Agents cannot open this branch | Nobody let agents edit it |
+| What the agent does now, or the last message | Otherwise |
+
+They stand in this order, and within one line the branch that was written in
+last comes first. Main has a row only while it has a conversation, or when its
+project has no other branch.
+
+**New Conversation...** asks what to change. Home starts a branch from what Main
+has saved, names it after the first words, and puts the message into its
+conversation. A number tells two branches with the same words apart, and
+**Rename...** on the branch's page gives another name. It lets no agent in. The
+button is in **Work**, where it means the project of the first row and says
+which, on a project's page and on Main's.
+
+```mermaid
+flowchart LR
+  B["Ben: draw a cloud."] --> N["New Conversation... in Weather"]
+  N -->|"Main at M7, name: draw a cloud"| P["the project's cell"]
+  P -->|branch 4| H["Home"]
+  H -->|"draw a cloud."| T["the conversation of branch 4"]
+  T --> W["Work: Weather / draw a cloud"]
+```
+
 ##### Agents in a project's branch
 
 **Let Agents Edit** lets agents list, read and save the files of one branch.

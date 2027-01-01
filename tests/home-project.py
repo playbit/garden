@@ -248,6 +248,23 @@ def finish(d):
         d.click("Open")
         d.see('"View Source"')
     print("Opened a file 70 times more", flush=True)
+    d.click("Close")
+    # A person says what to change, and a second change in the same words gets
+    # a branch of its own. Nobody names or opens either.
+    for name in ("draw a cloud", "draw a cloud 2"):
+        d.outline("Weather")
+        d.click("New Conversation...")
+        d.see('"What do you want to change')
+        d.keys("draw a cloud.\n")
+        d.see(f'"Weather   /   {name}"[\\s\\S]*"You"[\\s\\S]*"draw a cloud[.]"[\\s\\S]*"Let Agents Edit"')
+    d.shot("conversations")
+    d.halt()
+    d.boot()
+    d.see('"Work"[\\s\\S]*"Weather   /   draw a cloud 2"[\\s\\S]*"Weather   /   draw a cloud"')
+    d.shot("work")
+    d.click("Weather   /   draw a cloud")
+    d.see('"Conversation"[\\s\\S]*"Weather   /   draw a cloud"[\\s\\S]*"draw a cloud[.]"')
+    print("Two conversations made their own branches, and a restart offered both", flush=True)
     # Home keeps the check it opened that with. A document is text all the same.
     d.click("Close")
     d.outline("Settings", "Date & Time")

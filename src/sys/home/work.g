@@ -106,6 +106,15 @@ fn submit pane ref files.Browser = {
   ui.again ()
 }
 
+-- A new branch's conversation with the words that it was made for. What
+-- cannot be kept stays in the box, with the reason.
+fn open pane ref files.Browser, v int, text str = {
+  files.reveal pane (views.conversation v)
+  let d = composer pane
+  let _ = std.ui.set (ref d.field) d.text text
+  submit pane
+}
+
 fn reply pane ref files.Browser = {
   use std.ui
   let t = thread pane.place.id
