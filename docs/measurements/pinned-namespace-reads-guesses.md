@@ -1,16 +1,22 @@
-# 2027-01-01, a pinned project with the reviewed preparer, trips and calls
+# 2027-01-01, a pinned project read several namespaces at a time, trips and calls
 
 [Usual M5 Max Garden VM](README.md#the-usual-machine), Mac17,7,
 macOS 27.3 (Darwin 27.3.0), 16 KiB host pages, Linux 7.3.3 with
 4 KiB pages, four vCPUs, 4,096 MiB, EL0 without nesting.
 
 **This measures a prototype.** It repeats the
-[Dec 31 entry](pinned-namespace-reads.md) with the resolver that replaced
-the one measured there. New is commit `1ac0fd2fc` of
-`claude/pinned-project-reads-prototype`, which has the on-demand preparer
-of `3981338c2`. Old is `eefafc1e6`, built again to the same program
+[Dec 31 entry](pinned-namespace-reads.md) with a preparer that asks for
+several namespaces at once, where the one measured there asked for one
+folder or file. New is commit `1ac0fd2fc` of `claude/pinned-project-reads-prototype`. It has the
+resolver of `3981338c2`, whose calls to list and read were rewritten to
+join it to the reader. Old is `eefafc1e6`, built again to the same program
 bytes as on Dec 31. Both prepared from today's Garden tree of 3,816 files,
-of which 723 are G, in turn and with four boots each.
+of which 723 are G.
+
+New ran four times on that tree and once on each of the artwork, large and
+full trees. Old ran twice, beside the last two runs of new. Its first two
+runs failed before they booted, because the built program did not match its
+record of inputs. A run is two boots.
 
 ```sh
 python3 -B tests/pinned-scale.py --tree garden --out DIR
@@ -24,18 +30,20 @@ python3 -B tests/pinned-scale.py --tree garden --out DIR
 
 - Files, bytes, listings and trips were the same in old and new, and in
   every sample. A call is one entry into the preparer, which then wants
-  nothing more or a list of folders and files.
-- A guess is what a walk wanted after its first unknown name. Home
-  needed all 70, since it read no file and listed no folder more than the
-  old one.
+  nothing more or a list of namespaces.
+- A guess is what a walk wanted after its first unknown name. None
+  failed. Home needed all 70, since it read no file and listed no folder more
+  than the old one.
 - Both ways of reading and both preparers gave the same record root for
   each program.
 - The artwork, large and full trees had the trips and reads of the Dec 31
   entry for Hello and Clicker. They ran with new alone.
-- Preparing Hello had the memory of the Dec 31 entry, 48 to 53 MiB more than
-  idle.
+- Preparing Hello added 52.7 to 53.1 MiB to what Garden held idle, on every tree. On
+  Dec 31 it added 48 on the full tree, which is the one that rose. Old was not
+  run on that tree again, so the cause is not known. One Garden boot had
+  67.8 MiB idle instead of 44.1, and there it added 29.1.
 
 **The times say nothing about the change.** Other work held the one-minute
-load average between 70 and 172. In the two pairs of runs that are
-compared here the whole capture, which is the same code in both, took a median
-of 2.5 s beside old and 6.1 s beside new.
+load average between 70 and 172 when it was read. The whole capture is the
+same code in both. In the two pairs of runs, eight warm captures took a
+median of 2.5 s beside old and eight took 6.1 s beside new.
