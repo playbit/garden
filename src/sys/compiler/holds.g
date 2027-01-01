@@ -25,6 +25,13 @@ fn earlier t ref types.Table, first int, last int, source u32, handle bool = {
   }
 }
 
+-- A place under an index is found before the value that is assigned.
+fn indexed tree ref types.Source, node u32 -> bool = {
+  var n = tree.nodes[int node]
+  while n.kind == parse.Field { n = tree.nodes[int n.a] }
+  n.kind == parse.Index
+}
+
 -- An option out of a part is taken already. The record holds nothing there.
 fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, locals view instance.Local, node u32, value u32, access instance.Access, result_type u32 = {
   if frames.len == 0 || !t.recording_body then return
@@ -33,7 +40,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   let n = tree.nodes[int node]
   let endpoint = (frame.send || frame.raw_send || frame.device) && node == parent.b || parent.kind == parse.Select && frame.arg != 0 && node == tree.nodes[int frame.arg].a && tree.nodes[int frame.arg].b != 0
   let choice = n.kind == parse.If || n.kind == parse.Match
-  if !(choice && (endpoint && (instance.outer t value).kind != types.Send || parent.kind == parse.Prefix && tree.input.tokens[int parent.token].kind == lex.Try)) then instance.inplace t tree frames locals node value access result_type
+  if !(choice && endpoint && (instance.outer t value).kind != types.Send) then instance.inplace t tree frames locals node value access result_type
   if (n.kind == parse.Index || n.kind == parse.Field) && !endpoint && parent.kind == parse.Call && instance.contains t tree value instance.Handles then {
     let _, usage = instance.destination t tree frames node value false result_type
     if usage == instance.Move then event t node access.loan (access.storage & instance.PARTIAL - 1) frame.held false
@@ -57,7 +64,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
   } else if parent.kind == parse.Assign then {
     if node == parent.a then {
       let aside = access.loan != 0 && t.loans[int access.loan - 1].definition != 0 && instance.contains t tree value instance.Handles
-      if !aside && n.kind != parse.Name && !instance.borrows t value && instance.contains t tree value instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
+      if !aside && indexed tree node && !instance.borrows t value && instance.contains t tree value instance.VariableSize then frame.held = keep t tree locals frame.held node value access false
     } else if tree.nodes[int parent.a].kind != parse.Name && n.kind != parse.Block && (instance.borrows t value || instance.contains t tree value instance.Handles) then {
       let handle = instance.contains t tree value instance.Handles
       let source = if access.capture != 0 then access.capture else instance.stored_loan t tree value access
@@ -80,7 +87,7 @@ fn result t ref types.Table, tree ref types.Source, frames view instance.Frame, 
 -- Check the original place after resolving calls, projections and
 -- choices. An assignment can be checked before its held source.
 fn event t ref types.Table, node u32, source u32, slot u16, held u32, writing bool = {
-  if !t.recording_body || !types.recovering t then return
+  if !t.recording_body then return
   let site = instance.loan t { operation = node, handle_event = true, writing = writing, source = source, local = slot, held = held, statement = t.statement }
   push t.uses (instance.use_site site 0 instance.LoanCheck)
 }
@@ -137,9 +144,7 @@ fn root t ref types.Table, source u32 -> int = {
   0
 }
 
-fn transfer t ref types.Table, tree ref types.Source, frame ref instance.Frame, locals view instance.Local = {
-  let slot = int frame.mapping_slot
-  if slot > locals.len then return
+fn transfer t ref types.Table, tree ref types.Source, frame ref instance.Frame, locals view instance.Local, slot int = {
   var id = frame.held
   while id != 0 {
     let item = t.loans[int id - 1]
@@ -152,6 +157,9 @@ fn transfer t ref types.Table, tree ref types.Source, frame ref instance.Frame, 
   }
   for i in 0..locals.len {
     let local = ref locals[i]
-    if local.loan != 0 && instance.borrows t local.ty && root t local.loan == slot then local.moved_with_owner = t.statement
+    if local.loan != 0 && instance.borrows t local.ty && root t local.loan == slot then {
+      local.effect.moved = true
+      local.effect.consumed = t.statement
+    }
   }
 }

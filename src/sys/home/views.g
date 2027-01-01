@@ -591,6 +591,8 @@ fn info id int -> str = {
   if n.entry.interrupted then "Stopped unexpectedly" else "Closed"
 }
 
+-- What an agent wrote and what a program printed can be long. What
+-- stops them is above, and does not scroll away.
 fn view pane ref files.Browser, w int = {
   use std.ui
   let id = pane.place.id
@@ -609,12 +611,19 @@ fn view pane ref files.Browser, w int = {
       versions.runlist pane n.view
     }
   }
-  if n.kind == State then agents.view n.view
+  if n.kind == State then {
+    agents.view n.view
+    tests.view n.view
+  }
   if n.state == data.Unasked then want id
   let closed = n.kind != Project && all[n.view].closed
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
+    if n.kind == State then ui.box { w = ui.FILL, padx = 8, gap = 6 } {
+      tests.requests pane n.view
+      tests.list pane n.view
+    }
     if n.kind == Project then {
-      projects.standing n.view
+      projects.standing pane n.view
       projects.lates pane n.view
     }
     if n.kind == State && granted n.view then apart.standing pane n.view
@@ -735,7 +744,6 @@ fn footer pane ref files.Browser = {
     }
     if n.kind == Project then {
       if files.button 51 "Open Link..." icons.Globe false then files.edit pane files.OpenLink ""
-      projects.sharing pane n.view
     }
     ui.rect { w = ui.FILL }
     if n.kind == File && n.listing != Gone && granted n.view then {

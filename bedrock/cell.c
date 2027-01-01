@@ -52,6 +52,54 @@ static void log_reason(struct cell* c, const char* reason) {
     log_chunk(c, (const uint8_t*)reason, n, true);
 }
 
+/* The logs of cells whose slots have been given out again. Whoever hears of
+ * an end asks for the output after it, and a start may take the slot first.
+ * As many as init has watches (apps/init.c, WATCH_MAX): with one program at
+ * a time from each of 32 watchers, none loses an output it has yet to read. */
+#define LOGS_KEPT 32
+struct kept_log {
+    uint64_t             incarnation; /* 0: none kept here yet */
+    uint64_t             order;       /* later is larger */
+    uint64_t             past;
+    int64_t              exit_code;
+    uint32_t             index;
+    bool                 unread;
+    struct sys_log_chunk log[SYS_LOG_CHUNKS];
+};
+static struct kept_log kept_logs[LOGS_KEPT];
+static uint64_t        kept_order;
+
+/* Before a start resets c's slot: the last cell's log moves out, in place of
+ * the oldest one that was read. With none read it takes the oldest one's
+ * place, unless it was read itself. Only a cell started by init, which is
+ * what a watch names: its children are its own. */
+static void log_keep(const struct cell* c) {
+    if (c->state != CELL_FREE) {
+        bedrock_die("bug: the log of a cell that has not ended moved out of its slot");
+    }
+    if (c->incarnation == 0 || c->named || c->unnamed) {
+        return;
+    }
+    struct kept_log* k = &kept_logs[0];
+    for (uint32_t i = 1; i < LOGS_KEPT; i++) { /* Bound: the table */
+        struct kept_log* e = &kept_logs[i];
+        if (e->unread != k->unread ? k->unread : e->order < k->order) {
+            k = e;
+        }
+    }
+    if (c->log_read && k->unread) {
+        return;
+    }
+    uint64_t count = c->log_past < SYS_LOG_CHUNKS ? c->log_past : SYS_LOG_CHUNKS;
+    k->incarnation = c->incarnation;
+    k->order = ++kept_order;
+    k->past = c->log_past;
+    k->exit_code = c->exit_code;
+    k->index = c->index;
+    k->unread = !c->log_read;
+    memcpy(k->log, c->log, count * sizeof k->log[0]);
+}
+
 /* Queue one complete stdout chunk. A WRITE can complete its preceding
  * partial line and then contribute SYS_WRITE_MAX bytes of its own. */
 static void cell_out_queue(struct cell* c, const uint8_t* bytes, uint32_t n) {
@@ -446,7 +494,9 @@ static void fresh_state(struct cell* c, uint32_t index) {
     if (c->index != index || c->stack == NULL || c->windows == NULL) {
         bedrock_die("bug: a cell in a slot that was not made, or made with another index");
     }
+    log_keep(c);
     c->log_past = 0;
+    c->log_read = false;
     c->incarnation++; /* a Cell capability to the last cell here is inert now */
     if (c->incarnation == 0) {
         bedrock_die("bug: a slot's incarnation went round to 0, which names any cell (CELL_STOP)");
@@ -483,6 +533,7 @@ static void fresh_state(struct cell* c, uint32_t index) {
     c->assets = 0;
     c->page_reply = 0;
     c->client = 0;
+    c->group = false;
     c->exit_count = 0;
     c->exit_code = 0;
     c->ready = false;
@@ -971,6 +1022,25 @@ static void cells_changed(bool client) {
     }
 }
 
+/* The end of a root started with SYS_CELL_GROUP, under the lock. No cell
+ * started later can be charged to this share: a stopping cell is served no
+ * further op (serve_range), and a root passes over the slot while one of
+ * these lives (bedrock/main.c, slot_share_held). */
+static void group_stop(const struct cell* root) {
+    if (root->charged != root->index || root->state != CELL_DONE) {
+        bedrock_die("bug: a group stopped before its root ended");
+    }
+    for (uint32_t i = 0; i < bedrock_cell_count; i++) { /* Bound: the slots in use */
+        const struct cell* k = bedrock_cell(i);
+        if (k != root && k->charged == root->index
+            && (k->state == CELL_RUNNABLE || k->state == CELL_WAITING) && !k->stopping
+            && bedrock_cell_stop(i) < 0)
+        {
+            bedrock_die("bug: a live cell of a group refused its stop");
+        }
+    }
+}
+
 /* The cell is done, by EXIT, a fault or a stop (docs/m6.md 5): its windows,
  * its mappings and its capabilities go, so that the slot's next cell starts
  * clean, each capability released under the close rule (docs/mailbox.md
@@ -1001,6 +1071,9 @@ static void cell_finish(struct cell* c, int64_t code, uint32_t fault) {
     stop_diagnostic(c);
     c->stopping = 0;
     bedrock_cell_state_set(c, CELL_DONE);
+    if (c->group) {
+        group_stop(c);
+    }
     if (c == bedrock_replicator_cell) {
         c->spaces = SPACES_IDLE;
         store_replicator_end();
@@ -2204,7 +2277,8 @@ static int64_t root_read(
         return SYS_E_INVALID;
     if ((instance->rights & SYS_RIGHT_WRITE) == 0)
         return SYS_E_RIGHTS;
-    uint64_t flags = SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_CHECK;
+    uint64_t flags =
+        SYS_CELL_CLIENT | SYS_CELL_REPLICATOR | SYS_CELL_DISCARD | SYS_CELL_CHECK | SYS_CELL_GROUP;
     if (a->names || a->names_count || a->name[0] == 0 || (a->flags & ~flags) != 0
         || (a->slot != SYS_CELL_ANY && a->slot >= SYS_CELL_INDEX_LIMIT)
         || a->ram_share % SYS_BLOCK_SIZE != 0 || a->ram_share > SYS_CELL_RAM_SIZE)
@@ -2574,30 +2648,47 @@ static int64_t op_cell_pause(struct cell* c, const struct sys_slot* s) {
     return result;
 }
 
-/* Snapshot the most recent console output while holding the same lock as WRITE. */
-static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, uint64_t size) {
-    if (index >= bedrock_cell_count || incarnation == 0)
-        return SYS_E_INVALID;
-    const struct cell* target = bedrock_cell(index);
-    if (target->incarnation != incarnation)
-        return SYS_E_INVALID;
-    uint64_t              past = target->log_past;
-    uint64_t              count = past < SYS_LOG_CHUNKS ? past : SYS_LOG_CHUNKS;
-    struct sys_log_header h = {
-        .past = past,
-        .status = target->state == CELL_DONE || target->state == CELL_FREE
-                    ? target->exit_code
-                    : SYS_LOG_LIVE
-    };
-    uint64_t bytes = sizeof h + count * sizeof target->log[0];
+/* The header and the most recent of a log's chunks, oldest first. */
+static int64_t log_copy(
+    struct sys_log_header h, const struct sys_log_chunk* log, uint8_t* dst, uint64_t size) {
+    uint64_t count = h.past < SYS_LOG_CHUNKS ? h.past : SYS_LOG_CHUNKS;
+    uint64_t bytes = sizeof h + count * sizeof *log;
     if (size < bytes)
         return SYS_E_FULL;
     memcpy(dst, &h, sizeof h);
     for (uint64_t i = 0; i < count; i++) {
-        const struct sys_log_chunk* chunk = &target->log[(past - count + i) % SYS_LOG_CHUNKS];
+        const struct sys_log_chunk* chunk = &log[(h.past - count + i) % SYS_LOG_CHUNKS];
         memcpy(dst + sizeof h + i * sizeof *chunk, chunk, sizeof *chunk);
     }
     return (int64_t)bytes;
+}
+
+/* Snapshot the most recent console output while holding the same lock as
+ * WRITE, from the cell's slot or, once another has that, from kept_logs. */
+static int64_t inspect_log(uint64_t index, uint64_t incarnation, uint8_t* dst, uint64_t size) {
+    if (index >= bedrock_cell_count || incarnation == 0)
+        return SYS_E_INVALID;
+    struct cell* c = bedrock_cell(index);
+    if (c->incarnation == incarnation) {
+        bool    ended = c->state == CELL_DONE || c->state == CELL_FREE;
+        int64_t n = log_copy(
+            (struct sys_log_header){ c->log_past, ended ? c->exit_code : SYS_LOG_LIVE },
+            c->log,
+            dst,
+            size);
+        c->log_read |= ended && n >= 0;
+        return n;
+    }
+    for (uint32_t i = 0; i < LOGS_KEPT; i++) { /* Bound: the table */
+        struct kept_log* k = &kept_logs[i];
+        if (k->incarnation == incarnation && k->index == index) {
+            int64_t n = log_copy(
+                (struct sys_log_header){ k->past, k->exit_code }, k->log, dst, size);
+            k->unread &= n < 0;
+            return n;
+        }
+    }
+    return SYS_E_INVALID;
 }
 
 /* INSTANCE_INSPECT (docs/m6.md 6): the records of what d names, into the cell's

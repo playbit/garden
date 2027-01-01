@@ -55,10 +55,11 @@ static uint32_t          pins_used, pins_max;
 
 /* One resident block, or a disposable copy for diffing a dirty block. */
 struct unit {
-    uint32_t          space;  /* the store's index; NONE when the unit is free */
-    uint32_t          index;  /* the block in that space */
-    uint32_t          maps;   /* windows onto it, over every cell */
-    uint16_t          busy;   /* scratch during victim selection under the lock */
+    uint32_t space;           /* the store's index; NONE when the unit is free */
+    uint32_t index;           /* the block in that space */
+    uint32_t maps;            /* windows onto it, over every cell */
+    uint16_t busy;            /* not to be taken: scratch during victim selection, and the
+                                 unit a write is being admitted for (unit_dirty) */
     bool              cached; /* free huge unit with backing left for reuse */
     struct space_pin* pin;    /* reload from this leaf when set */
     uint32_t          shadow; /* the unit holding this one's committed content, taken while it
@@ -580,19 +581,19 @@ static uint32_t unit_lowest(int small) {
 /* Linux shmem can allocate a page for a read-only as well as a writable
  * mapping (mm/shmem.c, shmem_fault). Admit all missing pages before the
  * unit is filled or granted, plus the private pages needed for its node. */
-static int unit_room(uint32_t u) {
+static int unit_room(uint32_t u, enum room_use use) {
     uint64_t page = room_page();
     uint64_t at = (uint64_t)(uintptr_t)&nodes[u];
     uint64_t from = at & ~(page - 1);
     uint64_t to = align_up(at + sizeof nodes[u], page);
     uint64_t bytes = room_absent((const uint8_t*)(uintptr_t)from, to - from);
-    return room_has(bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE), ROOM_UNIT);
+    return room_has(bytes + room_shared_absent(unit_pages(u), SYS_BLOCK_SIZE), use);
 }
 
 /* Prefer the lowest free unit. After reclamation its pages can be
  * missing while a later free unit still has backing. Try those before
  * evicting a live block or refusing the fault. */
-static uint32_t unit_free(int small) {
+static uint32_t unit_free(int small, enum room_use use) {
 #ifdef BEDROCK_RING_TEST
     if (space_test_limit) {
         uint32_t used = 0;
@@ -603,14 +604,14 @@ static uint32_t unit_free(int small) {
     }
 #endif
     uint32_t u = unit_lowest(small);
-    if (u == NONE || unit_room(u))
+    if (u == NONE || unit_room(u, use))
         return u;
     if (small)
         return NONE;
     /* Every cached huge unit also has backing for its node. */
     for (uint32_t v = u + 1; v < units_huge; v++) {
         if (units[v].cached && !unit_marked(v))
-            return unit_room(v) ? v : NONE;
+            return unit_room(v, use) ? v : NONE;
     }
     return NONE;
 }
@@ -753,14 +754,17 @@ static int64_t unit_evict(uint32_t u) {
 }
 
 /* First a free unit, then a disposable shadow and finally a live
- * victim. Keep the preceding fault's frame for a crossing instruction. */
+ * victim. Keep the preceding fault's frame for a crossing instruction.
+ * Clean huge units can hold all the room there is while no small one is
+ * left to evict. The last request for a small unit reclaims those that
+ * one window alone maps (space_reclaim). */
 static uint32_t unit_take(int small, uint32_t keep, int64_t* err) {
     *err = SYS_E_FULL;
     uint32_t spills = 0;
     uint32_t count = kind_end(small) - kind_first(small);
     /* A busy VM can hold every evicted frame of either kind. */
     for (uint32_t turn = 0; turn <= count; turn++) { /* Bound: a turn frees a unit */
-        uint32_t u = unit_free(small);
+        uint32_t u = unit_free(small, ROOM_UNIT);
         if (u != NONE) {
             return u;
         }
@@ -772,11 +776,9 @@ static uint32_t unit_take(int small, uint32_t keep, int64_t* err) {
             }
         } else {
             u = unit_victim(small, keep);
-            if (u == NONE) {
-                return NONE;
+            if (u == NONE || (units[u].list == LIST_DIRTY && ++spills > 2)) {
+                break;
             }
-            if (units[u].list == LIST_DIRTY && ++spills > 2)
-                return NONE;
             if (unit_evict(u) < 0) {
                 *err = SYS_E_IO;
                 return NONE;
@@ -785,10 +787,10 @@ static uint32_t unit_take(int small, uint32_t keep, int64_t* err) {
         if (unit_marked(u))
             continue;
         if (!small) {
-            return unit_room(u) ? u : NONE;
+            return unit_room(u, ROOM_UNIT) ? u : NONE;
         }
     }
-    return NONE;
+    return small ? unit_free(small, ROOM_SMALL) : NONE;
 }
 
 /* Unit s, free, taken: its fields a fresh unit's of block index of space,
@@ -1000,7 +1002,7 @@ static void unit_shadow(uint32_t u) {
     if (small) {
         unit_pages_held(u, pages);
     }
-    uint32_t s = unit_free(small);
+    uint32_t s = unit_free(small, ROOM_UNIT);
     if (s == NONE)
         return;
     if (small) {
@@ -1159,8 +1161,9 @@ uint64_t space_capacity(void) {
 /* A scan of a large blob can leave almost the whole pool resident.
  * Prefer unused backing, then disposable shadows. Walk the windows
  * once for clean blocks with a single grant so the work under the lock
- * is linear. Skip deferred revokes and the last fill of a crossing
- * instruction. Never spill or change a snapshot's saved leaf. */
+ * is linear. Skip deferred revokes, the last fill of a crossing
+ * instruction and the unit whose write is asking for the room. Never
+ * spill or change a snapshot's saved leaf. */
 bool space_reclaim(uint64_t shortfall) {
     locked();
     if (!shortfall || shortfall > space_capacity())
@@ -1187,7 +1190,7 @@ bool space_reclaim(uint64_t shortfall) {
         for (uint32_t w = 0; w < c->space_window_top && freed < shortfall; w++) {
             uint32_t u = c->windows[w].unit;
             if (u >= units_huge || units[u].maps != 1 || units[u].list != LIST_BLOCKS
-                || c->space_keep == w + 1 || unit_marked(u))
+                || c->space_keep == w + 1 || units[u].busy || unit_marked(u))
                 continue;
             window_detach(c, w);
             unit_release(u);
@@ -2004,7 +2007,9 @@ static enum space_access unit_dirty(struct cell* c, const struct window* win, ui
     uint64_t after[BLOCK_WORDS];
     memcpy(after, pending[object], sizeof after);
     after[index / 64] |= SYS_U64(1) << (index % 64);
+    units[u].busy = true; /* the edit's record can reclaim clean units */
     int64_t r = store_try_admit(space, index, groups_of(after));
+    units[u].busy = false;
     if (r == SYS_E_IO)
         return SPACE_ACCESS_UNREADABLE;
     if (r == SYS_E_FULL)

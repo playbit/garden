@@ -40,6 +40,23 @@
 -- expect: E022 inplace:2 Shrunk q.w under c
 -- expect: E022 fixed:4 Shrunk xs under c
 -- expect: E022 owned:3 Shrunk b under argument 1
+-- expect: E022 lasting:3 Shrunk kept under v, by forget
+-- expect: E022 withheld:1 Shrunk kept in a block, which the function it is given to does not see
+-- expect: E022 bounded:4 Shrunk few under v
+-- expect: E022 rebuilt:3 Shrunk store under v
+-- expect: E022 recalled:3 Shrunk store under v, by renew
+-- expect: E022 unmapped:2 Shrunk plain under v, by remap
+-- expect: E022 remapped:3 Shrunk c under v
+-- expect: E022 dropped:3 Shrunk c under v
+-- expect: E022 packed:3 Shrunk c under v
+-- expect: E027 reread:2 Moved c moved at reread:2
+-- expect: E027 gone:6 Moved v moved at gone:5
+-- expect: E027 gone:6 Moved w moved at gone:5
+-- expect: E027 twice:2 Moved c moved at twice:2
+-- expect: E022 resumed:5 Shrunk kept under v across a suspension point
+-- expect: E022 refilled:3 Shrunk s.a under r
+-- expect: E022 operand:2 Shrunk s.a under a reference into it held elsewhere
+-- expect: E022 given_to:2 Shrunk p.rest under v
 -- A trim under a live borrow (lang.md 2), through each way a function
 -- can reach the buffer it was lent. The same shapes with the borrow
 -- after the trim are accepted (build_trim_return.g). Each function
@@ -399,4 +416,126 @@ fn owned rows ref buffer C = {
   var b = buffer 4 C
   push b C { rows.len }
   read (seen b) b
+}
+persist kept buffer C
+fn forget = clear kept
+fn lasting rows ref buffer C = {
+  push kept rows[0]
+  let v = kept[0..1]
+  forget ()
+  assert v[0].a == 1
+}
+fn withheld rows ref buffer C = once rows.len { _ => forget () }
+global few buffer 4 C
+fn bounded rows ref buffer C = {
+  push few rows[0]
+  let v = few[0..1]
+  let w = few[0..1]
+  once rows.len { _ => trim few }
+  assert v.len == w.len
+}
+type Store = rec n int, rows buffer C
+persist store Store
+fn renew = { store = Store { n = 1 } }
+fn rebuilt rows ref buffer C = {
+  push store.rows rows[0]
+  let v = store.rows[0..1]
+  store = Store { }
+  assert v.len == 1
+}
+fn recalled rows ref buffer C = {
+  push store.rows rows[0]
+  let v = store.rows[0..1]
+  renew ()
+  assert v.len == 1
+}
+global plain cap Memory = try memcreate 4096
+fn remap = { plain = try memcreate 4096 }
+fn unmapped rows ref buffer C = {
+  let v = try map plain
+  remap ()
+  assert v.len > rows.len
+}
+fn fresh c ref cap Memory = { c = try memcreate 4096 }
+fn remapped rows ref buffer C = {
+  var c = try memcreate 4096
+  let v = try map c
+  fresh (ref c)
+  assert v.len > rows.len
+}
+fn dropped rows ref buffer C = {
+  let c = try memcreate 4096
+  let v = try map c
+  drop c
+  assert v.len > rows.len
+}
+type Keep = rec n int, m cap Memory
+fn packed rows ref buffer C = {
+  let c = try memcreate 4096
+  let v = try map c
+  let k = Keep { n = 1, m = c }
+  assert v.len + k.n > rows.len
+}
+fn reread rows ref buffer C = {
+  let c = try memcreate 4096
+  let k = Keep { m = c, n = (try map c).len }
+  assert k.n > rows.len
+}
+type Pair = rec a cap Memory, xs view byte in a, b cap Memory, ys view byte in b
+fn gone rows ref buffer C = {
+  let a = try memcreate 4096
+  let v = try map a
+  let b = try memcreate 4096
+  let w = try map b
+  let k = Pair { a = a, xs = v, b = b, ys = w }
+  assert k.xs.len + v.len + w.len > rows.len
+}
+fn twice rows ref buffer C = {
+  let c = try memcreate 4096
+  let k = Pair { a = c, xs = try map c, b = c, ys = try map c }
+  assert k.xs.len > rows.len
+}
+fn step = { }
+fn resumed rows ref buffer C = {
+  push kept rows[0]
+  let v = kept[0..1]
+  let w = kept[0..1]
+  let t = spawn coro step ()
+  let _ = await t
+  assert v.len == w.len
+}
+type Slot = rec tx opt wchan int, n int
+type Slots = rec a Slot, b Slot
+fn refill s ref Slot, n int -> int = {
+  s = Slot { None, n }
+  n
+}
+fn refilled rows ref buffer C = {
+  var s = Slots { Slot { None, 1 }, Slot { None, 2 } }
+  let r = ref s.a
+  let n = refill (ref s.a) 3
+  assert r.n + n > rows.len
+}
+fn operand rows ref buffer C = {
+  var s = Slots { Slot { None, 1 }, Slot { None, 2 } }
+  let r, n = { ref s.a, refill (ref s.a) 3 }
+  assert r.n + n > rows.len
+}
+fn spared rows ref buffer C = {
+  var s = Slots { Slot { None, 1 }, Slot { None, 2 } }
+  let r = ref s.a
+  let n = refill (ref s.b) 3
+  assert r.n + n > rows.len
+}
+type Rest = rec n int, items buffer int
+type Load = rec n int, rest Rest
+fn given_to p ref Load, f (fn ref Rest) = {
+  let v = p.rest.items[0..1]
+  f (ref p.rest)
+  assert v.len == 1
+}
+fn given rows ref buffer C = {
+  var p = Load { 1, Rest { 2, buffer int } }
+  push p.rest.items rows.len
+  given_to (ref p) { r => trim r.items }
 }

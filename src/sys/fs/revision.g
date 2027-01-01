@@ -186,10 +186,15 @@ fn closedin id int, group int -> bool = {
   false
 }
 
--- Is this group's assignment to a branch late? Somebody closed the branch,
--- no close had seen the assignment, and no event that has seen it selects
--- its saves again.
-fn latein id int, group int, tips Tips -> bool = {
+-- The saves of this group's assignment to a branch that are late. Somebody
+-- closed the branch, no close had seen the assignment, and no event that has
+-- seen it selects the save again. Each counts by itself, since a revision that
+-- goes on from late work can have some of an assignment's saves. A save on the
+-- same branch that lacks contents here goes on from nothing, since nobody can
+-- open it here to get at what it follows. One that a publication brought from
+-- another closed branch still hides what it follows there.
+fn latein id int, group int, tips Tips, lacks ref views.Groups -> Tips = {
+  var rest = buffer TIPS std.fs.Token
   var closed = false
   let own = publication.groups[group].edit.stamp
   for i in 0..publication.groups.len {
@@ -197,11 +202,12 @@ fn latein id int, group int, tips Tips -> bool = {
     if i == group || !collection.catalogued g.edit.stamp then continue
     for f in publication.facts[g.start..g.start + g.count] {
       if f.op != resolver.Delete || f.id != id then continue
-      if resolver.sees g group own then return false
+      if resolver.sees g group own then return rest
       closed = true
     }
   }
-  if !closed then return false
+  if !closed then return rest
+  var ready = views.pending publication.groups.len
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
     if i == group || !collection.catalogued g.edit.stamp || !resolver.sees g group own then continue
@@ -209,15 +215,21 @@ fn latein id int, group int, tips Tips -> bool = {
       let f = ref publication.facts[k]
       if f.op == resolver.Delete || !resolver.same f.fields.body.stamp g.edit.stamp then continue
       if let next = named f.fields.body then {
-        var ready = views.pending publication.groups.len
+        if f.id == id && lacksany next lacks then continue
         for t in next { mark (slotof t) ready }
         var all = true
         for t in tips { if ready[slotof t] != resolver.Ready then all = false }
-        if all then return false
+        if all then return rest
       }
     }
   }
-  true
+  for t in tips { if ready[slotof t] != resolver.Ready then push rest t }
+  rest
+}
+
+fn lacksany tips Tips, lacks ref views.Groups -> bool = {
+  for t in tips { if retention.has lacks (slotof t) then return true }
+  false
 }
 
 -- Does the entry have a body? A closed branch has none, also when it is still
@@ -227,27 +239,63 @@ fn assigned id int -> bool = {
   false
 }
 
--- The revision that this fact gave a branch that was closed without it.
-fn lateat group int, f ref resolver.Fact -> opt Tips = {
+-- The late saves that this fact gave a branch that was closed without it. Not
+-- looked for if all of them lack contents.
+fn lateat group int, f ref resolver.Fact, lacks ref views.Groups -> opt Tips = {
   if f.op == resolver.Delete || !resolver.same f.fields.body.stamp publication.groups[group].edit.stamp || assigned f.id then return None
-  if let tips = named f.fields.body then if latein f.id group tips then return Some tips
+  if let tips = named f.fields.body then {
+    var some = false
+    for t in tips { if !retention.has lacks (slotof t) then some = true }
+    if !some then return None
+    let rest = latein f.id group tips lacks
+    if rest.len != 0 then return Some rest
+  }
   None
 }
 
--- Add a token unless the revision has as many members as one can hold.
-fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token = {
+-- Add a token unless the revision has as many members as one can hold, or
+-- no view could show all their files. The first is not checked, since an
+-- honest author had it open.
+fn grow part ref buffer TIPS std.fs.Token, t std.fs.Token -> bool = {
   var more = buffer std.fs.Token
   for p in part { push more p }
   push more t
   let status, tips = reduce more
-  if status == std.fs.Ok then part = tips
+  if status != std.fs.Ok then return false
+  var ready = views.pending publication.groups.len
+  for tip in tips { mark (slotof tip) ready }
+  if part.len != 0 && !collection.fits (ref ready) then return false
+  part = tips
+  true
+}
+
+-- The late saves of a closed branch that are not among these, with all that
+-- they follow.
+fn lateon id int, lacks ref views.Groups -> views.Selection = {
+  var ready = views.pending publication.groups.len
+  for i in 0..publication.groups.len {
+    let g = ref publication.groups[i]
+    if !collection.catalogued g.edit.stamp then continue
+    for k in g.start..g.start + g.count {
+      let f = ref publication.facts[k]
+      if f.id != id then continue
+      if let tips = lateat i f lacks then for t in tips {
+        if !retention.has lacks (slotof t) then mark (slotof t) ready
+      }
+    }
+  }
+  ready
 }
 
 -- The first closed branch after this File ID that has late saves, and the
--- revision they make up. One that needs more members than a revision holds
--- comes in parts: once the first part has a branch, the rest is next.
--- In the order of their names, so that every replica makes the same parts.
+-- revision they make up. One that needs more members than a revision holds,
+-- or more files than a view can show, comes in parts: once the first part has
+-- a branch, the rest is next. A save that another one follows is no member.
+-- The newest comes first and the first that has no room ends the part, so
+-- every replica that has their contents makes the same parts. A save that
+-- lacks some here would keep the others from opening, so it comes after them.
 fn late after int -> int, Tips = {
+  var none = views.Groups { }
   var id = 0
   for i in 0..publication.groups.len {
     let g = ref publication.groups[i]
@@ -255,29 +303,19 @@ fn late after int -> int, Tips = {
     for k in g.start..g.start + g.count {
       let f = ref publication.facts[k]
       if f.id <= after || id != 0 && f.id >= id then continue
-      if let _ = lateat i f then id = f.id
-    }
-  }
-  var tokens = buffer std.fs.Token
-  for i in 0..publication.groups.len {
-    let g = ref publication.groups[i]
-    if id == 0 || !collection.catalogued g.edit.stamp then continue
-    for k in g.start..g.start + g.count {
-      let f = ref publication.facts[k]
-      if f.id != id then continue
-      if let tips = lateat i f then for t in tips {
-        push tokens t
-        var j = tokens.len - 1
-        while j > 0 && before t tokens[j - 1] {
-          tokens[j] = tokens[j - 1]
-          j = j - 1
-        }
-        tokens[j] = t
-      }
+      if let _ = lateat i f none then id = f.id
     }
   }
   var part = buffer TIPS std.fs.Token
-  for i in 0..tokens.len { grow part tokens[i] }
+  if id == 0 then return id, part
+  let ready = lateon id none
+  var all = views.packed ready
+  var lacks = retention.lacking all
+  let good = lateon id lacks
+  for t in compact.parents (collection.contextof good) { if !grow part t then break }
+  if part.len == 0 then for t in compact.parents (collection.contextof ready) {
+    if !grow part t then break
+  }
   return id, part
 }
 

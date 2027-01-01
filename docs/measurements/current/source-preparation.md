@@ -1,5 +1,12 @@
 # Source preparation outside Garden
 
+## Stored source on an M5 Max
+
+Hello reached 887 tokens and Home's session reached 797,487 of
+2,367,471. Reading their containing files whole would cover 1,482
+and 838,081 tokens respectively, before any additional scope lookups.
+[Dec 31, stored source by program](../namespace-inputs.md)
+
 ## M5 Max, a loaded Mac
 
 Preparing source in G, a batch of one built Hello in 0.72 s and Home in 3.56 s

@@ -312,6 +312,11 @@ showed before, with the other devices and with the records in its store.
 `gmake _build/replicas.ok` builds and runs it on a Mac, and `gmake test-host`
 has it.
 
+`_build/replicas-small` is the same explorer over the same filesystem, compiled
+with room for 9 files, 48 saves and 28 changes of files in place of 16,384, 1,024
+and 35,844. So one scenario in four ends with a device that has no room for what
+the others made, because of a [limit of a project](file_system.md#branches-of-a-project).
+
 ```sh
 _build/replicas explore 1 1000
 ```
@@ -354,7 +359,7 @@ answer and what it may change.
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
 | **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
-| **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device |
+| **a close** | who has it never shows the branch again. Each save that it had not seen is offered as late until an entry goes on from it, and can be opened whole on some device. What is offered as one fits in a branch, and two saves that fit together are not split. A device offers what it can't open only when it can open none of the branch's late work, except for what a publication brought together with a save that can't be opened. It doesn't offer again what a closer saw or somebody took to another branch, unless a publication brought it back. At the end a device goes on from all of it, and then no save is missing |
 | **a name** | a new branch never has the File ID of an earlier one, whatever its name |
 | **a receipt** | it says whether the operation was done and to which file, after a restart too, and no other branch has it. Devices use the same request IDs, and none takes another's save for its own |
 | **recovery** | an acknowledged save is durable, and is there after the power went. A record leaves a device only once it is durable there |
@@ -362,7 +367,8 @@ answer and what it may change.
 | **collection** | Main can always be read, and once everyone has heard every close, so can each open branch. An open view and a pinned revision read as before, or better: contents that were given up can come back. A device that could open a late save still can while it is late |
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
 | **a made-up record** | it is refused, or left for later as it names something that is not there. Either changes nothing. Or it is one that some other writer could have made. Then it is kept as it was sent, is there after a restart, and every other device takes it too. It is never in the name of the device that gets it, and its new files have IDs that the link allows |
-| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on |
+| **a limit** | what does not fit is answered `Full` and changes nothing. What fits by what the device shows is not, but for a move when few changes are left. A record that does not fit is left for later. What is closed gives all its room back |
+| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, everyone deletes files, and then they agree. That is not asked of a device whose journal has little room left for saves or changes, or that shows a made-up name which no operation can give |
 
 A selection of a whole revision and the choice between two saves of one file
 are different things. A branch has one revision, which holds all the saves
@@ -406,9 +412,9 @@ one instead: 0 is a full disk, 1 an error and 2 a full table.
 A scenario that fails is made smaller while it fails the same check, and is
 written to `_build/sim/`. Each process stops after five. A scenario worth keeping goes into
 [tests/sim/replicas/](../tests/sim/replicas), where `check` runs it as it is, in
-each order and with each stop. A first line `# fails: <check>` marks a known
+each order if those are at most 10,000, and with each stop. A first line `# fails: <check>` marks a known
 fault. That one is only run as it is, and `check` fails once it passes, so the
-mark goes with the fault.
+mark goes with the fault. Those in `small/` are for `replicas-small`.
 
 The `answers` at the end of a report is a hash of all that the devices said.
 Two runs of one build give the same.
@@ -431,7 +437,9 @@ Two runs of one build give the same.
   open branch, which then can't be read here.
 - **Aliases, branches in one another and ordinary files beside them.** Neither a
   client nor a made-up record makes one.
-- **Limits.** No scenario fills a project's files or a client's open handles.
+- **The limits in their real size.** Only `replicas-small` comes to them. The one
+  on files that merges moved in open views is out of its reach too. No scenario
+  fills a client's open handles or the service's sessions.
 - **Large files.** Every body fits one block of the store.
 - **The store below a commit.** A commit is whole or gone, which is what the
   [storage world](#storage) tests.

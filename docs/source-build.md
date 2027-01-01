@@ -86,13 +86,14 @@ leaf of a G desktop. A Source that differs gets no job Channel. Init says so
 on the console, and an attempted build names it among the possible causes.
 Restart and fallback repeat the checks.
 
-For a source slot init looks up the manifest's gateway, vault and clipboard
-with the active toolchain and authenticates the cached build. Only a match
-with the slot's exact executable object qualifies for the application
-management channel, vault unlock port or native clipboard device. This
-lookup never invokes the compiler. Collection retains those build records
-while a slot names the corresponding services. Across VM launches this
-requires the same persistent profile key.
+For a source slot init authenticates the owner's
+[approval of the whole selection](system.md#approving-a-system-on-one-instance)
+and compares each service's code with the manifest's gateway, vault and
+clipboard. Only then does a service receive the application management
+channel, vault unlock port or native clipboard device. This reads no build
+record. Collection still retains those records while a slot names the
+corresponding services. Across VM launches the approval requires the same
+persistent profile key.
 [Boot-slot selection](../bedrock/boot.c)
 · [Root binaries and role wiring](../apps/init.c)
 
@@ -170,7 +171,7 @@ sequenceDiagram
   end
 ```
 
-Once the tree is resolved, the source cell reuses 16 MiB of its graph
+Once the tree is resolved, the source cell reuses 18 MiB of its graph
 workspace for canonical source, the compiler's input. The checker
 and compiler passes stay live beside it. Init and Source use `SYS_OP_CLOCK`
 for build deadlines and [wait for new arrivals](m3.md#2-waiting-and-waking)
@@ -533,6 +534,83 @@ Run [`tests/compiler/prepare.py`](../tests/compiler/prepare.py) after a
 change to the frontend. It compares every definition of `src/` and of the
 compiler's tree, small trees and each compiler test text with the C graph.
 
+### Load namespaces on demand
+
+**M14 design, after the whole-directory reader above.** I add a million
+lines of games to my project. Running `tests.hello.main` should still
+read about as much source as before. I can even leave a syntax error
+in a game while working on Hello. A project can exceed the memory of
+the machine running one of its programs.
+
+**Parse a file when consulted. Bind a definition when reached. Compile
+the resulting immutable program.** Keep the ordinary parser and the
+[source records](source-pack.md) that a fresh compiler cell already
+reads. The [measured difference](measurements/namespace-inputs.md)
+between reached definitions and their containing files makes this a
+useful granularity to try first.
+
+```mermaid
+flowchart TD
+    R["Run games.pong.main at revision R"] --> P["Parse games/pong.g"]
+    P --> B["Bind main"]
+    B --> Q["Resolve physics.speed in its scope"]
+    Q -->|Consult enclosing names at R| N["Read declarations as needed"]
+    N -->|Found games.physics| F["Parse games/physics.g"]
+    F --> D["Bind speed and follow further references"]
+    D --> S["Canonical definitions and recursive groups"]
+    S --> C["Existing compiler cell"]
+```
+
+1. Pin one [directory revision](file_system_plan.md#what-a-revision-selects),
+   its source root, language and external bindings. Resolve every file,
+   directory entry, absent name and symbolic asset in that view. A save
+   during preparation affects the next revision. A missing required
+   object, denied read or conflict cannot mean “try an outer name”.
+2. Use the [namespace rules](source.md#2-the-language-namespaces-and-files).
+   Check locals and applicable `use` aliases. Search outward for the
+   first component, then follow the chosen path. Honor `@` from the root.
+   A namespace can have a file, a directory or both. Consult child names
+   even when there is no file. Include the prelude, enum constructors,
+   declaration collisions and implicit dependencies. A call may need a
+   signature and its type aliases to interpret an omitted constructor.
+3. Parse each consulted file in full and make its declarations available
+   before following bodies. Retain syntax for cross-file queries during
+   preparation. Follow actual source edges, including `sourceof` and
+   named children. Preserve comment ownership, canonical full names,
+   unresolved spellings, recursive groups, ordering and asset identities.
+   Only reached definitions enter a function's records. Selecting a
+   namespace for publication still includes its members.
+4. Share parsed files, lookups and completed groups among roots at the
+   same revision. A failed root cannot poison an independent one. Bound
+   live work by the supplied resources. Split large batches and release
+   temporary state between groups if necessary. Report a limit on the
+   work that failed. Existing object, transfer and language limits still
+   apply where those representations are used.
+
+**A lookup can depend on absence.** If `physics.speed` in `games.pong`
+finds `games.physics.speed`, adding `games/pong/physics.g` can change
+the answer without changing the caller. If the new namespace lacks
+`speed`, report the missing member. Start resolution afresh on a new
+revision. A file hash alone cannot key a bound result. Keep reusable
+immutable programs under their existing identities. Start without a
+persistent declaration index, invalidation graph or serialized syntax.
+
+**Failure scope for a requested root**
+
+| Condition | Result |
+|---|---|
+| Syntax error in an unconsulted file | Does not block this root |
+| Syntax or declaration error in a consulted file | Report it even if the offending definition is unused |
+| Type error confined to an unused body in a consulted file | Does not block this root |
+| Invalid reached definition or missing required asset | Fail this root with its diagnostic |
+
+This changes which errors block a named run. Keep whole-project checks,
+reference searches and structural review explicit. They may visit every
+file. A successful run makes no claim about unvisited files. Preparation
+alone still cannot authorize execution. Keep graph import, stored binding
+verification and the program's type and ownership checks intact. See the
+[three comparisons](source_plan.md#measuring-namespace-loading).
+
 ## From Clicker to an executable
 
 In a disposable instance, `garden src hash main tests.clicker.main`
@@ -602,12 +680,12 @@ a compositor client drew Clicker's first frame and exited 0.
    results can publish or launch. A retry checks the cache afresh.
 
 **Scope of the installation key.** Keep authenticated persistent hits.
-A build row records which compiler result was accepted. Today collection
-and privileged service admission also read these rows. [G4](source_plan.md#making-build-results-disposable)
-moves service admission to a [separate statement](system.md#approving-a-system-on-one-instance)
-under the same key. Distinguish a build, a prepared candidate and an
-owner's choice even when they name identical bytes. Keep every row
-check below for as long as its reader remains.
+The key authenticates two separate statements. A build row records which
+compiler result was accepted, for reuse and collection. A slot's
+[approval](store.md#the-boot-space) records which whole selection init
+prepared or the owner chose, and [admits its services](system.md#approving-a-system-on-one-instance)
+without reading a row. Keep every row check below for as long as its
+[reader remains](source_plan.md#making-build-results-disposable).
 
 **Verifying a persisted build.** A writer that moves a whole value
 from (P, old T) to (P, current T) preserves both its B and its program

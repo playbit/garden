@@ -315,7 +315,7 @@ fn supply reads rchan arr byte, put wchan arr byte, sender arr 16 byte, wire arr
   true
 }
 
--- Baseline SignIn offers zero. A server requiring bit 8 gets a distinct
+-- SignIn offers named services. A server requiring bit 8 gets a distinct
 -- result. Even an otherwise valid SignedIn cannot enable an unoffered bit.
 fn negotiation = {
   use std.ap std.quic
@@ -340,7 +340,7 @@ fn required commands rchan arr byte, replies wchan arr byte -> bool = {
   use std.ap std.quic
   let write = try recv commands
   assert ap.equal write[0..8] (encode quic.Header { op = quic.Write })
-  assert write.len == 20 && ap.equal write[8..13] (ap.header ap.SIGNIN 7) && ap.equal write[13..20] "\0\0\0\0a@b"
+  assert write.len == 20 && ap.equal write[8..13] (ap.header ap.SIGNIN 7) && ap.equal write[13..16] "\0\0\0" && write[16] == 1 && ap.equal write[17..20] "a@b"
   assert send replies (encode quic.Header { op = quic.Write })
   let read = try recv commands
   assert ap.equal read (encode quic.Header { op = quic.WaitRead })

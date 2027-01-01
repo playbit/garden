@@ -264,8 +264,13 @@ def drive(bench):
     one.send(1, b"8 bytes!")
     check("the stream goes on when a client leaves its wait", one.answer(101)[-1] == (101, b"8 bytes!"), "")
 
+    reader = subprocess.Popen(["tail", "-f", (bench.tmp / "dev/r1/config.json").resolve()], stdout=subprocess.DEVNULL)
     code, out, err = bench.host("halt", "dev")
     check("halt is in order with a client connected", code == 0 and "bedrock: halt" in out, out + err)
+    code, out, _ = bench.host("instances")
+    check("and takes no reader of its files for the VM", reader.poll() is None and "dev: stopped" in out, out)
+    reader.kill()
+    reader.wait()
     check("and the client hears the end", one.read()[0] is None, "")
     one.close()
     code, _, err = bench.host("connect", "dev")

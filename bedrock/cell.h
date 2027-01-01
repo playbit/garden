@@ -87,6 +87,7 @@ struct cell {
     bool            receiver_full; /* terminal delivery diagnostic owed by this slot's thread */
     const char*     fault_reason;  /* first protocol fault, a static string, until reported */
     uint32_t        client;        /* 1: started a client of the compositor (inspector) */
+    bool            group;         /* a root whose end stops all charged to it (SYS_CELL_GROUP) */
     uint32_t        vm_made;       /* its sealed Linux task exists */
     uint32_t        has_thread;    /* 1: the slot's thread exists */
     bool            ready;         /* it rang CELL_READY: its start is done (cell/sys.h) */
@@ -215,8 +216,10 @@ struct cell {
     uint32_t output_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
-    /* Chronological console chunks through log_past, retained until fresh_state. */
+    /* Chronological console chunks through log_past, retained until the
+     * slot's next start, which moves them (bedrock/cell.c, log_keep). */
     uint64_t             log_past;
+    bool                 log_read; /* read whole since the cell ended */
     struct sys_log_chunk log[SYS_LOG_CHUNKS];
 
     /* Pending sends, active per-handle waits and unposted TAKEN, CLOSED

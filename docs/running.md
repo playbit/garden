@@ -1514,6 +1514,8 @@ fallback after unsuccessful starts, are in [Boot by hash](source.md#9-the-binary
 `gmake firecracker` builds the media for a Linux arm64 host and
 `python3 tests/firecracker/test.py` checks the runner on the Mac.
 See [Garden on Firecracker](firecracker.md).
+`python3 tests/firecracker/service.py` checks the
+[service that hands out workers](hosting.md#run-it).
 
 ### Boot an arm64 virt disk
 
@@ -1772,9 +1774,10 @@ use `garden src` for this instance in place of `devsrc`.
 
 For a one-off trial, check `garden roots` before halting. Only use
 `garden boot offscreen=1 service=0 network=0 system="$desktop"` for this
-purpose when **trial** holds that exact root. The hash selects the first
-match in trial, good, current order. A match in good or current opens
-personal data. A foreground `garden boot background=1
+purpose when **trial** holds that exact root. A source hash that names
+two different builds in the slots is refused. Use the **build** hash from
+`garden roots` then. Equal builds start from trial, then good, then
+current. A match in good or current opens personal data. A foreground `garden boot background=1
 network=0 "$desktop"` stages a missing hash and streams the console.
 Add `buildport=0` to require the stored build. A bare hash runs headless.
 
@@ -1829,6 +1832,8 @@ use `garden halt` and power on normally, without a system override.
 First installation, a different first cell and packaged activation
 still use the management path. Run `python3 tests/live-stage.py` for
 Home's request, installation mismatch, stale approval, continued work, power loss, offline boot and return.
+It also edits stopped copies of the disk without the key, refuses a source hash that
+names two builds, fails a choice's commit and starts a disk that lost its key.
 
 On a stopped development instance, return to the previous confirmed
 source build on the same Bedrock and C init with
@@ -2289,7 +2294,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. `gmake test-host` runs this under ASan and UBSan. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and `gmake test-host` runs it under ASan and UBSan. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
 | The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
-| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
+| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `gmake _build/replicas-small.ok` does so with little room in a project. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
 | Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after `gmake full` boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
 | Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
@@ -2305,7 +2310,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Persistent G object fields | After `gmake full` and `gmake _build/storeverify`, run `python3 tests/objfields.py`. Eight boots share a disposable disk. Two power cuts bracket replacement. The test compares live child ids, checks field values across a schema upgrade, and verifies refusal of a duplicate writable open and a partial move commit. Two more boots exercise 34 growing children in a variable-size document. |
 | Persistent G slices | After `gmake full`, run `python3 tests/sliceroots.py`. Successive boots on one disposable disk exercise long names, integer slices, schema changes, the entry limit, malformed offsets and the dead-byte count. The test also boots two named Gardens, links them and reads the replicated replacement on the recipient. |
 | Offline file namespace (M13) | After `gmake full`, run `./run.sh _build/tests/fs_resolver.g.bin`. Look for `fs_resolver: passed` and a normal cell exit. The [G fixtures](../src/tests/fs_resolver.g) author grouped edits on isolated snapshots and deliver them in different orders. |
-| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
+| Pages, snapshots and eviction | `pages`, `revflood`, `revision` with `revreader`, `pressure`, `evict`, `objbench`, `stall`. Run `poolroom` with 2,048 MiB for block 0, pins and edits beside a full pool. It tested that only if the report at halt says there was no room for a unit of the block pool. Boot it eight times, since one boot can find room for block 0 by chance. Run `dirty` for 320 small and 600 huge edits in one cell, or `hoard` with `tidy` for sibling commits and abandonment. Run [two copies of spacedirt](../tests/spacedirt.c) on a fresh store. One writer checks the 1,024/1,025 boundary and every tag. Its peer times doorbells during pressure and checks its snapshot through REVISION. Use 2,048 MiB for spill and 8,192 MiB for resident writes. |
 | KV compaction and disk space | After `gmake` and `gmake _build/storeverify`, run `python3 tests/kvreclaim.py`. It checks a refused discard, interrupted compaction, repeat compaction, refill and reopen on disposable disks. On 256 MiB it also retries a refused write prepare and measures reuse below 2,400 free pages. Two [recordroom](../tests/recordroom.c) boots exercise an extent retry after freeing reservations, a final refusal, release of metadata grants after refused vault and archive edits and archive and replica reads with write capacity exhausted. A 256 MiB owner test retries a refused APPLY. The direct Space and 200-dirty-block tests cover snapshot preservation, replicator refusal and table-only durability. Pass `--legacy-guest PATH` for an additional disk populated by a pre-reclamation build of the 48-key `kvreclaim.bin` workload through its first durable compaction. |
 | A disk started again after a kill | `python3 tests/disk-restart.py` kills a VM, keeps the framework's helper process from ending until the next `vzrun` waits for the disk, and checks that this one starts. A second VM on the disk of one that runs is refused by name. A VM that runs has removed its private copy of the boot files. |
 | A binary of more than 1 MiB | `python3 tests/binary-cache.py` runs a named disposable instance. It pushes a binary of 3 MiB in pieces, starts it, has it check each of its bytes, sends pieces a push refuses, kills the VM and starts the binary from the verified store, boots a root whose gateway is 2 MiB, collects the binary with its Space, then fills the device with binaries, checks that refused activation and pin updates keep the previous slots and pin, and collects the binaries past a batch of 16 stale entries. [Fixtures](../tests/fixtures/binary-cache-big.c) |
@@ -2338,6 +2343,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | The llm cell's engine | Boot `llm_engine` as `llm=` beside `fs=` and `gpu=` on that store. It loads the model on the GPU and compares its greedy ids on three prompts with q4's. `llm_ask` in Home's place asks `sys.llm` three questions and prints the answers. [Run recipe](#a-models-gguf-in-a-store) |
 | G persistent roots | `counter`, `settings`, `uncommitted`, `sized`, `grow_lost`, `root_grow`, `root_limit`, `spawn_count`, `snap_roots`. The C test `spawnbinding` exercises the snapshot Space and Bedrock refusals. Run `user_old`, `user`, then `user_bad` under **one binary path** to exercise compatible reads then refusal. For growing objects, run `chain` twice, then `chain_wide` under its path. [Schema change recipe](../src/tests/user.g) |
 | G Cell completion | `./run.sh incognito=1 _build/tests/cell_wait.g.bin` exercises a [late wait, transfers, competing cases, cancellation and drop](../src/tests/cell_wait.g). Expect a stranded child to exit 2, one deliberate child fault, `cell_wait: ok` and cell 0 exiting 0. Run `start_fail.g.bin` for the separate startup diagnostic and `spawn_count.g.bin` for reuse of a named child. |
+| The output of a watched program after its slot is reused | After `gmake full`, run `python3 tests/last-output.py`. It boots a disposable instance on `_build/garden.sock`. Several clients at once start short programs with a watch, some with a child, and read every output. Sixteen that read late lose none, and 100 that never read leave no slot in use. The ring test covers which log is given up. |
 | External stop | Run `_build/garden boot -n stoptest offscreen=1 incognito=1 service=0 network=0 gateway=0 _build/apps/gateway.g.bin _build/tests/cell_stop.g.bin`. Find the child with `_build/garden cells -n stoptest` (the name ends in `cell_stop.g.bin#2`). Run `_build/garden stop -n stoptest -w 5 2` for slot 2, then `_build/garden halt -n stoptest`. Look for `cell_stop: ok` and cell 1 exiting 0. |
 | G independent start | After `gmake full`, run `sh tests/funded/run.sh`. The G first cell retries a refused start with the original grants, checks the new share and replacement by incarnation, and reopens independent and named child tables in an incognito Garden. The same G binary receives the initial grants directly, first without UDP and then with UDP, host ports and a background display. Expect `funded starts passed` and exit 0. A native first cell then checks that all five ports can be cloned with SEND and RECV, and that the clones cannot delegate. |
 | Explicit preparation | After `gmake full`, `python3 -B tests/prepare.py` supplies a [fixed G launcher](../src/tests/prepare.g) with two unfamiliar editors. It checks refusal, cancellation, cached and transient builds, collection before delayed worker starts and repeated file grants on disposable boots. |
@@ -3123,6 +3129,33 @@ newer save must still be outstanding.
 `./run.sh incognito=1 _build/tests/home_relay.g.bin` checks what Home passes
 on for the cells that review and run. Expect `home_relay: ok`.
 
+### Playbit's workers in Home
+
+`tools/build-app.sh tests.home_workers.main`, then
+`./run.sh incognito=1 _build/tests/home_workers.g.bin` runs
+[Home's keeper](home.md#hosted-workers) against a service in the same
+program. It loses answers, connections and accounts at each step. Expect
+`home_workers: ok`.
+
+`python3 tests/home-restart.py` stops the keeper right after the service
+took an ACQUIRE, and again after a LAUNCH, and boots the same store. The
+worker must be released, and the outcome found without a second launch.
+
+`python3 tests/home-hosted.py` presses through the page in Home against
+the same service, and in a last boot builds the test in the guest.
+`--out DIR` keeps the pictures.
+
+`python3 tests/hosted-service.py` runs the keeper of two Homes against the
+[hosting service](hosting.md) with local VMs. It needs what
+`tests/firecracker/service.py` needs, and `--service` names another
+checkout's.
+
+`GARDEN_AP_FIXTURE=<peer> python3 tests/hosted-ap.py --host "$(ipconfig getifaddr en0)"`
+puts Home, the AP client, garden-ap and that service together. It drops
+the connection right after a launch and then changes the account. The
+peer is garden-ap's [test peer](../ap/guest.md), which needs a route from
+`playbit.host/1` to the socket in `GARDEN_TEST_SERVICES`.
+
 ### Settling saves made apart in Home
 
 After `gmake`, run `python3 tests/home-apart.py --out /tmp/apart` for
@@ -3133,9 +3166,10 @@ their records together while Home runs, which no peer connection does here.
 Two texts, a file in a folder, a file that is no text and a drawing are each
 settled by keeping one version or by a save in the text editor. A third
 version arrives after the person chose, and that older choice must not
-replace it. The branch must then be read for a run and reviewed. After a
-restart the late saves must still be reported, and no more once a branch has
-them.
+replace it. **Run** must stop at such a file while a constant names it, and
+not at one that no program needs. With all of them settled the branch must
+be read for a run and reviewed. After a restart the late saves must still be
+reported, and no more once a branch has them.
 
 ### A project on an installed Garden
 
@@ -3154,28 +3188,77 @@ Home runs in the 2 GiB that Garden.app has. The disk lies outside the
 checkout, as a normal profile does. One inside it gets no lasting build
 key, and Garden then starts no program that it built.
 
+### A G change through garden mcp graph alone
+
+After `gmake` and `host/macos/package.sh`, run
+`python3 tests/garden-alone.py`. It installs the packaged Garden outside
+the checkout and boots it with no share, network or window. The rest goes
+through one `garden mcp graph`. Its sandbox lets it start no other program,
+use no network and read nothing of the checkout or the home folder.
+
+It plants a bug in `std.text.wordy` on a ref of its own, and
+`tests.ui_edit.main` must fault at that revision. A type error must be
+reported, and a run with it must start nothing. With the definition restored, that test and
+`tests.ui_fields.main` must exit with 0. Then it restarts Garden and runs both
+revisions again, with the same source hashes and the same ends. No model
+takes part.
+
+This is the graph's part of [D0](system.md#d0-one-change-through-garden-alone).
+A person or a script outside Garden still does these:
+
+| Step | Why it is outside |
+|---|---|
+| Install Garden, and start it when it is halted | An agent can halt the Garden it is served from, but not start it. The test starts the packaged runner itself, since Garden.app always has a network and a window. |
+| Hand the agent the design and the G primer | The graph holds `src/` and no docs. |
+| Change a shader, font or other file under `src/` | The graph holds G alone, and a blob is loaded from the Mac's files. |
+| Hand the change over for review | `export` writes to the Mac's files. The packaged graph also holds [generated G](source.md#c-content-leaves), which Git ignores. |
+
+These an agent does in a roundabout way:
+
+| Step | How |
+|---|---|
+| Read a change as text | `diff` names the definitions that differ, and `show` prints each side. |
+| Read what a test printed | `garden_run` returns the end and the exit code. The text is in `garden_console`, among every other cell's. |
+| Edit the comment of a namespace | `put` edits definitions. `replace-all` takes the comment with the text of the whole namespace. |
+
+The agent also has the whole graph. A project conversation with one
+branch, a grant to run it, edits on a second branch and a review request
+are not in this test.
+
 ### Projects shared between two Gardens
 
-After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna and Ben
-have an installed Garden each, and `garden link` joins the two. Anna shares
-Weather and Ben opens it, and the other way round with Clock. Diary, which
-she does not share, must not be named at his end. Each edits a branch of the
-other's project and runs what the other wrote. Both lose power after working
-apart, and must have each other's work when they meet again. Nothing may
-pass either way while she has stopped sharing. At last Ben's disk is replaced by an
-empty one. He opens Weather again and finds his own old saves. The options
-are those of the scenario above.
+After `gmake`, run `python3 tests/home-link.py --out /tmp/link`. Anna, Ben and Carol
+have an installed Garden each, and `garden link` joins two at a time. Anna and Ben
+pair, once with a **They Don't** first. Anna shares Weather and Ben opens it, and the
+other way round with Clock. Diary, which she does not share, must not be named at his
+end. Each edits a branch of the other's project and runs what the other wrote. Then
+Carol is linked in Ben's place, and what Anna's Garden sends her may hold no name or
+text. Both lose power after working apart, and must have each other's work when they
+meet again. Nothing may pass either way while Anna has stopped sharing. At last Ben's
+disk is replaced by an empty one. They pair again, and he finds his own old saves.
 
-Home must ignore Share when the test presses it as an agent. As in the next
-scenario the person's press comes from an `input=` script, for which the
-Garden starts again.
+Home must ignore a press on Share or on the pairing page when the test makes it as an
+agent. The person's presses come from an `input=` script. With one, the desktop on the
+disk gets no vault, so Garden starts again with Home from the Mac and the same data.
+The script is written before the page is there, so `WHERE` in the test has the places of
+the buttons. If the page changes, the test says where they are now. The test unlocks
+each vault as Garden.app does, which takes Node.
+
+[`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
+a port of its own. It loses the last message of a pairing, changes bytes on the way,
+makes many calls at once, ends a meeting to put another in its place, and has a vault
+that is slow, keeps nothing or cannot forget.
+
+```sh
+./run.sh incognito=1 _build/tests/home_link.g.bin
+```
 
 ### Projects shared between two Macs
 
 [`tests/home-two-macs.py`](../tests/home-two-macs.py) runs that scenario with
 Anna's Garden on one Mac and Ben's on another, which a cable joins. **Use a
-trusted cable only.** Nothing on it is encrypted, and neither end proves who it
-is. [Pairing](pairing_plan.md) is to change that.
+trusted cable only.** What goes over it is [sealed](pairing.md), but no human
+cryptographer has reviewed that yet.
 
 Put the same built checkout in one folder on both Macs. Run the test on a
 Mac that can log in to both without a password. Give each login and its
@@ -3224,12 +3307,143 @@ holds another button that leads a person's press there. The person's press
 comes from an `input=` script. Garden starts again for it, and the page has
 25 seconds to be on screen. Then Garden starts as usual. The test reads
 `app.g`, has a stale save refused, saves over the person's newer one in
-an open Text Editor, and moves files of one piece and of 256 KiB. The
+an open Text Editor, and moves files of one piece and of 4 MiB. It
+reads a long file in parts and changes pieces of it, and an edit whose old
+text is not there exactly once must save nothing. The
 grant must outlive a rename and a restart, and end with Stop Agents and
 with the branch.
 
 `tests/home-views.py` runs [the checks of the grant
 alone](../tests/fixtures/home_agents.g).
+
+`python3 tests/home-tests.py --out /tmp/tests` goes on to the
+[second permission](home.md#agents-in-a-projects-branch). It takes about
+eight minutes, since Garden starts anew for each press of a person's. Editing
+alone must run nothing. Then small programs pass, print something else,
+crash, print too much and do not build. A save during a run must leave its
+result with the revision that was run. The agent, the owner, the clock and
+the end of the permission each stop a program that never ends. A run
+whose Home ended must be lost, and a new branch of the same name must have no
+permission.
+
+### Garden's own tree as a project
+
+After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
+about three minutes and 1 GB of disk. It installs Garden as above and
+[imports](home.md#agents-in-a-projects-branch) the tracked files of `HEAD`
+with `garden project import`. Before that a link, an empty folder and `.git`
+must each be refused by name, with no project made. Two branches then change
+the same source and document in different ways, and one also an asset. Garden
+is powered off and starts with no network. Each branch is exported and
+compared with the Mac's files byte for byte. A revision from before a later
+save must still come back exactly, and one of another branch must be refused.
+The test prints [how long each step took](measurements/project-import.md).
+
+Two small projects are then built. One has the shape of Garden's tree
+([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
+beside its program. A project of notes alone goes through a review. At the end
+two imports into one project start together, and Main must show the files of
+one of them alone.
+
+### Send a Garden revision to Git
+
+The integration owner does this in one checkout of the upstream repository,
+with ordinary Git and `gh`. An agent needs neither. [Plan](source_plan.md#develop-garden-as-a-project)
+
+```mermaid
+flowchart LR
+  C["Commit 4b275fb"] -->|seed| D["Directory"]
+  D -->|import once| R0["Garden revision R0"]
+  R0 -->|edit, run, review| R1["Garden revision R1"]
+  R0 -->|export| B["before/"]
+  R1 -->|export| A["after/"]
+  B --> P["propose"]
+  A --> P
+  C --> P
+  P --> F["Branch fix, one commit on 4b275fb"]
+```
+
+Seed the base and import it once. The import prints Main's revision, `$R0`:
+
+```sh
+tools/garden-git.py seed 4b275fb /tmp/garden-4b275fb
+garden project import Garden /tmp/garden-4b275fb
+```
+
+When an agent has [asked for a review](home.md#agents-in-a-projects-branch),
+read the request with the `garden_thread_tests` tool of `garden mcp`. **Stop
+Agents** and a finished review both end it, so read it before either. Its
+`review` has the `revision` that was tested, `$R1`, the `base`, which must be
+`$R0`, and the `message`. With the branch's thread, here 2:
+
+```sh
+garden thread export 2 before $R0
+garden thread export 2 after $R1
+tools/garden-git.py propose --base 4b275fb --revision $R1 \
+  --message message.txt --branch fix before after
+git show fix
+git push origin fix
+```
+
+`message.txt` has the request's message. Home [cannot finish a
+review](home.md#agents-in-a-projects-branch) of a project as large as Garden
+yet. Until it can, a person reviews `fix` before the push. The tool has these
+rules:
+
+- A directory holds each path's exact Git bytes as an ordinary file, and a
+  symlink as a file with its target. No filter converts them. The tool
+  follows no link.
+- `after` is committed as it is. Nothing in a directory says which revision
+  it came from or that it is whole, so take it from an export that finished,
+  and read the `A`, `M` and `D` lines before you push.
+- G files are not put in the standard layout. When a reviewed one is not in
+  it, the next `gmake` in a checkout of the commit rewrites that file. Put it
+  in the layout in Garden, then review and run that revision. A change made
+  after the review is not what was reviewed.
+- `before` must be the base commit byte for byte. A revision that started
+  from another commit is refused, since its difference would take back what
+  upstream did in between.
+- A path keeps its mode from the base. A new one is `100644`. State another
+  with `--mode 100755:PATH`. This is required for new paths when an
+  executable or symlink is gone, as after a rename, and for a new file that
+  starts with `#!`.
+- Links, pipes, empty folders, `.git`, names that are not UTF-8 and
+  submodules are refused by name. So is a seed that the disk cannot hold,
+  such as two names that differ in case on a Mac.
+- A new symlink target is the plain relative path of a file or folder in
+  the tree, such as `../src/a.g`. A target that is itself a symlink is
+  refused.
+- The new branch appears last, with the whole commit. After an interruption
+  run the same command again. It returns the commit it already made and
+  never replaces another. The checkout, its index and other branches stay
+  as they are. Nothing is pushed.
+
+`git format-patch -1 --binary fix` gives the change as a patch.
+
+If upstream moved, the proposal keeps its commit. Merge it for review:
+
+```sh
+tools/garden-git.py merge fix origin/main candidate
+```
+
+When the merged tree is the one that was reviewed, it says so. Otherwise it
+writes the merged files to `candidate` and commits nothing. Then:
+
+1. Note the commit that `merge` prints as `base`. Use it below, since
+   `origin/main` moves with the next fetch and a candidate proposed on a
+   later commit would take back what came between.
+2. Seed that commit and bring it into the project as the new base.
+3. Import `candidate` on a Garden branch. Review and run that revision.
+4. `propose` it on that commit, with the new base as `before`, a new
+   `--branch` and the `--mode` options that `merge` printed.
+
+Git does this merge, with the merge attributes and settings of the checkout.
+When it finds a conflict the tool names the files. Seed the newer commit and
+[settle them in Garden](#reviewing-a-branch-in-home).
+
+`python3 tests/garden-git.py` takes 20 seconds. It checks each rule in
+temporary repositories, kills the tool before and after every call to Git,
+and takes this checkout's own tree through a round trip to the same tree ID.
 
 ### Editing a supplied text file
 
@@ -3643,8 +3857,13 @@ The canvas test draws three weights at two sizes from one bind group. It
 checks that pending quads keep their pixels across both the per-glyph weight
 limit and atlas wraparound, and that a change of the whole alphabet's weight
 fits in one submission. The panel test opens the
-sign-in dialog over a history with thousands of lines. Its emoji cases use
-the [offline font origin](#installed-ranges-with-an-offline-origin). The Home check above
+sign-in dialog over a history with thousands of lines. Its emoji cases need
+the color font from an [offline origin](#installed-ranges-with-an-offline-origin):
+place [the original](../tests/noto/README.md#run) at `_build/noto/Noto-COLRv1.ttf`,
+from which the last recipe builds the origin. With a filesystem that has no origin,
+the test stops with `no color font`.
+The panel test ends with `a trial and its private base are both visible` and
+`cell 0: exit 0`. `run.sh` returns 0 even when a cell faults, so read both. The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
 checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The
 [two-font renderer test](../tests/noto/README.md#runtime-cache) reads back
@@ -3654,6 +3873,8 @@ GPU pixels and checks glyph reuse across sizes.
 ./run.sh incognito=1 _build/tests/weight.g.bin > /tmp/garden-weight.log
 python3 tests/text_weight.py /tmp/garden-weight.log
 ./run.sh incognito=1 gpu=0 _build/apps/gpu.g.bin _build/tests/canvas.g.bin
+tools/build-app.sh tests.home_panel.main
+python3 tests/installed-blobs/build.py _build/installed-blobs _build/noto/Noto-COLRv1.ttf
 ./run.sh incognito=1 fs=1 fsclient=2 _build/tests/home_panel.g.bin \
     _build/installed-blobs/fs.g.bin _build/installed-blobs/done.bin
 ```
@@ -3691,7 +3912,10 @@ each end in turn, checks another stream can progress, exercises incoming
 streams and both directions of reset, checks an orderly peer close and a stateless reset,
 and exits the caller with live capabilities. In the `implicit` case the peer
 opens server streams 1 and 5 and sends on 5 first. The caller accepts both
-and writes to 1 before the host sends any data on it. The bulk case times 256 KiB
+and writes to 1 before the host sends any data on it. The `capacity` case
+opens 1, 5, 12 and all 32 streams, holds every connection beside them, echoes
+on one while 31 go unread, and loses the connection with data still unread.
+The bulk case times 256 KiB
 of verified echo from WRITE through the peer's FIN. Each case gets 60
 seconds. Both peers must pass and the console log stays under `_build/`.
 [Version pins](../tests/quic/peer/go.mod)
@@ -3934,7 +4158,7 @@ grant returns `Denied`. Publishing close returns `Conflict` if the file or
 the parent of a staged creation has disappeared.
 
 The service supports ten concurrent sessions, sixteen live handles including
-list iterators, 4,096 lifetime File IDs including the root and 1,024 publications
+list iterators, 16,384 lifetime File IDs including the root and 1,024 publications
 per filesystem. Each successful publishing close, move or delete consumes one
 publication, including a default-mode move to the same binding. A retry that
 returns its saved receipt uses the original publication. A writer spills its 512 KiB inline buffer into private 16 MiB
@@ -4159,6 +4383,18 @@ after its helper appears, and submit a new request from main. The fixture
 reports the dropped conversation and answers the new thread while the helper stays
 in the discarded thread's draft.
 
+### A project as large as Garden
+
+```sh
+gmake _build/storeverify _build/tests/fs_pack.g.bin
+python3 -B tests/fs-pack.py
+```
+
+One cell saves ten packs of 393 entries, 34 MB of random bytes in all, on
+a fresh disk. It first sends five wrong packs, and none leaves anything
+behind. A second boot finds every file, compares 280 of them and saves
+one more. The test prints how long each step took and what the store holds.
+
 ### Waiting for a file to change
 
 ```sh
@@ -4190,9 +4426,11 @@ python3 -B tests/record-lookup.py
 ```
 
 A small program owns an archive as the filesystem does and
-[times lookups](measurements/record-lookup.md) as its index grows. After a
-cold start the test counts the blocks Bedrock loaded. It fails if a lookup
-loads the index again. A second disk times opening a project with 500 saves.
+[times lookups](measurements/record-lookup.md) as its index grows. The same
+program does it with [its default store](measurements/default-store-lookup.md),
+where a project in Home keeps its records. After a cold start the test counts
+the blocks Bedrock loaded. It fails if a lookup loads the index again. A third
+disk times opening a project with 500 saves.
 
 ### Paired filesystem sync
 
