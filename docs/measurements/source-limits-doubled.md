@@ -1,9 +1,9 @@
 # 2026-12-31, the source limits doubled, MiB and s
 
 **Every Garden's source cell holds 122 MiB more, whatever the size of its
-source.** It sets its tables aside for the largest tree when it starts. Importing
-`src/` and staging the desktop needs 240 MiB more, since the source cell gets
-half of the machine.
+source.** It sets its fixed tables aside for the largest tree when it starts, and
+only its tokens and syntax grow with the tree. Importing `src/` and staging the
+desktop needs 240 MiB more, since the source cell gets half of the machine.
 
 *Before* is `c9fd47161`, *after* that with a tree's tokens, text, namespaces
 and import stream doubled. Both ran on an M4 Pro Mac mini that others were
@@ -19,7 +19,9 @@ and no nesting, 2,048 MiB unless the table says otherwise. One run of each.
 | Import of `src/` twice, s | refused | 5.8 |
 | Least `mem=` to import `src/` and stage `sys.garden.main`, steps of 16 MiB | 704 | 944 |
 
-Below the least `mem=` the import is what fails, on both.
+Below the least `mem=` the import is what fails, on both. The
+[entry of Dec 27](home-check-by-name.md) had 1,184 for the same program. Why
+it takes 704 here was not looked for.
 
 ## The largest project a review takes
 
@@ -38,7 +40,8 @@ source cell answers the next one.
 | 950 | 148 s | not run |
 | 1,000 | refused, tokens | refused, memory |
 
-The time was there before. It grows with the square of the number of files.
+850 and 950 are the largest sizes that were tried and fit. The time was there
+before. It grows with the square of the number of files.
 
 ## Method
 
