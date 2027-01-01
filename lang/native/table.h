@@ -13,7 +13,7 @@
 #include "cell/cell.h"
 
 /* A local handle has 61 bits besides its kind (coro.c). With 24 for the index
- * the rows of a full table of channels take 2 GiB. 37 are left to tell the
+ * the rows of a full table of channels take 2.5 GiB. 37 are left to tell the
  * users of a row apart: a program that does nothing but start and await
  * tasks needs hours to use them up, and the row then stays unused. */
 enum { TABLE_INDEX_BITS = 24, TABLE_GENERATION_BITS = 37 };

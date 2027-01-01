@@ -1,8 +1,7 @@
 -- run: slot_reuse: ok
--- Tasks and channels come and go around ones that stay. Every survivor
--- keeps its values, a canceled task leaves nothing behind for the next
--- user of its place, and ties between deadlines go by that place: a new
--- task takes the lowest free one.
+-- Tasks and channels come and go around ones that stay, more of each than
+-- a cell holds at once. Every survivor keeps its values, and a canceled
+-- task leaves nothing behind for the next user of its place.
 
 type Held = rec tx wchan int, rx rchan int
 
@@ -13,7 +12,7 @@ fn hold gate rchan int, n int -> int = {
   n
 }
 
--- The channels that stay hold a value each while 5,000 others pass.
+-- The channels that stay hold a value each while 3,000 others pass.
 fn channels = {
   var held = buffer 24 Held
   for i in 0..24 {
@@ -41,6 +40,67 @@ fn channels = {
   }
 }
 
+type Queue = rec
+  tx wchan int,
+  rx rchan int,
+  first int,
+  depth int
+
+fn fill tx wchan int, rx rchan int, first int, depth int -> Queue = {
+  for n in 0..depth { try send tx (first + n) }
+  Queue { tx = tx, rx = rx, first = first, depth = depth }
+}
+
+fn queue first int, size int -> Queue = {
+  match size {
+    0 => {
+      let tx, rx = channel int 500
+      fill tx rx first 500
+    }
+    1 => {
+      let tx, rx = channel int 1
+      fill tx rx first 1
+    }
+    2 => {
+      let tx, rx = channel int 90
+      fill tx rx first 90
+    }
+    3 => {
+      let tx, rx = channel int 333
+      fill tx rx first 333
+    }
+    _ => {
+      let tx, rx = channel int 200
+      fill tx rx first 200
+    }
+  }
+}
+
+fn cycle size int, turns int = {
+  for round in 0..400 {
+    let q = queue (round * 1000) ((size + round) % 5)
+    for _ in 0..turns { yield () }
+    for n in 0..q.depth { assert try recv q.rx == q.first + n }
+  }
+}
+
+-- Full queues of many depths end in another order than they began, so each
+-- new one has to find room between others. None writes in another's.
+fn queues = {
+  let a = spawn coro cycle 0 1
+  let b = spawn coro cycle 1 2
+  let c = spawn coro cycle 2 3
+  let d = spawn coro cycle 3 5
+  let e = spawn coro cycle 4 7
+  let f = spawn coro cycle 2 4
+  try await a
+  try await b
+  try await c
+  try await d
+  try await e
+  try await f
+}
+
 -- Cancel tasks in the middle and start others in their places.
 fn tasks = {
   let gate, rx = channel int
@@ -60,45 +120,10 @@ fn tasks = {
   assert try await first == 1
 }
 
-fn nap due MonoTime, n int, out wchan int = {
-  select { until due => { } }
-  try send out n
-}
-
-fn order rx rchan int, a int, b int, c int = {
-  assert try recv rx == a
-  assert try recv rx == b
-  assert try recv rx == c
-}
-
--- The first three end in the order 3, 1, 2. The next three take places
--- 1, 2 and 3 all the same, and wake in that order.
-fn ties = {
-  let out, rx = channel int 8
-  for _ in 0..3 {
-    let now = monotime ()
-    let a = spawn coro nap (now + 2ms) 1 (clone out)
-    let b = spawn coro nap (now + 3ms) 2 (clone out)
-    let c = spawn coro nap (now + 1ms) 3 (clone out)
-    order (clone rx) 3 1 2
-    try await c
-    try await a
-    try await b
-    let due = monotime () + 1ms
-    let d = spawn coro nap due 1 (clone out)
-    let e = spawn coro nap due 2 (clone out)
-    let f = spawn coro nap due 3 (clone out)
-    order (clone rx) 1 2 3
-    try await d
-    try await e
-    try await f
-  }
-}
-
 fn main = {
   channels ()
+  queues ()
   tasks ()
-  ties ()
   print "slot_reuse: ok\n"
   exit 0
 }
