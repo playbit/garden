@@ -1,7 +1,7 @@
 # 2027-01-01, replica checks shared between worktrees, CPU seconds, seconds and processes
 
 **A second worktree takes the two replica checks from the first for 0.2 s of CPU,
-in place of 1,768 s.** They were most of the CPU of `gmake test-host`, and each
+in place of 1,768 s.** They were 80 % of the CPU of `gmake test-host`, and each
 worktree ran them in up to 16 processes that make's `-j` does not count.
 
 ## Setup
@@ -51,6 +51,7 @@ At another moment three worktrees ran it.
 | of it `garden` and `GardenVM` in Swift | 49 |
 | of it `_build/lang` | 11 |
 | the two replica checks | 1,768 |
+| all other host tests, with their builds, `-j2` and `GARDEN_TEST_JOBS=2` | 443 |
 
 18 worktrees had built the explorer, from five different sources. 11 had the same one.
 
@@ -93,8 +94,10 @@ Each explorer process needs 12 MiB. Memory was not short, with 91 % free.
 ## Priority
 
 The same scenarios, `copy_arrives` and `copied_apart`, took 1.1 and 1.6 s at normal priority, and
-12.7 and 25.2 s at `nice` 15, at a load of 126 to 146. zsh adds 5 to what `&` starts, once for
+12.7 and 25.2 s at `nice` 15, at a load of 126 to 146. After a merge of main
+(`cd2a74b4c`) the whole `replicas check` took 220 s at normal priority with the load falling from 95 to 70,
+and 1,283 s of CPU. zsh adds 5 to what `&` starts, once for
 each script within another.
 
-Not measured: an idle Mac, another number of CPUs, all of `test-host`, and CI, which has the
+Not measured: an idle Mac, another number of CPUs, and CI, which has the
 shared programs off and runs as before.
