@@ -1,7 +1,7 @@
 # G two-cell request/reply (`tests.ping`), round trip
 
-M5 Max at a load of 75 to 88, built by the native compiler: 3,613 ns with 96
-channels a cell and 3,519 ns with 144, 16 alternating pairs with overlapping
+M5 Max at a load of 84, built by the native compiler: 3,996 ns with 96
+channels a cell and 3,915 ns with 152, 16 alternating pairs with overlapping
 quartiles.
 
 - [Dec 31, channels that Home holds](../home-channels.md#time)
