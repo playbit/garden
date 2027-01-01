@@ -604,16 +604,23 @@ The compiler makes no filesystem call, and the filesystem knows no G.
 
 | In the folder | What the caller says |
 |---|---|
-| A folder with a G file at any depth | A namespace |
-| A folder without one | Nothing. It takes no name from an outer namespace |
+| A folder with a G file below it, on a path that a G name can spell | A namespace |
+| Any other folder | Nothing. It takes no name from an outer namespace |
 | An alias named like a G file | A file. Reading it answers `Invalid` or `Denied` |
-| A name that two branches made | A file. Reading it answers `Conflict` |
-| An asset that a constant names | List its folder first, which shows a contested name |
+| An alias with another name | A namespace. Listing it answers `Invalid` or `Denied` |
+| A name that two branches made | A file or a namespace under the plain name. Asking for it answers `Conflict` |
+| An asset that a constant names | List every folder on the way first. Each listing shows the contested names in it |
 
 Only an entry that no listing has is absent. Once the preparer asks for a
 file or a folder, every status but `Ok` stops that root, `Missing`
 included. List a file's own folder before declaring its definitions, as a
 definition cannot have the name of a namespace (`E028`).
+
+The prototype looks below each folder of a listing to tell the first two
+rows apart. It visits everything in a folder that has no G file, on every
+preparation, and a failure there stops programs that never consult the
+folder. In production the preparer should ask only about a folder that a
+lookup or a declaration reaches, and take no for an answer. This is not built.
 
 **Failure scope for a requested root**
 
