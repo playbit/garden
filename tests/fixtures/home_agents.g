@@ -73,7 +73,7 @@ fn requests = {
   let list = gateway.ThreadFiles { op = u32 gateway.FilesList }
   assert agents.sound list ""
   assert !agents.sound list "app.g"
-  assert !agents.sound { op = 4 } ""
+  assert !agents.sound { op = 0 } "" && !agents.sound { op = u32 gateway.FilesStandard + 1 } ""
   assert !agents.sound { op = u32 gateway.FilesRead, path = 6 } "app.g"
   assert !agents.sound { op = u32 gateway.FilesRead, path = 5, offset = 1 } "app.g"
   assert !agents.sound { op = u32 gateway.FilesRead, path = 5, reserved = 1 } "app.g"
