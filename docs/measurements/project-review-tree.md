@@ -1,8 +1,9 @@
 # 2026-12-31, reviewing Garden's own tree in Home, time and memory
 
 **A branch of Garden's tree is reviewed and finished in Home.** The questions
-are there 10–18 s after **Review...**, an answer takes under half a second and
-**Finish Review** about as long. Before, the review stopped at 1,085 files.
+are there 10–18 s after **Review...**. **Keep Result** and **Finish Review**
+take under half a second each, and taking a side of a file 17–26 s. Before, the
+review stopped at 1,085 files.
 A small project's review takes 0.26 s, where it took 0.36 s.
 
 ## Garden's tree

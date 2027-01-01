@@ -493,7 +493,7 @@ fn item i int, into str, branch str, w int = {
     if row.kind == u32 review.Unread then {
       let why = row.pieces[review.CANDIDATE]
       let none = why.end == why.start
-      if row.whole then ui.para (if none then "Some version has no G, so each file was compared as a whole." else "Some version cannot be read as G, so each file was compared as a whole. This is why:") look.colors.text
+      if row.whole then ui.para (if none then "Some version has no G where the others have it, so each file was compared as a whole." else "Some version cannot be read as G, so each file was compared as a whole. This is why:") look.colors.text
       if !none then {
         ui.para (part why) look.colors.text
         ui.para (if why.cut then "Only the beginning is shown." else "There can be more. A name that is missing stops the check before it finds other errors.") look.colors.quiet

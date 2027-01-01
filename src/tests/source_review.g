@@ -516,6 +516,25 @@ fn folders state ref sys.gateway.State = {
   assert review.ready ()
   trim review.decisions
   print "review: compared a tree whose G is in a folder\n"
+  moved state
+}
+
+-- A result whose G left that folder. What Source says is then about its own
+-- plan, whose unresolved name is no reason for comparing whole files.
+fn moved state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  for c in "src/" { push review.top c }
+  for side in 0..4 {
+    let out = side == review.CANDIDATE
+    var set = buffer byte
+    review.add (ref set) (if out then "app.g" else "src/app.g") (if side == review.SOURCE then "fn main = exit platform.B\n" else "fn main = exit platform.A\n")
+    review.add (ref set) (if out then "bindings" else "src/bindings") "G1\n"
+    review.give side set
+  }
+  assert ask state (none ()) == 1 && review.outcome == review.Files && review.said.len == 0
+  let _ = item review.Unread ""
+  print "review: gave no reason of Source's for a result whose G moved\n"
 }
 
 -- A file can go without its bytes only if the base has one by its path.

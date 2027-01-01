@@ -60,7 +60,8 @@ type Picks = rec names int, keys buffer byte
 -- in it as the target has it. Its Whole item holds what the source has.
 -- Compared: by definition, and the candidate checks. Unchecked: the
 -- candidate has errors, in said. Files: by file, since some text is no G
--- Source could read. Unavailable: a dependency is not here yet.
+-- Source could read, or some side has no G and said is empty. Unavailable: a
+-- dependency is not here yet.
 type Outcome = enum#byte Unasked#0 | Planned#1 | Compared#2 | Unchecked#3 | Files#4 | Unavailable#5 | Failed#6
 
 -- One file of a set. Its path and bytes are in revisions. The project calls
@@ -538,7 +539,9 @@ fn compared digest Hash, status int = {
   let planning = !sets[CANDIDATE].present
   forget ()
   trim planned
-  outcome = if bare () then Files else if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
+  let empty = bare ()
+  outcome = if empty then Files else if status == 0 then Compared else if status == 1 then Unchecked else if status == UNLIKE then Files else if status == 2 then Unavailable else Failed
+  if empty then trim said
   if outcome == Unavailable || outcome == Failed then return
   if outcome != Files && !listed answer then {
     trim items

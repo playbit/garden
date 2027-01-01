@@ -2557,9 +2557,11 @@ needs it. Each review of this tree says so too, and the person keeps the
 result with that error. Until Source can check the rest of such a tree, an
 error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
-The filesystem shows four versions of such a tree at once, and a review needs
-two. When other windows show more than two others, the review says that there
-is no room, and goes on with **Try Again** once one is closed.
+The versions that a project shows at once share room for 16,384 files and
+folders, which is four of this tree today and three once it has more than
+4,095. A review needs two of them. When other windows leave too little, the
+review says that there is no room, and goes on with **Try Again** once one is
+closed.
 [How long a review takes](measurements/project-review-tree.md).
 
 **New Project...** on File Systems' page takes a name and opens the
