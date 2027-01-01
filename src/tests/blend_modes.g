@@ -4,9 +4,10 @@
 -- that treats a mode by its number, a case of overlap's switch or a
 -- test of mode == in blendOver, names that mode in a comment at its
 -- end. Each name must be the variant whose tag is that number, and each
--- variant but Normal, the shader's default, must be named: a tag that
--- moved, or a mode one of the two has and the other has not, blends
--- colors wrongly and says nothing. The tags are found by decoding each
+-- variant but Normal, the shader's default, must be named. So the
+-- comments stay true, and a disagreement is told by its line and its
+-- modes. That each mode blends as it should, tests.scene_scopes checks
+-- in pixels, which takes a GPU. The tags are found by decoding each
 -- number below TAGS. Exits 1 after saying every disagreement, 0 when
 -- there is none.
 -- run: blend_modes: 17 lines of blend.wgsl name the modes of std.scene.Blend beside their numbers, 18 tags, Normal the default
@@ -60,14 +61,10 @@ fn main = {
     store bytes 0 (u32 n)
     if let b = decode std.scene.Blend bytes then {
       tags = tags + 1
-      let want = name b
       var found = 0
       for k in 0..named.len { if named[k].number == n then found = found + 1 }
-      if want.len == 0 then {
-        print "blend_modes: FAILED: tag " n " of std.scene.Blend has no name in this test\n"
-        wrong = wrong + 1
-      } else if found == 0 && b != std.scene.Normal then {
-        print "blend_modes: FAILED: " want ", tag " n " of std.scene.Blend, is named on no line of blend.wgsl\n"
+      if found == 0 && b != std.scene.Normal then {
+        print "blend_modes: FAILED: " (name b) ", tag " n " of std.scene.Blend, is named on no line of blend.wgsl\n"
         wrong = wrong + 1
       }
     }
@@ -129,27 +126,24 @@ fn same a str, b str -> bool = {
   true
 }
 
--- The variant's name as it is written in std.scene, or none for a
--- variant this test does not know.
-fn name b std.scene.Blend -> str = {
-  use std.scene
-  if b == scene.Normal then return "Normal"
-  if b == scene.Darken then return "Darken"
-  if b == scene.Multiply then return "Multiply"
-  if b == scene.PlusDarker then return "PlusDarker"
-  if b == scene.ColorBurn then return "ColorBurn"
-  if b == scene.Lighten then return "Lighten"
-  if b == scene.Screen then return "Screen"
-  if b == scene.PlusLighter then return "PlusLighter"
-  if b == scene.ColorDodge then return "ColorDodge"
-  if b == scene.Overlay then return "Overlay"
-  if b == scene.SoftLight then return "SoftLight"
-  if b == scene.HardLight then return "HardLight"
-  if b == scene.Difference then return "Difference"
-  if b == scene.Exclusion then return "Exclusion"
-  if b == scene.Hue then return "Hue"
-  if b == scene.Saturation then return "Saturation"
-  if b == scene.Color then return "Color"
-  if b == scene.Luminosity then return "Luminosity"
-  ""
+-- The variant's name as it is written in std.scene.
+fn name b std.scene.Blend -> str = match b {
+  std.scene.Normal => "Normal"
+  std.scene.Darken => "Darken"
+  std.scene.Multiply => "Multiply"
+  std.scene.PlusDarker => "PlusDarker"
+  std.scene.ColorBurn => "ColorBurn"
+  std.scene.Lighten => "Lighten"
+  std.scene.Screen => "Screen"
+  std.scene.PlusLighter => "PlusLighter"
+  std.scene.ColorDodge => "ColorDodge"
+  std.scene.Overlay => "Overlay"
+  std.scene.SoftLight => "SoftLight"
+  std.scene.HardLight => "HardLight"
+  std.scene.Difference => "Difference"
+  std.scene.Exclusion => "Exclusion"
+  std.scene.Hue => "Hue"
+  std.scene.Saturation => "Saturation"
+  std.scene.Color => "Color"
+  std.scene.Luminosity => "Luminosity"
 }
