@@ -48,7 +48,8 @@ def build(mode):
         names = [line.split()[1] for line in deps.splitlines() if line.startswith("fn sys.compiler.")]
         print(mode, entry, deps.splitlines()[0], len(names), Counter(n.split(".")[2] for n in names), flush=True)
         with (out / "app.c").open("w") as f:
-            subprocess.run(["_build/lang", "build", tree, root, out / "app.deps"], stdout=f, check=True)
+            subprocess.run(["_build/lang", "build", tree, root], stdout=f, check=True)
+        subprocess.run(["_build/lang", "check", tree, root, out / "app.deps"], check=True)
         subprocess.run(["_build/app-backend", "--direct", "_build/app.env", out / "app.c", out], check=True)
         print(mode, entry, (out / "app.bin").stat().st_size, "bytes", flush=True)
 
