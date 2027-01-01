@@ -2524,7 +2524,7 @@ and otherwise the whole project. **Run** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
-2,049 G files, 60 such other files and 40 MiB in one build. A review gives
+2,047 G files, 60 such other files and 40 MiB in one build. A review gives
 Source the same choice of files, and compares the others itself, by their
 hashes. It reads a G file that several versions share once.
 
