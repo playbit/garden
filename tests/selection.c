@@ -22,9 +22,10 @@ void cell_main(const struct sys_boot_info* boot) {
     struct sys_boot_slot slot = { 0 };
     struct staging_roots candidate = { .slot = &slot, .selection = s };
     staging = &candidate;
-    cell_assert(slot_named(binary) && slot_named(edges[1].hash) && slot_named(edges[2].hash));
+    cell_assert(
+        request_names(binary) && request_names(edges[1].hash) && request_names(edges[2].hash));
     staging = NULL;
-    cell_assert(!slot_named(binary));
+    cell_assert(!request_names(binary));
     cell_assert(!selection_bind(&s, 1, other, edges, 3));
     cell_assert(s.count == 3 && s.entries[1].direct == 7);
     cell_assert(!selection_complete(&s));
