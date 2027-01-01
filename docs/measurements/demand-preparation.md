@@ -83,7 +83,7 @@ run, so do not count on it.
 ## Memory
 
 The least VM in which the test cell prepares the program, in steps of 8 MiB,
-measured on January 1 at a load of 62 to 90. Two runs gave the same.
+measured on January 1 at a load of 60 to 90. Two runs gave the same.
 
 | Tree and program | Before | Prototype |
 |---|---:|---:|
