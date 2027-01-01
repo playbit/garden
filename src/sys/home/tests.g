@@ -304,9 +304,10 @@ fn again v int, program str = {
 fn fulfil = {
   let w = if let w = wish then w else return
   if !projects.seen (projects.find (views.filesystem w.view)) w.look then return
+  if taken () then return
   wish = None
   std.ui.again ()
-  if taken () || !retestable w.view then return
+  if !retestable w.view then return
   let _ = started w.view w.program views.all[w.view].revision true
 }
 
@@ -953,9 +954,8 @@ fn row pane ref files.Browser, v int, r ref Result = {
   let open = shown == r.number
   let busy = r.number == job.number
   ui.box { w = ui.FILL, gap = 6 } {
-    use std.ui.icons
     let p = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if open then look.colors.button else 0) } {
-      look.icon (if r.passed && r.checked then icons.Checkmark else if r.passed then icons.Circle else if busy then icons.Play else if ended r || r.state == Rejected then icons.Cross else icons.Circle) look.colors.text
+      look.icon (if r.passed && r.checked then ui.icons.Checkmark else if r.passed then ui.icons.Circle else if busy then ui.icons.Play else if ended r || r.state == Rejected then ui.icons.Cross else ui.icons.Circle) look.colors.text
       ui.cuttitle r.program look.colors.text ui.Start
       var note = verdict r
       if !views.exact v then {
@@ -970,8 +970,10 @@ fn row pane ref files.Browser, v int, r ref Result = {
       shown = if open then 0 else r.number
       ui.again ()
     }
-    if busy && files.button 2 "Stop This Test" icons.Stop false then cancel ()
-    if let _ = wish then { } else if !taken () && retestable v && (!current v r.revision || !ended r) && files.button 4 "Test This Version" icons.Play false then again v r.program
+    if busy && files.button 2 "Stop This Test" ui.icons.Stop false then cancel ()
+    if let w = wish then {
+      if w.view == v && std.ap.equal w.program r.program then ui.para "Starting..." look.colors.quiet
+    } else if !taken () && retestable v && (!current v r.revision || !(ended r || r.state == Rejected)) && person 4 "Test This Version" then again v r.program
     if !open then return
     ui.box { w = ui.FILL, padx = 8, gap = 6 } {
       if r.state == Exited then ui.para (if r.passed && r.checked then "It ended with code 0 and printed what its source says." else if r.passed then "Its source does not say what it should print." else if r.code == 0 && r.checked then "It ended with code 0, but its source says that it prints something else." else "This is not a pass.") look.colors.quiet
@@ -981,7 +983,7 @@ fn row pane ref files.Browser, v int, r ref Result = {
       if r.text.len == 0 && !r.cut && ended r then ui.para "It printed nothing." look.colors.quiet
       if r.cut then ui.para (if r.state == Rejected || r.state == Refused then "There is more than is shown here." else "It printed more than is shown here.") look.colors.quiet
       if r.unformatted > 0 then unformatted r
-      if !views.exact v && files.button 3 "Its Files" icons.File false then {
+      if !views.exact v && files.button 3 "Its Files" ui.icons.File false then {
         let i = projects.find r.filesystem
         let made = if i < 0 then -1 else projects.reveal i r.revision
         if made >= 0 then files.reveal pane (views.top made)
