@@ -323,14 +323,18 @@ fn reclaim cursor ref int -> bool = {
   freed != 0 || closing && spend ()
 }
 
--- A refused save or copy removes the bodies it brought. Its record would
--- have named them, so no sweep would find them.
-fn forget = {
-  for i in 0..copies.rows.len {
-    let row = ref copies.rows[i]
-    if row.fresh then {
-      let _ = recorddrop row.info.blob
-      forgo row.info.descriptor
-    }
+-- Does any record of this mount name this body? Equal contents saved at the
+-- same time are one body.
+fn known d str -> bool = {
+  for i in 0..publication.facts.len {
+    if blobs.same publication.facts[i].fields.body.bytes d then return true
   }
+  false
+}
+
+-- A refused save or copy removes each body it brought. Its record would
+-- have named them, so nothing else would find them.
+fn remove info ref std.fs.FileInfo = {
+  let _ = recorddrop info.blob
+  forgo info.descriptor
 }

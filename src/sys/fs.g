@@ -500,10 +500,7 @@ fn publish i int, owner int, scope int, id std.fs.RequestId, flags int, body str
     }
     epoch_archive.install saved true
   } else publication.local command saved true sync
-  if result != fs.Ok && collection.active && bodywrite && !inlinebody then {
-    copies.rows[copies.rows.len - 1].fresh = true
-    retention.forget ()
-  }
+  if result != fs.Ok && bodywrite && !inlinebody && !epoch_archive.active () && !retention.known info.descriptor then retention.remove info
   if result != fs.Ok then return fs.Reply { status = result }
   fs.Reply { info = saved.info }
 }
