@@ -28,8 +28,7 @@ before its scheduler gave turns in a busy cell and 2,681 ns through C.
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
 
-M5 Max at a load above 100: 3,702 ns built by the native compiler and
-4,068 ns before owned values were released without recursion, ten alternating
-pairs with overlapping ranges.
+Idle M4 Pro: 2,898 ns built by the native compiler and 2,911 ns before owned
+values were released without recursion, 12 alternating pairs.
 
 - [Jan 1, iterative drops](../iterative-drop.md#time)

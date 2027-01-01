@@ -43,34 +43,29 @@ of every switch. A small coroutine's stack is 28 KiB, from 52.
 
 ## Time
 
-Each figure is the median of 12 boots, turn about, with the range. A boot
-reports the least of 40 rounds.
+An idle M4 Pro. Medians of 12 boots, turn about, with the range. For the
+drops a boot reports the least of 40 rounds.
 
-| Nanoseconds | Before | After |
-|---|---:|---:|
-| Make a channel and drop both ends | 82 (82–83) | 88 (87–88) |
-| The same for two, one's reader queued in the other | 262 (261–264) | 281.5 (280–283) |
-| Drop a channel with 16 numbers queued, filling included | 249 (248–250) | 254 (250–255) |
-| Drop a channel with a Memory capability queued | 2,588.5 (2,262–2,647) | 2,615 (2,316–2,669) |
-| Spawn and await a small coroutine | 72.5 (65–91) | 75.5 (69–99) |
-| Drop a finished coroutine whose result is a reader | 150.5 (141–182) | 150.5 (144–188) |
-| Drop a chain of 90 readers | 3,688 (3,458–3,791) | 3,541 (3,417–3,667) |
+| Nanoseconds | Before | After | Slower in |
+|---|---:|---:|---:|
+| Make a channel and drop both ends | 64 (61–67) | 69 (67–73) | 12 |
+| The same for two, one's reader queued in the other | 207.5 (203–224) | 221 (210–230) | 9 |
+| Queue 16 numbers and drop the channel | 199 (194–209) | 214 (207–225) | 12 |
+| Queue a Memory capability and drop the channel | 2,192 (2,178–2,228) | 2,200 (2,180–2,214) | 7 |
+| Spawn and await a small coroutine | 62 (55–68) | 64 (59–87) | 9 |
+| Drop a finished coroutine whose result is a reader | 133 (114–150) | 137 (123–145) | 7 |
+| Drop a chain of 90 readers | 3,000 (2,959–3,042) | 2,708 (2,625–2,792) | 0 |
+| A round trip in `tests.ping_pong`, built natively | 50.7 (49.5–65.7) | 50.8 (48.8–52.0) | 5 |
+| A round trip in `tests.ping`, built natively | 2,911 (2,745–3,139) | 2,898 (2,800–3,043) | 4 |
 
-A drop that owns nothing else costs about 3 ns more, in all 12 pairs, and a
-queued reader adds a few more. The channel of numbers was slower in 11 pairs,
-by 2%. A chain costs about 1.6 ns less for each level, in 10 pairs. The ranges
-of the other three overlap.
-
-Ten pairs of `tests.ping_pong`, built natively: 68.0 ns before (62.4–79.2)
-and 66.4 ns after (60.1–171.3). `tests.ping`: 4,068 ns before (3,610–4,917)
-and 3,702 ns after (3,117–4,463).
+A drop that owns nothing else costs 2 to 3 ns more. A chain costs 3 ns less
+for each level. Messages and switches cost the same.
 
 ### tests/hello
 
-Twelve pairs measured 6,814.5 → 6,041 ns for a synchronous round trip and
-17.5 → 10.5 ns batched, medians, with ranges of 4,651–11,585 and 4,276–13,338.
-Bedrock and `hello.bin` are the same bytes in both builds, so this only shows
-how busy the Mac was.
+Bedrock and `hello.bin` are the same bytes in both builds, so there is one
+figure: 1,019 ns for a synchronous round trip and 5 ns batched, medians of
+three boots on the idle M4 Pro.
 
 ## Size
 
@@ -79,8 +74,7 @@ A program grows by 740 to 870 bytes: the mix 109,960 → 110,792, `sys.fs`
 
 ## Setup and limits
 
-An Apple M5 Max (Mac17,7), macOS 27.3.1, 16 KiB Mac pages. The Garden VM had
-Linux 7.3.3 with 4 KiB pages, four vCPUs and 2,048 MiB, with EL0 cells. Other
-builds and VMs kept the load between 100 and 150 throughout, so only
-figures taken turn about compare, and none compares with a quiet Mac.
-The stack figures are counts. Nothing was run on a Pi.
+The stack figures are counts, taken on an Apple M5 Max (Mac17,7) with macOS
+27.3.1, and the times on an Apple M4 Pro with a load below 2. Both have 16 KiB
+Mac pages. The Garden VM had Linux 7.3.3 with 4 KiB pages, four vCPUs and
+2,048 MiB, with EL0 cells. Nothing was run on a Pi.

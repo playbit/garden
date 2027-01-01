@@ -28,8 +28,7 @@ in turn. The same exchange in a longer program, beside a task that sleeps:
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
 
-M5 Max at a load above 100: 66.4 ns built by the native compiler and 68.0 ns
-before owned values were released without recursion, ten alternating pairs
-with overlapping ranges.
+Idle M4 Pro: 50.8 ns built by the native compiler and 50.7 ns before owned
+values were released without recursion, 12 alternating pairs.
 
 - [Jan 1, iterative drops](../iterative-drop.md#time)

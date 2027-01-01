@@ -1,8 +1,8 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
-M5 Max, [Jan 1, native G values released without recursion](../iterative-drop.md#testshello).
-Twelve alternating pairs of identical Bedrock binaries on a very busy Mac
-measured 6,814.5 → 6,041 ns synchronous and 17.5 → 10.5 ns batched, medians.
+Idle M4 Pro, [Jan 1, native G values released without recursion](../iterative-drop.md#testshello).
+Bedrock is unchanged. Three boots measured 1,019 ns synchronous and 5 ns
+batched, medians.
 
 M5 Max, [Dec 31, the output of a program whose slot was reused](../kept-logs.md#testshello).
 Twelve alternating pairs on a busy Mac measured 1,215 → 1,210.5 ns
