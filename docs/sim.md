@@ -310,14 +310,17 @@ twice or in another order, records that no device would write and power that
 goes in the middle of a write. It compares what each device shows with what it
 showed before, with the other devices and with the records in its store.
 `gmake _build/replicas.ok` builds and runs it on a Mac, and `gmake test-host`
-has it. What passed in one worktree
-[is not run again](running.md#several-worktrees-on-one-mac) in another with the
-same explorer and scenarios. CI runs all of it.
+has it. What passed in one worktree [is not run
+again](running.md#several-worktrees-on-one-mac) in another with the same explorer and
+scenarios. CI runs all of it. In one of five scenarios that the explorer makes, the devices
+share a filesystem without branches in place of a project. Home keeps a person's files in one.
 
 `_build/replicas-small` is the same explorer over the same filesystem, compiled
 with room for 9 files, 48 saves and 28 changes of files in place of 16,384, 1,024
 and 35,844. So one scenario in four ends with a device that has no room for what
 the others made, because of a [limit of a project](file_system.md#branches-of-a-project).
+Without branches nothing refuses the change after the 28th. The device ends, and the
+explorer calls it a fault. With 35,844 no device comes to that.
 
 ```sh
 _build/replicas explore 1 1000
@@ -358,7 +361,7 @@ answer and what it may change.
 |---|---|
 | **an operation** | it succeeds unless what the device shows stands in its way, such as a name that is taken, and then says which. If the store refuses it, it says that there is no room or that the store failed. It does what was asked to its file or branch, and changes no other |
 | **a file open for writing** | it is saved over what was there when it was opened, wherever it has been moved since. If somebody saved it or removed it in the meantime, or took the name of a new one, the save is refused and says which. That is also so if the file looks as it did, since its device changed it and changed it back |
-| **a copy from another project** | all of it arrives or nothing does, in the folder it was sent to and with the contents it had. It can replace the file that was there when it was asked for, and is refused if another took the place, or left it and came back. Asked for again, it is not made twice. A packet that was changed, or signed for another place, is refused. What is refused leaves no contents in the store |
+| **a copy from another project** | all of it arrives or nothing does, in the folder it was sent to and with the contents it had. It can replace the file that was there when it was asked for, and is refused if another took the place, or left it and came back. Asked for again, it is not made twice. A packet that was changed, or signed for another place, is refused. What is refused leaves no contents in the store, but for [a known fault](https://github.com/playbit/garden/issues/1108) without branches when the store refuses a write |
 | **a revision** | it has the same files, names and contents for good, on every device and at any time. A device that gave its contents up may say `Unavailable` |
 | **a branch** | it only gains saves, unless power took some that were not durable, or the event that gave them to it |
 | **a publication** | it shows all its saves or none. It is refused unless it holds every save that the branch shows |
@@ -371,7 +374,7 @@ answer and what it may change.
 | **delivery** | devices with the same records show the same. A record sent twice changes nothing. No device refuses another's record, or contents that it has |
 | **a made-up record** | it is refused, or left for later as it names something that is not there. Either changes nothing. Or it is one that some other writer could have made. Then it is kept as it was sent, is there after a restart, and every other device takes it too. It is never in the name of the device that gets it, and its new files have IDs that the link allows |
 | **a limit** | what does not fit is answered `Full` and changes nothing. What fits by what the device shows is not, but for a move when few changes are left. A record that does not fit is left for later. What is closed gives all its room back |
-| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, everyone deletes files, and then they agree. That is not asked of a device whose journal has little room left for saves or changes, or that shows a made-up name which no operation can give |
+| **the end** | once everyone has heard everything, all agree, before and after a restart, and can go on. If a device had no room for all of it, everyone deletes files, and then they agree. That is not asked of devices without branches, where a deletion gives no room, nor of one whose journal has little room left for saves or changes, or that shows a made-up name which no operation can give |
 
 A selection of a whole revision and the choice between two saves of one file
 are different things. A branch has one revision, which holds all the saves
@@ -399,6 +402,10 @@ that was looked at, and a slot `s0` or `s1` keeps a session open:
 with other things in between. `create` is an `edit` that wants no file there.
 `bring Anna a Ben` copies `a` from branch Anna to the same path in Ben, through
 two sessions as an app does.
+
+A first line `plain` gives every device a filesystem without branches. All its
+files are on `Main`, and what makes, closes or looks at a branch is not there.
+`bring Main a Main` asks for a file to replace itself, which is refused.
 
 `await s0 d` reserves a place in a session for a copy from another project, and
 `arrive s0 7` brings it, with other things in between. Those are the two halves
@@ -439,8 +446,9 @@ Two runs of one build give the same.
   and private contents are not here.
 - **The source of a copy.** The other project has only Main, and nothing stops it
   or changes it while it sends. Nothing is copied from a device to it.
-- **A filesystem without branches.** Each one here is a project. A copy into the
-  other kind has a check of its own, which nothing here reaches.
+- **Parts of a filesystem without branches.** It gets no made-up records. Copies
+  come to it from a project, and from nowhere else. Those with accounts, which
+  take copies by other code, are not here either.
 - **Changes at a copy's place that nobody sees.** What was there can have left and
   come back between two records of one sync, or while its folder can't be listed.
   So if it is there in the end, the copy may be refused or not.

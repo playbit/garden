@@ -381,7 +381,7 @@ $(B)/replicas-small.ok: $(wildcard tests/sim/replicas/small/*.txt)
 $(REPLICAS:=.ok): %.ok: % tools/check-once.py tools/program_cache.py
 	@echo "test $<"
 	@python3 -B tools/check-once.py $< check $(filter %.txt,$^) > $<.log || { cat $<.log; exit 1; }
-	@python3 -B tools/check-once.py $< explore 1 1000 > $<.log || { cat $<.log; exit 1; }
+	@python3 -B tools/check-once.py $< explore 1 1250 > $<.log || { cat $<.log; exit 1; }
 	@touch $@
 
 $(B)/ostoretest.ok: $(B)/ostoretest
@@ -1050,6 +1050,18 @@ PI5_INSTALLED := $(filter installed,$(PI5_STORE))
 $(B)/pi-gpu/initial.store: host/pi5/seed.py $(B)/src.ok $(B)/Garden.app.ok | $(B)/garden
 	@mkdir -p $(@D)
 	@python3 host/pi5/seed.py
+
+# Experimental Pi 5 selector. The installer adds the card-specific descriptor.
+.PHONY: pi5-loader
+pi5-loader: $(B)/linux-pi5/loader.bin
+$(B)/linux-pi5/loader.bin: host/pi5/loader/start.S host/pi5/loader/loader.c \
+  host/pi5/loader/layout.ld lib/sha256.c lib/sha256.h Makefile
+	@mkdir -p $(@D)
+	@$(CC) --target=aarch64-none-elf -mcpu=cortex-a76 -O2 -Wall -Wextra -Werror \
+	  -ffreestanding -nostdlib -fno-builtin -fno-stack-protector -fpie -mstrict-align \
+	  -I. $(CELL_LINKER) -Wl,-T,host/pi5/loader/layout.ld \
+	  $(filter %.S %.c,$^) -o $(@D)/loader.elf
+	@$(OBJCOPY) -O binary $(@D)/loader.elf $@
 
 # A separate kernel for the cold-boot selector. No pairing data or store in it.
 .PHONY: pi5-selector

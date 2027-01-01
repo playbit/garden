@@ -1,5 +1,11 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With the same experimental V3D driver and a single Linux start,
+one cold boot presented Home at 9.813 s and the shortcut response
+at 10.030 s. The matched warm comparison was 10.581 s with the
+Linux selector and 9.794 s with the independent loader.
+[Jan 1, independent loader](../pi5-loader.md)
+
 With the worker acquire fence, one physical cold start took 1,236 ms
 from GPU service readiness to first flip. Home appeared at 10.275 s
 on the firmware clock. Home and Skyview matched the stock pixels.

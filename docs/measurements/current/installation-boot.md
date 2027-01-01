@@ -2,6 +2,12 @@
 
 ## Raspberry Pi 5
 
+The experimental independent loader started Garden Linux at 7.290 s
+and reached the first visible Alt-Space response at **10.030 s** on
+one physical cold start. A corrupted bundle reset to A. A separate
+cold start with an intact bundle and spent ticket also selected A.
+[Jan 1, independent loader](../pi5-loader.md)
+
 One protected cold start with the corrected experimental V3D driver
 reached the Garden Linux banner at 7.630 s and responded to Alt-Space
 at 10.457 s on the firmware clock. The original installation and

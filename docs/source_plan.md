@@ -881,8 +881,8 @@ slots in a VM on a Mac. Still open:
 
 - Test both banks on a shared Pi store, including panel recovery.
 - Test loss of a device flush, which killing a VM does not exercise.
-- Decide what may admit a [packaged root](system.md#approving-a-system-on-one-instance),
-  which has no approval.
+- Decide what may admit a [packaged root](system.md#approving-a-system-on-one-instance)
+  on an installed Pi. Garden.app names the one it ships.
 - Preserve the last verified fallback across two different builds
   activated in a row without the key. Today the owner stages and activates
   again with the key.
