@@ -7154,7 +7154,7 @@ fn register_select f ref Func, s ref Builder, pool ref Pool, imports ref Imports
   }
   put s (aggregate.literal f s count)
   put s (emit f s { op = CONST, ty = BOOL, imm = (if fallback then 1 else 0) })
-  if !invoke f s imports.builtin[input.SELECT_START] 2 input.UNIT then return 0, "select capacity"
+  if !tasks.choose f s imports.builtin[input.SELECT_START] count then return 0, "select capacity"
   id = first
   var index = start
   while id != 0 {
