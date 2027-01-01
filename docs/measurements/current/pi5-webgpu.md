@@ -1,5 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+With the worker acquire fence, one physical cold start took 1,236 ms
+from GPU service readiness to first flip. Home appeared at 10.275 s
+on the firmware clock. Home and Skyview matched the stock pixels.
+[Jan 1, cold start](../pi5-cold-shader.md)
+
 V3D shader compilation accounted for 98% of the 273–283 ms draw
 submission on two warm controls. Preparing fragment variants on two
 workers reduced the submission to 20.3–20.4 ms. The experimental

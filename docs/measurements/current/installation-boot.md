@@ -2,6 +2,12 @@
 
 ## Raspberry Pi 5
 
+One protected cold start with the corrected experimental V3D driver
+reached the Garden Linux banner at 7.630 s and responded to Alt-Space
+at 10.457 s on the firmware clock. The original installation and
+Pi OS recovery were restored and verified.
+[Jan 1, cold start](../pi5-cold-shader.md)
+
 On an untraced warm pair, overlapping V3D compilation reduced the
 GPU service to first flip interval from 1418 to 1169 ms. Earlier
 startup varied enough to reverse the result at the keyboard, from
