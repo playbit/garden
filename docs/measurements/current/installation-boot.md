@@ -2,6 +2,12 @@
 
 ## Raspberry Pi 5
 
+With a compressed kernel in the independent loader, one physical
+cold boot reached Garden Linux at 6.859 s and responded to Alt-Space
+at 9.537 s. Two alternating warm pairs saved 153–154 ms in firmware
+reading and verification combined.
+[Jan 1, firmware payload](../pi5-firmware-payload.md)
+
 The experimental independent loader started Garden Linux at 7.290 s
 and reached the first visible Alt-Space response at **10.030 s** on
 one physical cold start. A corrupted bundle reset to A. A separate

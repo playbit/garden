@@ -13,14 +13,19 @@ import Foundation
 // another copy of it, there or gone. A link to this app's is left as it
 // is. Anything else there, a directory, a file, a link to another place,
 // is a person's and is left alone, which the service's log says. Nor is a
-// link made to an app that macOS runs from a temporary place.
+// link made to an app that macOS runs from a temporary place, or by one that
+// GARDEN_PROFILE gave another profile than its own: that is a test's, and the
+// garden at the link would then reach another Garden than this.
 func linkSkill() {
-    let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
-    let skills = home + "/.agents/skills"
+    let skills = (ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()) + "/.agents/skills"
     let link = skills + "/garden"
     let inBundle = "/Contents/Resources/skill"
     let target = bundle + inBundle
     let fm = FileManager.default
+    guard home == URL(fileURLWithPath: ownProfile).resolvingSymlinksInPath().path else {
+        agentSay("the profile \(home) is not this Garden.app's own: the skill is not linked")
+        return
+    }
     guard fm.fileExists(atPath: target + "/SKILL.md") else {
         agentSay("this Garden.app holds no skill at \(target): none is linked")
         return

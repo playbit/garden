@@ -1301,7 +1301,7 @@ and a grapheme boundary. A row can end after a hyphen or a slash. A numeric
 expression, an emoji sequence and text joined by a no-break space stay
 together while they fit. When an unbreakable span is wider than an empty row,
 the kit takes the last cluster and grapheme boundary that fits, or one whole
-cluster if none fits. A separating ASCII space can hang off the edge.
+cluster if none fits. The ASCII spaces that separate two rows can hang off the edge.
 Thai, Lao, Khmer and Burmese use grapheme boundaries within their runs.
 A soft hyphen is left unbroken until the kit can draw the discretionary
 hyphen. Mandatory line separators end a paragraph before shaping. CR followed
@@ -2437,9 +2437,10 @@ at a time.
 
 ##### Agents in a project's branch
 
-**Let Agents Edit** on a branch's page lets agents list, read and save the
-files of that one branch. Main and an exact revision do not offer it. The
-page says what follows from it. Garden's agent service runs Claude Code
+**Let Agents Edit** lets agents list, read and save the files of one branch.
+It is on the branch's page and beside the message box of its conversation.
+Main and an exact revision do not offer it. Both places say what follows
+from it. Garden's agent service runs Claude Code
 on this Mac, which sends what it reads to Anthropic, as another agent
 sends it to its own maker. Before the grant no file of a project leaves
 Garden this way, and neither do the name and the messages of its
@@ -2481,6 +2482,14 @@ survives a rename and a restart. It ends when Home sees that the branch
 was closed, and a new branch with the same name does not have it. Home
 keeps 64.
 
+The conversation has the rest of the work within reach. **Run**, **Files** and
+**Review...** are above it. After the last message come what an agent asked
+a person to review, the newest test result, and the branch's reviews that
+are not finished. All of it is the state that the branch's page shows, and
+survives a restart. An agent names itself, so that name has a line
+of its own there and is never in what Home says. What an agent writes scrolls
+above the message box, so it cannot move **Stop Agents** or **Stop Tests**.
+
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
 read, and with none it makes a new file. A new name of a G file that Source
@@ -2508,8 +2517,8 @@ A read, also of a part, a save and an edit give the whole file's
 without a word. The agent finds the old ID there and puts the new one in
 its place. A constant that names a path needs no change.
 
-**Let Agents Run Tests** is a permission of its own. The page offers it once
-agents may edit the branch, and takes it only from a person. It lets an
+**Let Agents Run Tests** is a permission of its own. The same two places offer
+it once agents may edit the branch, and take it only from a person. It lets an
 agent build the branch and run one program from it, 20 times in all. The
 page shows how many are left, and a person can allow 20 more when none are.
 A run gets one minute, 256 MiB of memory and storage that is thrown away.
@@ -2577,6 +2586,38 @@ and the result says `src/tests/a.g`. A build of Git's tree formats its G files,
 so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
+
+`garden_thread_layout` tells the agent what that layout is. It takes the
+file and the branch's revision, and answers with edits, each a piece of text
+to replace and what to put there. For `src/tests/a.g` that is one edit,
+which takes the empty line out. Where many edits would be as much work as
+saving the file, the answer has the whole text. The agent saves it with the
+same tools as any change. The answer also has the Blob ID of the file in the
+standard layout, which the last save has to give.
+
+Layout needs every name that the file uses, so Source reads all the G files of
+that revision, as for a test. It builds nothing and uses no run. A file among
+them that does not parse, or a `use` of something that is not there, is an
+error that names the place. A plain name of nothing is left as it is written,
+as `lang fmt` does, and a build says so. An agent needs the same permission as
+for a test, and Home does one or the other at a time.
+
+```mermaid
+sequenceDiagram
+  participant A as garden_thread_layout
+  participant H as Home
+  participant W as a cell
+  participant S as Source
+  A->>H: src/tests/a.g at revision R
+  H->>W: R, src/tests/a.g
+  H-->>A: working
+  W->>S: R's G files, tests/a.g
+  S-->>W: tests/a.g in the standard layout
+  W-->>H: the bytes, in a Memory
+  A->>H: src/tests/a.g at revision R
+  H-->>A: the bytes
+  Note over A: compares, and gives the agent edits
+```
 
 Source compares the files once they have all been read and checked, before it
 builds the program. A set that does not get that far has no note. The note has

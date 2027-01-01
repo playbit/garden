@@ -310,8 +310,10 @@ twice or in another order, records that no device would write and power that
 goes in the middle of a write. It compares what each device shows with what it
 showed before, with the other devices and with the records in its store.
 `gmake _build/replicas.ok` builds and runs it on a Mac, and `gmake test-host`
-has it. In one of five scenarios that it makes, the devices share a filesystem
-without branches in place of a project. Home keeps a person's files in one.
+has it. What passed in one worktree [is not run
+again](running.md#several-worktrees-on-one-mac) in another with the same explorer and
+scenarios. CI runs all of it. In one of five scenarios that the explorer makes, the devices
+share a filesystem without branches in place of a project. Home keeps a person's files in one.
 
 `_build/replicas-small` is the same explorer over the same filesystem, compiled
 with room for 9 files in a branch and 12 in all that are open, 48 saves and 28
