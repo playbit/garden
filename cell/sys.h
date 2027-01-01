@@ -1438,8 +1438,14 @@
     (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: SEND to the llm cell (std.llm.Open) */
-#define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
-#define SYS_BOOT_INPUT_WRITE  1          /* INPUT: the capability has WRITE, not READ */
+/* CLIENT to Home: SEND to the AP client, which opens the hosting service
+ * for the signed-in account (std.service.Open). */
+#define SYS_BOOT_CLIENT_SERVICE (1u << 29)
+#define SYS_BOOT_CLIENT_PEER    (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
+/* CLIENT to the Home with the peer port: its compartment of the vault, for the
+ * secrets it shares with other Gardens (docs/vault.md) */
+#define SYS_BOOT_CLIENT_PAIRS (1u << 26)
+#define SYS_BOOT_INPUT_WRITE  1 /* INPUT: the capability has WRITE, not READ */
 /* An automatic boot of current: init may confirm the source build on readiness. */
 #define SYS_BOOT_WORDS_PROMOTE  4
 #define SYS_BOOT_WORDS_PREVIOUS 8 /* system=previous: ask the confirmed owner before starting */
@@ -1475,7 +1481,8 @@
 #define SYS_BOOT_SLOT_GOOD        1 /* what it falls back to after two attempts */
 #define SYS_BOOT_SLOT_TRIAL       2 /* what STAGE writes */
 #define SYS_BOOT_SLOT_MAGIC       SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
-#define SYS_BOOT_SLOT_SELECTION   4 /* checked source pairs with direct dependency indexes */
+#define SYS_BOOT_SLOT_APPROVED    5 /* what STAGE writes: a selection with init's approval of it */
+#define SYS_BOOT_SLOT_SELECTION   4 /* the same pairs and indexes, from before approvals */
 #define SYS_BOOT_SLOT_SOURCE      3 /* source-selected slot, with a checked program list */
 #define SYS_BOOT_SLOT_VERSION     2 /* packaged slot, with a role line */
 #define SYS_BOOT_SLOT_EMPTY       0 /* state: no root */
@@ -1857,9 +1864,12 @@ struct sys_boot_message {
      * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
      * A halt-only INIT and AP_SETUP use send for their writers. An offline
      * AGENT has no tag. */
-    struct sys_cap_slot display;  /* DISPLAY */
-    struct sys_cap_slot input;    /* INPUT */
-    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
+    struct sys_cap_slot display; /* DISPLAY */
+    struct sys_cap_slot input;   /* INPUT */
+    union {
+        struct sys_cap_slot memory;  /* TREE, GPU_RING, BINARY */
+        struct sys_cap_slot service; /* CLIENT_SERVICE: SEND to open conversations */
+    };
     struct sys_cap_slot send;     /* CLIENT */
     struct sys_cap_slot recv;     /* CLIENT reader or OWNER store snapshot */
     struct sys_cap_slot gpu_send; /* GPU_CELL writer, GPU, PEER or OWNER duplex port */
@@ -1897,12 +1907,16 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
             m->models.tag = 1;
             return 1;
         }
+        if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_SERVICE && n == 1) {
+            m->service.tag = 1;
+            return 1;
+        }
         if (n != 2) {
             return -1;
         }
-        /* The clipboard and the peer port carry bytes. */
+        /* The clipboard, the peer port and a vault compartment carry bytes. */
         if (m->kind == SYS_BOOT_CLIENT && m->flags != SYS_BOOT_CLIENT_CLIPBOARD
-            && m->flags != SYS_BOOT_CLIENT_PEER)
+            && m->flags != SYS_BOOT_CLIENT_PEER && m->flags != SYS_BOOT_CLIENT_PAIRS)
         {
             m->send.tag = 1;
             m->recv.tag = 1;
@@ -1926,20 +1940,21 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
  * boot space"), little-endian; zero from there to SYS_BOOT_SLOT_BEDROCK. */
 struct sys_boot_slot {
     uint64_t magic;            /* SYS_BOOT_SLOT_MAGIC */
-    uint32_t version;          /* packaged (2), source list (3) or selection (4) */
+    uint32_t version;          /* packaged (2), source list (3) or selection (4, 5) */
     uint32_t state;            /* SYS_BOOT_SLOT_EMPTY or SYS_BOOT_SLOT_ROOT */
     uint32_t attempts;         /* boots as current while good held another root */
     uint32_t line_len;         /* the line's bytes, below SYS_BOOT_LINE_MAX */
     uint64_t bedrock_size;     /* the Bedrock binary's bytes, 1 to SYS_BOOT_SLOT_BEDROCK_MAX */
     uint64_t init_size;        /* init's binary's bytes, 1 to SYS_BOOT_SLOT_INIT_MAX */
-    uint8_t  root[32];         /* source hash (v3/v4) or packaged root hash (v2) */
+    uint8_t  root[32];         /* source hash (v3 to v5) or packaged root hash (v2) */
     uint8_t  bedrock_hash[32]; /* SHA-256 of the Bedrock binary */
     uint8_t  init_hash[32];    /* SHA-256 of init's binary */
-    uint32_t program_count;    /* v3/v4: root followed by its local program closure */
-    uint8_t  binding[32];      /* v3/v4: checksum of source and staged build identities */
-    uint16_t direct[SYS_BOOT_LINE_MAX / 64]; /* v4 only: bit j names pair j */
-    uint8_t  has_catalog; /* v4 only: final pair is the packed catalog, outside the graph */
-    uint8_t  zero[51];    /* v2/v3: all 84 bytes from offset 172 remain zero */
+    uint32_t program_count;    /* v3 to v5: root followed by its local program closure */
+    uint8_t  binding[32];      /* v3 to v5: checksum of source and staged build identities */
+    uint16_t direct[SYS_BOOT_LINE_MAX / 64]; /* v4/v5: bit j names pair j */
+    uint8_t  has_catalog;  /* v4/v5: final pair is the packed catalog, outside the graph */
+    uint8_t  approval[32]; /* v5 only: init's keyed tag, prepared or chosen */
+    uint8_t  zero[19];     /* v2/v3: all 84 bytes from offset 172 remain zero */
     union {
         char line[SYS_BOOT_LINE_MAX]; /* v2: NUL-padded role words */
         struct sys_boot_program {
@@ -1974,7 +1989,11 @@ struct sys_boot_slot {
      * stored value is of another form as its zero value and says so in the
      * log; damage still ends the cell (docs/lang.md 3, "A type that
      * changed"); Bedrock's discard=<cell> for a cell of the line; a child has
-     * its spawner's. 8 and 16 are init's own
+     * its spawner's. GROUP: when this root ends, for whatever reason, every
+     * live cell charged to its share is stopped in the same step. A child
+     * normally lives as long as its Cell capability, which it may hold
+     * itself. A start with a bound on its time needs all of them to end.
+     * 256 is past the bits that init's own requests use. 8 and 16 are init's own
      * (cell/init.h). CHECK: a dry run that checks the root's arguments, the
      * direct-entry image on this CPU, its blobs and its RAM share and
      * returns 0. It moves no handle, claims no slot, reserves no machine
@@ -1985,6 +2004,7 @@ struct sys_boot_slot {
     #define SYS_CELL_REPLICATOR 2
     #define SYS_CELL_DISCARD    4
     #define SYS_CELL_CHECK      64
+    #define SYS_CELL_GROUP      256
 struct sys_cell_spawn {                /* 480 bytes */
     uint64_t payload, bytes;           /* IPA in cell RAM, or zero for no argument */
     uint64_t caps, ncaps;              /* sys_attachment array IPA and count */
@@ -2326,7 +2346,8 @@ _Static_assert(
     "init tells the two by their size");
 _Static_assert(sizeof(struct sys_boot_slot) == 1280, "a slot's header and line are 1,280 bytes");
 _Static_assert(offsetof(struct sys_boot_slot, root) == 40, "the root's hash at 40");
-_Static_assert(offsetof(struct sys_boot_slot, direct) == 172, "v4 dependency masks");
+_Static_assert(offsetof(struct sys_boot_slot, direct) == 172, "v4/v5 dependency masks");
+_Static_assert(offsetof(struct sys_boot_slot, approval) == 205, "v5 approval tag");
 _Static_assert(offsetof(struct sys_boot_slot, line) == 256, "the line at 256");
 _Static_assert(
     sizeof(struct sys_boot_slot) <= SYS_BOOT_SLOT_BEDROCK, "a slot's header before its Bedrock");

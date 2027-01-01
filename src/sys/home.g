@@ -117,7 +117,8 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
   toggle DATAROW
   var services = Services { copies = copies }
   if let port = h.peer then {
-    link.given = link.Port { Some (clone port.out), Some (clone port.inbox) }
+    link.given.out = Some std.gateway.Peer { clone port.out, clone port.inbox }
+    if let pairs = h.pairs then link.given.pairs = Some std.gateway.Peer { clone pairs.out, clone pairs.inbox }
     projects.soon 0
   }
   if let port = h.clipboard then {
@@ -194,6 +195,7 @@ fn received h ref std.gateway.Home, services ref Services, packet opt arr byte =
 -- each is a select's case beside a default (docs/lang.md 4, "Limits"),
 -- lost when 16 wait untaken in the service's queue, as it is when the
 -- Channel closed.
+-- workers.keeper runs as long as this does, on a boot that has the service.
 fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home, services ref Services = {
   if let a = h.account then {
     sharing.hasaccount = true
@@ -213,6 +215,11 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     llm.ends = llm.Ends { models = Some models, poke = Some poke }
     services.poked = Some poked
   }
+  if let door = h.service then workers.offer door
+  let _ = if workers.offered then {
+    workers.open ()
+    Some (spawn coro workers.keeper)
+  } else None
   var frames = 0
   loop {
     use std.ui
@@ -245,6 +252,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
     sharing.advance ()
     devices.advance ()
     llm.pump ()
+    tests.advance g
     real.pump g
     if ui.due () then {
       draw w
@@ -268,13 +276,16 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           if let heard = event then {
             var e = heard
             agents.take g (ref e)
+            hosted.take (ref e)
             projects.take (ref e)
           } else projects.events = None
         }
-        recv link.heard offers => link.take offers
+        recv link.heard news => link.take news
         recv review.reports report => review.take report
         recv relay.slots[0].asks question => relay.take 0 question
         recv relay.slots[1].asks question => relay.take 1 question
+        recv relay.slots[2].asks question => relay.take 2 question
+        recv tests.reports report => tests.take report
         recv versions.reports report => versions.take report
         recv files.preparing result => files.built result
         recv trial.results result => trial.ready result
@@ -290,6 +301,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
         recv activations picked => if let event = picked then frame.activate event else activations = None
         recv g.inbox a => real.take g (try a)
         recv services.poked event => if event then { } else services.poked = None
+        recv workers.news _ => { }
         recv services.account reply => if let packet = reply then accountreply packet else {
           members { count = (if visible.count == 0 then 0 else 1) }
           services.account = None
@@ -397,6 +409,7 @@ fn arrive = {
 
 fn carry w ref std.ui.Window = {
   appearance.tend ()
+  hosted.tend ()
   if launch.closing >= 0 then {
     launch.requestclose launch.closing
     launch.closing = -1
@@ -960,6 +973,7 @@ fn members rows std.instances.View = {
     }
   }
   visible = rows
+  workers.account (if rows.count > 0 then rows.generation else 0)
   data.machines = machines
   data.nmachines = if rows.count == 0 then 1 else int rows.count
   if key != 0 then restoremachine key

@@ -1546,8 +1546,10 @@ A root with `home=` and `gpu=` gives Home the display when it omits
 end for the first-frame acknowledgement. Next comes the gateway record,
 then a clipboard channel, an account channel, the vault's control
 channel, the writer that opens conversations with the
-[llm cell](llm_plan.md) and the
-[peer port](kvts.md) for each configured service.
+[llm cell](llm_plan.md), the one that asks the access point for the
+[hosting service](#hosted-workers), the [peer port](kvts.md) and, with
+that port, a [vault](vault.md) compartment for paired Gardens' secrets,
+each only on a boot that has it.
 Init authenticates each scene client when it attaches it. Home
 borrows the Display and writable inspection object. The gateway keeps its
 read-only view. If Home faults, init recovers the loans and restarts Home
@@ -1832,19 +1834,64 @@ meantime. Directory entries are identified by file ID across
 renames and listing changes. An alias has its own row and points to
 the original session. Sessions lists the originals once.
 
-**Hosted instances (design).** In Garden, choose **Run tests → Playbit**.
-Show the acting account, resources and hard time limit before requesting
-a worker. Show its boot state, elapsed usage and Release in Instances.
-A second authorized Home can inspect the same allocation without
-signing the worker into a personal Space. Keep test results after release.
-Show recorded usage without taking payment.
+#### Hosted workers
 
-A named machine can [stop when empty](machines_plan.md#stopping-an-empty-instance).
-Show it as stopped in the provider inventory with zero compute usage.
-Another authorized start can wake it. Browsing its record cannot.
-Keep retained storage visible separately. Refresh by allocation and
-boot identity on reconnect. Never merge rows on a display name or
-send an old action to a new machine.
+With an access point that offers [Playbit's machines](machines_plan.md#26-playbits-cloud),
+**Instances → Playbit Workers** shows the acting account, the worker's
+size, the ten-minute limit, the test and the project that gets the
+result. **Run Test** counts only when a person presses it. Without such
+an access point the page has no link and everything else in Home is as
+before.
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant K as Home's keeper
+    participant T as Tool cell
+    participant S as Hosting service
+    P->>K: Run Test
+    K->>K: Build the test at main's root
+    K->>K: Commit the job with its request IDs
+    K->>T: Start with one compute grant
+    T->>K: Acquire
+    K->>S: ACQUIRE through the AP client
+    S-->>K: Allocation, ready boot
+    K->>S: CONNECT, push the binary
+    T->>K: Run
+    K->>S: LAUNCH by the binary's hash, once
+    K->>S: OUTCOME until it is final
+    K-->>T: Result
+    T->>K: Release
+    K->>S: RELEASE, then the final usage
+    K->>K: Save the result in the project
+```
+
+`sys.home.workers`, the keeper, alone talks to the
+[service](hosting.md) and changes jobs. It commits a job before each
+request that could start something. A job keeps its account, request IDs,
+allocation, boot, the root it was built at and the binary's hash. After a
+lost answer the keeper asks for the outcome with the same IDs under the
+same account. It never sends a launch twice. An outcome that nobody knows
+reads differently from a refusal, which says that nothing was started.
+Home reports how the test exited. It does not check what the test wrote,
+so an exit with 0 reads **Ended with code 0** and not that the test passed.
+When the service could not keep the output, the result says so and does
+not call it empty. Another account sees neither the job nor its worker,
+and the first one picks its job up again when it signs in.
+
+The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded
+Channel that is good for one worker and one run. It names no account,
+size, program or duration, and a second or concurrent request gets a
+refusal. Closing it releases the worker. Home keeps the account, the
+service, raw administration and the choice to spend.
+
+The list of workers is the service's, separate from the instances that
+signed in to the account. It includes those of the person's other Homes,
+and a row is an allocation and its boot, not a name. **Stop** names both,
+so it does nothing to a later boot. A worker that is still starting shows
+no boot, and **Stop** then ends whichever boot it has. Looking wakes no
+machine and keeps none running. Home talks to the service only while a
+page shows workers or a job is unfinished.
 
 **Instances → This instance → Running Cells** lists the local cells.
 Select one to inspect it in the right pane, or open Running Cells in
@@ -2217,10 +2264,11 @@ Home knows what it started until it starts again.
 Ann and Ben change `notes.txt` on one branch while they cannot reach each
 other. Once they meet again the project has both saves and the file has no
 text of its own. The branch's page lists every such file, also one in a
-folder, and **Run** and a review stop at it. The file's page shows each
-version with its time and size, in the same room and with the same buttons.
-Home does not say which is newer or better. Their order comes from their
-bytes, so it is the same for everybody.
+folder. A review stops at any of them, and **Run** at one that is G source or
+that a constant names. The file's page shows each version with its time and
+size, in the same room and with the same buttons. Home does not say which is
+newer or better. Their order comes from their bytes, so it is the same for
+everybody.
 
 ```mermaid
 sequenceDiagram
@@ -2251,11 +2299,11 @@ hash. People who saved the same bytes made one version. Home shows up to
 four versions. Of a file with more it shows four of them in no set order,
 and it settles none.
 
-A branch can also be apart when nobody changed the same file. Then the
-next save in any of its files joins what was saved apart. Until then it
-cannot run. When more than three were made apart, it cannot be reviewed
-either, and in Main no branch can. The page then says which branch needs
-that save.
+What was saved apart on a branch has no one revision, also when nobody
+changed the same file. The next save in any of its files joins it. Until
+then the branch cannot run. When more than three were made apart, it cannot
+be reviewed either, and in Main no branch can. The page then says which
+branch needs that save.
 
 A laptop that was offline can bring saves for a branch that was closed
 meanwhile. No branch has them, so the project's page says so and File
@@ -2314,39 +2362,193 @@ keeps 64.
 
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
-read, and with none it makes a new file. A new name that Source would
-refuse the whole project for is refused here, and so is the 61st file
-that is not G, since nobody could take the file away again. It arrives
-in pieces, is held in memory and replaces the file at once after the
-last piece, so one that is cut off changes nothing. A file is at most
-256 KiB. An agent cannot read a file with several versions until a person
-settles it on its page. An agent cannot build or run these files, delete
-one, or make, close or review a branch. The person presses **Run** and
-**Review...** for that.
+read, and with none it makes a new file. A new name of a G file that Source
+would refuse every build for is refused here, since nobody could take the
+file away again. A save arrives in pieces, is held in memory and replaces the
+file at once after the last piece, so one that is cut off changes nothing. A
+file is at most 4 MiB, which Garden's longest text needs. An agent cannot
+read a file with several versions until a person settles it on its page. An
+agent that may edit cannot run anything. It cannot delete a file, or make,
+close, review or merge a branch.
 
-An agent that the service starts for such a conversation has these three
-tools, the conversation's own and `garden_src`, which only reads
+A harness takes only so much text in one answer, 25,000 tokens in Claude
+Code, and `src/tests/ui_edit.g` with its 64 KB is more. So an agent can
+read some lines of a file and replace one piece of it. `garden mcp`
+does both on the Mac, over the requests above. It reads the whole file,
+finds the old text, which must be there exactly once, and saves the file
+over the revision it just read. What somebody saved before that read
+stays, and a save after it makes a conflict. A part comes without a
+revision and an edit gives none, so a part cannot be saved over the whole
+file by mistake.
+
+A read, also of a part, a save and an edit give the whole file's
+[Blob ID](lang.md#blobs). Edit `src/std/paint/blend.wgsl`, and `BLEND` in
+`src/std/paint.g` still names the old bytes, which the program then uses
+without a word. The agent finds the old ID there and puts the new one in
+its place. A constant that names a path needs no change.
+
+**Let Agents Run Tests** is a permission of its own. The page offers it once
+agents may edit the branch, and takes it only from a person. It lets an
+agent build the branch and run one program from it, 20 times in all. The
+page shows how many are left, and a person can allow 20 more when none are.
+A run gets one minute, 256 MiB of memory and storage that is thrown away.
+It gets no window, file, network or account, so it works offline. Home runs
+one at a time, for all projects together. **Debt:** nothing limits its share
+of the processors in that minute.
+
+```mermaid
+sequenceDiagram
+  participant A as agent, on the Mac
+  participant H as Home
+  participant W as the run's cell
+  participant G as gateway
+  participant T as tests.greeting.main
+  A->>H: tests of thread 2
+  H-->>A: Evening is at A3, 20 runs left
+  A->>H: run tests.greeting.main at A3
+  Note over H: both permissions, still A3, a run left?<br/>19 are left now, and run 1 is kept
+  H-->>A: run 1
+  H->>W: the program and A3
+  W->>H: exactly A3's files, for Source
+  Note over H: both permissions again
+  H->>G: start it without a window
+  G->>T: one minute, 256 MiB
+  Note over A,H: somebody saves A4. Run 1 stays with A3
+  T-->>H: its log and its exit code, from Bedrock
+  A->>H: run 1?
+  H-->>A: passed, at A3
+  A->>H: ask for a review of A3
+```
+
+An agent names its conversation, a program and the revision that the branch
+is at. Home finds the branch from the conversation. It looks once more, so
+that a save from a moment ago counts, and refuses a revision that the
+branch has left. Both permissions are checked when the request comes, when
+the branch has been looked at and before the program starts. A program and
+its assets come from that one revision. The result names the revision, the
+SHA-256 of the files that were built, and the revision that the branch
+shares with Main.
+
+| How it ended | What Home says |
+|---|---|
+| Exit code 0, and it printed what the `-- run:` lines in its source say | Passed |
+| Exit code 0, and its source has no such lines | Ended with code 0 |
+| Exit code 0 and other text, another code, or a crash | That, with what it printed |
+| It did not build | Did not build, with what the compiler said, also when the compiler itself failed |
+| It was stopped, by the agent, a person or the clock | Stopped, and after one minute if that was why |
+| Home ended first, or another cell took its place in Bedrock's log | Result lost. That is no failure, and Home does not run it again |
+| It was built and not started | Not started, and why |
+
+What a program printed is in Bedrock's log of that cell, with how it ended.
+Home reads both at once, and only for the cell it started. The log has the
+last 32 pieces of what was printed, each at most 256 bytes, and Home compares
+all of them. A program that prints more never passes. A result has the last
+2 KiB of it. Home keeps 16 results, for all projects together. A
+later save changes none of them, and the page says **an earlier save**. It
+shows the newest four until **Show All Tests**. **Its Files** opens the
+revision that was run.
+
+**Stop Tests** takes the permission back and stops a running program. So do
+**Stop Agents** and closing the branch. A permission that was taken back
+does not come back with the other one. **Stop This Test** ends only the
+program. The gateway holds the program to its minute even if Home does
+not, and stops it when Home ends. Bedrock stops every cell that the program
+started in the same step as the program's own first cell. A program that
+passed can have had such a cell crash without saying so, since the result is
+of its first cell.
+
+The permission is looked at when the agent asks, when the files are read and
+when Home sends them to be built and started. Taken back later than that, a
+program that was already being built starts and is stopped at once. While
+Source builds something else a stop waits for it, at the most until the
+program's minute is over. While init itself waits for a build that somebody
+asked for on the agent port, the minute waits too.
+
+An agent can ask for a review of a revision that was tested on the branch.
+The request has that revision, the one it shares with Main, the run and a
+message, and never changes. A later request for the branch replaces it.
+The page shows the message with the result, and says when there are newer
+saves. **Review This...** opens a [review](#several-versions-of-one-project)
+of exactly that revision, whose page shows the results at it. When Main has
+other changes, what the review puts together is not what was tested, and the
+page says so. The request is over once that review is finished or finds
+nothing to review, Main has everything from the branch, or the branch is
+closed. Only a person opens, finishes or merges a review. The tools give the
+request and the results only while both permissions last, so read them before
+**Stop Agents**.
+
+An agent that the service starts for such a conversation has these tools,
+the conversation's own and `garden_src`, which only reads
 Garden's own source there (`garden mcp project`). It cannot press
-buttons or start programs. Without the grant the agent port says only
-that such a conversation exists and how many messages it has.
+buttons or start other programs. Without the first permission the agent port
+says only that such a conversation exists and how many messages it has.
 
 In a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, except **Let
-Agents Edit**. Home ignores a click there if an agent, or another program
+Agents Edit**, **Let Agents Run Tests** and **Allow 20 More**. Home ignores a click there if an agent, or another program
 that uses the agent port, pressed or let go any mouse button since all
 of them were up, and says so on its console. A click from the Mac's
 window, a mouse or a touch screen counts, and so does one in an
 [`input=`](m5.md) script that whoever boots Garden names. **Stop Agents**
 takes any click.
 
-The **Share** that answers **Share...** is guarded in the same way. **Open
+The **Share** that answers **Share with Ben...** is guarded in the same way. **Open
 Here** takes any click, since nothing that was in this Garden before leaves it.
 
-**Debt:** this guards two buttons. Such an agent can still change what is
-on screen before a person clicks. It can also move the pointer, which a
+**Debt:** this guards the buttons that give something away. Such an agent can
+still change what is on screen before a person clicks. It can also move the pointer, which a
 mouse on the computer itself shares, just before a person clicks without
 moving it. A click in the Mac's window brings its own place. Who can boot
 Garden or replace its Home decides what it runs.
+
+`garden thread export <thread> <directory> [<revision>]` writes all of the
+branch's files to a new directory, and says which revision they are. With a
+revision it writes exactly that one, whatever was saved since. The branch must
+show that revision or have grown from it, so what Main had when the branch was
+made can be read, and what another branch or a later Main has cannot. The
+directory appears when it is whole. What devices saved apart on a branch has
+no revision of its own until the next save there, and an export waits for it.
+
+**A project keeps more than a build needs.** Its G files are in the folder
+that has its `bindings`, which is `src` in a project laid out as Garden is
+and otherwise the whole project. **Run** gives Source those files and each
+other file under that folder that a constant names, by path or by
+[Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
+neither their names nor their number can stop a build. Source takes
+1,025 G files, 60 such other files and 20 MiB in one build. A review gives
+Source the same choice of files, and compares the others itself.
+
+```mermaid
+flowchart LR
+  P["One exact revision<br/>docs, tools, tests, src"] -->|"src has bindings"| R["G files under src"]
+  R -->|"blob &quot;./logo.svg&quot;"| A["src/logo.svg"]
+  R --> S["Source"]
+  A --> S
+  S --> B["The program that was asked for"]
+```
+
+**A directory can become a project.** `garden project import <name> <directory>`
+makes a new project whose Main has exactly the directory's files, such as
+Garden's own tree at one commit. What a project cannot keep, or an export could
+not write back, stops it by name before anything is sent: links, special
+files, empty folders, Git's own data, a file over 4 MiB, a folder with more than
+1,024 entries, or an entry at the top with more than 16 MiB or 4,096 files. The
+files arrive a folder at a time on a branch that Home does not list. Main shows
+all of them in one last step, so an import that is cut off leaves an empty
+project, which the same command fills. Of two imports into one project, the
+one that began last goes on and the other fails. A project with files takes no
+import. This needs no **Let Agents Edit**, since it reads and changes nothing
+that anybody has. File modes and the commit are not kept. Whoever made the
+directory from Git keeps those.
+
+[Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
+Three limits show at that size. **Run** without a program's name checks every
+program, and Garden's first one needs the [generated](source.md#c-content-leaves)
+`sys.platform`, which is no tracked file. **Review...** reads the whole project
+and stops at 1,085 files. It can be finished in a project with its `bindings`
+at the top, or in one with no G at all. Source cannot check a result with its
+G in `src/`, and Home asks about that without a way to answer. The Text Editor holds
+4,096 bytes, so a person cannot change most of these files in Garden yet.
 
 **New Project...** on File Systems' page takes a name and opens the
 project's Main. It starts with `app.g`, a window that says hello, and
@@ -2363,18 +2565,34 @@ start is done again at the next one. Home keeps eight projects and cannot
 delete or rename one. The pages of a new project say that it is not shared
 with anyone.
 
-**Share...** is on a project's page once this Garden is
-[linked](kvts.md#projects-on-one-port) to another one. Home asks first,
-because it cannot tell who is at the other end. Every Garden that somebody
-links to this one can then have the whole project and change it. Say Anna
-shares Weather. File Systems' page in Ben's Home says that Weather is on the
-Garden linked to his, and **Open Here** makes it one of his projects. From
-then on each gets what the other saves while the two are linked, and what was
-saved apart when they meet again. Neither has to be there for the other to
-work. If Ben's disk is lost he opens Weather again and has his own old saves
-back. **Stop Sharing** ends that at Anna's side. Ben keeps what he got, and
-his page says that the Garden linked to his no longer shares it, or has not
-opened it. Home cannot tell which.
+**Pair with a Garden...** is on the Instances page of a Garden that
+`garden boot` started. While it is open the Garden goes by a made-up name such
+as Blue Heron, and lists the name of another one that is also looking. One of the
+two people chooses the other. Then both screens show the same four words, each under
+its picture if the emoji font is there, and each person presses **They Match**. From
+then on the two Gardens
+[know each other](pairing.md) wherever they are linked, and each person can rename
+the other's. If one says that they don't match, both have to press **Look Again**
+before there are other words. After three attempts without a pairing the page closes
+and says that somebody may be interfering. A Garden knows at most eight others.
+
+**Share with Ben...** is on a project's page, once for each paired Garden. Home asks
+first. Ben's Garden can then have the whole project and change it. Say Anna shares
+Weather. File Systems' page in Ben's Home says so, and **Open Here** makes it one of
+his projects. From then on each gets what the other saves while the two are
+connected, and what was saved apart when they meet again. Neither has to be there
+for the other to work. **Stop Sharing with Ben** ends that at Anna's side. Ben keeps
+what he got, and his page says that her Garden has not opened the project or no
+longer shares it. Home cannot tell which.
+
+**Forget...** ends every share with that Garden and deletes what the two know each
+other by. **Pair Again** is for a Garden that lost that, say with its disk. It keeps
+its name and the projects shared with it. If Ben's disk is lost, he and Anna pair
+again, he opens Weather and has his own old saves back.
+
+Only a person's press opens the pairing page, chooses a Garden, looks again, says
+that the words match, renames a Garden or shares a project. Home ignores an agent's.
+An agent can forget a Garden.
 
 The names of projects that are not shared stay on this computer. A project
 opened from another Garden gets another name if Home has one of that name.

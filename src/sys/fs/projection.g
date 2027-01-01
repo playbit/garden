@@ -2,12 +2,17 @@
 -- the resolver's visible rows and heads are installed in those chains.
 type Body = rec stamp std.fs.Token, descriptor std.fs.BlobInfo
 
+-- Bodies counts the alternatives, and body names the only one. Nearly every
+-- file has just that, which info describes. Heads has them all if this is an
+-- epoch's archive.
 type Version = rec
   generation int,
   previous int,
   groups int,
   bodygroup std.fs.Digest,
   heads slice Body,
+  bodies int,
+  body std.fs.Token,
   info std.fs.FileInfo
 
 global versions buffer Version
@@ -41,8 +46,10 @@ global pinned arr HANDLES buffer GENERATIONS Body
 
 fn alternatives heads view resolver.Head, id int -> buffer Body = {
   var result = buffer Body
-  for h in heads {
-    if h.id == id then push result Body { publication.token h.body.stamp, try decode std.fs.BlobInfo h.body.bytes }
+  for i in resolver.headof heads id..heads.len {
+    let h = ref heads[i]
+    if h.id != id then break
+    push result Body { publication.token h.body.stamp, try decode std.fs.BlobInfo h.body.bytes }
   }
   result
 }
@@ -57,10 +64,8 @@ fn pin handle int, node int, generation int = {
   if h == 0 then return
   let id = tree.nodes[node].id
   let view = tree.nodes[node].view
-  if view == 0 && h == tree.nodes[node].head && tree.live node == std.fs.Ok then {
-    for head in currentheads {
-      if head.id == id then push result Body { publication.token head.body.stamp, try decode std.fs.BlobInfo head.body.bytes }
-    }
+  if versions[h - 1].bodies <= 1 then {
+    if versions[h - 1].bodies == 1 then push result Body { versions[h - 1].body, versions[h - 1].info.descriptor }
     return
   }
   if epoch_archive.active () then {
@@ -80,11 +85,24 @@ fn pin handle int, node int, generation int = {
 -- fallback binding or a bodyless restoration cannot reuse a writer's token
 -- for a different result. Each direct edit keeps its authored reply token
 -- when that exact selection is visible, independent of arrival order.
-type Witness = rec signature std.fs.Digest, token std.fs.Token
+type Witness = rec signature std.fs.Digest, token std.fs.Token, next int
 
 const WITNESSES int = 2 * tree.NODES + GENERATIONS
 
 global witnesses buffer WITNESSES Witness
+
+-- The newest witness of each bucket, plus one. Each leads to the one before.
+const BUCKETS int = 4096
+
+global newest arr BUCKETS int
+
+fn bucket digest std.fs.Digest -> int = int (load u16 digest 0) % BUCKETS
+
+fn witness digest std.fs.Digest, token std.fs.Token = {
+  let b = bucket digest
+  push witnesses Witness { digest, token, newest[b] }
+  newest[b] = witnesses.len
+}
 
 fn signature row ref resolver.Row, heads slice Body -> std.fs.Digest = {
   var bytes = arr 415 byte
@@ -113,9 +131,11 @@ fn revision row ref resolver.Row, heads slice Body -> std.fs.Token = {
   if epoch_archive.active () then return epoch_archive.revision row heads
   if row.file.id == 1 && row.direct.clock == 0 then return fs.Token { try decode fs.Epoch filesystem, 18446744073709551615 }
   let digest = signature row heads
-  for j in 0..witnesses.len {
-    let w = ref witnesses[witnesses.len - j - 1]
+  var link = newest[bucket digest]
+  while link != 0 {
+    let w = ref witnesses[link - 1]
     if blobs.same w.signature digest then return w.token
+    link = w.next
   }
   fs.Token { try decode fs.Epoch digest[0..16], 0x8000000000000000 | load u64 digest 16 }
 }
@@ -131,7 +151,7 @@ fn remember changes view resolver.Fact, rows view resolver.Row, heads view resol
       let ordinal = if op == std.fs.COPY then offset else copies.rows.len - 1 - offset
       token = tree.birthrevision c.stamp.epoch (int c.stamp.serial) ordinal
     }
-    push witnesses Witness { signature rows[i] bodies, token }
+    witness (signature rows[i] bodies) token
   }
 }
 
@@ -161,18 +181,13 @@ fn need view int, rows view resolver.Row -> int, int = {
 }
 
 fn sameassignments before view resolver.Head, after view resolver.Head, id int -> bool = {
-  var j = 0
-  for i in 0..before.len {
-    if before[i].id != id then continue
-    while j < after.len && after[j].id != id { j = j + 1 }
-    if j == after.len || !resolver.samevalue before[i].body after[j].body then return false
+  var j = resolver.headof after id
+  for i in resolver.headof before id..before.len {
+    if before[i].id != id then break
+    if j == after.len || after[j].id != id || !resolver.samevalue before[i].body after[j].body then return false
     j = j + 1
   }
-  while j < after.len {
-    if after[j].id == id then return false
-    j = j + 1
-  }
-  true
+  j == after.len || after[j].id != id
 }
 
 -- Allocate every identity before linking children. ID order need not be
@@ -191,8 +206,8 @@ fn installview view int, before view resolver.Row, beforeheads view resolver.Hea
     if resolver.rowof rows r.file < 0 then {
       let node = tree.byidin view r.file.id
       tree.bindings[tree.nodes[node].binding].retired = gen
-      backlinks.set (ref backlinks.bodies) node None
-      backlinks.set (ref backlinks.inverse) node None
+      backlinks.set backlinks.BODIES node None
+      backlinks.set backlinks.ALIASES node None
     }
   }
   for r in rows {
@@ -201,6 +216,7 @@ fn installview view int, before view resolver.Row, beforeheads view resolver.Hea
     if nextid >= 2 && r.file.id >= nextid && r.file.id <= lastid then nextid = if r.file.id == 9223372036854775807 then 0 else r.file.id + 1
   }
   for i in 0..rows.len {
+    use std.fs
     let r = ref rows[i]
     let id = r.file.id
     let n = tree.byidin view id
@@ -216,19 +232,21 @@ fn installview view int, before view resolver.Row, beforeheads view resolver.Hea
     let fields = old < 0 || !resolver.samefields before[old].fields r.fields
     var selected = publication.info r
     selected.revision = revision r bodies
-    let revised = h == 0 || !std.fs.same versions[h - 1].info.revision selected.revision
+    let revised = h == 0 || !fs.same versions[h - 1].info.revision selected.revision
     let active = old < 0 || r.active != before[old].active
     if !bound && !fields && !revised && !active then continue
     if active || !resolver.samealias before[old].fields.alias r.fields.alias then node.aliasversion = gen
     if fields || old >= 0 && !sameassignments beforeheads heads id then node.content = gen
-    let direct = if !r.active && std.fs.hasblob selected then Some selected.blob else None
-    backlinks.set (ref backlinks.bodies) n direct
+    let direct = if !r.active && fs.hasblob selected then Some selected.blob else None
+    backlinks.set backlinks.BODIES n direct
     if let alias = selected.alias then {
-      backlinks.set (ref backlinks.inverse) n (Some (backlinks.refkey alias))
-    } else backlinks.set (ref backlinks.inverse) n None
+      backlinks.set backlinks.ALIASES n (Some (backlinks.refkey alias))
+    } else backlinks.set backlinks.ALIASES n None
     let pinnedheads = if epoch_archive.active () then bodies else buffer Body
-    let bodygroup = if membership.journal.current.pinned && std.fs.hasblob selected then epoch_archive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
-    var next = Version { gen, h, count, bodygroup, pinnedheads, selected }
+    let bodygroup = if membership.journal.current.pinned && fs.hasblob selected then epoch_archive.assigning (publication.token r.fields.body.stamp) else arr 32 byte
+    let only = if bodies.len == 1 then bodies[0].stamp else fs.any ()
+    if bodies.len == 1 then assert std.ap.equal bodies[0].descriptor selected.descriptor
+    var next = Version { gen, h, count, bodygroup, pinnedheads, bodies.len, only, selected }
     node.head = addversion next
   }
 }

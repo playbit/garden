@@ -176,7 +176,12 @@ func activityWords(_ tool: String, _ input: [String: Any]) -> String {
     case "thread_set": return "naming the thread"
     case "thread_files": return "listing " + (s("path").isEmpty ? "the branch's files" : s("path"))
     case "thread_file": return "reading " + s("path")
+    case "thread_edit": return "editing " + s("path")
     case "thread_save": return "saving " + s("path")
+    case "thread_tests": return "reading the test results"
+    case "thread_test": return "testing " + s("program")
+    case "thread_test_stop": return "stopping a test"
+    case "thread_review": return "asking for a review"
     case "src":
         let op = s("operation")
         // The words garden src takes: a where first, then the name, for most.
@@ -261,10 +266,12 @@ func projectPrompt(_ t: ThreadInfo) -> String {
 
         Read the thread with garden_thread_read (thread \(n)). Its last messages from the person are waiting for you: do what they ask, and answer in the thread with garden_thread_say (thread \(n), author "\(agentName)"). Your answer on the output is not shown to the person; only what you say in the thread is.
 
-        - The branch is a version of the project's files with saves of its own. The person lets agents edit this one branch and can stop that at any time. Three tools reach its files, all with thread \(n): garden_thread_files lists a folder, garden_thread_file reads a file and its revision, garden_thread_save saves a whole file with the revision you read, or a new one without. Nothing else reaches them. garden_src is another tree, Garden's own source.
-        - A save shows on the person's page at once, and they may be editing the same file. If a save is refused as a conflict, read the file again, make your change in what it says now, and save that. Never put an older text back.
+        - The branch is a version of the project's files with saves of its own. The person lets agents edit this one branch and can stop that at any time. Four tools reach its files, all with thread \(n): garden_thread_files lists a folder, garden_thread_file reads a file and its revision, or some lines of a long one, garden_thread_edit replaces one piece of a file, garden_thread_save saves a whole file with the revision you read, or a new one without. Change a file with garden_thread_edit where you can: it leaves the rest as it is. Nothing else reaches them. garden_src is another tree, Garden's own source.
+        - A constant such as const NAME str = blob "<id>" names an asset by its bytes. Before you change an asset, note the blob that a read of it gives, and afterwards replace it in each constant that has it by the blob that the save or edit gave you. Otherwise the program keeps the old bytes. A constant that names a path, as blob "./x.wgsl", needs no change.
+        - A save shows on the person's page at once, and they may be editing the same file. If a save is refused as a conflict, read the file again, make your change in what it says now, and save that. An edit that is refused as a conflict can be made again as it is. Never put an older text back.
         - Change only what was asked for and keep the rest of each file as it is. A file that ends in .g is written in G, Garden's language. garden_src shows Garden's own source as an example. It only reads here.
-        - You cannot build or run these files, so do not say that you did. Say what you changed and that you have not run it. The person can press Run on the branch's page to try it, and Review... to put it into Main.
+        - Editing does not let you run anything. If the person also lets agents run tests here, garden_thread_tests gives the branch's revision, the runs that are left and earlier results, and garden_thread_test builds that revision and runs one program from it that needs no window, file or network. A result is of the revision it names and of no later save. A result that was lost is neither a pass nor a failure: say so, and ask before you use another run for it. When a revision is ready, garden_thread_review asks the person to review exactly it.
+        - Say only what a result shows. If you may not run tests, say what you changed and that you have not run it. The person can press Run on the branch's page to try it, and only the person puts it into Main, with Review....
         - Home shows the person what you are doing as you go, from the tools you use. Keep what you say in the thread short and plain: a few sentences. Name the files you saved.
         - If a tool says that the person does not let agents edit, or that the branch is closed, stop, and say in the thread what you did and did not do.
         - If you cannot do what is asked, say so in the thread and say why.

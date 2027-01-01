@@ -63,21 +63,22 @@ fn validate args slice bind.Argument, sites slice bind.Call, t ref types.Table, 
   if t.excess_store && t.error.len == 0 then types.fail t "inconsistent storage namespace count"
 }
 
-fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t ref types.Table, tree ref types.Source, bindings ref bind.Bindings, s ref snapshot.Snapshot, fields ref buffer u32, executable slice u32, q ref instance.Queue, edges ref buffer instance.Call, targets ref buffer u32, postorder ref buffer u16, inferred ref buffer u32, errors ref buffer byte = {
+fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t ref types.Table, tree ref types.Source, bindings ref bind.Bindings, s ref snapshot.Snapshot, fields ref buffer u32, executable slice u32, q ref instance.Queue, edges ref buffer instance.Call, targets ref buffer u32, postorder ref buffer u16, inferred view u32, errors ref buffer byte = {
   instance.seed q t tree s.root s
   var pins = buffer arr 32 byte
   var schemas = buffer hash.Identity
   var messages = buffer 256 u32
-  for _ in tree.nodes {
-    push inferred 0
-    push targets 0
-  }
-  instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred[0..inferred.len])
+  for _ in tree.nodes { push targets 0 }
+  instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred)
   if t.error.len != 0 || t.excess_store then return
+  compiler.validate.suspensions tree t q edges[0..edges.len]
+  if t.error.len != 0 then return
   if let refused = t.output then { if refused.len != 0 then return }
+  compiler.validate.spawned_programs errors t tree bindings s q edges[0..edges.len]
+  if errors.len != 0 then return
   var called = buffer u32
   for _ in tree.nodes { push called 0 }
-  late.check errors t tree s bindings q fields messages edges[0..edges.len] inferred[0..inferred.len] called[0..called.len]
+  late.check errors t tree s bindings q fields messages edges[0..edges.len] inferred called[0..called.len]
   if errors.len != 0 then return
   var digests = buffer arr 32 byte
   var deps = buffer code.Requirement
@@ -94,6 +95,8 @@ fn fail errors ref buffer byte, why str -> Image = {
   Image { }
 }
 
+-- What was inferred for each node is mapped and not a buffer. Its size is
+-- known, and a check that nests deep uses all other data stacks.
 fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var s = snapshot.create ()
   var u = lex.Unit { }
@@ -115,12 +118,13 @@ fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var layouts = buffer placement.Value
   var reads = buffer u32
   var pending = buffer u32
+  var stores = buffer instance.Store
   let storage = try memcreate ((s.definitions.len * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
   var operands = buffer instance.Operand
   var parents = buffer u32
   var projections = buffer routes.Field
-  var t = types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var t = types.Table { parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending, stores = ref stores }
   push t.items types.Type { }
   if !request.runtime then t.output = Some (ref errors)
   scope.with_children = !request.runtime
@@ -149,7 +153,8 @@ fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var edges = buffer instance.Call
   var targets = buffer u32
   var postorder = buffer u16
-  var inferred = buffer u32
+  let hints = try memcreate ((tree.nodes.len * 4 + 4095) / 4096 * 4096)
+  let inferred = (try map u32 hints)[0..tree.nodes.len]
   var identities = buffer hash.Identity
   var declared = buffer byte
   if t.error.len == 0 then specialize declared identities t tree bindings s fields executable[0..executable.len] q edges targets postorder inferred errors
@@ -163,7 +168,7 @@ fn compile request Request, dst view byte, errors ref buffer byte -> Image = {
   var obj = arm64.object.create false
   var pool = ssa.Pool { }
   for slot in positions { scope.refs[int slot.token] = slot.position }
-  let failure = program.entry obj pool t tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred[0..inferred.len] declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
+  let failure = program.entry obj pool t tree parser.nodes u.tokens s.root q identities[0..identities.len] edges[0..edges.len] postorder[0..postorder.len] targets[0..targets.len] inferred declared[0..declared.len] fields[0..fields.len] manifest.assets[0..manifest.assets.len]
   if failure.len != 0 then {
     parse.put errors failure
     return Image { oversized = pool.oversized }

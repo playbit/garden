@@ -86,6 +86,40 @@ fn stalledput dest wchan sys.fs.transfer.Open, commands rchan bool = {
   print "fixture PUT reset\n"
 }
 
+-- One conversation with a named service beside the discovery, Source, store
+-- and upload streams. Only the end of its admission may end it.
+fn converse = {
+  use std.service std.ap
+  while !sys.ap.serving || !sys.ap.active.enrolled { std.time.sleep 100ms }
+  var number = 0
+  loop {
+    let door, talk = sys.ap.service.open "fixture.echo/1"
+    if door == service.Unsupported then return
+    if let opened = talk then {
+      var c = opened
+      var count = 0
+      var worst = 0ns
+      print "fixture service " number " opened\n"
+      loop {
+        let sent = encode count
+        let start = monotime ()
+        c.reader.deadline = start + 10sec
+        var got = arr 8 byte
+        if !ap.writebytes c.stream sent || !ap.take c.reader c.stream got then break
+        assert ap.equal got sent
+        count = count + 1
+        let took = monotime () - start
+        if took > worst then worst = took
+        if count % 100 == 0 then print "fixture service " number " echoed " count ", slowest " (int (worst / 1us)) " us\n"
+        std.time.sleep 20ms
+      }
+      print "fixture service " number " ended after " count "\n"
+      number = number + 1
+    }
+    std.time.sleep 250ms
+  }
+}
+
 fn withupload boot ref sys.ap.Boot, compartment ref sys.ap.Boot, input rchan sys.ap.Boot = {
   let incoming = boot.profile
   let profiles, records = channel arr byte
@@ -93,6 +127,7 @@ fn withupload boot ref sys.ap.Boot, compartment ref sys.ap.Boot, input rchan sys
   let uploader, requests = channel sys.fs.transfer.Open
   let _ = spawn coro fixtureprofile (try incoming) profiles steps
   let _ = spawn coro stalledput uploader commands
+  let _ = spawn coro converse ()
   boot.profile = Some records
   boot.blobs = Some requests
   sys.ap.run boot compartment input

@@ -19,6 +19,9 @@ const FIRST int = 16
 -- Home drawing review reaches 1,309 aggregate layouts plus 16 reserved IDs.
 const TYPES int = 1536
 
+-- Home with project tests and hosted workers has 4,139 fields.
+const FIELDS int = 5120
+
 type Field = rec ty int, offset int, alignment int
 
 type Type = rec
@@ -53,7 +56,7 @@ type Table = rec
   cases arr 1024 Case,
   tags int,
   types arr TYPES Type,
-  fields arr 4096 Field,
+  fields arr FIELDS Field,
   used int,
   end int
 

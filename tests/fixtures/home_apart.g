@@ -78,7 +78,7 @@ fn seeds root ref std.fs.Root = {
   save root "Main" "same.txt" "open\n"
   save root "Main" "pair.txt" "open\n"
   save root "Main" "crowd.txt" "Nobody\n"
-  save root "Main" "weather.g" (home_review.weather "1" "60" "")
+  save root "Main" "weather.g" (home_review.weather "1" "60" "\nconst PLAN str = blob \"./docs/plan.txt\"\n")
   save root "Main" "bindings" "G1\n"
   let read, now = fs.revision (ref s)
   assert read == fs.Ok

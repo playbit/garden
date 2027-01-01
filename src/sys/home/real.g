@@ -14,7 +14,7 @@ const ZERO_HASH str = "000000000000000000000000000000000000000000000000000000000
 -- and the second ref of an AskDiff or an AskMerge. An AskOp is a source
 -- operation of the G model's, whose fields are in its slot, cell
 -- (sys.home.llm).
-type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46 | AskRefName#47 | AskRelay#48
+type RequestKind = enum#u32 NoRequest#0 | AskCells#1 | AskCaps#2 | AskStop#3 | AskList#4 | AskShow#5 | AskFind#6 | AskHash#7 | AskDiff#8 | AskMerge#9 | AskMains#10 | AskRun#11 | AskPause#12 | AskResume#13 | AskCompare#14 | AskShare#15 | AskPreview#16 | AskAdd#17 | AskStatus#18 | AskInstalled#19 | AskCommitted#20 | AskOp#21 | AskLog#22 | AskOnDemand#23 | AskEditor#24 | AskOpener#26 | AskRevision#27 | AskPropose#28 | AskCode#29 | AskPrograms#30 | AskBranches#31 | AskTrialHead#32 | AskEntry#33 | AskCatalog#34 | AskProgramHash#35 | AskWindowType#36 | AskRef#37 | AskTree#38 | AskBody#39 | AskHistory#40 | AskBefore#41 | AskAfter#42 | AskSnapshot#43 | AskBranch#44 | AskDraft#45 | AskDraftHash#46 | AskRefName#47 | AskRelay#48 | AskHostedRoot#49 | AskHostedBuild#50
 
 type Ask = rec
   kind RequestKind,
@@ -149,14 +149,23 @@ fn exclusive kind RequestKind -> bool = kind == AskEditor || kind == AskCode || 
 -- The requests that wait, sent while fewer than OUT are out.
 -- A namespace can span more messages than the inbox holds. Drain
 -- earlier replies before sending its text, and finish its reply first.
+-- A permission can have been taken back while this waited here.
 fn pump g ref std.gateway.Gateway = {
   refreshcells ()
   if data.mainsowed && ask AskMains data.mainrequest "" then data.mainsowed = false
+  if workers.build == workers.Needed && offer AskHostedRoot 0 "" "main" "" then workers.begun ()
   for i in 0..relay.slots.len {
-    if relay.slots[i].owed && ask AskRelay i "" then relay.slots[i].owed = false
+    if relay.next i && ask AskRelay i "" then relay.slots[i].owed = false
   }
   while nsent < nasks && nsent < OUT {
     if nsent > 0 && (exclusive asks[nsent].kind || exclusive asks[0].kind) then return
+    if asks[nsent].kind == AskRelay && !relay.allowable asks[nsent].cell then {
+      let slot = asks[nsent].cell
+      for j in nsent + 1..nasks { asks[j - 1] = asks[j] }
+      nasks = nasks - 1
+      relay.answered slot relay.FAILED 0
+      continue
+    }
     if asks[nsent].kind == AskBody || asks[nsent].kind == AskTree then asks[nsent].sent = monotime ()
     if !sendone g nsent then {
       if !unsent then print "home: a request to the gateway was not sent: asked again later\n"
@@ -222,6 +231,8 @@ fn sendone g ref std.gateway.Gateway, i int -> bool = {
     AskMains | AskCatalog => Query { op = gateway.SourceFind, where = where, name = key "main" }
     AskDiff | AskCompare => Query { op = gateway.SourceDiff, where = where, other = other }
     AskMerge => Query { op = gateway.SourceMerge, where = where, other = other }
+    AskHostedRoot => Query { op = gateway.SourceHash, where = where }
+    AskHostedBuild => Query { op = gateway.SourceBuild, flags = gateway.SOURCE_IF_ROOT, where = where, name = key name, base = look.unhex other }
     AskShare => Query { op = gateway.SourcePublish, where = where }
     AskOnDemand => Query { op = gateway.SourceOnDemand, flags = (if asks[i].cell == -2 then gateway.SOURCE_ONE_VERSION else 0), where = where }
     AskAdd => Query { op = gateway.SourceAdd, where = where }
@@ -322,7 +333,7 @@ fn take g ref std.gateway.Gateway, m str = {
       for c in p {
         if sources.listing.len < sources.LIST_BYTES then push sources.listing c else cut = true
       }
-    } else if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else {
+    } else if asks[0].kind == AskEditor && editor.phase == editor.Loading then editor.receive p else if asks[0].kind == AskMains then mainbytes p else if asks[0].kind == AskHostedBuild then workers.receive p else {
       for c in p { if text.len < 65536 then push text c else cut = true }
     }
   } else if kind == u32 gateway.MsgSourceErr then data.addtext (ref err) p else print "home: a record of type " kind " the request did not ask for, dropped\n"
@@ -364,6 +375,7 @@ fn finish result int = {
   }
   let name = a.name
   let here = data.same a.where data.listedat
+  if a.kind == AskLog then tests.logged a.cell a.inc result text
   let redraw = a.kind != AskLog || home.cell.readlog a.cell a.inc result text
   if a.kind == AskCells then {
     cells result
@@ -438,6 +450,12 @@ fn finish result int = {
     trim record
     work.received a (if result != 0 && noref () then 0 else result) text
   } else if a.kind == AskBefore || a.kind == AskAfter then work.received a result text
+  if a.kind == AskHostedBuild then workers.built result err
+  if a.kind == AskHostedRoot then {
+    let good = result == 0 && text.len >= 64 && look.ishex text[0..64]
+    if good then workers.root = look.unhex text[0..64]
+    if !good || !offer AskHostedBuild 0 workers.TEST a.where text[0..64] then workers.built (-1) err
+  }
   if a.kind == AskSnapshot then {
     let n = sources.node a.cell
     n.state = data.Refused

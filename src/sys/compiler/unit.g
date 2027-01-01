@@ -656,10 +656,10 @@ fn link_diagnostic out ref buffer byte, tree ref types.Source, t ref types.Table
   }
   if lex.same message "stored call result" then {
     let root = tree.definitions[int t.subject - 1]
-    parse.put out tree.input.source[root.name..root.end]
+    parse.put out (parse.spelling tree.input root.token)
     parse.put out " -> the result of "
     let target = tree.definitions[int t.actual - 1]
-    parse.put out tree.input.source[target.name..target.end]
+    parse.put out (parse.spelling tree.input target.token)
     return true
   }
   if lex.same message "ambiguous link" then {
@@ -1040,7 +1040,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     parse.put out " across a suspension point"
   } else if lex.same message "coroutine result" then {
     let root = tree.definitions[int t.subject - 1]
-    parse.put out tree.input.source[root.name..root.end]
+    parse.put out (parse.spelling tree.input root.token)
     parse.put out " -> the coroutine's result"
   } else if lex.same message "unknown type operand" || lex.same message "unbound type" || lex.same message "unbound type letter" then {
     push out 34
@@ -1322,7 +1322,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
   } else if lex.same message "handle already moved or dropped" && t.actual != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out (if t.actual >= 0x80000000 then " dropped at " else " moved at ")
-    parse.put out tree.input.source[d.name..d.end]
+    parse.put out (parse.spelling tree.input (int tree.nodes[int d.node].token))
     push out 58
     parse.decimal out (int (t.actual & 0x7fffffff))
   } else if lex.same message "expected a string constant" then {
@@ -1380,7 +1380,7 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
     let def = if lex.same message "reference changes root" then t.actual else t.subject
     if def != 0 then {
       let root = s.definitions[int def - 1]
-      parse.put out tree.input.source[root.name..root.end]
+      parse.put out (parse.spelling tree.input root.token)
     } else if t.subject != 0 then parse.put out (instance.local_name tree t.subject) else parse.put out "a temporary"
     parse.put out " -> "
     if lex.same message "stored borrow of a shrinkable global" && t.actual != 0 then {
@@ -1408,9 +1408,9 @@ fn value_diagnostic out ref buffer byte, s ref snapshot.Snapshot, tree ref types
       parse.decimal out (int t.actual)
     } else if t.actual == 0 then parse.put out "a reference into it held elsewhere" else parse.put out (instance.local_name tree t.actual)
     if t.expected != 0 then {
-      let callee = s.definitions[int t.expected - 1]
+      let callee = tree.nodes[int tree.definitions[int t.expected - 1].node].token
       parse.put out ", by "
-      parse.put out tree.input.source[callee.name..callee.end]
+      parse.put out (parse.spelling tree.input (int callee))
     }
   } else if lex.same message "invalid bedrock digest" then parse.put out "bedrock needs a nonzero constant SHA-256 in lowercase hex" else if lex.same message "unknown capability kind" then parse.put out "cap takes a capability kind, prog T or prog0" else if lex.same message "return from outside a block" then parse.put out "not inside a block" else parse.put out message
 }
@@ -2084,10 +2084,6 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
       for prior in diagnostics[0..i] { if repeats prior item then duplicate = true }
       if duplicate then continue
     }
-    if item.code == 22 && i != 0 then {
-      let previous = diagnostics[i - 1]
-      if item.function == previous.function && item.member == previous.member && item.statement == previous.statement && item.subject == previous.subject && item.expected == previous.expected && lex.same item.message[0..item.message.len] "suspended borrow" then continue
-    }
     if item.code == 38 then {
       var repeated = false
       for j in 0..i {
@@ -2145,6 +2141,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var layouts = buffer placement.Value
   var reads = buffer u32
   var pending = buffer u32
+  var stores = buffer instance.Store
   let storage = try memcreate (((s.definitions.len + 1) * 16 + 4095) / 4096 * 4096)
   let values = try map fold.Entry storage
   var operands = buffer instance.Operand
@@ -2153,7 +2150,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   var diagnostics = buffer types.Issue
   var cycles = buffer u32
   var waits = buffer u32
-  var t = types.Table { check_only = mode == Whole || mode == Named, cycles = Some (ref cycles), waits = Some (ref waits), issues = Some (ref diagnostics), parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending }
+  var t = types.Table { check_only = mode == Whole || mode == Named, cycles = Some (ref cycles), waits = Some (ref waits), issues = Some (ref diagnostics), parents = ref parents, projections = ref projections, operands = ref operands, memory = storage, values = values, reads = ref reads, uses = ref uses, loans = ref loans, slots = ref positions, concrete = ref concrete, layouts = ref layouts, pending = ref pending, stores = ref stores }
   push t.items types.Type { }
   var order = buffer u32
   var executable = buffer u32
@@ -2297,7 +2294,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   if t.error.len == 0 then instance.check q t tree b s edges calls pins executable[0..executable.len] fields schemas postorder messages (if typed then Some inferred[0..inferred.len] else None)
   if t.error.len == 0 && mode != Declarations then validate.suspensions tree t q edges[0..edges.len]
   if t.error.len == 0 && diagnostics.len == 0 && out.len == 0 && entry then {
-    validate.spawned_programs out tree b q
+    validate.spawned_programs out t tree b s q edges[0..edges.len]
     if out.len != 0 then return 1
     if executable.len != 0 then tree.program = executable[0..executable.len]
     let refused = late.whole out t tree

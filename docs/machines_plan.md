@@ -411,11 +411,12 @@ The guest NIC uses NAT and today's QUIC cell only connects out.
 
 ### 2.6 Playbit's cloud
 
-**Design.** I choose **Run tests → Playbit** inside Garden. Home shows
-the acting account, size and maximum duration. A worker appears in
-Instances. I can inspect it from another authorized client. Results stay
-in my project after the worker goes away. I can see my account's usage.
-Record it now. Collect no payment.
+[Home runs one test](home.md#hosted-workers) on a disposable worker. It
+shows the acting account, size and maximum duration. The worker appears
+in Instances and in another authorized Home. The result stays in my
+project after the worker goes away, with the usage that was recorded.
+Record it now. Collect no payment. Named instances, other programs and
+a local owner of the same grant are still design.
 
 Computing is a resource a program can be given. The provider supplies
 a machine, the account authorizes its use and the program runs by the
@@ -457,7 +458,7 @@ account, grant, concurrency and duration at allocation and every wake.
 On account change retire the old route and its pending authorizations.
 Never charge a pending request to the newly signed-in account.
 
-**One optional [AP service stream](../ap/protocol.md#proposed-service-streams).**
+**One optional [AP service stream](../ap/protocol.md#service-streams).**
 Start with `playbit.host/1`. Carry all hosting traffic through the AP,
 including agent and compiler bytes. The service gets the canonical
 account from admission. No client-supplied payer, second login, guest
@@ -576,15 +577,32 @@ own private key outside images, shared blobs and CLI records. A clone
 needs its own approval. Detecting stale volumes requires independent
 trusted state.
 
-**Next.** From inside Garden obtain a worker, build the misses from
+**Next.** Start with [one change in a local Garden](system.md#d0-one-change-through-garden-alone).
+Share a compatible development instance across branches with a bounded
+budget. Keep project state across idle shutdown. A quiet editor or open
+MCP connection alone need not reserve compute. Apply the
+[empty check](#stopping-an-empty-instance) only where the supervisor
+accounts for all work. Measure the local grace period separately.
+
+Use the same G supervisor on another owned machine or a hosted worker.
+Keep placement, account and payment decisions outside it. Obtain a worker,
+build the misses from
 [checked inputs](native_compiler_plan.md#shortening-the-development-cycle)
 and run tests. Return diagnostics, required output and the
 [exact cell completion](m6.md#targeted-completion-and-live-inspection).
 A lost result is incomplete. A clean VM exit alone proves nothing
-about an individual test. Compare moving binaries back to the caller
-and uploading them again with building and running in one Garden.
-In the latter case only inputs, diagnostics and requested results need
-to cross the link. Preserve a local offline path.
+about an individual test. Build where the tests run, so that only
+inputs, diagnostics and requested results cross the link. That
+[gave a result sooner](measurements/combined-test-batch.md) after an edit
+than building here and uploading the programs. Preserve a local offline path.
+
+For the pilot try one watched supervisor launch per disposable allocation.
+Bind access to the allocation and actual Garden boot before forwarding
+requests. A restart can reuse a cell index and incarnation. Keep the watch
+on the worker side of an AP disconnect and retain the bounded batch result
+for authorized retrieval. Deduplicating allocation alone cannot prevent
+a second launch. If the watch itself is lost and the outcome cannot be
+recovered, report it as unknown. Drain accepted work before an idle halt.
 
 ### Sharing large public inputs
 
@@ -673,11 +691,11 @@ building and `tests/hello` running.
 for private hosts and as the control. Start these four changes in
 parallel, using fixtures at the boundaries.
 
-1. **AP.** Open the [optional service](../ap/protocol.md#proposed-service-streams)
+1. **AP.** Open the [optional service](../ap/protocol.md#service-streams)
    from G. Prove account attribution, revocation and isolated failure
    while discovery, Source, replication and upload remain usable.
 2. **Provider.** Exercise [allocation and accounting](#recording-usage)
-   on one parent. Start with disposable workers and a hard deadline.
+   on one parent. [Disposable workers with a hard deadline](hosting.md) are there.
    Test [automatic stop and wake](#stopping-an-empty-instance) on one
    named fixture, including simultaneous starts, a held store, failed
    boot, an idle live cell and zero compute use while stopped.

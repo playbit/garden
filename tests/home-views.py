@@ -62,7 +62,7 @@ def build(tmp):
     # Home opens windows. The headless fixture uses Sketch's other entry.
     (tree / "tests/branch_identity.g").write_text(
         fixture.replace("sourceof sketch.open_file", "sourceof sketch.window.main"))
-    for name in ("home_views", "home_projects", "home_agents", "home_review", "home_apart", "fs-store/fs_prefix_fork",
+    for name in ("home_views", "home_projects", "home_agents", "home_review", "home_apart", "home_hosted", "fs-store/fs_prefix_fork",
                   "fs-store/fs_branch_offline", "fs-store/fs_project_branches", "fs-store/fs_branch_merge"):
         shutil.copyfile(ROOT / f"tests/fixtures/{name}.g", tree / f"tests/{Path(name).name}.g")
     kept = BUILD / "home-views-bin"
@@ -371,7 +371,8 @@ def scenario(shot):
 
 
 def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
-    """Start Home on one disk, again after every yield of the scenario.
+    """Start Home on one disk, again after every yield of the scenario, which
+    can name more words for that boot.
     own names the programs that only this scenario starts, and cells those of
     the fixture beside its launcher."""
     cells = cells or ("home_views.project", name + ".person")
@@ -411,9 +412,9 @@ def run(doc, name, scenario, own=("programs/sketch/window.g.bin",), cells=None):
             preload = [f"prog{i}=/garden/_build/{p}" for i, p in enumerate(programs)]
             home.boot(launcher, *preload)
             wait('"My Garden"')
-            for _ in scenario(shot):
+            for words in scenario(shot):
                 garden("halt")
-                home.boot(launcher, *preload)
+                home.boot(launcher, *preload, *(words or ()))
                 wait('"My Garden"')
             assert ": fault:" not in home.CONSOLE.read_text(errors="replace")
         except BaseException:

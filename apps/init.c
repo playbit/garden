@@ -223,6 +223,10 @@ static int64_t fs_notice_pending; /* SEND, moves with the matching filesystem gr
  * Channel to the GPU's cell until its grant carries it (start_gpu,
  * start_llm). */
 static int64_t llm_cell = NONE, llm_models, home_llm, llm_gpu;
+/* Home's way to the hosting service through the AP client (std.service): the
+ * writer kept for the next Home, the reader until the AP client has it and
+ * the clone that Home's boot carries. */
+static int64_t service_opens, service_reader, home_service;
 static int64_t home_peer; /* the peer port, which every Home gets a clone of */
 /* Slot zero is the AP client's when present. Only init assigns a reader a
  * slot. Only that launch owns it. */
@@ -431,7 +435,7 @@ static int64_t tell(
     int64_t  caps[2] = { cap, 0 };
     uint32_t n = cap == 0 ? 0 : 1;
     int      split = (kind == SYS_BOOT_CLIENT || kind == SYS_BOOT_GPU_CELL) && cap != 0
-                  && flags != SYS_BOOT_CLIENT_LLM;
+                  && flags != SYS_BOOT_CLIENT_LLM && flags != SYS_BOOT_CLIENT_SERVICE;
     if (split) {
         caps[0] = cell_cap_clone(cap, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         caps[1] = cell_cap_clone(cap, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
@@ -1132,6 +1136,9 @@ static int64_t cell_start(
         policy = NO_OWNER;
     }
     a.flags = flags & ~(uint32_t)(INIT_START_CLIPBOARD | INIT_START_VAULT | INIT_START_PREVIEW);
+    /* A test has a bound on its time, which holds for all that it starts. */
+    if ((flags & (INIT_START_PREVIEW | SYS_CELL_CLIENT)) == INIT_START_PREVIEW)
+        a.flags |= SYS_CELL_GROUP;
     a.slot = slot;
     if (start_share == 0)
         fail("bug: a start before init knew its own share (self_look)");
@@ -2581,9 +2588,12 @@ static void start_clipboard(void) {
  * a separate Home its scene channel. The second names the gateway and carries Home's
  * end of that channel (start_gateway), or no capability when there is no gateway.
  * Optional CLIENT grants carry the private session clipboard, the Garden AP account channel,
- * the vault's control channel, the llm cell's writer and the peer port.
+ * the vault's control channel, the llm cell's writer, the hosting service's,
+ * the peer port and a vault compartment for what the port needs.
  * A packaged Home gets the reader at start. A source Home holds the
  * checked private reader and waits for Input after these grants. */
+static int64_t home_pairs(void);
+
 static void send_home_boot(int64_t mine, int64_t end, int direct) {
     if (direct) {
         struct init_home_control grant = { .control.tag = 1, .ready.tag = 1 };
@@ -2628,11 +2638,19 @@ static void send_home_boot(int64_t mine, int64_t end, int direct) {
         tell_or_fail(mine, SYS_BOOT_CLIENT, llm_cell, SYS_BOOT_CLIENT_LLM, NULL, home_llm);
         home_llm = 0;
     }
+    if (home_service != 0) {
+        tell_or_fail(
+            mine, SYS_BOOT_CLIENT, quic_client, SYS_BOOT_CLIENT_SERVICE, NULL, home_service);
+        home_service = 0;
+    }
     if (home_peer != 0) {
         /* Home links the projects it mounts itself. A clone, for the next Home. */
         int64_t port = cell_cap_clone(
             home_peer, SYS_RIGHT_SEND | SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         tell_or_fail(mine, SYS_BOOT_CLIENT, NONE, SYS_BOOT_CLIENT_PEER, NULL, port);
+        int64_t pairs = home_pairs();
+        if (pairs)
+            tell_or_fail(mine, SYS_BOOT_CLIENT, vault, SYS_BOOT_CLIENT_PAIRS, NULL, pairs);
     }
     drop(mine);
 }
@@ -2757,6 +2775,34 @@ static int64_t wire_vault_client(int64_t cell, uint64_t incarnation) {
         }
     }
     return SYS_E_CLOSED;
+}
+
+/* The secrets this Garden shares with other Gardens, for the Home that holds
+ * the peer port (docs/vault.md). It is one of the vault's program slots, under
+ * a label that no operator can start or retire (it has a '#'), so every Home
+ * finds the same items. A trial Home gets none. Neither does one without an
+ * open slot or a vault, and it then pairs with nobody. */
+#define PAIRS_LABEL "#pairs"
+static int64_t home_pairs(void) {
+    if (!to_vault || root_slot == SYS_BOOT_SLOT_TRIAL)
+        return 0;
+    int place = vault_place(PAIRS_LABEL);
+    if (place < 0)
+        return 0;
+    struct vault_client* v = &vault_clients[place];
+    /* The Home before this one had the slot. Its reader is over. */
+    if (v->label[0] && vault_grant(VAULT_GRANT_END, 0, NULL, place) < 0)
+        return 0;
+    memcpy(v->label, PAIRS_LABEL, sizeof PAIRS_LABEL);
+    v->cell = NONE; /* no cell's exit frees it */
+    int64_t client, server;
+    if (pair(&client, &server) < 0)
+        return 0;
+    if (vault_grant(VAULT_GRANT_PROGRAM, server, PAIRS_LABEL, place) < 0) {
+        drop(client);
+        return 0;
+    }
+    return client;
 }
 
 static int64_t program_link(
@@ -2891,6 +2937,16 @@ static void llm_client(void) {
         fail("Home's clone of the llm cell's Channel");
 }
 
+/* Home's right to ask the AP client for the hosting service. The AP client
+ * names the account and the service. Home can name neither. */
+static void service_client(void) {
+    if (service_opens == 0)
+        return;
+    home_service = cell_cap_clone(service_opens, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
+    if (home_service < 0)
+        fail("Home's clone of the service Channel");
+}
+
 /* The llm cell (docs/llm_plan.md): its Channel to the GPU's cell
  * (start_gpu) and the reader of the conversations opened with it, in one
  * struct llm_grant, before Home starts. Its model is a blob constant, which
@@ -2936,11 +2992,12 @@ static void start_llm(void) {
 /* The AP client's grants (src/sys/ap.g, Boot): the QUIC service, the source
  * Channel's two directions, the optional setup Channel, Home's account Channel's two
  * and the blob requests in its boot message, then its compartment Channel's
- * two and the optional selected-store control and notification handles in
- * a second message. Each message uses the same nine option slots. */
-#define AP_BOOT_SLOTS    9
+ * two, the optional selected-store control and notification handles and the
+ * reader of Home's requests for the hosting service in a second message.
+ * Each message uses the same ten option slots. */
+#define AP_BOOT_SLOTS    10
 #define AP_FIRST_GRANTS  7
-#define AP_SECOND_GRANTS 5
+#define AP_SECOND_GRANTS 6
 _Static_assert(
     AP_FIRST_GRANTS <= SYS_MSG_CAPS && AP_SECOND_GRANTS <= SYS_MSG_CAPS,
     "the AP client's boot message moves its grants");
@@ -2969,6 +3026,12 @@ static void ap_compartment(int64_t boot) {
         fail("the AP client's vault grant");
     grants[n++] = (struct sys_attachment){ (uint64_t)tx, SYS_RIGHT_SAME, SYS_CAP_MOVE };
     grants[n++] = (struct sys_attachment){ (uint64_t)rx, SYS_RIGHT_SAME, SYS_CAP_MOVE };
+    if (service_reader) {
+        slots[9].tag = 1;
+        grants[n++] =
+            (struct sys_attachment){ (uint64_t)service_reader, SYS_RIGHT_RECV, SYS_CAP_MOVE };
+        service_reader = 0;
+    }
     if (cell_msg_send_attached(boot, slots, sizeof slots, grants, n, 0) < 0)
         fail("the AP client's compartment and store Channels");
     ap_control = ap_selection = 0;
@@ -3027,6 +3090,15 @@ static void start_quic(void) {
         grants[count++] = cell_cap_clone(account, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE);
         grants[count++] = cell_cap_clone(account, SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE);
         drop(account);
+        /* One conversation at a time, so one request waits at most. */
+        service_opens = cell_channel_create(
+            1,
+            SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE,
+            SYS_RIGHT_RECV | SYS_RIGHT_DELEGATE,
+            &service_reader);
+        if (service_opens < 0)
+            fail("the hosting service's Channel");
+        service_client();
     }
     if (blob_requests) {
         slots[6].tag = 1;
@@ -5597,7 +5669,9 @@ static int64_t bank_hashes_load(uint8_t which) {
             for (uint32_t i = 0; i < s->program_count; i++) {
                 const struct sys_boot_program* p = &s->programs[i];
                 memcpy(slot_hashes[slot_hash_count++], p->binary, 32);
-                /* A managed reboot also needs the authenticated build row. */
+                /* No boot reads these services' build rows. They stay
+                 * until collection stops following rows
+                 * (docs/source_plan.md). */
                 if (!memcmp(p->code, approved.gateway, 32) || !memcmp(p->code, approved.vault, 32)
                     || !memcmp(p->code, approved.clipboard, 32))
                     memcpy(slot_hashes[slot_hash_count++], p->code, 32);
@@ -5885,6 +5959,7 @@ static int64_t stage_programs(struct staging_roots* candidate) {
             return r;
     }
     boot_binding(h, h->binding);
+    approval_tag(PREPARED, h->binding, h->approval);
     return 0;
 }
 
@@ -5958,8 +6033,10 @@ static int64_t stage(const struct init_request* q, uint8_t root[32]) {
     return stage_write(&h);
 }
 
-/* Replacing just the header requires identical, checked inline regions. */
-static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes) {
+/* Replacing just the header requires identical, checked inline regions.
+ * The target's approval goes with it unless the caller has another. */
+static int64_t write_current(
+    const struct sys_boot_slot* target, uint64_t bytes, const uint8_t* approval) {
     struct sys_boot_slot* current = slot_at(SYS_BOOT_SLOT_CURRENT);
     int64_t               res = cell_space_prepare(current);
     if (res < 0)
@@ -5967,6 +6044,8 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
     memcpy(slot_save, current, bytes);
     if (current != target)
         memcpy(current, target, bytes);
+    if (approval)
+        memcpy(current->approval, approval, sizeof current->approval);
     current->attempts = 0;
     res = slots_commit();
     if (res < 0) {
@@ -5980,7 +6059,7 @@ static int64_t write_current(const struct sys_boot_slot* target, uint64_t bytes)
  * frozen Memory, zero for no catalog, or a refusal. The caller keeps
  * the Memory alive for as long as it uses the catalog. */
 static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset_catalog* out) {
-    if (s->version == SYS_BOOT_SLOT_SELECTION && !s->has_catalog)
+    if (boot_edges(s) && !s->has_catalog)
         return 0;
     const struct sys_boot_program* p = &s->programs[s->program_count - 1];
     if (s->program_count == 1 || memcmp(p->code, p->binary, 32))
@@ -5998,7 +6077,7 @@ static int64_t open_boot_assets(const struct sys_boot_slot* s, struct cell_asset
     }
     if (e.size < 8 || memcmp(bytes, CELL_ASSET_CATALOG_MAGIC, 8)) {
         drop(mem);
-        return s->version == SYS_BOOT_SLOT_SELECTION ? INIT_E_ASSETS : 0;
+        return boot_edges(s) ? INIT_E_ASSETS : 0;
     }
     if (!system_assets_open(out, mem, e.size)) {
         drop(mem);
@@ -6044,6 +6123,34 @@ static int64_t check_build(const struct sys_boot_slot* target) {
     return r;
 }
 
+/* An approved good is kept: only another approved selection may take its
+ * place. Many disks have a key for one boot only, and one can be lost.
+ * Then nothing in the slots verifies and there is nothing to keep. */
+static bool good_approved(void) {
+    return root_header(slot_at(SYS_BOOT_SLOT_GOOD)) && tagged(slot_at(SYS_BOOT_SLOT_GOOD), CHOSEN);
+}
+
+/* Only the owner's own requests come here, for target's build. said is a
+ * copy of it whose approval counts, often target itself. Recovery and a
+ * return install an earlier choice, with the approval it has. What init did
+ * not prepare under this key it does not approve: it refuses, or without an
+ * approved good to keep installs a selection that gets no services. Another
+ * init gets no key from this image and its selections stay as they are. */
+static int64_t write_chosen(
+    const struct sys_boot_slot* target, const struct sys_boot_slot* said, uint64_t bytes) {
+    if (target->version != SYS_BOOT_SLOT_APPROVED)
+        return write_current(target, bytes, NULL);
+    uint8_t tag[32]; /* said can be current, which the copy overwrites */
+    memcpy(tag, said->approval, sizeof tag);
+    if (!memcmp(target->init_hash, approved.init, 32)) {
+        if (vouched(said))
+            approval_tag(CHOSEN, target->binding, tag);
+        else if (good_approved())
+            return INIT_E_UNTAGGED;
+    }
+    return write_current(target, bytes, tag);
+}
+
 /* Keep the checked inline bytes of the running system. Selection spends
  * no attempt and does not authorize a restart or confirmation. */
 static int64_t choose(const struct init_request* q) {
@@ -6054,7 +6161,7 @@ static int64_t choose(const struct init_request* q) {
         || !memcmp(trial->binding, launch_build, 32))
         return SYS_E_INVALID;
     int64_t r = check_build(trial);
-    return r < 0 ? r : write_current(trial, sizeof *trial);
+    return r < 0 ? r : write_chosen(trial, trial, sizeof *trial);
 }
 
 /* A boot from good normally leaves the failed selection for inspection.
@@ -6066,7 +6173,7 @@ static void recover_panel(void) {
     struct sys_boot_slot* saved = slot_at(SYS_BOOT_SLOT_GOOD);
     if (!running_slot(SYS_BOOT_SLOT_GOOD) || !root_header(current) || !same_owner(current, saved)
         || current->attempts != SYS_BOOT_ATTEMPTS_MAX || saved->attempts
-        || write_current(saved, sizeof *saved) < 0)
+        || write_current(saved, sizeof *saved, NULL) < 0)
     {
         SAY("init: running good without changing current\n");
         return;
@@ -6089,7 +6196,7 @@ static void restore_previous(void) {
         fail("boot dependency missing or invalid");
     if (r < 0)
         fail("previous program unavailable");
-    if (write_current(&target, sizeof target) < 0)
+    if (write_current(&target, sizeof target, NULL) < 0)
         fail("cannot commit previous build");
     SAY("init: previous build installed in current\n");
     halt(SYS_HALT_RESTART);
@@ -6098,25 +6205,28 @@ static void restore_previous(void) {
 /* ACTIVATE: the slot holding root, trial, good or current, copied to
  * current with no attempts and committed: 0, or the refusal with current
  * as it was. The caller restarts the run. */
-static int64_t activate(const uint8_t root[SHA256_SIZE]) {
-    static const uint32_t order[SYS_BOOT_SLOTS] = {
-        SYS_BOOT_SLOT_TRIAL,
-        SYS_BOOT_SLOT_GOOD,
-        SYS_BOOT_SLOT_CURRENT,
-    };
+static int64_t activate(const uint8_t hash[SHA256_SIZE]) {
     if (slots_map() == NULL) {
         return SYS_E_FULL;
     }
-    int64_t k = -1;
-    for (uint32_t i = 0; k < 0 && i < SYS_BOOT_SLOTS; i++) {
-        if (slot_root(order[i]) && memcmp(slot_at(order[i])->root, root, SHA256_SIZE) == 0) {
-            k = order[i];
-        }
+    /* A source hash can name several builds and the owner means one. Copy it
+     * from trial, else good, since current's own bytes can be damaged. Of
+     * the approvals its copies have, take one that verifies now. Without the
+     * key none does, so what current says stays, then good. */
+    const struct sys_boot_slot *target = NULL, *said = NULL;
+    for (uint32_t i = 0; i < SYS_BOOT_SLOTS; i++) { /* current, good, trial */
+        const struct sys_boot_slot* s = slot_at(i);
+        if (!slot_root(i)
+            || (memcmp(s->root, hash, SHA256_SIZE)
+                && (!boot_source(s) || memcmp(s->binding, hash, SHA256_SIZE))))
+            continue;
+        if (target && memcmp(target->binding, s->binding, SHA256_SIZE))
+            return INIT_E_BUILDS;
+        if (!said || (!vouched(said) && vouched(s)))
+            said = s;
+        target = s;
     }
-    if (k < 0) {
-        return INIT_E_NOBINARY;
-    }
-    return write_current(slot_at((uint32_t)k), SYS_BLOCK_SIZE);
+    return target ? write_chosen(target, said, SYS_BLOCK_SIZE) : INIT_E_NOBINARY;
 }
 
 /* Rotate the single previous header in the same SYNC as good. Return
@@ -6702,6 +6812,7 @@ static void prepare_restart(struct restart* r) {
             fail("new Home gateway Channel");
         rebind_account();
         llm_client();
+        service_client();
         if (!system_root.replies)
             restarting.boot = make_home_boot(restarting.boot, desktop_next == 0);
     }
@@ -6977,8 +7088,10 @@ static int64_t start_prepare(
                           | INIT_START_VAULT | INIT_START_PREVIEW))
                != 0
         || ((q->flags & INIT_START_PREVIEW)
-            && (q->flags != (SYS_CELL_CLIENT | INIT_START_PREVIEW) || q->size
-                || live_label(q->name)))
+            /* A preview is a client in init's usual share, or a test without
+             * a window in the share that the gateway names. */
+            && ((q->flags & ~(uint32_t)SYS_CELL_CLIENT) != INIT_START_PREVIEW
+                || !(q->flags & SYS_CELL_CLIENT) != (q->size != 0) || live_label(q->name)))
         || hash_sign || system_label(q->name))
     {
         return SYS_E_INVALID;
@@ -7894,19 +8007,10 @@ static int64_t source_role(uint32_t role, const uint8_t code[32], const char* la
     return NONE;
 }
 
-/* A slot pins bytes. To grant authority, additionally require the local
- * program's authenticated build to name that very object. Never compile
- * while deciding which services can receive management endpoints. */
-static bool verified_service(int64_t slot, const uint8_t code[32], const uint8_t expected[32]) {
-    if (!source_approved || memcmp(code, expected, 32))
-        return false;
-    uint8_t             key[COMPILED_KEY];
-    struct build_result result;
-    compiled_key(key, code, active_toolchain);
-    const struct boot_program*   program = binaries[slot].program;
-    const struct prepared_entry* p = &booted.entries[program - boot_programs];
-    return !compiled_row(key, &result) && result.meta.size == program->size
-        && !memcmp(result.meta.binary, p->binary, 32);
+/* The owner's decision about the running selection. The boot line itself
+ * names an explicit trial, so there init's own preparation is enough. */
+static bool selection_approved(void) {
+    return tagged(slot_at(root_slot), root_slot == SYS_BOOT_SLOT_TRIAL ? PREPARED : CHOSEN);
 }
 
 /* sys.desktop.root.Services. Init keeps the administration channels. */
@@ -7925,10 +8029,13 @@ static void source_services(const struct services* q) {
     home_cell = display_owner = root_slot_for_role[ROLE_HOME];
     int64_t mounted = fs != NONE ? start_filesystem() : NONE;
     int64_t index = start_source();
-    system_root.managed = agent && verified_service(gateway, q->gateway, approved.gateway);
+    /* A slot pins bytes. To grant authority, additionally require the
+     * owner's approval of the whole selection and the image's own service. */
+    bool chosen = source_approved && selection_approved();
+    system_root.managed = agent && chosen && !memcmp(q->gateway, approved.gateway, 32);
     /* An offline desktop can run a local session. Only the authenticated
      * service may receive the device or serve operator-launched clients. */
-    if (!verified_service(clipboard, q->clipboard, approved.clipboard)) {
+    if (!chosen || memcmp(q->clipboard, approved.clipboard, 32)) {
         if (system_root.managed)
             fail("clipboard differs from boot manifest");
         drop(clipboard_device);
@@ -7936,7 +8043,7 @@ static void source_services(const struct services* q) {
     }
     if (system_root.managed && vault_port) {
         vault = source_role(ROLE_VAULT, q->vault, "vault");
-        if (!verified_service(vault, q->vault, approved.vault))
+        if (memcmp(q->vault, approved.vault, 32))
             fail("vault differs from boot manifest");
     }
     /* Reserve labels before switching from binary to live indices. */
@@ -7956,9 +8063,9 @@ static const uint8_t mount_type[32] = {
 static int64_t data_program(uint32_t role, const uint8_t code[32], const char* label) {
     /* Structural digest of rchan sys.home.Attempt. */
     static const uint8_t attempt[32] = {
-        0x1e, 0xf2, 0x92, 0xdf, 0xcf, 0x77, 0x34, 0x15, 0x90, 0x8b, 0x16,
-        0x62, 0x3b, 0x75, 0xbd, 0xdf, 0xe8, 0x79, 0xec, 0x9b, 0x13, 0xa9,
-        0x2d, 0x1f, 0x27, 0xc7, 0xc9, 0x7c, 0x69, 0x8c, 0x1a, 0x9a
+        0x19, 0x6f, 0xbb, 0xa9, 0xac, 0x25, 0x83, 0x42, 0xdd, 0x3e, 0xde,
+        0xa7, 0xfb, 0xde, 0x9e, 0x53, 0x68, 0x1a, 0x64, 0x8d, 0x68, 0x2b,
+        0xb5, 0xc2, 0x9f, 0xde, 0x91, 0x96, 0x14, 0xac, 0x77, 0x97
     };
     int64_t                    slot = source_role(role, code, label);
     const struct boot_program* program = binaries[slot].program;
@@ -8147,6 +8254,21 @@ static bool source_event(const struct sys_event* e) {
     if (signal != 1 || e->ncaps || ((system_root.files || panel_trial) && !system_root.replies)
         || (system_root.replies && (!to_display || awaiting_frame || !attempt_live(true))))
         fail("invalid source root message");
+    /* An unapproved selection spends its attempts, and an approved good
+     * stays a way back. With none, or no key to check with, what ran is
+     * confirmed. A selection approved again, after a lost key or an offline
+     * confirmation, takes its new approval to the good that holds it. */
+    if (selection_approved())
+        promote_source |=
+            root_slot == SYS_BOOT_SLOT_CURRENT && running_slot(SYS_BOOT_SLOT_GOOD)
+            && memcmp(
+                slot_at(SYS_BOOT_SLOT_CURRENT)->approval,
+                slot_at(SYS_BOOT_SLOT_GOOD)->approval,
+                32);
+    else if (promote_source && good_approved()) {
+        SAY("init: current was not chosen on this installation: good is unchanged\n");
+        promote_source = false;
+    }
     if (promote_source && good() < 0)
         fail("cannot commit good source root");
     if (panel_trial && root_slot == SYS_BOOT_SLOT_GOOD)

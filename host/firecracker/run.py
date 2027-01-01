@@ -12,10 +12,13 @@ RUN is a new directory, private to this boot:
   state.json    when the guest reached each stage, then the outcome
   agent.sock    the guest's agent stream, raw cell/agent.h records
   peer.sock     the guest's peer stream, bytes the cells frame themselves
+  <life>.sock   the same two, each for one life of the guest alone. A guest
+                that starts itself again gets others, named in state.json.
   lock          held while this runner lives
 The agent stream is shared by up to 32 clients (agentport.py), the peer stream
 has one at a time. Both go with the boot, so a client of an earlier boot
-cannot reach a later one.
+cannot reach a later one. Who must not reach a later life of the same boot
+either connects to <life>.sock.
 
 STORE is an existing raw file or block device. It stays locked while any
 process of this boot lives. LINE is Bedrock's options, then -- and binaries,
@@ -35,6 +38,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import stat
 import sys
 import time
@@ -45,6 +49,7 @@ AGENT, PEER = 7001, 7002  # PORT_VSOCK + the port's number, bedrock/port.c
 STORE_MIN = 65536 * 4096  # OSTORE_DEVICE_MIN pages, lib/ostore.h
 HALT_SECONDS = 10
 CONSOLE_MAX = 64 << 20  # a guest that prints forever cannot fill the parent's disk
+CELLS_MAX = 8192  # cell numbers noted, about 3.5 GiB of live cells: any cell can print such lines
 KERNEL = re.compile(rb"^\[ *\d+\.\d+\] ")
 # A sandbox goes away when its guest powers off. Its reset, which also follows
 # a panic, left the VM hanging on Firecracker 1.19, so the runner ends that one.
@@ -205,7 +210,8 @@ def configuration(args, run):
 class Boot:
     def __init__(self, args):
         self.args, self.run = args, args.dir.resolve()
-        self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}}
+        self.state = {"runner_pid": os.getpid(), "stages": {}, "cells": {}, "lives": {}}
+        self.listeners = {}
         self.vm = None
         self.stopping = None
         self.end = None  # Bedrock's last word, one of BEDROCK_END's, or reset for the kernel's
@@ -216,6 +222,28 @@ class Boot:
         if name not in stages:
             stages[name] = round(time.monotonic() - self.began, 4)
             self.save()
+
+    def opened(self, name, stream):
+        """The guest opened a port, so this is a life of its own. The socket
+        accepts for this one stream: when that ends, it reaches nobody."""
+        guest, life = stream.guest, os.urandom(16).hex()
+
+        async def client(reader, writer):
+            if stream.guest is guest:
+                await stream.from_client(reader, writer)
+            else:
+                writer.close()
+
+        if last := self.listeners.get(name):
+            last.add_done_callback(lambda task: task.result().close())
+            (self.run / f"{self.state['lives'][name]}.sock").unlink()
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(str(self.run / f"{life}.sock"))
+        listener.listen()
+        self.listeners[name] = asyncio.ensure_future(asyncio.start_unix_server(client, sock=listener))
+        self.state["lives"][name] = life
+        self.save()
+        self.stage(name)
 
     def save(self):
         part = self.run / ".state.json"
@@ -255,15 +283,22 @@ class Boot:
             self.end = None
         cells = self.state["cells"]
         if start := CELL_START.search(text):
-            cells[start[1].decode()] = "started"
+            self.note(start[1].decode(), "started")
         elif ended := CELL_EXIT.search(text):
-            cells[ended[1].decode()] = int(ended[2])
+            self.note(ended[1].decode(), int(ended[2]))
         elif init := CELL_INIT.search(text):
             self.init = init[1].decode()
         elif end := BEDROCK_END.search(text):
             self.end = end[1].decode()
         elif BEDROCK_AGAIN.search(text):
             cells.clear()
+
+    def note(self, cell, what):
+        cells = self.state["cells"]
+        if cell in cells or len(cells) < CELLS_MAX:
+            cells[cell] = what
+        else:
+            cells["more"] = "started"  # nobody knows how those ended, so this run does not complete
 
     def stop(self, why):
         if not self.stopping or why == "cut":  # which does not wait for a halt
@@ -285,7 +320,9 @@ class Boot:
 
     async def start(self):
         args, run = self.args, self.run
-        if len(str(run / f"v.sock_{AGENT}")) > 100:
+        if args.until and time.time() >= args.until:
+            raise Failure("--until: that time is over")
+        if len(str(run / f"{'0' * 32}.sock")) > 100:
             raise Failure(f"--dir: {run} is too long for a Unix socket")
         for path in (args.kernel, args.initramfs):
             if not path.is_file():
@@ -302,16 +339,17 @@ class Boot:
         fcntl.flock(self.lock, fcntl.LOCK_EX)
         config = run / "config.json"
         config.write_text(json.dumps(configuration(args, run), indent=1) + "\n")
-        self.agent = AgentPort(lambda: self.stage("agent"))
-        self.peer = PeerPort(lambda: self.stage("peer"))
+        self.agent = AgentPort(lambda: self.opened("agent", self.agent))
+        self.peer = PeerPort(lambda: self.opened("peer", self.peer))
         # The guest finds these when it opens its ports, so they come first.
         for port, name, stream in ((AGENT, "agent", self.agent), (PEER, "peer", self.peer)):
             await asyncio.start_unix_server(stream.from_guest, run / f"v.sock_{port}")
             await asyncio.start_unix_server(stream.from_client, run / f"{name}.sock")
-        self.began = time.monotonic()
+        self.began, self.state["began"] = time.monotonic(), time.time()
         try:
             self.vm = await asyncio.create_subprocess_exec(
-                args.firecracker, "--no-api", "--config-file", str(config),
+                # The kernel's virtio is on PCI, which a sandbox always has.
+                args.firecracker, *(["--enable-pci"] if args.kvm else []), "--no-api", "--config-file", str(config),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT, pass_fds=(store,),
                 start_new_session=True)  # a Ctrl-C is for the runner, which halts the guest
@@ -335,6 +373,8 @@ class Boot:
                 asyncio.ensure_future(self.end_vm())
             if self.args.timeout:
                 loop.call_later(self.args.timeout, self.stop, "timeout")
+            if self.args.until:
+                loop.call_later(max(0, self.args.until - time.time()), self.stop, "halt")
             # A console that cannot be kept ends the boot too.
             _, status = await asyncio.gather(self.console(self.vm.stdout), self.vm.wait())
             self.stage("ended")
@@ -381,6 +421,7 @@ def main():
     parser.add_argument("--memory", type=int, default=256, help="MiB, which a sandbox reserves whole")
     parser.add_argument("--cpus", type=int, default=1, choices=range(1, 5), help="4 is CONFIG_NR_CPUS")
     parser.add_argument("--timeout", type=float, default=120, help="seconds, 0 for a service")
+    parser.add_argument("--until", type=float, help="when the guest halts in order, in seconds since 1970")
     parser.add_argument("--kvm", action="store_true", help="a microVM on /dev/kvm, for a test without Nitro")
     parser.add_argument("--firecracker", default="firecracker")
     parser.add_argument("kernel", type=Path)

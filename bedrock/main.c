@@ -2021,6 +2021,7 @@ static void root_install(
         reserved[c->index] = 0; /* named or not: the slot is a cell's now */
     }
     c->client = (s->flags & SYS_CELL_CLIENT) != 0;
+    c->group = (s->flags & SYS_CELL_GROUP) != 0;
     c->one_writer = (a->binary_flags & SYS_BINARY_ONE_WRITER) != 0;
     if ((s->flags & SYS_CELL_DISCARD) != 0) {
         cell_set_discard(c);

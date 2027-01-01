@@ -45,9 +45,11 @@ RELEASES = set("""
 """.split())
 # Assigning a whole record with slices appends to its stack. The checked
 # stream still starts that stack over. It also clears a nested record that
-# is given every field. So these differ from their control.
+# is given every field. And it copies an optional channel that try only
+# lends to a send or a receive. So these differ from their control.
 DIFFERENT = {"held_copy", "set_copy", "set_literal", "set_record",
-             "nested_order", "nested_replace", "nested_slices"}
+             "nested_order", "nested_replace", "nested_slices",
+             "port_store", "try_channel", "try_port"}
 
 
 def inputs(directory):
@@ -2104,6 +2106,12 @@ def qualify(model_dir, scanners):
     frozen("guest", Path("src"), "tests.compiler.guest.main")
     frozen("worker", Path("src"), "tests.entry.worker")
 
+    # A frozen definition that prints refers to every printer. A spawned
+    # cell still has just what the printers that it calls store.
+    printing = Path("lang/test/tree_bound_print")
+    for name in ("bound", "generic", "program"):
+        frozen("printing." + name, printing, "app." + name)
+
     # Compare both the real pin and a complete, offline byte vocabulary.
     fixture = models.prepare(model_dir, model_dir)
     for program in models.MAINS:
@@ -2130,6 +2138,11 @@ def qualify(model_dir, scanners):
     # Both block results hold their element places until the assertion ends.
     live = "".join(f"  var p{i} = buffer int\n  push p{i} 3\n" for i in range(63)).encode()
     refusals = []
+    for name, why in (("missing", "app.missing:1 Persistent chess needs"), ("writer", "app.writer:1 Persistent chess writes"),
+                      ("unbound", "app.unbound:1 Persistent app needs"), ("marks", "app.marks:1 Persistent chess writes"),
+                      ("starts", "app.starts:1 Persistent chess needs"), ("nested", "app.starts:1 Persistent chess needs")):
+        root, pack, _ = snapshot.source(printing, "app." + name)
+        refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E030 {why} shared"))
     # A scalar result releases argument borrows only after the
     # call. Returning a view keeps its source live in the caller.
     buffer = b"  var b = buffer int\n  push b 1\n"
@@ -2341,10 +2354,25 @@ fn main = { assert (view { TAIL }) == 5 }"""
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp)
             call = site.split(":")[0]
-            call = {"found": "finds", "part": "sliced", "boxed": "boxes", "inplace": "places"}.get(call, call)
+            call = {"found": "finds", "part": "sliced", "boxed": "boxes", "inplace": "places", "given_to": "given"}.get(call, call)
             (tree / "probe.g").write_text(f"{text}fn main = {{ var b = buffer C; push b C {{ 1 }}; {call} b }}\n")
             root, pack, _ = snapshot.source(tree, "probe.main")
             refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), f"E022 probe.{site} "))
+
+    # These rules once ran on raw source alone.
+    for name, call, why in (
+        ("borrow_roots", "let _ = inpair true", "E021 probe.inpair:1 "), ("holders", 'wrapped (User { "abc", 1 })', "E021 probe.wrapped:1 "),
+        ("scope_temps", "let _ = elsecopy true", "E021 probe.elsecopy:1 "), ("moved", "indexed ()", "E027 probe.indexed:3 "),
+        ("moved", "rebuildall ()", "E027 probe.rebuildall:2 "), ("moved", "rebuildif true", "E027 probe.rebuildif:2 "),
+        ("moved", "let c, _ = channel int 1; droptext c", "E022 probe.droptext:3 "),
+        ("inplace", "triedsome ()", "E013 probe.triedsome:1 "), ("inplace", "triedpick true", "E013 probe.triedpick:1 "),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            text = re.sub(r"^-- .*\n", "", Path(f"lang/test/err_{name}.g").read_text(), flags=re.M)
+            (tree / "probe.g").write_text(f"{text}\nfn main = {{ {call} }}\n")
+            root, pack, _ = snapshot.source(tree, "probe.main")
+            refusals.append((struct.pack("<I", 0xfffffff8) + root + lex.unit(pack), why))
 
     # The loan forces a cross-cell layout check. A valid first field
     # must not hide the local-only type of the second.
@@ -2418,7 +2446,10 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
 
     # The source and checked paths number some descriptors of these
     # differently. Compare whole images across stages.
-    source_cases = {}
+    # Native G links the calls that read a root for one that only an unused
+    # printer reads, and C does not.
+    root, pack, _, _ = snapshot.freeze(printing, "app.plain")
+    source_cases = {"printing.plain": struct.pack("<I", 0xfffffff8) + root + lex.unit(pack)}
     for name, program in (("compiler.sized", "tests.compiler.sized.main"), ("driver", "tests.compiler.main"),
                           ("rebuild", "tests.compiler.rebuild.main")):
         root, pack, _, _ = snapshot.freeze(Path("src"), program)
@@ -2530,6 +2561,7 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                         'try send tx Reply { "abc", Last, out }; let r = try recv rx; assert r.mode == Last; '
                         'try send r.out r.data.len; assert try recv input == 3 }'),
         ("kept_channels", Path("tests/compiler/kept_channels.g").read_text()),
+        ("followed_channels", Path("tests/compiler/followed_channels.g").read_text()),
         ("narrowed_handles", Path("tests/compiler/narrowed_handles.g").read_text()),
         ("global_record_copy", Path("tests/compiler/global_record.g").read_text()),
         ("one_stack", Path("tests/compiler/one_stack.g").read_text()),
@@ -2577,6 +2609,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("replaced_records", Path("tests/compiler/replaced_records.g").read_text()),
         ("replaced_owners", Path("tests/compiler/replaced_owners.g").read_text()),
         ("tried_records", Path("tests/compiler/tried_records.g").read_text()),
+        ("held_references", Path("tests/compiler/held_references.g").read_text()),
+        ("followed_links", Path("tests/compiler/followed_links.g").read_text()),
+        ("borrowed_arrays", Path("tests/compiler/borrowed_arrays.g").read_text()),
         *tasks,
     ]:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2653,6 +2688,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         print(len(images), "complete application images,", len(RELEASES | DIFFERENT), "that differ on purpose")
 
     scanners(check)
+    for name in ("bound", "generic", "program"):
+        del cases["printing." + name]
+    del source_cases["printing.plain"]
     # Each sequence keeps the same program path on its own disk.
     # Cross the compiler boundary in both directions during migration.
     suite.OUT.mkdir(exist_ok=True)
@@ -2663,7 +2701,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
     for name in ("packet_channel", "child_records", "closed_readers", "held_arrays", "held_links", "startup_tasks", "entry_again",
                  "block_results", "branch_encodes",
                  "global_sequences", "taken_elements", "child_objects",
-                 "replaced_arrays", "rebuilt_records", "deep_arrays", "operand_owners", "field_order"):
+                 "replaced_arrays", "rebuilt_records", "deep_arrays", "operand_owners", "field_order",
+                 "held_references", "followed_links", "borrowed_arrays"):
         path = Path(f"tests/compiler/{name}.g")
         obj = suite.OUT / (name + ".control.o")
         with obj.with_suffix(".c").open("wb") as f:
@@ -2846,7 +2885,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                           "array_ref_print": b"ABAB", "array_forward": b"AB2",
                           "trim_after_print": b"A1",
                           "child": b"child: 42\n", "child_args": b"arguments: 42\n",
-                          "kept_channels": b"kept: true true 42\nawaited: 1 2 3\n",
+                          "kept_channels": b"kept: true true 42\nawaited: 1 2 3\nselected: 5 6 7 true\n",
+                          "followed_channels": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/followed_channels.g"), "run")).encode(),
                           "narrowed_handles": "".join(line + "\n" for line in suite.markers(Path("tests/compiler/narrowed_handles.g"), "run")).encode(),
                           "global_record_copy": b"record: 1 7 5, 2 7 1\n",
                           "one_stack": b"one stack\n", "source_stacks": b"source stacks\n", "all_stacks": b"012",
