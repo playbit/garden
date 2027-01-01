@@ -1050,14 +1050,20 @@ static enum boot_touch boot_target(struct device* d) {
     return OTHER;
 }
 
-/* Require a lift after scanout, then a fresh down and up inside one row.
- * No partial or lost report may authorize a return. A finite deadline
- * also leaves time for the paired watchdog helper to start. */
-static enum boot_touch boot_menu(struct device* d) {
-    struct contacts*    t = &d->contacts;
-    enum boot_touch     held = OTHER;
-    uint64_t            visible = bedrock_now_ns() + 100000000;
-    uint64_t            deadline = visible + UINT64_C(10000000000);
+#define BOOT_GESTURE_NS UINT64_C(2500000000)
+/* Only the main thread arms and consumes this deadline. */
+static uint64_t boot_until;
+
+/* Before an unconfirmed selection, wait only for the corners. In the
+ * menu require clear glass and a fresh press and release on one row.
+ * Leave time for the paired watchdog helper to start. */
+static enum boot_touch boot_touch_wait(struct device* d, uint64_t deadline) {
+    bool             menu = deadline == 0;
+    struct contacts* t = &d->contacts;
+    enum boot_touch  held = boot_target(d) == CLEAR ? CLEAR : OTHER;
+    uint64_t         visible = bedrock_now_ns() + 100000000;
+    if (menu)
+        deadline = visible + UINT64_C(10000000000);
     struct linux_pollfd poll = { .fd = (int32_t)d->fd, .events = LINUX_POLLIN };
     for (uint32_t i = 0; i < 16384; i++) {
         uint64_t now = bedrock_now_ns();
@@ -1070,7 +1076,7 @@ static enum boot_touch boot_menu(struct device* d) {
         if (linux_ppoll(&poll, 1, &wait) != 1 || poll.revents != LINUX_POLLIN)
             break;
         struct input_event e;
-        if (linux_read(d->fd, &e, sizeof e) != sizeof e)
+        if (linux_read(d->fd, &e, sizeof e) != sizeof e || bedrock_now_ns() >= deadline)
             break;
         if (e.type == EV_ABS)
             contact_axis(t, e.code, e.value);
@@ -1082,6 +1088,12 @@ static enum boot_touch boot_menu(struct device* d) {
             continue;
         uint64_t        stamp = (uint64_t)e.sec * 1000000000 + (uint64_t)e.usec * 1000;
         enum boot_touch hit = boot_target(d);
+        if (!menu) {
+            if (hit == CORNERS)
+                return CORNERS;
+            t->changed = false;
+            continue;
+        }
         if (hit == CLEAR) {
             if (held == CONTINUE || held == PREVIOUS || held == PI_OS)
                 return held;
@@ -1096,35 +1108,60 @@ static enum boot_touch boot_menu(struct device* d) {
     return CONTINUE;
 }
 
-bool input_boot_previous(void) {
-    /* A controller already held at power-on may deliver its first report
-     * just after open. Wait at most four 60 Hz samples, only on cold entry. */
-    for (uint32_t i = 0; i < count; i++) {
-        struct device* d = &devices[i];
-        if (!d->review_panel || !d->contacts.enabled)
-            continue;
-        struct linux_timespec settle = { .nsec = 70000000 };
-        if (linux_ppoll(NULL, 0, &settle) < 0)
-            return false;
-        contacts_restore(d);
-        if (boot_target(d) != CORNERS)
-            return false;
-        display_recovery(true);
-        print_str(BEDROCK_STDERR, "operator: boot menu\n");
-        enum boot_touch choice = boot_menu(d);
-        if (choice == PI_OS) {
-            print_str(BEDROCK_STDERR, "operator: start Pi OS\n");
-            bedrock_lock();
-            bedrock_exit(0);
-        }
-        contacts_restore(d);
-        display_recovery(false);
-        print_str(
-            BEDROCK_STDERR,
-            choice == PREVIOUS ? "operator: previous desktop\n" : "operator: continue\n");
-        return choice == PREVIOUS;
+/* No discovery worker exists yet. Only a missing panel needs another
+ * scan. Share the gesture budget with discovery and sample held slots
+ * even if the controller registered after devices_open. */
+static struct device* boot_panel(uint64_t deadline) {
+    for (uint32_t attempt = 0; attempt <= INPUT_SCAN_TRIES; attempt++) {
+        for (uint32_t i = 0; i < count; i++)
+            if (devices[i].review_panel && devices[i].contacts.enabled)
+                return &devices[i];
+        uint64_t now = bedrock_now_ns();
+        if (now >= deadline || scan_fd < 0 || attempt == INPUT_SCAN_TRIES)
+            break;
+        uint64_t              left = deadline - now;
+        struct linux_timespec wait = {
+            .nsec = (int64_t)(left < INPUT_SCAN_NS ? left : INPUT_SCAN_NS)
+        };
+        if (linux_ppoll(NULL, 0, &wait) != 0 || bedrock_now_ns() >= deadline)
+            break;
+        (void)scan();
     }
-    return false;
+    return NULL;
+}
+
+bool input_boot_previous(bool confirmed, bool menu) {
+    uint64_t       deadline = bedrock_now_ns() + BOOT_GESTURE_NS;
+    struct device* d = boot_panel(deadline);
+    if (!d)
+        return false;
+    contacts_restore(d);
+    if (!menu && bedrock_now_ns() >= deadline)
+        return false;
+    if (!menu && boot_target(d) != CORNERS) {
+        if (confirmed) {
+            boot_until = deadline;
+            return false;
+        }
+        if (boot_touch_wait(d, deadline) != CORNERS) {
+            contacts_restore(d);
+            return false;
+        }
+    }
+    display_recovery(true);
+    print_str(BEDROCK_STDERR, "operator: boot menu\n");
+    enum boot_touch choice = boot_touch_wait(d, 0);
+    if (choice == PI_OS) {
+        print_str(BEDROCK_STDERR, "operator: start Pi OS\n");
+        bedrock_lock();
+        bedrock_exit(0);
+    }
+    contacts_restore(d);
+    display_recovery(false);
+    print_str(
+        BEDROCK_STDERR,
+        choice == PREVIOUS ? "operator: previous desktop\n" : "operator: continue\n");
+    return choice == PREVIOUS;
 }
 
 enum { F9 = 67, F10 = 68, F11 = 87, F12 = 88 }; /* linux/input-event-codes.h */
@@ -1171,7 +1208,7 @@ static uint16_t review_touch(struct device* d, uint32_t toggles, uint64_t* stamp
     /* A deliberate chord, independent of any request from Home.
      * Hold both top corners for a second, then lift. */
     if (d->touch_key == F9 && n < 2 && *stamp >= d->touch_start + 1000000000)
-        bedrock_restart_panel();
+        bedrock_restart_panel(false);
     if (!n && t->count == 1) {
         uint16_t tap = d->touch_key;
         d->touch_key = 0;
@@ -1201,6 +1238,27 @@ static void review_toggle(uint64_t stamp, uint64_t now, uint32_t* toggles) {
     }
 }
 
+/* The GT911 can miss fingers already down at power-on. Accept a
+ * fresh chord while the logo is up. Only on this rare path consult
+ * the presenter's first modeset marker. Restart before drawing the
+ * menu so no cell, GPU service or gateway can see or answer it. */
+static void boot_gesture(struct device* d, uint64_t now) {
+    if (now >= boot_until) {
+        boot_until = 0;
+        return;
+    }
+    /* One corner may already be down at the initial slot snapshot.
+     * A lost report disarms detection separately in review_event. */
+    if (!d->contacts.changed || boot_target(d) != CORNERS)
+        return;
+    boot_until = 0;
+    int64_t fd = linux_openat(LINUX_AT_FDCWD, "/review/started", LINUX_O_RDONLY);
+    if (fd == -LINUX_ENOENT)
+        bedrock_restart_panel(true);
+    if (fd < 0 || linux_close(fd) < 0)
+        bedrock_die("operator: cannot check panel presentation");
+}
+
 /* Reserve physical function keys only on an installed panel. Hold
  * ordinary input until the local review has actually left the screen. */
 static bool review_event(struct device* d, const struct input_event* e, uint64_t now) {
@@ -1215,12 +1273,16 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
     }
     uint64_t stamp = (uint64_t)e->sec * 1000000000 + (uint64_t)e->usec * 1000;
     if (e->type == EV_SYN && e->code == SYN_DROPPED) {
+        if (d->review_panel)
+            boot_until = 0;
         d->review_down = false;
         d->touch_key = 0;
     }
     if (d->review_panel && e->type == EV_SYN && e->code == SYN_REPORT && !d->contacts.dropped
         && stamp > closed_at)
     {
+        if (!toggles && boot_until && d->contacts.enabled)
+            boot_gesture(d, bedrock_now_ns());
         uint16_t key = review_touch(d, toggles, &stamp);
         if (key == F12)
             review_toggle(stamp, now, &toggles);
@@ -1229,7 +1291,7 @@ static bool review_event(struct device* d, const struct input_event* e, uint64_t
     }
     if (!d->has_abs && e->type == EV_KEY) {
         if (e->code == F9 && d->review_down && e->value == 1)
-            bedrock_restart_panel();
+            bedrock_restart_panel(false);
         if (e->code == F12 || e->code == F11 || e->code == F10) {
             if (e->code == F12 && e->value != 2)
                 d->review_down = e->value == 1;
