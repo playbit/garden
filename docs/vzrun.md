@@ -138,7 +138,8 @@ or for USB.
   A named instance connects
   the vault socket (`<name>.vault`) to port 9 and the raw peer socket
   (`<name>.peer.sock`) to port 2. Garden.app by itself writes its
-  [device secret](vault.md#unlocking) to port 9. Garden owns the public
+  [device secret](vault.md#unlocking) to port 9, or an empty record in a
+  start without the installation's key. Garden owns the public
   [AP profile](../ap/guest.md) and resolves its address.
   The window exposes its [clipboard](clipboard.md) on port 7. A native Paste carries
   a one-use ticket to the focused Garden client.

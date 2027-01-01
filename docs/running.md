@@ -214,7 +214,8 @@ To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the installation's key or compiler, in both a checkout and an
 installed Garden. Garden.app by itself still boots no
-[packaged root](system.md#approving-a-system-on-one-instance) but its own.
+[packaged root](system.md#approving-a-system-on-one-instance) but its own,
+and its vault stays locked until a start with the key.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,
@@ -815,6 +816,10 @@ incompatible data can still require the saved Pi OS configuration and
 a backup. Keep `garden/pi-os.txt` and the original images intact.
 
 #### Keep a fallback across power loss
+
+The [independent loader experiment](../host/pi5/loader/README.md)
+runs one Linux kernel on a disposable pair. The installed path below
+continues to use the Linux selector.
 
 On an adopted pair, enable the optional selector from Pi OS. Use the
 same Mac cross-build sysroot as `pi5-kms`. The trial changes only the
@@ -2328,7 +2333,7 @@ the reply for a client with no surface. [Run recipe](../src/tests/presentation.g
 | Bedrock capability invariants (A1) | Run `gmake _build/captest.ok` to build and test, or `_build/captest` to replay the four seeds. Each prints a 64-bit answer hash. `gmake test-host` runs this under ASan and UBSan. [Byte stream and invariants](../bedrock/test/cap_test.c) |
 | Bedrock's ring, mailbox delivery, grants, RAM growth and reuse, flush waits and hand-offs (A2–A4) | Run `gmake _build/ringtest.ok` to build and test, or `_build/ringtest` to replay the 32 streams. It prints one hash of their answers, and `gmake test-host` runs it under ASan and UBSan. `gmake fuzz` runs the same harness under libFuzzer for five minutes, or `FUZZ_SECONDS=<n>`, with its corpus in `_build/fuzz/ring`. It writes a failing input as `_build/fuzz/crash-<hash>`: replay it, with what Bedrock printed, by `_build/ringtest _build/fuzz/crash-<hash>`. `gmake test-host` runs both Bedrock tests with the libraries'. [Byte streams, mailbox model and checks](../bedrock/test/ring_test.c) |
 | The store at a failed operation or a power loss | `gmake _build/simstore.ok` runs the storage scenarios of `tests/sim/`, their replays and a failure on purpose. `python3 tools/sim.py run tests/sim/storage_faults.sim` runs one. [Deterministic simulation](sim.md) |
-| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,000 seeds. `gmake _build/replicas-small.ok` does so with little room in a project. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
+| Replicas of a project: concurrent publications, late saves, closes, power loss and full disks in any order | `gmake _build/replicas.ok` runs the kept scenarios of `tests/sim/replicas/` in each order and with a stop at each write, then 1,250 seeds. `gmake _build/replicas-small.ok` does so with little room in a project. `_build/replicas explore 5000 20000` looks further and writes what fails, made small, to `_build/sim/`. macOS only. [Checks and scenarios](sim.md#replicas) |
 | Timers, scheduling, random bytes and a congested link on virtual time | `python3 tests/sim.py garden` after `gmake full` boots the `world garden` scenarios of `tests/sim/`, repeats and replays them, and checks what `sim=` refuses. `python3 tools/sim.py run tests/sim/clock.sim` runs one. [What repeats and what does not](sim.md#what-is-the-same-in-each-run-and-what-is-not) |
 | Home's motions at an exact time, with real input | `python3 tests/sim.py home` after a build maximizes, opens Skyview, enters the full screen and reverses in flight, and compares scene trees and pictures between runs. `python3 tools/sim.py run tests/sim/home_motion.sim` runs it once and leaves `_build/sim/maximize.tree`, `.png` and the others. [A motion at an exact time](sim.md#a-motion-at-an-exact-time) |
 | Channel backpressure on a port | `python3 tests/port-room.py` stalls the peer port, then drains the gateway writer and checks every record. It crosses a 4 MiB burst with a full peer reply in 128-byte pieces. The ring test covers partial drains, competing writers and closure. |
@@ -2492,7 +2497,8 @@ python3 -Bu tests/source-runtime.py
    not count as a build. Bedrock and the runner refuse an altered
    manifest and a typed `cachekey=` or `packaged=`. Its case `packaged`
    puts other packaged roots on the disk and boots only the one the
-   bundle names.
+   bundle names. Its case `secret` checks that Garden.app asks for the
+   device secret only with the key. It never reaches the Keychain.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
@@ -3348,7 +3354,8 @@ each vault as Garden.app does.
 [`tests.home_link`](../src/tests/home_link.g) runs the link cells alone, with vaults and
 a port of its own. It loses the last message of a pairing, changes bytes on the way,
 makes many calls at once, ends a meeting to put another in its place, and has a vault
-that is slow, keeps nothing or cannot forget.
+that is slow, keeps nothing or cannot forget. Two projects also send each other a large
+save at once over a wire that stalls, and no transport may end or start over.
 
 ```sh
 ./run.sh incognito=1 _build/tests/home_link.g.bin
