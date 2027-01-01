@@ -38,3 +38,9 @@ M4 Pro, twelve alternating pairs built by the native compiler: 54.5 ns with
 records in fixed arrays and 56.5 ns in tables that grow.
 
 - [Jan 1, record tables](../native-record-tables.md#exchanges)
+
+M4 Pro at a load of about 5: 85.4 ns with waits in lists and 55.0 ns before,
+20 rounds in turn. The faster mode of each is 63 and 54 ns. Beside 80 parked
+receives it reads 717 lines of memory where it read 1,389.
+
+- [Jan 1, waits at their resources](../native-resource-waits.md)

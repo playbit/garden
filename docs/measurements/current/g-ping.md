@@ -38,3 +38,8 @@ M4 Pro, twelve alternating pairs built by the native compiler: 2,968.5 ns
 with records in fixed arrays and 2,882.5 ns in tables that grow.
 
 - [Jan 1, record tables](../native-record-tables.md#exchanges)
+
+M4 Pro at a load of about 5: 2,816 ns with waits in lists and 2,775 ns
+before, 20 rounds in turn. No difference beyond the spread.
+
+- [Jan 1, waits at their resources](../native-resource-waits.md)
