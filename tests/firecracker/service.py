@@ -1120,10 +1120,9 @@ def many(bench):
     ends = sum(together(*[lambda label=label: client(label) for label in (b"a", b"b", b"c")]), [])
     check("each of 60 by three clients completes", all(e.state == COMPLETED and e.code == 0 for e in ends),
           [vars(e) if isinstance(e, Launch) else e for e in ends if not isinstance(e, Launch) or e.state != COMPLETED or e.code])
-    # Another cell may have got the slot before the output was read.
-    kept = [printed(e) for e in ends if e.output]
-    check("and has its own output or none", kept and all("ping: ok" in p for p in kept), kept)
-    print(f"      {60 - len(kept)} of them have none")
+    # Also where another cell got the slot before the output was read.
+    check("and has its own output", all(e.output and "ping: ok" in printed(e) for e in ends),
+          [printed(e) if e.output else None for e in ends])
 
     held = []
     for i in range(17):
@@ -1247,6 +1246,13 @@ def joins(bench):
     c, b = wake(bench, one := request())
     check("and the next wake is the last of the day", b.id != a.id, b)
     check("which others can still join", c.acquire(request(), system=b"mine")[1].id == b.id, "")
+    with contextlib.closing(sqlite3.connect(bench.home / "ledger", timeout=10)) as db, db:
+        db.executemany("INSERT INTO requests VALUES (?, ?, 'small', 'mine', 120, ?)",
+                       [(ALICE, request(), b.id) for _ in range(1021)])
+    got = together(*[lambda: Client(bench).acquire(request(), system=b"mine") for _ in range(4)])
+    check("up to 1,024", sorted(r for r, _ in got) == [OK, E_LIMIT, E_LIMIT, E_LIMIT], got)
+    check("one of them can ask again", c.acquire(one, system=b"mine")[1].id == b.id, "")
+    check("and the list names it", b.id in [d.id for d in c.ask(LIST)[1]], "")
     c.release(b)
     check("one that stopped does not wake again that day", c.acquire(request(), system=b"mine") == (E_LIMIT, None), "")
     bench.age(a, 24 * 3600_000)

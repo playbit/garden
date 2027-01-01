@@ -398,8 +398,10 @@ int64_t cell_record_drop(const uint8_t* key, int64_t k) {
     if (!find(key))
         return KV_E_NOTFOUND;
     int64_t r = change();
-    if (r < 0)
+    if (r < 0) {
+        memcpy(dev->undropped, key, 32);
         return r;
+    }
     commit(key, 0, 0, true);
     return 0;
 }

@@ -58,9 +58,11 @@ def main(measure):
                 for i in range(6):
                     begin = time.monotonic_ns()
                     a = Path(garden("src", "build", program).splitlines()[-1])
+                    # Without its record and the shared cache the direct build compiles again.
+                    (BUILD / "obj/tests" / (app + ".g.native")).unlink(missing_ok=True)
                     middle = time.monotonic_ns()
                     direct = subprocess.check_output([ROOT / "tools/build-app.sh", program],
-                                                     cwd=ROOT, text=True).strip()
+                                                     cwd=ROOT, text=True, env=os.environ | {"GARDEN_PROGRAM_CACHE": ""}).strip()
                     end = time.monotonic_ns()
                     check_program(a.read_bytes(), Path(direct).read_bytes())
                     if i:
@@ -69,10 +71,8 @@ def main(measure):
                               "direct-ms", round((end-middle)/1e6, 2), flush=True)
                 print("export SDK", program, garden("build", program, "main"), flush=True)
                 export = BUILD / "at/main/src"
-                c = subprocess.check_output([BUILD / "lang", "build", export, program], cwd=ROOT)
                 sdk = BUILD / ("at/main/tests/" + app + ".g.bin")
                 assert sdk.read_bytes() == a.read_bytes()
-                print("C bytes", len(c), flush=True)
                 print("mirror text bytes", sum(p.stat().st_size for p in export.rglob("*")
                                                if p.suffix == ".g"), flush=True)
 
