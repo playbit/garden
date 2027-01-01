@@ -974,7 +974,7 @@ $(QUIC_VECTOR_APPS:%=$(B)/check/%.ok): $(QUIC_VECTOR_TREE)/.ready $(wildcard tes
 $(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): private FIXTURE_TREE := $(STORE_FIXTURE_TREE)
 $(STORE_FIXTURE_APPS:%=$(B)/check/%.ok): $(STORE_FIXTURE_TREE)/.ready
 
-test-host: $(B)/fetch-blob.ok $(B)/check-once.ok $(B)/garden-git.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
+test-host: $(B)/fetch-blob.ok $(B)/garden-git.ok $(B)/lang.ok $(B)/lang-link.ok $(LIB_TESTS_OK) $(B)/src.ok $(B)/system-assets.ok \
     $(B)/graphtest.ok $(B)/numtest.ok $(B)/roundtrip.ok $(B)/ostoretest.ok $(B)/simstore.ok \
     $(B)/captest.ok $(B)/ringtest.ok $(B)/printtest.ok $(B)/divtest.ok $(B)/assetstest.ok \
     $(FIXTURE_APPS:%=$(B)/check/%.ok)
@@ -1030,7 +1030,7 @@ else
 build: $(B)/initramfs.cpio $(B)/loader.cpio $(B)/Garden.app.ok $(B)/vzrun $(B)/garden $(B)/store.img
 # Tests compile their own G programs with tools/programs.py.
 build: native-seed
-test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(REPLICAS:=.ok)
+test-host: $(B)/paste-shortcut.ok $(B)/composition.ok $(B)/check-once.ok $(REPLICAS:=.ok)
 
 # Boot from RAM on a Pi 5 with the same arm64 binaries.
 .PHONY: pi5-hello
