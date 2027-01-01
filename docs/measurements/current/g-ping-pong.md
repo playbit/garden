@@ -33,3 +33,8 @@ in turn. The same exchange in a longer program, beside a task that sleeps:
 96, 52 and 22 ns.
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
+
+M4 Pro, twelve alternating pairs built by the native compiler: 54.5 ns with
+records in fixed arrays and 56.5 ns in tables that grow.
+
+- [Jan 1, record tables](../native-record-tables.md#exchanges)

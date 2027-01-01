@@ -33,3 +33,8 @@ before its scheduler gave turns in a busy cell and 2,681 ns through C.
 24 rounds in turn, with overlapping quartiles for the two native builds.
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
+
+M4 Pro, twelve alternating pairs built by the native compiler: 2,968.5 ns
+with records in fixed arrays and 2,882.5 ns in tables that grow.
+
+- [Jan 1, record tables](../native-record-tables.md#exchanges)
