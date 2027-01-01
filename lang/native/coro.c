@@ -159,19 +159,19 @@ enum {
     PACKED_SIZE = ARRAY_SIZE + 1,
     SIZED_SIZE = ARRAY_SIZE + 2
 };
-static uint8_t*     arrays;
-static struct queue runnable;
-/* The waits that are in no channel's lists. In one struct they are one
+static uint8_t* arrays;
+/* What runs next, and the waits in no channel's lists. In one struct they are one
  * section of the 1,536 that a program can link (SECTIONS in
  * src/sys/compiler/linker.g). */
 static struct {
+    struct queue runnable;
     struct queue blocked;   /* by Bedrock having no room, the oldest first */
     struct waits watching;  /* for a handle, in the order of their tasks' slots */
     struct task* deadlines; /* the first to come, above the others */
     uint64_t     begun;
     uint32_t     selecting; /* tasks that wait in a select */
     uint32_t     unclocked; /* turns since the last look at the clock */
-} parked;
+} sched;
 static uint64_t readiness;
 static int64_t  retiring; /* the innermost owner being released, a local handle */
 
@@ -209,7 +209,8 @@ static struct {
     struct demand unwanted;
     /* A pull is in the ring, and its result not yet read. */
     struct demand asked;
-    uint32_t      asked_count;
+    /* Ring slots used since the first of those. */
+    uint32_t slots;
     /* Channels that another cell can end a wait on. */
     uint32_t external;
 } demands;
@@ -262,7 +263,7 @@ static struct channel* channel_named(int64_t h) {
 /* The list for waits on h, whose channel the caller has looked up. */
 static struct waits* waits_at(struct channel* ch, int64_t h) {
     if (!ch)
-        return &parked.watching;
+        return &sched.watching;
     return kind_of(h) == TX ? &ch->senders : &ch->receivers;
 }
 
@@ -334,7 +335,7 @@ static void share(struct channel* ch) {
  * of it. Only Bedrock can complete that one. */
 static void join(void) {
     struct task* t = current;
-    t->since = ++parked.begun;
+    t->since = ++sched.begun;
     /* Main has its record from the start, which never went through table_take. */
     uint32_t id = t == &first_tasks[1] ? 1 : t->row.id;
     for (uint32_t j = 0; j < t->count; ++j) {
@@ -346,8 +347,8 @@ static void join(void) {
             continue;
         struct waits* q = waits_at(ch, a->h);
         struct offer* before = q->last;
-        /* Bound: Bedrock's limits on the cells and loans of one cell */
-        while (q == &parked.watching && before && before->task > id)
+        /* Bound: the cases of all tasks that wait for a cell, a loan or init */
+        while (q == &sched.watching && before && before->task > id)
             before = before->prev;
         a->task = id;
         a->prev = before;
@@ -361,7 +362,7 @@ static void join(void) {
             t->blocked = true;
     }
     if (t->blocked)
-        push(&parked.blocked, t);
+        push(&sched.blocked, t);
 }
 
 static void leave(struct offer* a) {
@@ -402,7 +403,7 @@ static struct task* merge(struct task* a, struct task* b) {
 /* A deadline is live only until the instant that ANY case wins. */
 static void forget_deadline(struct task* t) {
     struct task*  rest = merge(t->left, t->right);
-    struct task** at = !t->up ? &parked.deadlines : t->up->left == t ? &t->up->left : &t->up->right;
+    struct task** at = !t->up ? &sched.deadlines : t->up->left == t ? &t->up->left : &t->up->right;
     *at = rest;
     if (rest)
         rest->up = t->up;
@@ -418,16 +419,16 @@ static void ready(struct task* t) {
             if (t->offers[j].task)
                 leave(&t->offers[j]);
         if (t->blocked)
-            unqueue(&parked.blocked, t);
+            unqueue(&sched.blocked, t);
         t->blocked = false;
         if (t->state == SELECT) {
-            --parked.selecting;
+            --sched.selecting;
             if (t->deadline)
                 forget_deadline(t);
         }
     }
     t->state = READY;
-    push(&runnable, t);
+    push(&sched.runnable, t);
 }
 
 /* Turns since the last look at the clock, while some task sleeps. A look
@@ -438,9 +439,9 @@ static void ready(struct task* t) {
 enum { CLOCK_EVERY = 64 };
 
 static void wake_due(int64_t now) {
-    parked.unclocked = 0;
-    while (parked.deadlines && parked.deadlines->deadline <= now) {
-        struct task* t = parked.deadlines;
+    sched.unclocked = 0;
+    while (sched.deadlines && sched.deadlines->deadline <= now) {
+        struct task* t = sched.deadlines;
         t->chosen = t->timer;
         ready(t);
     }
@@ -449,7 +450,7 @@ static void wake_due(int64_t now) {
 /* Tasks that wake each other, or a stream of events, must yield to
  * deadlines. */
 static void look(void) {
-    if (parked.deadlines && ++parked.unclocked == CLOCK_EVERY)
+    if (sched.deadlines && ++sched.unclocked == CLOCK_EVERY)
         wake_due(app_monotime());
 }
 
@@ -522,7 +523,7 @@ static void watch(enum state state, uint64_t h) {
 
 /* The first task in slot order that waits for h in one of two ways. */
 static struct task* watcher(uint64_t h, enum state one, enum state other) {
-    for (struct offer* a = parked.watching.first; a; a = a->next) {
+    for (struct offer* a = sched.watching.first; a; a = a->next) {
         struct task* t = task_at(a->task);
         if ((uint64_t)a->h == h && (t->state == one || t->state == other))
             return t;
@@ -578,8 +579,7 @@ static int64_t doze(void);
 static void    channel_event(const struct sys_event* e);
 static void    retire(const struct sys_event* e);
 
-/* Init's answer to one resolve below: status zero with a Program, or a refusal.
- */
+/* Init's answer to one resolve below: status zero with a Program, or a refusal. */
 static bool program_event(const struct sys_event* e) {
     if (e->kind != SYS_EVENT_MESSAGE && e->kind != SYS_EVENT_CLOSED)
         return false;
@@ -650,11 +650,11 @@ static bool awaited(void);
 static void dispatch(void) {
     for (;;) {
         notices();
-        pulls(!runnable.first);
+        pulls(!sched.runnable.first);
         /* After a push no task can run, and doze reads the clock. */
         if (!demands.asked.first)
             look();
-        if (runnable.first)
+        if (sched.runnable.first)
             break; /* Whatever has arrived since waits for its turn. */
         if (!demands.asked.first && cell_event_peek(0))
             continue;
@@ -665,7 +665,7 @@ static void dispatch(void) {
     }
     struct task* old = current;
     old->kept = app_stack_kept;
-    current = pop(&runnable);
+    current = pop(&sched.runnable);
     current->state = RUNNING;
     app_stack_kept = current->kept;
     if (current != old)
@@ -682,7 +682,7 @@ static void turn(void) {
     if (!taken)
         return;
     look();
-    if (!runnable.first)
+    if (!sched.runnable.first)
         return;
     ready(current);
     dispatch();
@@ -694,7 +694,7 @@ bool app_canceled(void) {
 
 void app_yield(void) {
     notices();
-    if (parked.deadlines)
+    if (sched.deadlines)
         wake_due(app_monotime());
     ready(current);
     dispatch();
@@ -1086,11 +1086,11 @@ static struct channel* channel_of(int64_t h, enum kind kind);
  * the corresponding TAKEN or CLOSED events. */
 enum { MAX_PENDING = SYS_SENDS_PENDING_MAX + SYS_CQ_ENTRIES };
 static struct {
-    uint32_t count;
     struct {
         uint64_t     sequence;
         struct task* sender;
     } item[MAX_PENDING];
+    uint32_t count;
 } pending;
 
 static void remember(uint64_t sequence, struct task* sender) {
@@ -1116,7 +1116,7 @@ static struct task* forget(uint64_t sequence) {
  * task can run, they all sleep forever. Bedrock completes a send that it has
  * accepted, even after another task closed the end it was made on. */
 static bool awaited(void) {
-    if (demands.external || parked.deadlines || parked.watching.first)
+    if (demands.external || sched.deadlines || sched.watching.first)
         return true;
     for (uint32_t i = 0; i < pending.count; ++i)
         if (pending.item[i].sender && !channel_of(pending.item[i].sender->offers[0].h, TX))
@@ -1423,9 +1423,12 @@ int64_t app_local_clone(int64_t h) {
 
 /* The oldest operation at this end. Taking it removes every other case of
  * its select before the peer can run again. Closure (word == NULL) asks a
- * selector to retry in source order. */
+ * selector to retry in source order. It leaves a send that Bedrock has
+ * accepted to the TAKEN or CLOSED event that completes it. */
 static bool match(struct channel* ch, enum kind kind, uint64_t* word) {
     struct offer* a = (kind == TX ? &ch->senders : &ch->receivers)->first;
+    while (!word && a && task_at(a->task)->seq)
+        a = a->next;
     if (!a)
         return false;
     struct task* t = task_at(a->task);
@@ -1530,7 +1533,9 @@ struct events {
     uint8_t* data;
     uint32_t size, capacity, count, head;
 };
-static struct events frames, inputs, changes;
+static struct {
+    struct events frames, inputs, changes;
+} devices;
 
 static int64_t event_reader(
     struct events* q, uint8_t* data, uint32_t size, uint32_t capacity, bool start) {
@@ -1548,17 +1553,17 @@ static int64_t event_reader(
 
 int64_t app_display_frames(int64_t start) {
     static uint8_t data[(SYS_CQ_ENTRIES - 1) * 24];
-    return event_reader(&frames, data, 24, SYS_CQ_ENTRIES, start);
+    return event_reader(&devices.frames, data, 24, SYS_CQ_ENTRIES, start);
 }
 
 int64_t app_input_events(int64_t start) {
     static uint8_t data[(SYS_INPUT_QUEUE - 1) * sizeof(struct sys_input)];
-    return event_reader(&inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
+    return event_reader(&devices.inputs, data, sizeof(struct sys_input), SYS_INPUT_QUEUE, start);
 }
 
 int64_t app_instance_changes(int64_t start) {
     /* A second change before the reader runs is coalesced below. */
-    return event_reader(&changes, NULL, 1, 2, start);
+    return event_reader(&devices.changes, NULL, 1, 2, start);
 }
 
 int64_t app_replica_adapt(int64_t h) {
@@ -1700,9 +1705,9 @@ int64_t app_local_drop(int64_t h) {
 }
 
 /* The channel of each Bedrock handle that is or was an end, by the handle's
- * index. Bedrock reuses the lowest free index, so the table stays as short as
- * the cell's capabilities are few. An entry needs no removal: the channel
- * itself says which handles it has. */
+ * index. Bedrock reuses a freed index before it takes a new one, so the
+ * table is as short as the most capabilities that the cell has held at once. An entry needs no
+ * removal: the channel itself says which handles it has. */
 enum { FIRST_ENDS = 8 }; /* log2 */
 static uint32_t     first_ends[1 << FIRST_ENDS];
 static struct table ends_by_index = {
@@ -1774,31 +1779,36 @@ static bool settle(void) {
             fail("recv: Bedrock refused a pull\n");
         changed(ch);
     }
-    demands.asked_count = 0;
+    demands.slots = 0;
     return refused;
 }
 
-/* As many pulls as leave room behind them for a WAIT and a CLOCK. Then no
- * slot is used again before its result is read. */
-enum { ASKED_MAX = SYS_RING_SLOT_COUNT - 1 - 2 };
+/* As many slots as leave room behind them for a WAIT and a CLOCK. */
+enum { SLOTS_MAX = SYS_RING_SLOT_COUNT - 1 - 2 };
 
-static void push_pull(struct channel* ch, uint32_t flags) {
-    if (demands.asked_count == ASKED_MAX) {
+/* Before an op among pushed pulls, so that no slot is used again before its
+ * result is read. */
+static void take_slot(void) {
+    if (demands.slots == SLOTS_MAX) {
         hcall_flush();
         (void)settle();
     }
+    ++demands.slots;
+}
+
+static void push_pull(struct channel* ch, uint32_t flags) {
+    take_slot();
     withdraw(ch);
     ch->slot = enqueue(SYS_OP_MSG_RECV, flags, ch->rx, 1, 0);
     ch->credit = true;
     file(ch, &demands.asked, demands.asked.last);
-    ++demands.asked_count;
 }
 
 /* The cell's last doorbell before it sleeps carries the pulls of all its
  * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
  * the time, or 0 if no task has a deadline. */
 static int64_t doze(void) {
-    uint64_t until = parked.deadlines ? (uint64_t)parked.deadlines->deadline : 0;
+    uint64_t until = sched.deadlines ? (uint64_t)sched.deadlines->deadline : 0;
     int64_t  now = 0;
     cell_stack_offer_free();
     uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
@@ -1837,6 +1847,8 @@ static void pulls(bool last) {
             push_pull(ch, 0);
             continue;
         }
+        if (last)
+            take_slot();
         int64_t r = hcall(SYS_OP_MSG_RECV, ch->rx, 1, 0, 0, 0, 0);
         if (r == SYS_E_BUSY)
             continue; /* An earlier alias owns the pull. */
@@ -1851,23 +1863,23 @@ static bool malformed(int64_t);
 
 /* Kept out of channel_event, whose frame every dispatch pays for. */
 __attribute__((noinline)) static void instance_changed(void) {
-    if (channel_at(index_of(changes.reader))->stored)
+    if (channel_at(index_of(devices.changes.reader))->stored)
         return;
     const struct sys_event wake = { .size = 1, .payload = { 1 } };
-    deliver(changes.reader, &wake);
+    deliver(devices.changes.reader, &wake);
 }
 
 /* A positive sequence has already entered Bedrock. Only WITHDRAW,
  * TAKEN or CLOSED can complete it. ROOM is solely a retry hint. */
 static void channel_event(const struct sys_event* e) {
     if (e->kind == SYS_EVENT_FRAME || e->kind == SYS_EVENT_INPUT) {
-        device_event(e->kind == SYS_EVENT_FRAME ? &frames : &inputs, e);
+        device_event(e->kind == SYS_EVENT_FRAME ? &devices.frames : &devices.inputs, e);
         return;
     }
     uint64_t word = 0;
     if (e->size == sizeof word)
         memcpy(&word, e->payload, sizeof word);
-    if (changes.reader
+    if (devices.changes.reader
         && (e->kind == SYS_EVENT_CELLS || e->kind == SYS_EVENT_SPACES
             || e->kind == SYS_EVENT_REVISION))
     {
@@ -1909,7 +1921,7 @@ static void channel_event(const struct sys_event* e) {
             }
             return;
         }
-        for (struct task *t = parked.blocked.first, *next; t; t = next) {
+        for (struct task *t = sched.blocked.first, *next; t; t = next) {
             next = t->next;
             for (uint32_t j = 0; j < t->count; ++j) {
                 const struct offer* a = &t->offers[j];
@@ -2005,7 +2017,7 @@ static int wire_recv(struct channel* ch, uint64_t* word) {
  * already. Leave it to the receive that comes next. Only that sets the
  * channel's record, which says how to keep a message. */
 static void choices(void) {
-    if (current->then || !parked.selecting || !cell_event_peek(0))
+    if (current->then || !sched.selecting || !cell_event_peek(0))
         return;
     notices();
     pulls(false);
@@ -2018,7 +2030,7 @@ static void choices(void) {
  * last, since that also finishes the cell's own work (cell_sync_idle). */
 static struct channel* reply_to(const struct channel* ch) {
     int64_t         h = current->then;
-    struct channel* reply = h && !runnable.first && ch->shared ? channel_of(h, RX) : NULL;
+    struct channel* reply = h && !sched.runnable.first && ch->shared ? channel_of(h, RX) : NULL;
     if (!reply || !reply->rx || !reply->shared || reply->closed || reply->stored || reply->batch
         || reply->malformed)
         return NULL;
@@ -2536,10 +2548,10 @@ static int64_t choose(void) {
             continue;
         if (me->deadline) {
             me->left = me->right = NULL;
-            parked.deadlines = merge(parked.deadlines, me);
+            sched.deadlines = merge(sched.deadlines, me);
         }
         me->state = SELECT;
-        ++parked.selecting;
+        ++sched.selecting;
         join();
         dispatch();
         if (!me->chosen || !me->accepted)
@@ -2606,7 +2618,7 @@ void app_root_ready(const struct sys_boot_info* boot, uint64_t direction) {
         fail("drop boot\n");
     cell_ready();
     /* The entry runs after the tasks that global initializers started. */
-    if (runnable.first)
+    if (sched.runnable.first)
         app_yield();
     if (!root) {
         app_call_child(child.entry, child.args);
@@ -2963,9 +2975,7 @@ static struct sys_attachment stage_end(int64_t h, uint32_t k, struct channel** m
     if (cap == SYS_E_FULL)
         fail("channel: Bedrock has no room to transfer the channel value\n");
     if (cap <= 0)
-        fail(
-            "spawn: an argument's channel is closed here and cannot be passed "
-            "on\n");
+        fail("spawn: an argument's channel is closed here and cannot be passed on\n");
     return (struct sys_attachment){ (uint64_t)cap, SYS_RIGHT_SAME, SYS_CAP_MOVE };
 }
 
@@ -3028,10 +3038,8 @@ static struct optional_cell start_result(int64_t h, const char* name) {
         return (struct optional_cell){ 0 };
     if (h <= 0)
         fail(
-            "spawn: refused by Bedrock (no free cell slot, or no room in the "
-            "machine's "
-            "memory or in the program's share of it for the cell and its binary's "
-            ".bss)\n");
+            "spawn: refused by Bedrock (no free cell slot, or no room in the machine's "
+            "memory or in the program's share of it for the cell and its binary's .bss)\n");
     current->child_name = name;
     watch(STARTING, (uint64_t)h);
     return (struct optional_cell){ 1, h };
@@ -3076,9 +3084,7 @@ struct optional_cell app_cell_spawn(
             write_text((const char*)word);
             write_text("\"");
         }
-        fail(
-            ": Bedrock refused the spawn arguments or data spaces "
-            "(SYS_E_INVALID)\n");
+        fail(": Bedrock refused the spawn arguments or data spaces (SYS_E_INVALID)\n");
     }
     return start_result(h, name);
 }
@@ -3603,7 +3609,7 @@ static int64_t send_record(
         return 0;
     }
     if (ch && ch->size) {
-        /* Keep the packed snapshot live while an offer is parked.
+        /* Keep the packed snapshot live while an offer is sched.
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
