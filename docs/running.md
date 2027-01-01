@@ -3496,10 +3496,10 @@ git show fix
 git push origin fix
 ```
 
-`message.txt` has the request's message. Home [cannot finish a
-review](home.md#agents-in-a-projects-branch) of a project as large as Garden
-yet. Until it can, a person reviews `fix` before the push. The tool has these
-rules:
+`message.txt` has the request's message. Home can now [finish review of
+Garden's tree](measurements/project-review-tree.md). These commands export
+the proposed branch. If review produces different bytes, check and test
+the actual candidate before publishing. Inspect `fix` before pushing.
 
 - A directory holds each path's exact Git bytes as an ordinary file, and a
   symlink as a file with its target. No filter converts them. The tool
