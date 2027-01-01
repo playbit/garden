@@ -102,6 +102,7 @@ struct task {
     int64_t              selected;
     struct source        from; /* of selected */
     bool                 fallback;
+    struct task *        up, *left, *right; /* in deadlines, while it waits for one */
     /* A peer deposits a message here before it wakes this task from a
      * select (select_buffer): a page, and a run for a value over one. */
     struct sys_event* selected_page;
@@ -156,11 +157,11 @@ static struct queue runnable;
  * section of the 1,536 that a program can link (SECTIONS in
  * src/sys/compiler/linker.g). */
 static struct {
-    struct queue blocked;  /* by Bedrock having no room, the oldest first */
-    struct waits watching; /* for a handle, in the order of their tasks' slots */
+    struct queue blocked;   /* by Bedrock having no room, the oldest first */
+    struct waits watching;  /* for a handle, in the order of their tasks' slots */
+    struct task* deadlines; /* the first to come, above the others */
     uint64_t     begun;
     uint32_t     selecting; /* tasks that wait in a select */
-    uint32_t     sleepers;  /* tasks with a deadline */
     uint32_t     unclocked; /* turns since the last look at the clock */
 } parked;
 static uint64_t readiness;
@@ -364,6 +365,41 @@ static void leave(struct offer* a) {
         changed(ch);
 }
 
+/* Selects found due at one reading run in deadline order. Break ties
+ * in slot order as in lang/crt.c g_wake_due. */
+static bool sooner(const struct task* a, const struct task* b) {
+    return a->deadline != b->deadline ? a->deadline < b->deadline : a->row.id < b->row.id;
+}
+
+/* Merges two heaps of deadlines. As in table.h, what a merge passes trades
+ * its sides, so that a run of merges takes a logarithm of them for each. */
+static struct task* merge(struct task* a, struct task* b) {
+    struct task *root = NULL, *up = NULL, **at = &root;
+    while (a && b) { /* Bound: the tasks with a deadline, each once */
+        struct task* first = sooner(a, b) ? a : b;
+        b = first == a ? b : a;
+        a = first->right;
+        first->right = first->left;
+        first->up = up;
+        *at = up = first;
+        at = &first->left;
+    }
+    *at = a ? a : b;
+    if (*at)
+        (*at)->up = up;
+    return root;
+}
+
+/* A deadline is live only until the instant that ANY case wins. */
+static void forget_deadline(struct task* t) {
+    struct task*  rest = merge(t->left, t->right);
+    struct task** at = !t->up ? &parked.deadlines : t->up->left == t ? &t->up->left : &t->up->right;
+    *at = rest;
+    if (rest)
+        rest->up = t->up;
+    t->deadline = 0;
+}
+
 /* One case has won, or the task is to look at all of them again. None is
  * left for another task to answer before this one runs. */
 static void ready(struct task* t) {
@@ -377,27 +413,12 @@ static void ready(struct task* t) {
         t->blocked = false;
         if (t->state == SELECT) {
             --parked.selecting;
-            if (t->deadline) {
-                --parked.sleepers;
-                t->deadline = 0;
-            }
+            if (t->deadline)
+                forget_deadline(t);
         }
     }
     t->state = READY;
     push(&runnable, t);
-}
-
-/* Selects found due at one reading run in deadline order. Break ties
- * in slot order as in lang/crt.c g_wake_due. A deadline is live only
- * until the instant that ANY case wins. */
-static struct task* earliest(void) {
-    struct task* first = NULL;
-    for (uint32_t i = 1; i <= tasks.high; ++i) {
-        struct task* t = task_at(i);
-        if (t->state == SELECT && t->deadline && (!first || t->deadline < first->deadline))
-            first = t;
-    }
-    return first;
 }
 
 /* Turns since the last look at the clock, while some task sleeps. A look
@@ -409,20 +430,17 @@ enum { CLOCK_EVERY = 64 };
 
 static void wake_due(int64_t now) {
     parked.unclocked = 0;
-    while (parked.sleepers) {
-        struct task* first = earliest();
-        cell_assert(first != NULL);
-        if (first->deadline > now)
-            break;
-        first->chosen = first->timer;
-        ready(first);
+    while (parked.deadlines && parked.deadlines->deadline <= now) {
+        struct task* t = parked.deadlines;
+        t->chosen = t->timer;
+        ready(t);
     }
 }
 
 /* Tasks that wake each other, or a stream of events, must yield to
  * deadlines. */
 static void look(void) {
-    if (parked.sleepers && ++parked.unclocked == CLOCK_EVERY)
+    if (parked.deadlines && ++parked.unclocked == CLOCK_EVERY)
         wake_due(app_monotime());
 }
 
@@ -657,7 +675,7 @@ bool app_canceled(void) {
 
 void app_yield(void) {
     notices();
-    if (parked.sleepers)
+    if (parked.deadlines)
         wake_due(app_monotime());
     ready(current);
     dispatch();
@@ -1073,7 +1091,7 @@ static struct task* forget(uint64_t sequence) {
  * task can run, they all sleep forever. Bedrock completes a send that it has
  * accepted, even after another task closed the end it was made on. */
 static bool awaited(void) {
-    if (demands.external || parked.sleepers || parked.watching.first)
+    if (demands.external || parked.deadlines || parked.watching.first)
         return true;
     for (uint32_t i = 0; i < pending.count; ++i)
         if (pending.item[i].sender && !channel_of(pending.item[i].sender->offers[0].h, TX))
@@ -1714,7 +1732,7 @@ static void push_pull(struct channel* ch, uint32_t flags) {
  * waiters, which lets Bedrock hand the CPU to the peer it wakes. Returns
  * the time, or 0 if no task has a deadline. */
 static int64_t doze(void) {
-    uint64_t until = parked.sleepers ? (uint64_t)earliest()->deadline : 0;
+    uint64_t until = parked.deadlines ? (uint64_t)parked.deadlines->deadline : 0;
     int64_t  now = 0;
     cell_stack_offer_free();
     uint32_t slot = enqueue(SYS_OP_WAIT, 0, until, 0, 0);
@@ -2440,8 +2458,10 @@ static int64_t choose(void) {
          * in source order while the evaluated offers are still live. */
         if (readiness != before)
             continue;
-        if (me->deadline)
-            ++parked.sleepers;
+        if (me->deadline) {
+            me->left = me->right = NULL;
+            parked.deadlines = merge(parked.deadlines, me);
+        }
         me->state = SELECT;
         ++parked.selecting;
         join();
