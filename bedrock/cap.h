@@ -331,13 +331,21 @@ struct message {
     uint8_t        small[16]; /* keep short messages off the full payload pages */
 };
 
+/* Where a Channel capability's ROOM is (bedrock/mailbox.c, "Room for a
+ * send"): a slot is in one list at a time. */
+enum room_state {
+    ROOM_NONE,
+    ROOM_WAITS, /* among the waiters at the peer's queue (struct queue) */
+    ROOM_OWED,  /* told of room: among its cell's slots whose ROOM is not on the CQ yet */
+};
+
 /* A slot of a cell's table. Free, generation 0, it is on the table's free
  * list, object naming the next free slot. In use, two words are the kind's
  * own: a Memory capability's mapping, a Space capability's REVISION
  * waiting for the cell (bedrock/mailbox.c, "REVISION events"), and a Channel
  * capability's receiver index for RECV, with a separate return claim
- * for a loan. A Channel capability with SEND that waits for
- * room has its place among the waiters in the word after those two. */
+ * for a loan. A Channel capability with SEND that waits for room, or is
+ * owed a ROOM, has its place in that list in those two and the word after. */
 struct cap {
     uint64_t generation; /* 0: the slot is free; else the generation in the handle */
     uint32_t object;     /* index into the object table; free: the next free slot, 0 for none */
@@ -345,21 +353,27 @@ struct cap {
     union {
         uint64_t mapped_ipa; /* Memory: where MEM_MAP put it in this cell, 0 if not yet */
         uint64_t revision;   /* Space: the generation of the REVISION waiting, 0 for none */
+        struct {             /* Channel, room set: the slot before it in its list, 0 for none */
+            uint32_t room_before_slot;
+            uint32_t room_before_cell; /* ROOM_WAITS: the cell whose table that is in */
+        };
     };
     union {
         uint32_t unmapped;      /* Memory: released outside the lock during its current op */
         uint32_t revision_next; /* Space: the slot whose REVISION waits after this one's; 0 */
-        uint32_t room_slot;     /* Channel, room set: the slot that waits after this one at */
-                                /* the peer's queue (struct queue), 0 for none */
+        uint32_t room_slot;     /* Channel, room set: the slot after it, 0 for none */
     };
-    uint32_t          room_cell; /* and the cell whose table that slot is in */
+    union {
+        uint32_t room_cell; /* ROOM_WAITS: the cell whose table the slot after it is in */
+        uint32_t room_at;   /* ROOM_OWED: when it came among the cell's notes */
+                            /* (struct cell, notes_made) */
+    };
     struct loan_claim claim;     /* borrower: where its handle returns on close */
     bool              dormant;   /* lender: reserved until return or abandonment */
     bool              charged;   /* Space: one object of the holder's share pays for it */
                                  /* (cap_charge); Bedrock's own installs pay nothing */
-    bool room;                   /* Channel with SEND: it waits for room at the peer's queue, */
-                                 /* one of its cell's pending sends, until the ROOM is noted */
-                                 /* or the slot leaves the table (bedrock/mailbox.c, waiter_add) */
+    uint8_t room;                /* Channel with SEND: an enum room_state, until the ROOM is on */
+                                 /* the CQ or the slot leaves the table */
     uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
                        /* of it in the table's records; 0 for every other slot */
 };

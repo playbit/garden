@@ -475,19 +475,12 @@ G_COLD enum g_dispatch g_bedrock_dispatch(int notices_only, struct g_chan* targe
             if (ch != (struct g_chan*)0) {
                 g_bedrock_resend(ch);
             } else if (endpoint == 0) {
-                /* One pending slot became available to the whole cell.
-                 * A retired handle's late ROOM can also name zero.
-                 * Either way only wake selects, never commit a send. */
-                for (uint32_t i = 1; i <= g_co_count; i++) {
-                    struct g_co* co = &g_cos[i];
-                    if (co->status != G_WAIT_SELECT)
-                        continue;
-                    for (uint32_t k = 0; k < co->nwait; k++) {
-                        if (co->w[k].seq == G_SEQ_ROOM) {
-                            g_fire((int32_t)(i * G_WAIT_MAX + k), -2);
-                            break;
-                        }
-                    }
+                /* The cell has a pending send fewer. Ordinary sends ask
+                 * for this at the limit, and are retried in each Channel's
+                 * order. */
+                for (uint32_t i = 1; i <= G_CHANNELS_MAX; i++) { /* Bound: the table */
+                    if (g_chans[i].live && g_chans[i].bedrock)
+                        g_bedrock_resend(&g_chans[i]);
                 }
             }
             continue;

@@ -261,13 +261,14 @@ sequenceDiagram
   any other, and that `WAIT` does not park ("A send and the `WAIT`"
   below). The wait is the handle's: it goes with the handle when that
   leaves the table, by a drop, a move, a loan or the cell's end, and no
-  event comes for it. An event already owed when the handle leaves, one
-  that waits for a place on the CQ, still comes and names no handle (0),
-  as a TAKEN does ("Who is told" below). No op takes a wait back: it
+  event comes for it, not even one that only waits for a place on the CQ.
+  No op takes a wait back: it
   stays until a wake or the handle leaves, whatever became of the sender.
-  A wait is one of the cell's pending sends until its event
-  is on the CQ. A request on a handle already waiting still returns
-  `SYS_E_AGAIN`. Per-handle ROOM, TAKEN and CLOSED notes are posted in the order
+  A wait takes no memory and none of the cell's pending sends. It is kept
+  in the handle's own slot, in the list of the queue and then, once told,
+  in a list of its cell until the event is on the CQ. So a cell has at
+  most one a handle. A request on a handle in either list returns
+  `SYS_E_AGAIN` and adds nothing. Per-handle ROOM, TAKEN and CLOSED events are posted in the order
   they arose. A byte-stream port uses the same list at its end of the
   Channel. It accepts a whole nonempty message into its byte ring or
   none. Any drain, even a partial write, wakes the list since a smaller
@@ -275,15 +276,14 @@ sequenceDiagram
   also wakes it. Clipboard and network device refusals stay `SYS_E_FULL`.
   The language's `send` asks and parks its coroutine until the send
   completes (lang.md 4).
-- **At the pending limit.** An ordinary send needing a new wait returns
-  `SYS_E_FULL`. With NOW and ROOM the result is `SYS_E_AGAIN`. Instead
-  of adding a waiter to that queue, Bedrock remembers one request for
-  the cell. After posting the queued notes, if a pending slot is free,
-  it posts a single ROOM with endpoint 0 and clears the request. A
-  completion on another Channel or a waiting handle leaving the table
-  can free the slot. No slot is reserved. G retries all blocking choices
-  waiting for ROOM on a zero endpoint. A late note for a retired handle
-  can cause the same harmless retry.
+- **At the pending limit.** A send that would be pending waits for room
+  instead, with the same `SYS_E_AGAIN`, and goes once its own queue has a
+  ready taker. Until then the sender keeps the value. A reader that only
+  polls is never such a taker, so for an ordinary send Bedrock also
+  remembers one request for the cell. After posting the queued notes, if a
+  pending slot is free, it posts a single ROOM with endpoint 0 and clears
+  the request. A completion or a withdrawal frees the slot. None is
+  reserved. G retries every blocked send and choice on a zero endpoint.
 
 ```mermaid
 sequenceDiagram
@@ -292,7 +292,7 @@ sequenceDiagram
   participant B as cell B (RECV on E, counted)
   Note over S: E's queue holds 16 messages
   A->>S: MSG_SEND on F with SYS_MSG_ROOM
-  S-->>A: SYS_E_AGAIN#59; A's handle waits at E's queue, one of A's pending sends
+  S-->>A: SYS_E_AGAIN#59; A's handle waits at E's queue
   A->>S: WAIT
   B->>S: MSG_RECV on E, 1 credit
   S->>B: the oldest message into B's CQ
@@ -375,15 +375,11 @@ sequenceDiagram
 
 - **A pending send is bounded.** A cell has `SYS_SENDS_PENDING_MAX`
   slots. A pending send holds one until withdrawal or until its TAKEN
-  or CLOSED reaches the CQ. Count each active per-handle wait and each unposted per-handle
-  ROOM separately. For example, two deferred ROOM notes and a new wait
-  on the same handle occupy three slots. The cell-wide retry costs no
-  slot. At the limit, an ordinary send needing a slot returns `SYS_E_FULL`.
-  The limit of 128 matches the language's coroutine table. A pending
-  `sendraw` counts even after the call returns. A handle's wait for
-  room can keep its slot after the waiting coroutine is canceled. One blocking `select` can ask on several handles.
-  A losing case's wait can outlive the choice, but has no value or
-  handles to send.
+  or CLOSED reaches the CQ. A wait for room holds none. At the limit, an
+  ordinary send without `SYS_MSG_ROOM` returns `SYS_E_FULL` and one with
+  it waits. A pending `sendraw` counts even after the call returns. One
+  blocking `select` can ask on several handles. A losing case's wait can
+  outlive the choice, but has no value or handles to send.
 - **Who is told.** TAKEN and CLOSED for a sender name the sender's handle
   and the message's seq, so a runtime that parks a coroutine on a pending
   send finds it by the seq. The handle is the one the send named while it
@@ -1014,9 +1010,10 @@ flowchart TB
   offer E's queue in cursor order until it is empty or none can take
   (section 4). Draining a closed queue schedules every remaining credited
   receiver for delivery, including when a later doorbell takes the last
-  message. A cell's TAKEN, CLOSED and ROOM notes
+  message. A cell's TAKEN and CLOSED notes
   wait in a ring of `SYS_SENDS_PENDING_MAX` in `struct cell`,
-  bounded by the pending count they come from; the CLOSED of a credited
+  bounded by the pending count they come from, and its ROOMs in a list
+  through its table's slots; the CLOSED of a credited
   receiver needs no note, since the endpoint's state (closed, empty, a
   credit) is the event until delivery emits it. The walk of the cell's
   records at a doorbell is measured (section 10, and
@@ -1243,8 +1240,9 @@ Decision 5 tracks the change to receiving.
     a stop is a flag and a kick, so no cell's end runs inside another's
     (section 8).
 12. **TAKEN is 6 and CLOSED 7**, after REVISION's 5 (section 7).
-13. **`SYS_SENDS_PENDING_MAX` is 128**, the language's coroutine table
-    (section 3).
+13. **`SYS_SENDS_PENDING_MAX` is 128**, eight full Channels. It bounds
+    what Bedrock keeps for a cell's sends, not how many coroutines can wait
+    to send (section 3).
 14. **A full queue is a refusal, and a sender may ask to be told of
     room.** Bedrock keeps nothing of a refused send but which handles wait,
     and tells all of them to retry on room or close. One told

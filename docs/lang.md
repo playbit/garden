@@ -1950,10 +1950,11 @@ discards the queued values and releases their attachments too.
   and the cell’s parked senders send in the order they parked. A sender
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to prepare a channel or its capability,
-  a disallowed handle transfer, an empty payload to a port, a full
-  clipboard or network device, or a send that needs a new pending slot when the cell has used
-  all 128. A full byte-stream port supports the same wait for room.
-  A pending `sendraw` counts even after it returns. A request for a
+  a disallowed handle transfer, an empty payload to a port, or a full
+  clipboard or network device. A full byte-stream port supports the same wait for room.
+  Bedrock holds at most 128 sends of a cell that no one has taken, a
+  `sendraw` among them even after it returns. Past that a `send` waits for
+  room too, and goes when its own reader is ready. A request for a
   room notification can outlive a canceled coroutine. It holds no value.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send

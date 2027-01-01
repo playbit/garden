@@ -322,7 +322,7 @@ void cap_drop(struct cap_table* t, struct cap* c) {
         bug("cap_drop of a slot whose charge was not given back"); /* cap_uncharge first */
     }
     if (c->room) {
-        bug("cap_drop of a slot that waits for room"); /* bedrock/mailbox.c, waiter_forget, first */
+        bug("cap_drop of a slot in a list for room"); /* bedrock/mailbox.c, waiter_forget, first */
     }
     /* The next allocation of this slot gets the table's next generation.
      * The builtin, which the compiler writes inline, since Bedrock is built

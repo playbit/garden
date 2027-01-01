@@ -724,6 +724,7 @@ static void note_push(struct message* m, uint32_t kind) {
     }
     struct cell_note* n = &k->notes[(k->note_head + k->note_count) % SYS_SENDS_PENDING_MAX];
     n->kind = kind;
+    n->at = k->notes_made++;
     n->handle = m->sender_handle;
     n->seq = m->seq;
     k->note_count++;
@@ -737,77 +738,112 @@ static void note_push(struct message* m, uint32_t kind) {
  * One list suffices: every wake is advice to try the send again.
  * A take that frees a slot can wake a NOW sender too early. Nothing
  * is held for the sender meanwhile, no message, capability or place
- * in the queue. A waiter is one of its cell's
- * pending sends, so the notes it turns into have their room in the ring
- * (struct cell, notes), and a slot waits once however many of its sends
- * ask. */
+ * in the queue. Once told, the slot is owed its ROOM until that is on the
+ * CQ, in a list of its cell's. Both lists lead through the slots, so a wait
+ * takes no memory and none of the cell's pending sends, and there are never
+ * more than the cell has handles. A slot is in one of them at a time,
+ * however many of its sends ask. Both lead back as well: a cell can have
+ * thousands of waiters at one queue, and each that leaves does so at once. */
 
-/* The slot at a place in a queue's list: one of k's that waits. */
-static struct cap* waiter_at(struct cell* k, uint32_t slot) {
+/* The slot at a place in such a list: one of k's in that state. */
+static struct cap* room_at(struct cell* k, uint32_t slot, enum room_state state) {
     struct cap* w = &k->caps.slots[slot];
-    if (slot == 0 || slot >= k->caps.top || w->generation == 0 || !w->room) {
-        bedrock_die("bug: a queue's list of waiters names a slot that does not wait for room");
+    if (slot == 0 || slot >= k->caps.top || w->generation == 0 || w->room != state) {
+        bedrock_die("bug: a list for room names a slot that is not in it");
     }
     return w;
 }
 
-/* c's send through ep could not proceed and asked to be told:
- * the slot waits, after those that came before, unless it waits already.
- * At the pending limit NOW callers share one retry when a slot frees.
- * An ordinary send can report the refusal to its caller. */
-static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q, bool now) {
+/* A send through ep could not proceed and asked to be told: the slot
+ * waits, after those that came before. It does already if an earlier send
+ * asked, and one that is owed a ROOM hears it after this refusal. */
+static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
     uint32_t peer = object_at(ep->object)->peer;
     /* A byte stream uses the list here, but its buffer is the port ring. */
     if (q->count < object_at(peer)->depth && port_of_endpoint(peer) == PORT_COUNT) {
         bedrock_die("bug: a slot waits for room at a queue that has some");
     }
-    if (ep->room) {
-        return SYS_E_AGAIN;
-    }
-    if (c->pending == SYS_SENDS_PENDING_MAX) {
-        if (!now)
-            return SYS_E_FULL;
-        c->needs_send_slot = true;
+    if (ep->room != ROOM_NONE) {
         return SYS_E_AGAIN;
     }
     uint32_t slot = (uint32_t)(ep - c->caps.slots);
-    ep->room = true;
+    ep->room = ROOM_WAITS;
     ep->room_cell = 0;
     ep->room_slot = 0;
+    ep->room_before_cell = q->room_last_cell;
+    ep->room_before_slot = q->room_last_slot;
     if (q->room_slot == 0) {
         q->room_cell = c->index;
         q->room_slot = slot;
     } else {
-        struct cap* last = waiter_at(bedrock_cell(q->room_last_cell), q->room_last_slot);
+        struct cap* last = room_at(
+            bedrock_cell(q->room_last_cell), q->room_last_slot, ROOM_WAITS);
         last->room_cell = c->index;
         last->room_slot = slot;
     }
     q->room_last_cell = c->index;
     q->room_last_slot = slot;
-    c->pending++;
     return SYS_E_AGAIN;
 }
 
-/* k is owed the ROOM its slot waited for, which named handle: a note
- * among its TAKEN and CLOSED, in the order they arose, and one of its
- * pending sends until it is on the CQ (deliver_note). A cell that has
- * ended is owed no event (cell_finish): its slots are about to go, and
- * what its end delivers to others may take from the queue first. */
-static void waiter_note(struct cell* k, uint64_t handle) {
-    if (k->pending == 0) {
-        bedrock_die("bug: a slot waited for room in a cell with no send pending");
+/* The slot w of k leaves the list it is in. */
+static void waiter_unlink(struct cell* k, struct cap* w) {
+    if (w->room == ROOM_OWED) {
+        if (w->room_before_slot != 0) {
+            room_at(k, w->room_before_slot, ROOM_OWED)->room_slot = w->room_slot;
+        } else {
+            k->owed_first = w->room_slot;
+        }
+        if (w->room_slot != 0) {
+            room_at(k, w->room_slot, ROOM_OWED)->room_before_slot = w->room_before_slot;
+        } else {
+            k->owed_last = w->room_before_slot;
+        }
+    } else {
+        struct queue* q = object_queue(object_at(w->object)->peer);
+        if (w->room_before_slot != 0) {
+            struct cap* before = room_at(
+                bedrock_cell(w->room_before_cell), w->room_before_slot, ROOM_WAITS);
+            before->room_cell = w->room_cell;
+            before->room_slot = w->room_slot;
+        } else {
+            q->room_cell = w->room_cell;
+            q->room_slot = w->room_slot;
+        }
+        if (w->room_slot != 0) {
+            struct cap* after = room_at(bedrock_cell(w->room_cell), w->room_slot, ROOM_WAITS);
+            after->room_before_cell = w->room_before_cell;
+            after->room_before_slot = w->room_before_slot;
+        } else {
+            q->room_last_cell = w->room_before_cell;
+            q->room_last_slot = w->room_before_slot;
+        }
     }
+    w->room = ROOM_NONE;
+    w->room_cell = 0;
+    w->room_slot = 0;
+    w->room_before_cell = 0;
+    w->room_before_slot = 0;
+}
+
+/* k is owed the ROOM its slot w waited for, after the TAKENs, CLOSEDs and
+ * ROOMs that arose before (deliver_note). A cell that has ended is owed no
+ * event (cell_finish): its slots are about to go, and what its end delivers
+ * to others may take from the queue first. */
+static void waiter_owe(struct cell* k, struct cap* w) {
     if (k->state != CELL_RUNNABLE && k->state != CELL_WAITING) {
         return;
     }
-    if (k->note_count == SYS_SENDS_PENDING_MAX) {
-        bedrock_die("bug: a cell owed more notes than it has sends pending");
+    uint32_t slot = (uint32_t)(w - k->caps.slots);
+    w->room = ROOM_OWED;
+    w->room_at = k->notes_made++;
+    w->room_before_slot = k->owed_last;
+    if (k->owed_last != 0) {
+        room_at(k, k->owed_last, ROOM_OWED)->room_slot = slot;
+    } else {
+        k->owed_first = slot;
     }
-    struct cell_note* n = &k->notes[(k->note_head + k->note_count) % SYS_SENDS_PENDING_MAX];
-    n->kind = SYS_EVENT_ROOM;
-    n->handle = handle;
-    n->seq = 0;
-    k->note_count++;
+    k->owed_last = slot;
     deliver_and_wake(k);
 }
 
@@ -817,7 +853,8 @@ static void waiter_note(struct cell* k, uint64_t handle) {
  * more: one told alone that did not send would leave the rest waiting
  * beside a free slot. Each waiter leaves the list before its cell is
  * told, so the list is whole at every delivery. Bound: the capabilities
- * with SEND on the peer, one waiter each at most. */
+ * with SEND on the peer, one waiter each at most. Each was added by a send
+ * of its cell's, which this takes no longer than. */
 void cell_tell_room(uint32_t e) {
     struct queue* q = object_queue(e);
     uint32_t      senders = object_at(object_at(e)->peer)->senders;
@@ -826,62 +863,17 @@ void cell_tell_room(uint32_t e) {
             bedrock_die("bug: more slots wait for room at a queue than hold SEND on its peer");
         }
         struct cell* k = bedrock_cell(q->room_cell);
-        struct cap*  w = waiter_at(k, q->room_slot);
-        q->room_cell = w->room_cell;
-        q->room_slot = w->room_slot;
-        w->room = false;
-        w->room_cell = 0;
-        w->room_slot = 0;
-        waiter_note(k, (uint64_t)cap_handle(&k->caps, w));
+        struct cap*  w = room_at(k, q->room_slot, ROOM_WAITS);
+        waiter_unlink(k, w);
+        waiter_owe(k, w);
     }
-    q->room_cell = 0;
-    q->room_last_cell = 0;
-    q->room_last_slot = 0;
 }
 
-/* The slot k leaves c's table while it waits for room: it leaves the list
- * of its peer's queue, and c's pending sends, and no ROOM comes for it.
- * Bound: the list, as cell_tell_room's. */
+/* The slot k leaves c's table: no ROOM comes for it. */
 static void waiter_forget(struct cell* c, struct cap* k) {
-    if (!k->room) {
-        return;
+    if (k->room != ROOM_NONE) {
+        waiter_unlink(c, k);
     }
-    struct object* sending = object_at(k->object);
-    struct queue*  q = object_queue(sending->peer);
-    uint32_t       slot = (uint32_t)(k - c->caps.slots);
-    struct cap*    before = NULL;
-    uint32_t       before_cell = 0;
-    uint32_t       before_slot = 0;
-    uint32_t       cell = q->room_cell;
-    uint32_t       at = q->room_slot;
-    for (uint32_t n = 0; cell != c->index || at != slot; n++) {
-        if (at == 0 || n == sending->senders) {
-            bedrock_die("bug: a slot that waits for room is on no list of its peer's queue");
-        }
-        before = waiter_at(bedrock_cell(cell), at);
-        before_cell = cell;
-        before_slot = at;
-        cell = before->room_cell;
-        at = before->room_slot;
-    }
-    if (before == NULL) {
-        q->room_cell = k->room_cell;
-        q->room_slot = k->room_slot;
-    } else {
-        before->room_cell = k->room_cell;
-        before->room_slot = k->room_slot;
-    }
-    if (k->room_slot == 0) { /* it was the last: the one before it is, or none */
-        q->room_last_cell = before_cell;
-        q->room_last_slot = before_slot;
-    }
-    k->room = false;
-    k->room_cell = 0;
-    k->room_slot = 0;
-    if (c->pending == 0) {
-        bedrock_die("bug: a slot waited for room in a cell with no send pending");
-    }
-    c->pending--;
 }
 
 /* A device accepted, or discarded on disconnect, the oldest pending
@@ -1108,12 +1100,22 @@ static int deliver_own(struct cell* c, struct sys_event* e) {
     return 0;
 }
 
-/* Posting the oldest TAKEN, CLOSED or per-handle ROOM releases one
- * pending slot. The cell-wide retry below uses none (docs/mailbox.md 3). */
+/* The oldest of the TAKENs, CLOSEDs and ROOMs the cell is owed. Posting a
+ * TAKEN or CLOSED releases one pending send, and after all of them comes
+ * the cell-wide retry for those who wait for that (docs/mailbox.md 3). */
 static int deliver_note(struct cell* c, struct sys_event* e) {
+    struct cap* w = c->owed_first != 0 ? room_at(c, c->owed_first, ROOM_OWED) : NULL;
+    if (w != NULL
+        && (c->note_count == 0
+            || (int32_t)(w->room_at - c->notes[c->note_head % SYS_SENDS_PENDING_MAX].at) < 0))
+    {
+        uint64_t handle = (uint64_t)cap_handle(&c->caps, w);
+        waiter_unlink(c, w);
+        event_header(e, handle, SYS_EVENT_ROOM, 0, sizeof(uint64_t));
+        memset(e->payload, 0, sizeof(uint64_t));
+        return 1;
+    }
     if (c->note_count == 0) {
-        /* Posting a note or retiring a waiting handle frees a slot.
-         * No endpoint or slot was held for this retry. */
         if (!c->needs_send_slot || c->pending == SYS_SENDS_PENDING_MAX)
             return 0;
         c->needs_send_slot = false;
@@ -1799,7 +1801,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
         }
         int64_t result = port_send(port, payload, s->c);
         if (result == SYS_E_FULL && (s->flags & SYS_MSG_ROOM))
-            return waiter_add(c, ep, object_queue(peer), s->flags == flags);
+            return waiter_add(c, ep, object_queue(peer));
         return result;
     }
     struct object* o = object_at(peer);
@@ -1810,7 +1812,7 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     struct message* m = queue_push(
         q, payload, s->c, caps, (uint32_t)n, c->index, c->incarnation, s->a);
     if (m == NULL) {
-        return (s->flags & SYS_MSG_ROOM) ? waiter_add(c, ep, q, s->flags == flags) : SYS_E_FULL;
+        return (s->flags & SYS_MSG_ROOM) ? waiter_add(c, ep, q) : SYS_E_FULL;
     }
     uint64_t seq = m->seq;
     uint32_t cost = offer_paid(c, m, sent, caps, n, peer);
@@ -1818,14 +1820,22 @@ int64_t op_msg_send(struct cell* c, const struct sys_slot* s) {
     if (q->count != 0 && queue_at(q, q->count - 1)->seq == seq && q->count - 1 >= o->depth) {
         /* Still queued, past the buffer: pending, unless the sender asked
          * for now or has too many pending already, in which case the
-         * message leaves the tail and the handles stay where they are. */
+         * message leaves the tail and the handles stay where they are. At
+         * that limit an ordinary send can go once it has a taker or the
+         * cell has a pending send fewer, and is told of either. */
         if ((s->flags & SYS_MSG_NOW) != 0 || c->pending == SYS_SENDS_PENDING_MAX) {
             if (refused_in_send.count != 0) {
                 bedrock_die("bug: a message still queued had a take refused");
             }
             queue_pop_last(q);
             share_repay(cell_share(c), cost);
-            return s->flags == flags ? waiter_add(c, ep, q, true) : SYS_E_FULL;
+            if ((s->flags & SYS_MSG_ROOM) == 0) {
+                return SYS_E_FULL;
+            }
+            if ((s->flags & SYS_MSG_NOW) == 0) {
+                c->needs_send_slot = true;
+            }
+            return waiter_add(c, ep, q);
         }
         result = mailbox_pending(c, peer, m, offer);
     }
