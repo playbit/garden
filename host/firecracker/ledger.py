@@ -17,6 +17,7 @@ LAUNCHES_MAX = 1024  # of one allocation. An INSPECT names them all.
 # As many at once. Each watch has a connection to run.py, which takes 32 with
 # the clients' 8 streams and this service's own questions.
 WATCHES_MAX = 16
+JOINS_MAX = 1024  # requests that got one allocation. Each stays for good, and the daily limit is on allocations.
 DAY = 86_400_000  # the last 24 hours. A calendar day would let twice the limit through around midnight.
 LISTED = 64  # allocations in one LIST. What runs is among them: limits keep that far below.
 SCHEMA = """
@@ -42,6 +43,7 @@ CREATE TABLE IF NOT EXISTS requests (
     size TEXT NOT NULL, system TEXT NOT NULL, seconds INTEGER NOT NULL,
     allocation BLOB NOT NULL REFERENCES allocations,
     PRIMARY KEY (account, request)) STRICT;
+CREATE INDEX IF NOT EXISTS joined ON requests (allocation);
 CREATE TABLE IF NOT EXISTS launches (
     allocation BLOB NOT NULL REFERENCES allocations, request BLOB NOT NULL,
     boot BLOB NOT NULL, start BLOB NOT NULL,
@@ -102,6 +104,8 @@ class Ledger:
             if named and (row := self.holder(account, system)):
                 if row["state"] not in (BOOTING, READY):
                     return WAIT, None, False
+                if self.one("SELECT count(*) FROM requests WHERE allocation = ?", row["id"])[0] >= JOINS_MAX:
+                    return E_LIMIT, None, False
                 ask(row["id"])
                 return OK, row, False
             # What is not freed counts, also when it no longer serves.
