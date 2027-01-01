@@ -449,7 +449,7 @@ it, which would be cheaper.
 | Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
 | Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
 | Fix first | An empty program needs 184 MiB and not 104, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
-| Leave | The framed capture and its 20 MiB, until project reads replace it |
+| Leave | The framed capture and its 40 MiB, until project reads replace it |
 
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
@@ -466,9 +466,9 @@ it, renaming a function and asking who calls it keep working on a 2 GiB
 machine. The tree is never too large because of the code in its functions.
 
 [Loading on demand](source-build.md#load-namespaces-on-demand) lets one
-program run from a tree of any size. Some operations must still visit every
-file: an import, an edit, `find --refs`, a merge, a whole check. Today each
-of them [holds the whole tree at once](source.md#a-write-is-an-import) as
+program run from a tree of any size, and [a prototype does it](#g-preparation-measured).
+Some operations must still visit every file: an import, an edit,
+`find --refs`, a merge, a whole check. Today each of them [holds the whole tree at once](source.md#a-write-is-an-import) as
 tokens and syntax, which is what the [tree limits](source.md#4-the-graph)
 bound.
 
@@ -525,19 +525,31 @@ Finding the unresolved words scans the stored text a definition at a time.
 Add no index until that scan is measured and too slow. The table is made
 from the store on each operation and can be dropped at any time.
 
+**Records alone do not prove a tree.** A prototype that built programs from
+them [accepted some that leave out a name their tree defines](measurements/stored-names.md),
+and an older definition kept as text only records no references. So the first
+use of a tree that this Source did not write itself binds every text once,
+a file at a time, and compares the references it finds with the records.
+Step 2 takes that prototype's cases for its acceptance. Named builds keep
+their whole read until the G front end can look names up in a stored tree, as
+[decided there](#measuring-namespace-loading).
+
 **Other whole-tree operations.** `find --refs` reads the table, then the
 text of each match. A merge compares two sides and a base by name and
-hash, and parses only what it changes. A whole check takes one program at
+hash, and parses only what it changes. A review holds three whole readings
+beside the graph's own today. It is the first to run out of memory in 2 GiB,
+[by estimate](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree)
+once Garden's tree has a quarter more G. A whole check takes one program at
 a time through the verified closure, then each definition no program
 reaches. Keep [what it verifies](source.md#structural-commits).
 
 **What still bounds a tree.** The names it declares and their signatures
 stay in memory. On 2026-12-31 `src/` had 16,929 of the 65,536 names a unit
-can hold and 720 namespaces, and gained about 560 definitions a day. With
-their constructors, names run out in the second half of March 2027. Raise both limits in
-step 1, as far as the memory of a 2 GiB machine allows. A name costs an entry
-in a few tables and no syntax. A file still has to fit beside the
-declarations.
+can hold and 720 of 2,047 namespaces, and gained about 560 definitions a
+day. With their constructors, names run out in the second half of March
+2027. Raise both limits in step 1, as far as the memory of a 2 GiB machine
+allows. A name costs an entry in a few tables and no syntax. A file still
+has to fit beside the declarations.
 
 | Step | Done when |
 |---|---|
@@ -552,8 +564,9 @@ each step, with their peak memory, on `src/` and on the four copies. An
 import parses every file twice. Accept that cost if the time an edit takes
 goes down.
 
-Share the first pass with [loading on demand](#measuring-namespace-loading).
-Both need a file's declarations without its bodies. The
+Share the first pass with [loading on demand](#g-preparation-measured) where
+it fits. That prototype keeps each file it reads whole, bodies included, which
+is 603,949 tokens for Home and all 1.7 million for a batch. The
 [G reader](source-build.md#preparing-source-in-g) holds the whole tree too,
 so the build outside Garden needs step 1 as well.
 
