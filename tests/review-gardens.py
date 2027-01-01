@@ -39,7 +39,7 @@ class Garden:
         ports = [f"agent={path}.a"] + ([f"peer={path}.p"] if linked else [])
         with self.log.open("wb") as out:
             self.vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio", line,
-                                        "4096", "4", f"share={ROOT}", f"disk={self.disk}", *ports],
+                                        "2048", "4", f"share={ROOT}", f"disk={self.disk}", *ports],
                                        cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
         until = time.monotonic() + 15
         while linked and self.sock is None:

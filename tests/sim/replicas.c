@@ -845,18 +845,6 @@ static bool same_text(const char* a, size_t n, const char* b, size_t m) {
     return shown_in(a, n, b, m) && shown_in(b, m, a, n);
 }
 
-/* The same for all that two devices show, a branch at a time. */
-static bool same_shown(const char* a, const char* b) {
-    while (a && b) {
-        const char *x = strstr(a + 1, "\n@"), *y = strstr(b + 1, "\n@");
-        if (!same_text(a, x ? (size_t)(x - a) : strlen(a), b, y ? (size_t)(y - b) : strlen(b)))
-            return false;
-        a = x;
-        b = y;
-    }
-    return !a && !b;
-}
-
 /* A revision holds one state of the files for good, on every device and
  * after every restart and collection. A file whose body the device gave up
  * while nothing named it opens Unavailable when another device's record
@@ -1141,14 +1129,84 @@ static void check_rest(
     }
 }
 
+static void digest_of(const struct revision* v, uint8_t out[32]);
+
+/* The device opens this save with all that it follows. The answer is 4 if
+ * other open sessions leave no room for it. */
+static bool look_at(struct replica* r, int save) {
+    struct revision one = { .len = 32 };
+    memcpy(one.bytes, "GRDNREV2", 8);
+    memcpy(one.bytes + 8, saves[save].stamp, 24);
+    struct command c = { .op = 21, .len = 32 };
+    digest_of(&one, c.data);
+    if (!ask(r, c))
+        fail("fault: a look met a planned cut");
+    return r->d->answer[0] == 'r' && !memmem(r->d->answer, r->d->answer_size, " unread ", 8);
+}
+
+/* Can it? If there is no room, its sessions close. */
+static bool opens(struct replica* r, int save) {
+    const int64_t room = r->room;
+    bool          can = look_at(r, save);
+    if (status_of(r) == 4 && room < files_most) {
+        if (!close_sessions(r) || !show(r))
+            fail("fault: a look met a planned cut");
+        can = look_at(r, save);
+    }
+    if (r->room != room && r->d->answer[0] == 'r'
+        && rows_most(r, r->d->answer, r->d->answer_size) <= room)
+        fail(
+            "wrong answer: device %d had room for %lld files and did not open %s",
+            (int)(r - replica),
+            (long long)room,
+            save_name(save));
+    return can;
+}
+
+/* Two devices offer the same late saves of a branch, unless one can't open
+ * a save that the other offers. */
+static bool same_late(struct replica* r, struct replica* o, int64_t after) {
+    struct replica* by[2] = { r, o };
+    struct revision late[2];
+    struct set      covers;
+    if (next_late(r->shown, after, &late[0], &covers)
+        != next_late(o->shown, after, &late[1], &covers))
+        return false;
+    if (late[0].len == late[1].len && !memcmp(late[0].bytes, late[1].bytes, late[0].len))
+        return true;
+    for (int i = 0; i < 2; i++)
+        for (uint32_t at = 8; at < late[i].len; at += 24)
+            if (!look_at(by[1 - i], save_find(late[i].bytes + at)))
+                return true;
+    return false;
+}
+
+/* The same for all that two devices show, a branch at a time. */
+static bool same_shown(struct replica* r, struct replica* o) {
+    const char *a = strchr(r->shown, '\n'), *b = strchr(o->shown, '\n');
+    int64_t     after = 0;
+    while (a && b) {
+        const char *x = strstr(a + 1, "\n@"), *y = strstr(b + 1, "\n@");
+        if (!strncmp(a, "\n@late ", 7) && !strncmp(b, "\n@late ", 7)) {
+            if (atoll(a + 7) != atoll(b + 7) || !same_late(r, o, after))
+                return false;
+            after = atoll(a + 7);
+        } else if (!same_text(
+                       a, x ? (size_t)(x - a) : strlen(a), b, y ? (size_t)(y - b) : strlen(b)))
+            return false;
+        a = x;
+        b = y;
+    }
+    return !a && !b;
+}
+
 /* Devices that hold the same records show the same. */
-static void check_same(const struct replica* r) {
+static void check_same(struct replica* r) {
     for (int i = 0; i < DEVICES; i++) {
-        const struct replica* o = &replica[i];
+        struct replica* o = &replica[i];
         if (o == r || !o->shown || !set_equal(&o->have, &r->have))
             continue;
-        const char *a = strchr(r->shown, '\n'), *b = strchr(o->shown, '\n');
-        if (!same_shown(a, b))
+        if (!same_shown(r, o))
             fail(
                 "diverged: devices %d and %d hold the same records and show\n%sand\n%s",
                 (int)(r - replica),
@@ -2785,32 +2843,75 @@ static bool act(struct replica* r, const struct op* o, int64_t* number) {
     return ask(r, c);
 }
 
+/* Does this save need another place, now that the branch is closed? Not if a
+ * closer saw it there, if an open branch here has it, or if somebody took it to
+ * another branch than the one it was saved on. */
+static bool missed(const struct replica* r, int64_t id, int save) {
+    if (!saves[save].branch || !set_has(&r->have, save))
+        return false;
+    for (int i = 0; i < branch_count; i++) {
+        const struct branch* b = &branches[i];
+        size_t               size = 0;
+        const char*          s = section(r->shown, b->id, &size);
+        struct set           now = covers_of(s, size);
+        if (b->id == id
+                ? set_has(&b->let_go, save)
+                : set_has(&now, save) || (b->id != saves[save].branch && set_has(&b->covers, save)))
+            return false;
+    }
+    return true;
+}
+
+/* Did this save come to the branch from another one, with a save made there
+ * that the device can't open? That one still hides it. */
+static bool carried(struct replica* r, int64_t id, int save, const struct set* covers) {
+    if (saves[save].branch == id)
+        return false;
+    for (int i = 0; i < save_count; i++)
+        if (i != save && saves[i].branch == saves[save].branch && set_has(covers, i)
+            && !look_at(r, i))
+            return true;
+    return false;
+}
+
+/* Does nobody miss this save, by what the device has heard? The closers saw it
+ * on the branch, or it was saved there and somebody took it to another one. A
+ * publication on the branch can make it late again. */
+static bool settled(const struct replica* r, int64_t id, int save) {
+    const struct branch* b = branch_of(id);
+    int                  assigned = 0; /* the branch's first revision, and publications */
+    bool                 all = saves[save].branch == id, taken = false;
+    for (int i = 0; i < save_count; i++)
+        assigned += !saves[i].branch && saves[i].file == id && !set_has(&b->closes, i);
+    for (int i = 0; i < DEVICES; i++)
+        all &= set_within(&replica[i].have, &r->have);
+    for (int i = 0; i < branch_count; i++)
+        taken |= branches[i].id != id && set_has(&branches[i].covers, save);
+    return assigned < 2
+        && ((set_within(&b->closes, &r->have) && set_has(&b->let_go, save)) || (all && taken));
+}
+
 /* A device that could open a late save with all it follows still can while
- * the save is late, however full its disk. */
+ * the save is late, however full its disk. One that it can't open is offered
+ * once it can open none, so a save that is not offered counts until it is on a
+ * branch or somebody closed one that had it. */
 static void keep_late(struct replica* r) {
-    struct set      whole = { 0 }, covers;
+    struct set      whole = { 0 }, seen = { 0 }, covers;
     struct revision late;
-    for (int64_t id = 0; (id = next_late(r->shown, id, &late, &covers)) != 0;)
+    for (int64_t id = 0; (id = next_late(r->shown, id, &late, &covers)) != 0;) {
+        int good = -1, bad = -1;
         for (uint32_t at = 8; at < late.len; at += 24) {
-            struct revision one = { .len = 32 };
-            memcpy(one.bytes, late.bytes, 8);
-            memcpy(one.bytes + 8, late.bytes + at, 24);
-            struct command c = { .op = 21, .len = 32 };
-            digest_of(&one, c.data);
-            const int64_t room = r->room;
-            if (!ask(r, c)
-                || (status_of(r) == 4 && room < files_most
-                    && (!close_sessions(r) || !show(r) || !ask(r, c))))
-                fail("fault: a look met a planned cut");
-            int save = save_find(one.bytes + 8);
-            if (r->room != room && r->d->answer[0] == 'r'
-                && rows_most(r, r->d->answer, r->d->answer_size) <= room)
+            int  save = save_find(late.bytes + at);
+            bool can = opens(r, save);
+            *(can ? &good : &bad) = save;
+            if (settled(r, id, save))
                 fail(
-                    "wrong answer: device %d had room for %lld files and did not open %s",
+                    "not late: device %d offers %s of branch %lld, which nobody misses",
                     (int)(r - replica),
-                    (long long)room,
-                    save_name(save));
-            if (r->d->answer[0] == 'r' && !memmem(r->d->answer, r->d->answer_size, " unread ", 8))
+                    save_name(save),
+                    (long long)id);
+            set_add(&seen, save);
+            if (can)
                 set_add(&whole, save);
             else if (set_has(&r->whole, save))
                 fail(
@@ -2818,7 +2919,35 @@ static void keep_late(struct replica* r) {
                     (int)(r - replica),
                     save_name(save));
         }
-    r->whole = whole;
+        if (good >= 0 && bad >= 0)
+            fail(
+                "blocked late work: device %d offers %s of branch %lld, which it can open, "
+                "together with %s, which it can't",
+                (int)(r - replica),
+                save_name(good),
+                (long long)id,
+                save_name(bad));
+        for (int i = 0; bad >= 0 && i < save_count; i++)
+            if ((set_has(&covers, i) || saves[i].branch == id) && missed(r, id, i)
+                && !carried(r, id, i, &covers) && look_at(r, i))
+                fail(
+                    "hidden late work: device %d can open %s, which is late on branch %lld, and "
+                    "offers %s, which it can't",
+                    (int)(r - replica),
+                    save_name(i),
+                    (long long)id,
+                    save_name(bad));
+    }
+    if (set_any(&r->whole))
+        for (int i = 0; i < branch_count; i++) {
+            size_t      size = 0;
+            const char* s = section(r->shown, branches[i].id, &size);
+            covers = covers_of(s, size);
+            set_join(&seen, &covers);
+            set_join(&seen, &branches[i].let_go);
+        }
+    for (int i = 0; i < SETS; i++)
+        r->whole.bits[i] = whole.bits[i] | (r->whole.bits[i] & ~seen.bits[i]);
 }
 
 static void perform(struct replica* r, const struct op* o) {
@@ -3022,7 +3151,7 @@ struct maker {
     int      count;
     uint32_t weight[KINDS], sum, branch_max, path_max;
     /* What a person does next, one after another, with other things in between. */
-    struct op plan[12];
+    struct op plan[12]; /* the longest is plan_close with all its steps */
     int       planned;
 };
 
@@ -3126,10 +3255,13 @@ static void plan_close(struct maker* m, int32_t dev, int32_t branch, int step) {
         m->planned = sizeof last / sizeof *last;
         return;
     }
-    if (late)
-        m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
     if (both)
         m->plan[m->planned++] = (struct op){ SYNC, third, { dev, (int32_t)roll(900) } };
+    if (both && roll(2)) /* only one of them follows a file that the sweep gives back */
+        m->plan[m->planned++] =
+            (struct op){ SAVE, dev, { branch, (int32_t)roll(m->path_max), 2 * step + 59 } };
+    if (late)
+        m->plan[m->planned++] = (struct op){ SYNC, other, { dev, (int32_t)roll(900) } };
     if (roll(3) == 0) /* it stays open here meanwhile */
         m->plan[m->planned++] = (struct op){ HOLD, dev, { (int32_t)roll(SLOTS), branch } };
     m->plan[m->planned++] = (struct op){ CLOSE, dev, { branch } };
@@ -3279,12 +3411,19 @@ static void reset(void) {
 
 /* Once everyone agrees, a save that a device showed on a branch is on it.
  * After a close it is one that a closer saw there, or one that is offered
- * as late, or one that somebody took to another branch. */
+ * as late, or one that somebody took to another branch. A device that lacks
+ * the contents of a late save offers the others first, so what each device
+ * with these records offers counts. */
 static void check_kept(void) {
     const char*     text = replica[0].shown;
     struct set      kept = { 0 }, covers;
     struct revision late;
     bool            whole = true;
+    for (int i = 1; i < DEVICES; i++)
+        for (int64_t id = 0;
+             set_equal(&replica[i].have, &replica[0].have)
+             && (id = next_late(replica[i].shown, id, &late, &covers)) != 0;)
+            set_join(&kept, &covers);
     for (int64_t id = 0; (id = next_late(text, id, &late, &covers)) != 0;) {
         set_join(&kept, &covers);
         /* Others can come once these have a branch, if they are more than a
@@ -3333,30 +3472,32 @@ static void check_late(void) {
     }
     struct revision late;
     struct set      covers;
-    for (int64_t id = 0; (id = next_late(replica[0].shown, id, &late, &covers)) != 0;) {
-        for (uint32_t at = 8; at < late.len; at += 24) {
-            int save = save_find(late.bytes + at);
-            if (set_has(&some, save))
-                continue;
-            fail(
-                "late work gone: %s is late on branch %lld and no device can open it",
-                save_name(save),
-                (long long)id);
-        }
-        /* What is offered as one also opens as one. */
-        struct command c = { .op = 21, .len = 32 };
-        digest_of(&late, c.data);
-        for (int i = 0; i < DEVICES; i++) {
-            if (!ask(&replica[i], c))
-                fail("fault: a look met a planned cut");
-            if (status_of(&replica[i]) == 4 && replica[i].room == files_most)
+    for (int from = 0; from < DEVICES; from++)
+        for (int64_t id = 0; (id = next_late(replica[from].shown, id, &late, &covers)) != 0;) {
+            for (uint32_t at = 8; at < late.len; at += 24) {
+                int save = save_find(late.bytes + at);
+                if (set_has(&some, save))
+                    continue;
                 fail(
-                    "late work too large: device %d offers late saves of branch %lld that no view "
-                    "has room for",
-                    i,
+                    "late work gone: %s is late on branch %lld and no device can open it",
+                    save_name(save),
                     (long long)id);
+            }
+            /* What is offered as one also opens as one. */
+            struct command c = { .op = 21, .len = 32 };
+            digest_of(&late, c.data);
+            for (int i = 0; i < DEVICES; i++) {
+                if (!ask(&replica[i], c))
+                    fail("fault: a look met a planned cut");
+                if (status_of(&replica[i]) == 4 && replica[i].room == files_most)
+                    fail(
+                        "late work too large: device %d offers late saves of branch %lld that no "
+                        "view "
+                        "has room for",
+                        i,
+                        (long long)id);
+            }
         }
-    }
 }
 
 /* The assignment that an entry's own info names is one author's revision,
@@ -3436,7 +3577,7 @@ static void take_late(struct replica* r) {
     while ((id = next_late(r->shown, 0, &late, &covers)) != 0) {
         const bool more = id == last_id;
         for (uint32_t at = 8; more && at < last.len; at += 24)
-            if (set_has(&covers, save_find(last.bytes + at)))
+            if (set_has(&covers, save_find(last.bytes + at)) && opens(r, save_find(late.bytes + 8)))
                 fail(
                     "older late work: device %d offered %s of branch %lld before what follows it",
                     d,

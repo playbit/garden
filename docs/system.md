@@ -181,7 +181,7 @@ development program takes the same inputs from an editor inside Garden.
 flowchart LR
   A[Agent] -->|garden MCP| B[Assigned project branch]
   E[Editor in Garden] -->|Save| B
-  B -->|Pin directory revision| P[Prepare selected roots]
+  B -->|Pin directory revision| P[Load namespaces for selected roots]
   G[Owner] -->|Bounded execution grant| T[G supervisor]
   P -->|Prepared programs| T
   T -->|Fresh resources per run| C[Test cells]
@@ -190,6 +190,11 @@ flowchart LR
   T -->|Results for that revision| R
   R -->|Approved changes| X[Git export]
 ```
+
+Preparing Hello should still fit after I add a game too large to
+compile on this machine. [Load only the namespaces needed to resolve
+the request](source-build.md#load-namespaces-on-demand) at the pinned
+revision. Keep the tested revision with the result.
 
 Keep one warm development Garden for compatible work. Give each agent
 its own branch and bound total CPU and memory across agents. Keep the

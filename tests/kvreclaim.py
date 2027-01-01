@@ -11,14 +11,14 @@ root = Path(__file__).resolve().parents[1]
 build = root / "_build"
 
 
-def boot(program, disk, memory=2048, replicator=False, share=root):
+def boot(program, disk, replicator=False, share=root):
     role = " first=1 replicator=0" if replicator else ""
     init = " /garden/_build/apps/init.bin" if replicator else ""
     peer = [f"peer={disk.parent}/peer.sock"] if replicator else []
     cmdline = ("console=hvc0 share=garden driver_async_probe=virtio-pci"
                f"{role} -- /garden/_build/tests/{program}.bin{init}")
     run = subprocess.run([build / "vzrun", build / "linux/Image", build / "initramfs.cpio",
-                          cmdline, str(memory), "4", f"share={share}", f"disk={disk}", *peer],
+                          cmdline, "2048", "4", f"share={share}", f"disk={disk}", *peer],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90)
     if run.returncode or "cell 0: exit 0:" not in run.stdout:
         raise RuntimeError(run.stdout[-5000:])
@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     with disk.open("wb") as f:
         f.truncate(2048 << 20)
     assert "spacediscard: ok" in boot("spacediscard", disk)
-    console = boot("kvbench", disk, memory=4096)
+    console = boot("kvbench", disk)
     assert "200 unrelated dirty blocks stayed uncommitted" in console
     print(*re.findall(r"^kvbench: (?:kv_compact|the compaction.s cell_commit with SYNC|of them free): .*$",
                       console, re.MULTILINE), sep="\n")

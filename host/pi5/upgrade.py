@@ -58,7 +58,7 @@ def machine(profile, installed=False, desktop=None):
                  " /garden/_build/apps/source.bin /garden/_build/apps/init.bin")
     # The runner authenticates cached builds with the installed profile key
     # only if the disk is the profile's disk.img outside the shared tree.
-    args = [build / "vzrun", build / "linux/Image", build / "initramfs.cpio", line, "4096", "4",
+    args = [build / "vzrun", build / "linux/Image", build / "initramfs.cpio", line, "2048", "4",
             f"share={Path.cwd()}", f"disk={profile}/disk.img", f"agent={socket}",
             f"peer={profile}/peer", f"vault={profile}/vault", "gpu=1"]
 
