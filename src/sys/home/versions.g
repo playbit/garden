@@ -10,7 +10,8 @@ type Job = rec
 
 -- A program that was started here. missed counts the lists of cells
 -- without it, since the first may be older than its start. code is what it
--- failed with (sys_log_header in cell/sys.h), and 0 until then.
+-- failed with (sys_log_header in cell/sys.h), and 0 until then. What ended
+-- before a newer try is past, and its failure is not shown.
 type Running = rec
   view int,
   revision std.fs.Digest,
@@ -18,7 +19,8 @@ type Running = rec
   cell int,
   incarnation u64,
   missed int,
-  code int
+  code int,
+  past bool
 
 type Wanted = rec view int, look int, program buffer 128 byte
 
@@ -151,18 +153,23 @@ fn logged id int, inc u64, result int, s str = {
   let code = load int s 8
   if code == cell.LIVE then {
     running[i].missed = 0
+    running[i].past = false
     return data.cellsagain ()
   }
-  if code == -1 || code == 0 then return
+  if code == -1 || code == 0 || running[i].past then return
   running[i].code = code
   std.ui.again ()
 }
 
--- A new try of a version takes the place of those that failed there.
+-- A new try of a version takes the place of those that failed there, also of
+-- one whose log did not come yet.
 fn forget v int = {
   var rest = buffer 16 Running
   for i in 0..running.len {
-    if running[i].missed == 0 || !shows v (ref running[i]) then push rest running[i]
+    let r = ref running[i]
+    let here = shows v r
+    if here && r.missed > 0 then r.past = true
+    if r.code == 0 || !here then push rest running[i]
   }
   running = rest
 }
