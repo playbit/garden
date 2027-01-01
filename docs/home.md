@@ -1301,7 +1301,7 @@ and a grapheme boundary. A row can end after a hyphen or a slash. A numeric
 expression, an emoji sequence and text joined by a no-break space stay
 together while they fit. When an unbreakable span is wider than an empty row,
 the kit takes the last cluster and grapheme boundary that fits, or one whole
-cluster if none fits. A separating ASCII space can hang off the edge.
+cluster if none fits. The ASCII spaces that separate two rows can hang off the edge.
 Thai, Lao, Khmer and Burmese use grapheme boundaries within their runs.
 A soft hyphen is left unbroken until the kit can draw the discretionary
 hyphen. Mandatory line separators end a paragraph before shaping. CR followed
@@ -2578,6 +2578,38 @@ so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
 
+`garden_thread_layout` tells the agent what that layout is. It takes the
+file and the branch's revision, and answers with edits, each a piece of text
+to replace and what to put there. For `src/tests/a.g` that is one edit,
+which takes the empty line out. Where many edits would be as much work as
+saving the file, the answer has the whole text. The agent saves it with the
+same tools as any change. The answer also has the Blob ID of the file in the
+standard layout, which the last save has to give.
+
+Layout needs every name that the file uses, so Source reads all the G files of
+that revision, as for a test. It builds nothing and uses no run. A file among
+them that does not parse, or a `use` of something that is not there, is an
+error that names the place. A plain name of nothing is left as it is written,
+as `lang fmt` does, and a build says so. An agent needs the same permission as
+for a test, and Home does one or the other at a time.
+
+```mermaid
+sequenceDiagram
+  participant A as garden_thread_layout
+  participant H as Home
+  participant W as a cell
+  participant S as Source
+  A->>H: src/tests/a.g at revision R
+  H->>W: R, src/tests/a.g
+  H-->>A: working
+  W->>S: R's G files, tests/a.g
+  S-->>W: tests/a.g in the standard layout
+  W-->>H: the bytes, in a Memory
+  A->>H: src/tests/a.g at revision R
+  H-->>A: the bytes
+  Note over A: compares, and gives the agent edits
+```
+
 Source compares the files once they have all been read and checked, before it
 builds the program. A set that does not get that far has no note. The note has
 at most 512 bytes of paths, and the count of all such files. It covers
@@ -2612,10 +2644,15 @@ program's minute is over. While init itself waits for a build that somebody
 asked for on the agent port, the minute waits too.
 
 An agent can ask for a review of a revision that was tested on the branch.
-The request has that revision, the one it shares with Main, the run and a
-message, and never changes. A later request for the branch replaces it.
-The page shows the message with the result, and says when there are newer
-saves. **Review This...** opens a [review](#several-versions-of-one-project)
+The request has that revision, the one it shares with Main, one run and a
+message, and never changes. A later request for the branch replaces it. The
+run is the last at that revision unless the agent names another. The page shows
+the message with the run's result, and says when there are newer saves. It also
+says how many other runs at that revision did not pass and names the last of
+them, among the results that Home still has. Say `tests.edit.main` passed as
+run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
+page shows that one and **Another run at that version did not pass:
+tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds

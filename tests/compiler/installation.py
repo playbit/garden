@@ -4,6 +4,7 @@ Run after gmake. Every story has its own disk and copy of the image. Name storie
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import fcntl
 import os
 import re
 import runpy
@@ -16,6 +17,8 @@ import source
 from source import BUILD, ROOT
 
 sys.path.insert(0, str(ROOT / "tests"))
+from desktop.recovery import wait
+
 RUNTIME = runpy.run_path(str(ROOT / "tests/source-runtime.py"))
 HASH = RUNTIME["HASH"]
 APP = "probe.main"
@@ -192,14 +195,152 @@ def refused(at):
     at.garden(*BOOT, ok=False)
     assert b"boot: cannot read boot manifest" in at.console.read_bytes()
     pack(at.build)
-    for word in ("cachekey=new", "cachekey=saved", '"cachekey=new"'):
+    for word in ("cachekey=new", "cachekey=saved", '"cachekey=new"', "packaged=" + "0" * 64):
         at.garden("boot", word, *BOOT[1:], ok=False)
-        assert b"cachekey= is the runner's own word" in at.console.read_bytes(), word
+        said = word.strip('"').partition("=")[0] + "= is the runner's own word"
+        assert said.encode() in at.console.read_bytes(), word
     at.boot()
     assert b"init has the installation and its compiler" in at.console.read_bytes()
 
 
-STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused)}
+def by_itself(at):
+    """Make the test's bundle one that boots by itself. Return the file that makes it so."""
+    resources = at.build / "Garden.app/Contents/Resources"
+    shutil.copyfile(at.build / "linux/Image", resources / "Image")
+    shutil.copyfile(at.build / "initramfs.cpio", resources / "initramfs.cpio")
+    shutil.copyfile(resources / "disk.version", at.profile / "disk.version")
+    starter = resources / "disk.tar.xz"  # empty, since the profile has its disk
+    starter.touch()
+    return starter
+
+
+def secret(at):
+    """Garden.app asks the Keychain for the device secret only in a start with the installation's key."""
+    pack(at.build, compiler=True)
+    (at.build / "Garden.app/Contents/Resources/disk.version").write_text("0" * 64 + "\n")
+    source.sign(at.build)
+    by_itself(at)
+    runner = at.build / "Garden.app/Contents/MacOS/GardenVM"
+    key, console = at.profile / "build-cache.key", at.profile / "garden.console"
+
+    def said():
+        return console.read_text(errors="replace") if console.exists() else ""
+
+    # This bundle has no Keychain entitlement, so asking is refused before the Keychain is reached.
+    asked, withheld = "Garden device secret unavailable (-34018", "Garden device secret withheld (no installation key)"
+
+    def start(says, **env):
+        # A preparation over the access point offers the secret and opens no window.
+        # Its parent holds the profile, as garden boot does. The guest isn't waited for.
+        console.unlink(missing_ok=True)
+        with open(at.profile / "garden.boot.lock", "w") as lock:
+            fcntl.lockf(lock, fcntl.LOCK_EX)
+            vm = subprocess.Popen([runner, "--prepare-source", "ap"], stdin=subprocess.DEVNULL,
+                                  env=dict(os.environ, GARDEN_PROFILE=str(at.profile), GARDEN_BOOT_PARENT=str(os.getpid()), **env))
+            try:
+                wait(lambda: vm.poll() is not None or "Garden device secret" in said(), "the device secret's line", 60)
+                vm.terminate()  # so that it removes its copy of the image
+                vm.wait(30)
+            finally:
+                vm.kill()
+                vm.wait()
+        assert says in said() and (asked in said()) != (withheld in said()), said()[-1500:]
+
+    start(asked)
+    start(withheld, GARDEN_BUILD_PORT="0")
+    start(asked)
+    saved = key.read_bytes()
+    key.write_bytes(saved[:31])
+    start(withheld)
+    # Without a file the next start makes a new key.
+    key.unlink()
+    start(asked)
+    assert len(key.read_bytes()) == 32 and key.read_bytes() != saved
+    # A disk kept elsewhere gets a key for this boot alone, under which nothing planted is approved.
+    disk = at.profile / "disk.img"
+    disk.rename(at.profile / "moved.img")
+    disk.symlink_to(at.profile / "moved.img")
+    start(asked)
+    disk.unlink()
+    (at.profile / "moved.img").rename(disk)
+
+
+def packaged(at):
+    """With a lasting key the one packaged root that runs is the one that the runner's own bundle ships."""
+    pack(at.build, compiler=True)
+    version = at.build / "Garden.app/Contents/Resources/disk.version"
+    refusal = "is refused: it is not the packaged root that this Garden.app ships"
+    init = at.build / "apps/init.bin"
+    changed = at.build / "apps/changed.bin"
+    changed.write_bytes(init.read_bytes() + bytes(1))
+
+    def ship(root):
+        version.write_text(root + "\n")
+        source.sign(at.build)
+
+    def stage(*roles, init=init):
+        said = at.garden("stage", f"bedrock={BUILD / 'bedrock'}", f"init={init}",
+                         *(f"{role}={at.build / 'apps' / name}" for role, name in roles))
+        return re.search(f"staged the root ({HASH})", said)[1]
+
+    def boot(*words, ok=True):
+        at.garden("boot", *words, "offscreen=1", "service=0", "network=0", ok=ok)
+        return at.console.read_text(errors="replace")
+
+    def runs(log, root, slot, key=True, good=False):
+        assert f"the root {root} in slot {slot}" in log, log[-1500:]
+        assert ("init has the installation" in log) == key, log[-1500:]
+        assert f"{slot}: root {root}" in at.garden("roots")
+        if good:
+            at.garden("good")
+        at.garden("halt")
+
+    # Without the key a boot is a development one, and any packaged root runs.
+    at.garden("boot", "buildport=0", *BOOT[1:])
+    gateway, builder = ("gateway", "gateway.g.bin"), ("source", "source.bin")
+    shipped = stage(gateway, builder)
+    at.garden("activate", shipped)
+    at.garden("halt")
+
+    # This bundle ships no disk, as a checkout's does not.
+    log = boot(ok=False)
+    assert f"slot current {refusal}" in log and "no root in current to boot, powering off" in log, log[-1500:]
+    ship(shipped)
+    runs(boot(), shipped, "current")
+
+    # Another first cell or another line goes to the disk, and nothing of it runs.
+    for others in (lambda: stage(gateway, builder, init=changed), lambda: stage(gateway)):
+        boot()
+        other = others()
+        assert other != shipped
+        at.garden("activate", other, ok=False)
+        log = at.console.read_text(errors="replace")
+        assert f"slot current {refusal}" in log and f"the root {other} in slot" not in log, log[-1500:]
+        at.garden("halt")
+    runs(boot(), shipped, "good")
+    log = boot("system=" + other, ok=False)
+    assert "system=: names a packaged root that is refused" in log and "no slot holds" not in log, log[-1500:]
+    runs(boot("system=" + shipped), shipped, "good")
+
+    # Without the key it runs as before and can become good. Then neither slot may boot with it.
+    runs(boot("buildport=0"), other, "current", key=False, good=True)
+    log = boot(ok=False)
+    assert f"slot good {refusal}" in log and "no root in current to boot, powering off" in log, log[-1500:]
+
+    # Garden.app by itself names its root without the key too.
+    starter = by_itself(at)
+    alone = subprocess.run([at.build / "Garden.app/Contents/MacOS/garden", "boot", "network=0", other], capture_output=True, text=True,
+                           env=dict(os.environ, GARDEN_PROFILE=str(at.profile)), stdin=subprocess.DEVNULL, timeout=60)
+    starter.unlink()
+    log = alone.stdout + alone.stderr
+    assert alone.returncode and refusal in log and "init has the installation" not in log, log[-1500:]
+    # A refused root isn't a missing one, which garden would prepare in another boot first.
+    assert "could not boot the selected root" in log, log[-1500:]
+    ship(other)
+    runs(boot(), other, "current")
+
+
+STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused, packaged, secret)}
 
 
 def run(name):

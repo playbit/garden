@@ -17,14 +17,8 @@ fn refuse = {
   exit 1
 }
 
--- What Bedrock answers a send that nobody can receive.
-const CLOSED int = -8
-
--- Home closes the port of a transport that it stops.
-fn gone = {
-  write "fspeer: the port closed\n"
-  exit 0
-}
+-- Home closes the port of a transport that it stops, which is no failure.
+fn gone = exit 0
 
 fn open device cap Mailbox -> Link = {
   let tx, rx = std.mailbox.split arr byte device
@@ -84,10 +78,37 @@ const ROOM int = 4000
 global epochid arr 32 byte
 global ids arr 64 byte
 
+-- Keep what came behind what is still unread.
+fn arrive p ref Port, message opt arr byte = {
+  if let bytes = message then {
+    if bytes.len == 0 then refuse ()
+    if p.pos == p.pending.len then p.pending = bytes else {
+      var all = buffer byte
+      for b in p.pending[p.pos..p.pending.len] { push all b }
+      for b in bytes { push all b }
+      p.pending = copy all[0..all.len]
+    }
+    p.pos = 0
+  } else gone ()
+}
+
+-- Wait for room in the port. The peer may be waiting for the same, so take
+-- what it sends meanwhile. Its window bounds how much that is, and a peer
+-- that goes far past it waits too.
 fn emit p ref Port, data str = {
-  let sent = std.mailbox.submit p.link.tx data
-  if sent == CLOSED then gone ()
-  if sent < 0 then refuse ()
+  loop {
+    if p.pending.len - p.pos > 4 * p.window then {
+      if !send p.link.tx (copy data) then gone ()
+      return
+    }
+    select {
+      send p.link.tx (copy data) ok => {
+        if !ok then gone ()
+        return
+      }
+      recv p.link.rx message => arrive p message
+    }
+  }
 }
 
 -- The connection request answered last.
@@ -128,17 +149,10 @@ fn put p ref Port, data str = {
 -- None after the deadline. The bytes come in the order the peer sent them.
 fn one p ref Port, end MonoTime -> opt byte = {
   if p.pos == p.pending.len then {
-    var arrived = false
     select {
-      recv p.link.rx message => if let bytes = message then {
-        p.pending = bytes
-        p.pos = 0
-        arrived = true
-      }
+      recv p.link.rx message => arrive p message
       until end => return None
     }
-    if !arrived then gone ()
-    if p.pending.len == 0 then refuse ()
   }
   let c = p.pending[p.pos]
   p.pos = p.pos + 1
@@ -664,10 +678,7 @@ fn live p ref Port, owner ref Link -> End = {
     if durable != 0 then accept p
     if offer p owner l then {
       select {
-        recv p.link.rx message => if let bytes = message then {
-          p.pending = bytes
-          p.pos = 0
-        } else gone ()
+        recv p.link.rx message => arrive p message
         default => { }
       }
       continue
@@ -681,13 +692,10 @@ fn live p ref Port, owner ref Link -> End = {
       joined = true
       print "fspeer: in step, " l.waiting " waiting, " l.refused " refused\n"
     }
-    if news || durable != 0 then continue
+    if news || durable != 0 || p.pos < p.pending.len then continue
     var broken = false
     select {
-      recv p.link.rx message => if let bytes = message then {
-        p.pending = bytes
-        p.pos = 0
-      } else gone ()
+      recv p.link.rx message => arrive p message
       recv owner.rx message => if let bytes = message then {
         let told = notice bytes
         if told.op != peer.CHANGED && told.op != peer.DURABLE then broken = true

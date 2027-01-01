@@ -1,5 +1,11 @@
 # G same-cell rendezvous (`tests.ping_pong`), round trip
 
+M5 Max at a load of 84: 66.9 ns built by the native compiler with 96 channels
+a cell and 67.5 ns with 152, 40 alternating pairs. Through C 25.6 ns with 96
+and 25.4 ns with 144, 32 pairs at a load of 75. Medians.
+
+- [Dec 31, channels that Home holds](../home-channels.md#time)
+
 M4 Pro, eight alternating pairs. 20.46 ns with 68 channels a cell and
 20.19 ns with 96.
 
