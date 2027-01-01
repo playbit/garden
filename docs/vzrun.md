@@ -721,7 +721,7 @@ none, whatever the Finder shows for it.
 | `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the G compiler as `/compiler` and the management binaries including Source |
 | `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
-| `disk.version` | that disk's version, one line |
+| `disk.version` | that disk's version, one line: the hash of its root, the only [packaged root](system.md#approving-a-system-on-one-instance) this app boots |
 | `licenses/` | the LLVM, Clang, LLD and third-party compiler notices, and the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
 
 - **The disk** is a store whose boot space holds a root, current and

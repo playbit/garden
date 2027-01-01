@@ -192,14 +192,80 @@ def refused(at):
     at.garden(*BOOT, ok=False)
     assert b"boot: cannot read boot manifest" in at.console.read_bytes()
     pack(at.build)
-    for word in ("cachekey=new", "cachekey=saved", '"cachekey=new"'):
+    for word in ("cachekey=new", "cachekey=saved", '"cachekey=new"', "packaged=" + "0" * 64):
         at.garden("boot", word, *BOOT[1:], ok=False)
-        assert b"cachekey= is the runner's own word" in at.console.read_bytes(), word
+        said = word.strip('"').partition("=")[0] + "= is the runner's own word"
+        assert said.encode() in at.console.read_bytes(), word
     at.boot()
     assert b"init has the installation and its compiler" in at.console.read_bytes()
 
 
-STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused)}
+def packaged(at):
+    """With a lasting key the one packaged root that runs is the one that the runner's own bundle ships."""
+    pack(at.build, compiler=True)
+    version = at.build / "Garden.app/Contents/Resources/disk.version"
+    refusal = "is refused: it is not the packaged root that this Garden.app ships"
+    init = at.build / "apps/init.bin"
+    changed = at.build / "apps/changed.bin"
+    changed.write_bytes(init.read_bytes() + bytes(1))
+
+    def ship(root):
+        version.write_text(root + "\n")
+        source.sign(at.build)
+
+    def stage(*roles, init=init):
+        said = at.garden("stage", f"bedrock={BUILD / 'bedrock'}", f"init={init}",
+                         *(f"{role}={at.build / 'apps' / name}" for role, name in roles))
+        return re.search(f"staged the root ({HASH})", said)[1]
+
+    def boot(*words, ok=True):
+        at.garden("boot", *words, "offscreen=1", "service=0", "network=0", ok=ok)
+        return at.console.read_text(errors="replace")
+
+    def runs(log, root, slot, key=True, good=False):
+        assert f"the root {root} in slot {slot}" in log, log[-1500:]
+        assert ("init has the installation" in log) == key, log[-1500:]
+        assert f"{slot}: root {root}" in at.garden("roots")
+        if good:
+            at.garden("good")
+        at.garden("halt")
+
+    # Without the key a boot is a development one, and any packaged root runs.
+    at.garden("boot", "buildport=0", *BOOT[1:])
+    gateway, builder = ("gateway", "gateway.g.bin"), ("source", "source.bin")
+    shipped = stage(gateway, builder)
+    at.garden("activate", shipped)
+    at.garden("halt")
+
+    # This bundle ships no disk, as a checkout's does not.
+    log = boot(ok=False)
+    assert f"slot current {refusal}" in log and "no root in current to boot, powering off" in log, log[-1500:]
+    ship(shipped)
+    runs(boot(), shipped, "current")
+
+    # Another first cell or another line goes to the disk, and nothing of it runs.
+    for others in (lambda: stage(gateway, builder, init=changed), lambda: stage(gateway)):
+        boot()
+        other = others()
+        assert other != shipped
+        at.garden("activate", other, ok=False)
+        log = at.console.read_text(errors="replace")
+        assert f"slot current {refusal}" in log and f"the root {other} in slot" not in log, log[-1500:]
+        at.garden("halt")
+    runs(boot(), shipped, "good")
+    log = boot("system=" + other, ok=False)
+    assert refusal in log and "no slot holds that root" in log, log[-1500:]
+    runs(boot("system=" + shipped), shipped, "good")
+
+    # Without the key it runs as before and can become good. Then neither slot may boot with it.
+    runs(boot("buildport=0"), other, "current", key=False, good=True)
+    log = boot(ok=False)
+    assert f"slot good {refusal}" in log and "no root in current to boot, powering off" in log, log[-1500:]
+    ship(other)
+    runs(boot(), other, "current")
+
+
+STORIES = {story.__name__: story for story in (omitted, key, short_key, unverified, refused, packaged)}
 
 
 def run(name):

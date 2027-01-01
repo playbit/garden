@@ -36,6 +36,7 @@ class Desktop:
         self.console = BUILD / (self.name + ".console")
         self.link = BUILD / (self.name + ".store.img")
         self.link.symlink_to(profile / "disk.img")
+        self.package = None
 
     def __call__(self, op, *args, ok=True):
         r = subprocess.run([BUILD / "garden", op, "-n", self.name, *map(str, args)], cwd=ROOT, text=True,
@@ -51,6 +52,7 @@ class Desktop:
 
     def install(self, package):
         if package:
+            self.package = package / "Contents"
             subprocess.run(["/usr/bin/tar", "-xJf", package / "Contents/Resources/disk.tar.xz", "-C", self.profile],
                            check=True)
             return
@@ -69,8 +71,24 @@ class Desktop:
         self.halt()
 
     def boot(self, *extra):
-        self("boot", *OPTIONS, MEMORY, *extra)
+        if self.package:
+            self.boot_package()
+        else:
+            self("boot", *OPTIONS, MEMORY, *extra)
         self.see('"Your first drawing"')
+
+    def boot_package(self):
+        """Only the runner that ships a packaged root boots it on a disk with a lasting key."""
+        files, at = self.package / "Resources", str(BUILD / self.name)
+        with self.console.open("wb") as console:
+            vm = subprocess.Popen(
+                [self.package / "MacOS/GardenVM", files / "Image", files / "initramfs.cpio",
+                 "console=hvc0 driver_async_probe=virtio-pci", MEMORY.partition("=")[2], "4",
+                 f"disk={self.profile}/disk.img", f"pid={at}.pid", f"agent={at}.sock", "gpu=1"],
+                env=dict(os.environ, GARDEN_PROFILE=str(self.profile)), stdin=subprocess.DEVNULL,
+                stdout=console, stderr=console)
+        wait(lambda: vm.poll() is not None or "pong" in self("ping", ok=False), "the packaged Garden", 60)
+        assert vm.poll() is None, self.log()[-3000:]
 
     def halt(self):
         self("halt")

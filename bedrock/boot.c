@@ -331,6 +331,7 @@ static void root_hash(const struct sys_boot_slot* s, uint8_t out[SHA256_SIZE]) {
 
 static const char slot_empty[] = "empty";
 static const char slot_incompatible[] = "its Bedrock cannot open this store format";
+static const char slot_foreign[] = "it is not the packaged root that this Garden.app ships";
 
 _Static_assert(
     SYS_BOOT_SLOT_VERSION == 2 && SYS_BOOT_LINE_MAX == 1024,
@@ -388,6 +389,18 @@ static const char* slot_check(void) {
     return NULL;
 }
 
+/* packaged=, the hash of the one packaged root the Mac's runner ships, or
+ * none. The runner adds it when the boot gets a lasting installation key or
+ * the device secret. Such a root carries no approval, and its own line says
+ * which binaries become the gateway and the vault, so no other may run
+ * (docs/system.md, "Approving a system on one instance"). */
+static bool foreign(const struct sys_boot_slot* s) {
+    const char* shipped = word("packaged=");
+    char        root[2 * SHA256_SIZE + 1];
+    hex(s->root, root);
+    return shipped && !boot_source(s) && !(has_key(shipped, root) && !shipped[2 * SHA256_SIZE]);
+}
+
 static uint32_t slot_block(uint32_t k) {
     return desktop_flags == SYS_BOOT_WORDS_BANK_B ? SYS_BOOT_SLOTS + k : k;
 }
@@ -412,6 +425,8 @@ static const char* slot_load(uint32_t space, uint32_t k) {
         && (!boot_source(slot) || memcmp(slot->bedrock_hash, boot_manifest.bedrock, 32)
             || memcmp(slot->init_hash, boot_manifest.init, 32)))
         why = "wrong shared desktop owner";
+    if (!why && foreign(slot))
+        why = slot_foreign;
     if (why != NULL && why != slot_empty) {
         print_str(BEDROCK_STDERR, "bedrock: boot: slot ");
         print_str(BEDROCK_STDERR, slot_names[k]);
@@ -942,8 +957,10 @@ static uint32_t choose_current(uint32_t space) {
     uint8_t     good[SHA256_SIZE];
     int         have_good = good_root(space, good);
     const char* why = slot_load(space, SYS_BOOT_SLOT_CURRENT);
-    if (why == slot_incompatible && have_good && !slot_load(space, SYS_BOOT_SLOT_GOOD)) {
-        print_str(BEDROCK_STDERR, "bedrock: boot: booting the compatible root in good\n");
+    if ((why == slot_incompatible || why == slot_foreign) && have_good
+        && !slot_load(space, SYS_BOOT_SLOT_GOOD))
+    {
+        print_str(BEDROCK_STDERR, "bedrock: boot: booting the root in good\n");
         return SYS_BOOT_SLOT_GOOD;
     }
     if (why)
