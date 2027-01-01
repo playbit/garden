@@ -180,7 +180,7 @@ fn write w ref Writer, t ref types.Table, s ref types.Source, root u32, required
         return
       }
       var ty = t.items[int id]
-      if w.message && (ty.kind == types.Send || ty.kind == types.Receive || ty.kind == types.Cap || ty.kind == types.Program || ty.kind == types.Cell) then ty = types.Type { kind = types.U64 }
+      if w.message && (ty.kind == types.Send || ty.kind == types.Receive || ty.kind == types.Cap || ty.kind == types.Program || ty.kind == types.Cell || ty.kind == types.Task) then ty = types.Type { kind = types.U64 }
       let variants = if depth == 0 then byte 0 else stack[depth - 1].variants
       if ty.kind != types.Named then {
         let tag = code ty.kind
