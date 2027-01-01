@@ -343,7 +343,7 @@ $(B)/simstore.ok: $(B)/simstore tools/sim.py tests/sim.py $(wildcard tests/sim/s
 # to every limit of a project. It is compiled from a copy with other constants.
 #
 # The two checks take half an hour of CPU, in processes that make does not count.
-# Most worktrees have the same explorers, so what passed in another tree is not
+# Worktrees often have the same explorers, so what passed in another tree is not
 # run again (tools/check-once.py). It is built without -g, whose paths would
 # make each tree's different.
 REPLICAS := $(B)/replicas $(B)/replicas-small

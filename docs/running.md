@@ -147,6 +147,33 @@ change in `src/sys/compiler`, `gmake native-seed` makes it again.
 `gmake runtime-app APP=<program> RUNTIME_SRC=<file>` links a program with
 another cell runtime by the same path.
 
+### Several worktrees on one Mac
+
+When other builds run on the same Mac, give each fewer jobs.
+
+```sh
+export GARDEN_TEST_JOBS=2
+gmake -j2
+gmake -j2 test-host
+```
+
+`-j` counts what make starts. `GARDEN_TEST_JOBS` is for `lang/test.sh`, which
+otherwise starts a shell for each CPU. The two replica checks start up to eight
+processes each, whatever these say, and take most of the CPU of `test-host`.
+So a check that passed in one worktree is not run again in another with the same
+program and scenarios. Make then prints where it passed. An equal check that runs
+already is waited for. [Time and CPU](measurements/current/many-worktrees.md)
+
+- While you edit, build one program with `tools/build-app.sh` and run one check,
+  such as `gmake _build/lang.ok`. Run `test-host` once, before a pull request.
+- Leave `test-host` at its normal priority. At `nice` 15 on a busy Mac the replica
+  checks took ten times as long, and an equal check elsewhere waits for them. zsh
+  adds 5 to what `&` starts. Put `unsetopt bg_nice` before the `&`, in each zsh
+  script on the way.
+- To run a check again that has passed, remove its stamp and turn the
+  [shared programs](source-build.md#programs-shared-between-worktrees) off:
+  `rm _build/replicas.ok; GARDEN_PROGRAM_CACHE= gmake _build/replicas.ok`.
+
 ### Bare starts
 
 Run `./run.sh incognito=1 _build/tests/prog_spawn.g.bin`. On a line without

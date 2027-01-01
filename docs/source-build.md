@@ -381,6 +381,9 @@ flowchart TD
   were unused for longest. It can be deleted at any time.
 - **An edit during a build** waits for the next run. The key, the check and the
   program all come from one copy of the G files that the run makes first.
+- **Passed checks** of `gmake test-host` are entries too. The key is the check's
+  program and arguments, and the image is the path of the tree it passed in
+  ([`tools/check-once.py`](../tools/check-once.py)).
 - **Two batches** of these programs at most compile at a time for each person.
   A turn is a file lock, which the kernel ends with its holder. A batch takes
   the turn that its smallest missing key picks, so two worktrees that miss the

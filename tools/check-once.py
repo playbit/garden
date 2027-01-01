@@ -77,7 +77,7 @@ def main(command):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-    for end in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(end, lambda number, _: sys.exit(128 + number))
+    for end in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(end) != signal.SIG_IGN:  # as under nohup
+            signal.signal(end, signal.SIG_DFL if end == signal.SIGINT else lambda number, _: sys.exit(128 + number))
     sys.exit(main(sys.argv[1:]))

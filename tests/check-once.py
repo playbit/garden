@@ -16,7 +16,7 @@ TOOL = Path(__file__).resolve().parents[1] / "tools/check-once.py"
 PROGRAM = """#!/bin/sh
 echo $$ >> "$RAN"
 while [ -e "$HOLD" ]; do sleep 0.05; done
-cat "$2" > /dev/null
+cat "$2" > /dev/null 2>&1
 [ ! -e "$FAIL" ]
 """
 
@@ -123,6 +123,22 @@ def stopped(t):
         shutil.rmtree(t.env["GARDEN_PROGRAM_CACHE"])
 
 
+def ignored(t):
+    """A signal that the build was started to ignore ends nothing."""
+    for end in (signal.SIGHUP, signal.SIGINT):
+        before = signal.signal(end, signal.SIG_IGN)
+        t.hold.touch()
+        first = t.start(t.a, str(end))
+        signal.signal(end, before)
+        t.until(1)
+        os.killpg(first.pid, end)
+        time.sleep(0.2)
+        t.hold.unlink()
+        first.communicate(timeout=30)
+        assert first.returncode == 0, first.returncode
+        t.ran.unlink()
+
+
 def edited(t):
     """A file that changes while the check runs gets no pass."""
     t.hold.touch()
@@ -138,7 +154,7 @@ def edited(t):
 
 
 if __name__ == "__main__":
-    for case in (reused, failed, together, stopped, edited):
+    for case in (reused, failed, together, stopped, ignored, edited):
         with tempfile.TemporaryDirectory() as tmp:
             case(Trees(Path(tmp)))
     print("check-once: ok")
