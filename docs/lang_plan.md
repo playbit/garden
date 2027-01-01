@@ -208,17 +208,6 @@ Channels cannot express. A pending submission can outlive the call.
 A nonblocking `select` that declines leaves no pending value. Preserve
 ownership, error reporting, batching and backpressure when comparing.
 
-### Completion dispatch
-
-Use the [native dispatch](../lang/native/coro.c) as the control. A
-Channel completion can name a handle or sequence. Find its owner among the
-relevant registrations, including accepted sends and deliveries still
-owed after withdrawal. Validate the full identity before reusing a slot.
-Finding aliases remains a [separate question](cells_plan.md#independent-readers).
-Compare an early and a late target with many unrelated records. Count
-lookup work, bytes per cell and doorbells. Exercise batching, close,
-moves and stale events after reuse. Keep the Bedrock interface unchanged.
-
 ### A9 Developing Garden in Garden
 
 Implement Garden in ordinary G wherever possible. Keep the native substrate

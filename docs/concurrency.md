@@ -66,12 +66,12 @@ placement.
 
 ### Waiting inside a cell
 
-**Design for native G.** A Channel or a suspended coroutine costs storage
-in its cell. Work to match a message depends on the operations waiting
-for that resource. An idle reader elsewhere in the cell, or a peak of
-readers since closed, should add no work to the match. One choice may
-wait at several resources but commits once. Remove every registration
-before resuming its owner. [Plan and acceptance](cells_plan.md#capacity-inside-one-cell)
+In native G a Channel or a suspended coroutine costs storage in its cell.
+Work to match a message depends on the operations waiting for that resource.
+An idle reader elsewhere in the cell, or a peak of readers since closed, adds
+[no work to the match](measurements/native-resource-waits.md). One choice may
+wait at several resources but commits once. Every registration is removed
+before its owner resumes. [Limits and acceptance](cells_plan.md#capacity-inside-one-cell)
 
 ### Receiving on a Channel
 

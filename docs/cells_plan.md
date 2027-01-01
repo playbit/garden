@@ -236,12 +236,8 @@ still need admission control.
    its cases in the frame of the function that runs it, through the wait,
    retries and the final transfer or discard. A task holds only a pointer
    to them while the operation lasts. [Sizes](measurements/select-storage.md)
-3. **Waits lie at the resource.** Done. Keep the runnable FIFO. Link pending
-   sends and receives in arrival order at their Channel, separately from
-   buffered values. Keep deadlines ordered among active timers and route
-   [external completions](lang_plan.md#completion-dispatch) to their waits.
-   Delete global matching and unlink searches. A diagnostic can still
-   enumerate live records.
+3. **Waits are registered at their resource.** See
+   [waiting inside a cell](concurrency.md#waiting-inside-a-cell).
 4. **No native counts.** Done. Task and Channel records are in
    [tables that grow](../lang/native/table.h), with saved deliveries and
    selected values in their owners. [Measurements](measurements/native-capacity.md)
@@ -274,13 +270,11 @@ a loser. Cancellation of an ordinary operation can withdraw it. Canceling
 a task leaves a pending `select` intact. Preserve closure, repeated cases
 on one endpoint, equal-deadline slot order and deterministic replay.
 
-Update external demand as waiters join and leave. Retire lost demand
-before assigning it to the oldest eligible waiter. Keep current alias,
+External demand changes as waiters join and leave. Lost demand is retired
+before new demand goes to the oldest waiters. Keep current alias,
 prefetch and reply rules until [independent readers](#independent-readers)
-land. Replace the per-turn reconstruction in `pulls` and its historical
-high-water scan with work on changed readers. Bound submission batches
-by available ring space, settle results before slot reuse and leave room
-for waiting and reading the clock. Never sleep with runnable work or
+land. A doorbell takes as many requests as the ring holds beside the wait
+and a reading of the clock. Never sleep with runnable work or
 report deadlock while an external completion can make progress.
 
 ### Acceptance

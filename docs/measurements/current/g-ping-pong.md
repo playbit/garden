@@ -43,3 +43,9 @@ Idle M4 Pro: 50.8 ns built by the native compiler and 50.7 ns before owned
 values were released without recursion, 12 alternating pairs.
 
 - [Jan 1, iterative drops](../iterative-drop.md#time)
+
+M4 Pro at a load of about 5: 61.8 ns with waits, receive demand and deadlines
+in lists and a heap, and 55.0 ns before, 20 rounds in turn. Beside 80 parked
+receives it reads 63 lines of memory where it read 1,389.
+
+- [Jan 1, waits at their resources](../native-resource-waits.md)
