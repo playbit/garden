@@ -2709,7 +2709,7 @@ form, under other hashes.
 |---|---|---|---|
 | 0 | 4 | comment | the bytes of the namespace's comment, 0 for none |
 | 4 | 4 | entries | its definitions and free comments, 0 to 4,096 |
-| 8 | 4 | children | its child namespaces and binaries, 0 to 1,024 |
+| 8 | 4 | children | its child namespaces and binaries, 0 to 2,048 |
 | 12 | 4 | | zero |
 | 16 | comment | | the comment's lines as its file has them in its canonical form, each `--`, its text and a line feed; not every line a bare `--`, which is no comment |
 
