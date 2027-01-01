@@ -35,8 +35,9 @@ Two runs gave the same.
 | These four at once | 368 | 344 | 312 |
 
 In steps of 2 MiB the first row is 104 for the whole tree and 108 now, twice.
-The table of definitions is still sized for its limit, 1 MiB. The rows fall by
-48 to 72 MiB, more than the 36 of the tables. What the rest was is not known.
+The table of definitions is still sized for its limit, 1 MiB. One
+program at a time falls by 48 to 72 MiB from the prototype, more than the 36 of
+the tables. What the rest was is not known.
 
 A build also needs a compiler cell, which now copies the program's records
 once, up to 8 MiB. This is the least VM for a whole build with one job, in
