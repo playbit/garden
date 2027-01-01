@@ -379,7 +379,7 @@ SCENARIOS = {
     ],
 }
 # More coroutines and Channels at once than the C backend has room for.
-NATIVE = {"src.tests.many_tasks.main"}
+NATIVE = {"src.tests.many_tasks.main", "src.tests.waits.main"}
 MIGRATIONS = {f"src.tests.{name}.main": group for group, seq in SCENARIOS.items() for name, _ in seq}
 
 

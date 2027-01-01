@@ -76,8 +76,7 @@ def crowd(shot):
     wait('"Close a window to make room, then try again."')
     shot("crowded-appearance")
     print("Home said why a seventh window did not open")
-    # Each window and each project holds channels, of CO_CHANNELS_MAX in
-    # lang/co.h. Home ends when it has no more.
+    # Each window and each project holds channels, 114 in all.
     for n in "abcdefgh":
         click("File Systems", first=True)
         home.name("New Project", f"Plan {n}")

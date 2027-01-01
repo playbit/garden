@@ -941,7 +941,8 @@ static void choose_one(uint32_t me) {
             if (m != k && arm[m].h
                 && (arm[m].h == channel[arm[k].i >> 8].rx || arm[m].h == channel[arm[k].i >> 8].tx))
                 arm[m] = (struct arm){ 0 };
-    app_select_start(n, fallback);
+    struct offer offers[FN_PARAMS_MAX];
+    app_select_start(n, fallback, offers);
     for (uint32_t k = 0; k < n; ++k) {
         switch (arm[k].what) {
             case 0: app_select_recv(0); break;

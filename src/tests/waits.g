@@ -9,45 +9,45 @@
 -- run: waits: begin
 -- run: waits: alone 0 cells <n.n>
 -- run: waits: begin
--- run: waits: idle 40 local <n.n>
+-- run: waits: idle 500 local <n.n>
 -- run: waits: begin
--- run: waits: idle 40 cells <n.n>
+-- run: waits: idle 500 cells <n.n>
 -- run: waits: begin
--- run: waits: readers 40 local <n.n>
+-- run: waits: readers 500 local <n.n>
 -- run: waits: begin
--- run: waits: readers 40 cells <n.n>
+-- run: waits: readers 500 cells <n.n>
 -- run: waits: begin
--- run: waits: crowd 40 local <n.n>
+-- run: waits: crowd 500 local <n.n>
 -- run: waits: begin
--- run: waits: crowd 40 cells <n.n>
+-- run: waits: crowd 500 cells <n.n>
 -- run: waits: begin
--- run: waits: choices 40 local <n.n>
+-- run: waits: choices 500 local <n.n>
 -- run: waits: begin
--- run: waits: choices 40 cells <n.n>
+-- run: waits: choices 500 cells <n.n>
 -- run: waits: begin
--- run: waits: idle 80 local <n.n>
+-- run: waits: idle 1000 local <n.n>
 -- run: waits: begin
--- run: waits: idle 80 cells <n.n>
+-- run: waits: idle 1000 cells <n.n>
 -- run: waits: begin
--- run: waits: readers 80 local <n.n>
+-- run: waits: readers 1000 local <n.n>
 -- run: waits: begin
--- run: waits: readers 80 cells <n.n>
+-- run: waits: readers 1000 cells <n.n>
 -- run: waits: begin
--- run: waits: crowd 80 local <n.n>
+-- run: waits: crowd 1000 local <n.n>
 -- run: waits: begin
--- run: waits: crowd 80 cells <n.n>
+-- run: waits: crowd 1000 cells <n.n>
 -- run: waits: begin
--- run: waits: choices 80 local <n.n>
+-- run: waits: choices 1000 local <n.n>
 -- run: waits: begin
--- run: waits: choices 80 cells <n.n>
+-- run: waits: choices 1000 cells <n.n>
 -- run: waits: begin
--- run: waits: remote 40 local <n.n>
+-- run: waits: remote 500 local <n.n>
 -- run: waits: begin
--- run: waits: remote 40 cells <n.n>
+-- run: waits: remote 500 cells <n.n>
 -- run: waits: begin
--- run: waits: peak 80 local <n.n>
+-- run: waits: peak 1000 local <n.n>
 -- run: waits: begin
--- run: waits: peak 80 cells <n.n>
+-- run: waits: peak 1000 cells <n.n>
 -- run: waits: begin
 -- run: waits: alone 0 local <n.n>
 -- run: waits: begin
@@ -55,18 +55,17 @@
 -- run: waits: begin
 -- run: waits: wide 16 local <n.n>
 -- run: waits: begin
--- run: waits: sleepers 40 local <n.n>
+-- run: waits: sleepers 500 local <n.n>
 -- run: waits: begin
--- run: waits: sleepers 40 cells <n.n>
+-- run: waits: sleepers 500 cells <n.n>
 -- run: waits: begin
--- run: waits: sleepers 80 local <n.n>
+-- run: waits: sleepers 1000 local <n.n>
 -- run: waits: begin
--- run: waits: sleepers 80 cells <n.n>
+-- run: waits: sleepers 1000 cells <n.n>
 -- run: waits: ok
 
--- Main, pong and the two Channels of each exchange take the rest of what
--- one cell can have (lang/co.h). Each scene runs at this size and at twice it.
-const FEW int = 40
+-- Each scene runs at this size and at twice it.
+const FEW int = 500
 
 const LOCAL int = 100000
 const REMOTE int = 1000

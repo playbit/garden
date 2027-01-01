@@ -376,7 +376,7 @@ fn watch i int, root std.fs.Root, orders rchan Order, events wchan Event -> int 
 }
 
 -- The sender ends here. Home would otherwise hold a channel record for it as
--- long as the project's cell runs, of CO_CHANNELS_MAX (lang/co.h).
+-- long as the project's cell runs.
 fn told start Start -> rchan Start = {
   let tell, project = channel Start 1
   let _ = send tell start
