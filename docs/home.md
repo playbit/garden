@@ -625,13 +625,13 @@ it came from), the messages (their thread, who wrote each, the author's
 name, and where its text is), the texts, and the threads that landed, in
 their order. Thread states use tags 0 (branch), 1 (open), 2 (landed),
 3 (discarded) and 4 (project). A project thread also keeps its
-filesystem, its branch's ID and the project's name. Message authors use 0 (person), 2 (agent), 3 (note) and
-4 (card). Home reads its earlier integer fields through the store's checked
+filesystem, its branch's ID and the project's name. Message authors use 0 (person), 2 (agent), 3 (note),
+4 (card) and 5 (the person's Stop). Home reads its earlier integer fields through the store's checked
 enum upgrade. A thread's number is its place in the first, `main` 0 and
 `stable` 1, and the ref it names is that number's, `thread-<n>`: a ref's
 name is `a` to `z`, `0` to `9` and `-`, and a thread's own name is a
 person's words. Home holds 64 threads, 4,096 messages and 4 MiB of
-text, and removes nothing: a message past them is refused with a line
+text, and removes nothing: a message past them, unless it is a Stop, is refused with a line
 over the composer, the draft kept. A thread's ref exists once an agent
 committed to it, and until then its source is `main`'s. An agent works
 in the thread's session, `thread-<n>-work`, opened on its ref, and
@@ -743,8 +743,8 @@ sequenceDiagram
   the [files of a project's branch](#agents-in-a-projects-branch). `garden thread` and the `garden_thread`
   tools of `garden mcp` are the Mac's side; `std.gateway` (src/std/gateway.g)
   the home's.
-- A person's message waits until an agent's message follows it in its
-  thread. Which agent answers is what the agents' side says, not what
+- A person's message waits until an agent's message or the person's Stop
+  follows it in its thread. Which agent answers is what the agents' side says, not what
   Home guesses: a `THREAD_SET` of the agent's name, from the moment it
   is told until it is told otherwise, an empty one for none. It means
   that the messages here are answered, not that something is asking
@@ -785,10 +785,11 @@ sequenceDiagram
   conversation says as no agent connected, and with no harness a waiting
   message gets a note that says that Claude Code is not installed and
   where to get it. It asks Home for its
-  threads every two seconds and gives the thread whose waiting message
-  it saw first to Claude Code with `garden mcp graph` attached, in a
-  Claude Code session of the thread's own that later messages resume,
-  one thread at a time. It reads the harness's events as they come, and
+  threads every two seconds and gives those whose messages wait to
+  Claude Code, oldest first, with `garden mcp graph` attached, in a
+  Claude Code session of the thread's own that later messages resume.
+  Two turns run at once, one of them about Garden's source at the most
+  ([m6.md](m6.md#concurrent-project-conversations)). It reads the harness's events as they come, and
   each tool the agent uses becomes the thread's activity in a few plain
   words, "reading tests.clicker.main", "building tests.clicker.main at
   thread-2-work", "looking at the screen", cleared when the harness
@@ -2448,7 +2449,18 @@ conversation.
 
 While the grant stands, a person's message in the branch's conversation
 waits, and the agent service starts the agent for it. The G model answers
-no project's conversation.
+no project's conversation. Two conversations can have an agent at work at
+once, and each agent reaches
+[its own conversation alone](m6.md#concurrent-project-conversations).
+
+What the agent does is at the foot of the conversation, with **Stop**. That
+ends this turn and a test that runs on the branch, and leaves the permissions
+and every other conversation as they are. Home then refuses that agent's
+saves, tests, requests for a review and answers until the person writes again.
+In a conversation about Garden's own source Home refuses its answers, and the
+service ends its other tools within about two seconds. What was saved stays. An
+agent that ended without finishing leaves a note, and is not started again by
+itself once it had begun to change something.
 
 ```mermaid
 sequenceDiagram
@@ -2677,7 +2689,7 @@ request and the results only while both permissions last, so read them before
 
 An agent that the service starts for such a conversation has these tools,
 the conversation's own and `garden_src`, which only reads
-Garden's own source there (`garden mcp project`). It cannot press
+Garden's own source there (`garden mcp project thread=<n>`). It cannot press
 buttons or start other programs. Without the first permission the agent port
 says only that such a conversation exists and how many messages it has.
 

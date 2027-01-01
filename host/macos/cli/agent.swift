@@ -14,31 +14,37 @@
 // it nowhere, or, with no harness, that no one does, which Home shows as
 // no agent connected; and once a waiting message it cannot answer, a note
 // in the thread that says that Claude Code is not installed and where to
-// get it. Every
-// two seconds it asks for the threads; the thread whose waiting message it
-// saw first is given to the harness, one thread at a time, oldest first:
-// claude -p, Opus at high effort (agentModel), with garden mcp graph
-// attached and the allowed and refused tools below, in a Claude Code
-// session of the thread's own that later messages resume, run in the
-// service's directory so that it reads no project's instructions. It reads
-// the harness's events as they come (--output-format stream-json
+// get it. Every two seconds it asks for the threads and gives those with a
+// waiting message to the harness, oldest first: one turn at a time in a
+// thread, and turnsMax at once in all, of which one may be about Garden's
+// own source, since those share the screen. A turn is claude -p, Opus at
+// high effort (agentModel), with no tool of its own (--tools "") and one
+// garden mcp, run in the service's directory so that it reads no project's
+// instructions, in a Claude Code session of the thread's own that later
+// turns resume. In a project's conversation the service checks the tools
+// that the harness says it gave the agent, and ends one that has more.
+//
+// It reads the harness's events as they come (--output-format stream-json
 // --verbose): each tool the agent uses becomes the thread's activity, in a
-// few plain words (activityWords), so that the person sees it work, and
-// the activity is cleared when the harness ends. The agent's words to the
-// thread are its garden_thread_say; when it said none while the harness
-// ran and the thread still waits, the harness's result is said for it, or
-// a note that it could not answer, and the thread is not given again until
-// the person writes again; when it said one and the person wrote after it,
-// the thread waits for the new message and is given again. A run that
-// resumed the thread's session and failed forgets the session, and the
-// thread is given once more to a new one before a note says it could not
-// answer. The end of a run is the harness's process's end, and a harness
-// that says nothing for ten minutes, or runs for an hour, is ended, with
-// a note in the thread (runLimits).
+// few plain words (activityWords), and the activity is cleared when the
+// harness ends. The agent's words to the thread are its garden_thread_say;
+// when it said none, the harness's result is said for it, or a note that
+// it could not answer. What the person wrote during a turn, and its agent
+// did not read, gets the next one.
+//
+// A turn has a file (turn.swift), which its garden mcp asks before every
+// tool. The person's Stop, the end of the branch's grant or of a limit
+// (runLimits) writes there that the turn is over, and then the harness is
+// ended. The next turn of the thread starts once no request of the last is
+// on its way. A turn that ended badly after it changed something is never
+// given again: a note says so and the person goes on. One that had changed
+// nothing is given again when the service or Garden ended under it, or when
+// it resumed a session, which may be one that cannot be resumed. A first turn
+// that fails by itself gets a note.
 //
 // Its files are under the instance's directory, the repository's _build or
 // the profile: <name>.agent.log, its lines, which vzrun opens for it, and
-// <name>.agent/, the harness's configuration, each thread's session id and
+// <name>.agent/, each thread's harness configuration, session id, turn and
 // the harness's output of its last run. An instance on a clone of its store
 // that the run throws away, vzrun's incognito=1, which vzrun passes on, has
 // those in <name>.agent.<pid>/ instead, deleted at the service's end: the
@@ -274,6 +280,7 @@ func projectPrompt(_ t: ThreadInfo) -> String {
         - Editing does not let you run anything. If the person also lets agents run tests here, garden_thread_tests gives the branch's revision, the runs that are left and earlier results, and garden_thread_test builds that revision and runs one program from it that needs no window, file or network. A result is of the revision it names and of no later save. A result that was lost is neither a pass nor a failure: say so, and ask before you use another run for it. If a result names files that you changed under unformatted, ask garden_thread_layout for each, save what it gives and test again. When a revision is ready, garden_thread_review asks the person to review exactly it, with the run that shows your change.
         - Say only what a result shows. If you may not run tests, say what you changed and that you have not run it. The person can press Run on the branch's page to try it, and only the person puts it into Main, with Review....
         - Home shows the person what you are doing as you go, from the tools you use. Keep what you say in the thread short and plain: a few sentences. Name the files you saved.
+        - If the thread says that the person stopped you, or a note says that a turn was stopped or interrupted, look at the files and the test results first. What you began then may be done. Do again nothing that is already there.
         - If a tool says that the person does not let agents edit, or that the branch is closed, stop, and say in the thread what you did and did not do.
         - If you cannot do what is asked, say so in the thread and say why.
         """
@@ -285,6 +292,8 @@ func projectPrompt(_ t: ThreadInfo) -> String {
 // keeps the pipe open has ended all the same.
 final class Run {
     let thread: UInt32
+    let project: Bool
+    let turn: Turn
     let process: Process
     let events: FileHandle // non-blocking
     var eventsOpen = true // the harness has not closed its output
@@ -292,17 +301,20 @@ final class Run {
     var result = "" // the stream's result event's text: the agent's output
     var activity = ""
     let newId: String? // the session id given, kept once the run ended well
-    let startMessages: UInt32 // the thread's messages when it began: those after are the run's
+    var seen: UInt32 // the thread's messages that were looked at for the person's Stop
     let started: UInt64
     var lastEvent: UInt64 // the last bytes of the harness's output, or its start
-    var stopped: String? = nil // why the service ended it, past a limit
-    var killAt: UInt64 = 0 // when it is killed, if the end the service asked for has not come
-    init(thread: UInt32, process: Process, events: FileHandle, newId: String?, startMessages: UInt32) {
+    var stopped: String? = nil // why the service ended it
+    var stoppedAt: UInt64 = 0
+    var killAt: UInt64? = nil // once it was asked to end: when it is killed if it has not
+    init(thread: UInt32, project: Bool, turn: Turn, process: Process, events: FileHandle, newId: String?, seen: UInt32) {
         self.thread = thread
+        self.project = project
+        self.turn = turn
         self.process = process
         self.events = events
         self.newId = newId
-        self.startMessages = startMessages
+        self.seen = seen
         started = DispatchTime.now().uptimeNanoseconds
         lastEvent = started
     }
@@ -331,13 +343,20 @@ func duration(_ ns: UInt64) -> String {
 
 // ---- The service ----
 
+// The turns that run at once. Each is a harness of its own on this Mac, and
+// Home builds and tests one program at a time for all of them.
+let turnsMax = 2
+
+// What a note adds about a turn that did not end by itself.
+let turnKept = " What it saved is kept, and something else that it had begun may be done too. Write here to have it look and go on."
+
 final class AgentService {
     let instance: Instance
     let state: String // <home>/<name>.agent, or .agent.<pid> for a store the run throws away
     var c: Connection
     let harness: Harness
     let shellPath: String?
-    var run: Run? = nil
+    var runs: [UInt32: Run] = [:] // by thread, so a conversation has one turn at a time
     var firstSeen: [UInt32: UInt64] = [:] // when a thread was first seen waiting, for oldest first
     var noHomeSaid = false
     var nameRefusedSaid = false // the home refused the agent's name, which was said on the log
@@ -369,12 +388,28 @@ final class AgentService {
         return f
     }
 
+    // Whether its files are known. A thread that could not be read may have a
+    // turn there that is not settled, so nothing starts for it.
+    func named(_ n: UInt32) -> Bool {
+        _ = file(n)
+        return files[n] != nil
+    }
+
     func tried(_ n: UInt32) -> UInt32? {
         (try? String(contentsOfFile: file(n) + ".tried", encoding: .utf8)).flatMap { UInt32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     func setTried(_ n: UInt32, _ messages: UInt32) {
         try? "\(messages)\n".write(toFile: file(n) + ".tried", atomically: true, encoding: .utf8)
+    }
+
+    // The person wrote while the last turn ran, and its agent answered without
+    // having read that. Home takes any answer for one to all before it, so
+    // this is kept here until a turn has read it.
+    func unread(_ n: UInt32) -> Bool { FileManager.default.fileExists(atPath: file(n) + ".unread") }
+
+    func setUnread(_ n: UInt32, _ is_: Bool) {
+        if is_ { FileManager.default.createFile(atPath: file(n) + ".unread", contents: nil) } else { unlink(file(n) + ".unread") }
     }
 
     // A pass: the threads asked for, the agent said, then a waiting thread
@@ -391,26 +426,82 @@ final class AgentService {
                 if !nameRefusedSaid { agentSay("the home shows no agent's name: \(e.message)") }
                 nameRefusedSaid = true
             }
-            if run != nil { return }
+            try stops(list)
+            try leftovers(list)
             let now = DispatchTime.now().uptimeNanoseconds
             var waiting: [ThreadInfo] = []
-            for t in list where t.state == 2 && t.waiting > 0 && tried(t.number) != t.messages && unsaid[t.number] != t.messages {
+            for t in list where t.state == 2 && runs[t.number] == nil && left[t.number] == nil && (t.waiting > 0 || !(t.ref.isEmpty && t.origin.isEmpty) && unread(t.number))
+                && named(t.number) && tried(t.number) != t.messages {
                 if firstSeen[t.number] == nil { firstSeen[t.number] = now }
                 waiting.append(t)
             }
             for k in firstSeen.keys where !waiting.contains(where: { $0.number == k }) { firstSeen[k] = nil }
-            guard let t = waiting.min(by: { (firstSeen[$0.number]!, $0.number) < (firstSeen[$1.number]!, $1.number) }) else { return }
-            if harness.path == nil {
-                _ = try threadSay(c, thread: t.number, text: "No agent answers here: Claude Code is not installed on this Mac (\(harness.why)). "
-                    + "Install it from \(getClaude), then quit Garden and open it again.", author: "Garden", note: true)
-                setTried(t.number, t.messages + 1)
-                agentSay("thread \(t.number): a message waits and no harness was found; a note says so")
-                return
+            waiting.sort { (firstSeen[$0.number]!, $0.number) < (firstSeen[$1.number]!, $1.number) }
+            for t in waiting {
+                if harness.path == nil {
+                    _ = try threadSay(c, thread: t.number, text: "No agent answers here: Claude Code is not installed on this Mac (\(harness.why)). "
+                        + "Install it from \(getClaude), then quit Garden and open it again.", author: "Garden", note: true)
+                    setTried(t.number, t.messages + 1)
+                    agentSay("thread \(t.number): a message waits and no harness was found; a note says so")
+                    continue
+                }
+                if runs.count == turnsMax { break }
+                // Two agents of Garden's own source would share the screen, the
+                // pointer and the keys.
+                if !t.ref.isEmpty && runs.values.contains(where: { !$0.project }) { continue }
+                try start(t)
             }
-            try start(t)
         } catch let e as Failure where !e.lost {
             if !noHomeSaid { agentSay(e.message) }
             noHomeSaid = true
+        }
+    }
+
+    // What the person did to a running turn's conversation: a Stop there, or
+    // the branch closed to agents. A project that only does not answer, as
+    // while Home starts again, ends no turn.
+    func stops(_ list: [ThreadInfo]) throws {
+        for r in runs.values where r.stopped == nil {
+            guard let t = list.first(where: { $0.number == r.thread }) else { continue }
+            if r.project && t.origin.isEmpty {
+                let why = try threadFilesResult(c, t.number, FILES_LIST, path: "").result
+                if why == -301 { stop(r, "the person stopped agents on this branch") }
+                if why == -302 { stop(r, "the branch was closed") }
+            } else if t.messages > r.seen {
+                let added = try threadRead(c, thread: t.number, first: r.seen, max: UInt32.max).messages
+                r.seen += UInt32(added.count)
+                if added.contains(where: { $0.who == WHO_STOP }) { stop(r, "the person stopped it") }
+            }
+        }
+    }
+
+    // First nothing more is taken from the turn, then its harness ends (watch).
+    func stop(_ r: Run, _ why: String) {
+        agentSay("thread \(r.thread): the turn is stopped: \(why)")
+        r.stopped = why
+        r.stoppedAt = DispatchTime.now().uptimeNanoseconds
+        r.turn.end()
+    }
+
+    // Turns with no harness of this service: it or Garden ended meanwhile, or
+    // the conversation could not be read when they ended. Each is settled in
+    // its conversation before that is given to a harness again.
+    var left: [UInt32: Turn] = [:]
+
+    func leftovers(_ list: [ThreadInfo]) throws {
+        left = [:]
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: state)) ?? []).filter { $0.hasSuffix(".turn") }
+        if names.isEmpty { return }
+        for t in list where runs[t.number] == nil && names.contains(where: { $0.hasPrefix("thread-\(t.number)-") }) {
+            let own = (file(t.number) as NSString).lastPathComponent + "-"
+            guard let name = names.first(where: { $0.hasPrefix(own) }), let turn = Turn.open(state + "/" + name) else { continue } // another store's, or nothing to read yet
+            left[t.number] = turn
+        }
+        for (n, turn) in left {
+            turn.end()
+            // Without the person's leave its conversation cannot be read, and it waits.
+            guard let t = list.first(where: { $0.number == n }), !(t.ref.isEmpty && t.origin.isEmpty), unsaid[n] != t.messages else { continue }
+            if turn.drained { _ = try settle(turn, nil) } // list is older than what this says: the next pass may start one
         }
     }
 
@@ -471,10 +562,16 @@ final class AgentService {
             sessionFlag = ["--session-id", newId!]
         }
         let project = t.ref.isEmpty
+        let turn = try Turn.make(file(n), thread: n, messages: t.messages, author: agentName)
+        var server: [String: Any] = ["command": bundle + "/Contents/MacOS/garden",
+                                     "args": ["mcp"] + (project ? ["project", "thread=\(n)"] : ["graph"]) + ["turn=" + turn.path, "-n", instance.name]]
+        if let p = profile { server["env"] = ["GARDEN_PROFILE": p] }
+        try JSONSerialization.data(withJSONObject: ["mcpServers": ["garden": server]], options: [.withoutEscapingSlashes, .sortedKeys])
+            .write(to: URL(fileURLWithPath: file(n) + ".mcp.json"))
         let p = Process()
         p.executableURL = URL(fileURLWithPath: harness.path!)
         p.arguments = ["-p", project ? projectPrompt(t) : agentPrompt(t, base: base), "--model", agentModel, "--effort", agentEffort,
-                       "--mcp-config", state + (project ? "/mcp-project.json" : "/mcp.json"), "--strict-mcp-config",
+                       "--mcp-config", file(n) + ".mcp.json", "--strict-mcp-config",
                        "--tools", "", "--allowedTools", (project ? projectTools : allowedTools).map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--disallowedTools", refusedTools.map { "mcp__garden__garden_" + $0 }.joined(separator: ","),
                        "--output-format", "stream-json", "--verbose"] + sessionFlag
@@ -488,20 +585,21 @@ final class AgentService {
         do { try p.run() } catch {
             agentSay("thread \(n): cannot run \(harness.path!): \(error)")
             setTried(n, t.messages)
+            turn.settle()
             return
         }
         agentSay("thread \(n) (\(t.name)): a message waits; \(harness.path!) runs as pid \(p.processIdentifier)")
         let fd = pipe.fileHandleForReading.fileDescriptor
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) // read after its end, as much as is there
-        run = Run(thread: n, process: p, events: pipe.fileHandleForReading, newId: newId, startMessages: t.messages)
-        try setActivity("reading the thread")
+        let r = Run(thread: n, project: project, turn: turn, process: p, events: pipe.fileHandleForReading, newId: newId, seen: t.messages)
+        runs[n] = r
+        try setActivity(r, "reading the thread")
     }
 
     // The thread's activity said; a home that refuses it is one that shows
     // none, which is said on the log once, and a lost connection thrown,
     // which the loop connects anew for.
-    func setActivity(_ text: String) throws {
-        guard let r = run else { return }
+    func setActivity(_ r: Run, _ text: String) throws {
         let line = activityLine(text)
         if line == r.activity { return }
         r.activity = line
@@ -512,8 +610,7 @@ final class AgentService {
     }
 
     // The harness's bytes: whole lines are events.
-    func events(_ bytes: [UInt8]) throws {
-        guard let r = run else { return }
+    func events(_ r: Run, _ bytes: [UInt8]) throws {
         if let h = FileHandle(forWritingAtPath: file(r.thread) + ".out") {
             h.seekToEndOfFile()
             h.write(Data(bytes))
@@ -524,19 +621,23 @@ final class AgentService {
             let line = Data(r.pending[0..<nl])
             r.pending.removeFirst(nl + 1)
             guard let any = try? JSONSerialization.jsonObject(with: line), let e = any as? [String: Any] else { continue }
-            try event(e)
+            try event(r, e)
         }
     }
 
-    func event(_ e: [String: Any]) throws {
-        guard let r = run else { return }
+    func event(_ r: Run, _ e: [String: Any]) throws {
         switch e["type"] as? String {
+        case "system" where r.project && e["subtype"] as? String == "init":
+            // What the harness says it gives the agent. A harness that took a
+            // setting for more than was asked for serves no project.
+            let more = (e["tools"] as? [String] ?? []).filter { !projectTools.map { "mcp__garden__garden_" + $0 }.contains($0) }
+            if !more.isEmpty && r.stopped == nil { stop(r, "Claude Code gave it tools that no conversation about a project has: " + more.prefix(4).joined(separator: ", ")) }
         case "assistant":
             let content = ((e["message"] as? [String: Any])?["content"] as? [[String: Any]]) ?? []
             for item in content where item["type"] as? String == "tool_use" {
                 let words = activityWords(item["name"] as? String ?? "", item["input"] as? [String: Any] ?? [:])
                 agentSay("thread \(r.thread): \(words)")
-                try setActivity(words)
+                if r.stopped == nil { try setActivity(r, words) }
             }
         case "result":
             r.result = e["result"] as? String ?? ""
@@ -546,14 +647,14 @@ final class AgentService {
 
     // What the harness wrote, as much as there is: false at the end of its
     // output, which is not its end.
-    func readEvents() throws {
-        guard let r = run, r.eventsOpen else { return }
+    func readEvents(_ r: Run) throws {
+        if !r.eventsOpen { return }
         var chunk = [UInt8](repeating: 0, count: 65536)
         for _ in 0..<64 { // Bound: 4 MiB a turn of the loop; the rest the next
             let got = read(r.events.fileDescriptor, &chunk, chunk.count)
             if got > 0 {
                 r.lastEvent = DispatchTime.now().uptimeNanoseconds
-                try events(Array(chunk[0..<got]))
+                try events(r, Array(chunk[0..<got]))
                 continue
             }
             if got == 0 || errno != EAGAIN { r.eventsOpen = false }
@@ -562,109 +663,129 @@ final class AgentService {
     }
 
     // The run looked at, on every turn of the loop: its process's end is
-    // the run's, its output read to where it is; past a limit it is
-    // ended, SIGTERM and five seconds later SIGKILL.
-    func watch() throws {
-        guard let r = run else { return }
+    // the run's, its output read to where it is. One past a limit is
+    // stopped. A stopped one is asked to end once no request of it is on
+    // its way, or after 15 seconds, and killed five seconds later.
+    func watch(_ r: Run) throws {
         if !r.process.isRunning {
-            try readEvents()
-            try ended()
+            try readEvents(r)
+            r.turn.end()
+            if r.turn.drained { try ended(r) }
             return
         }
         let now = DispatchTime.now().uptimeNanoseconds
         if r.stopped == nil {
             if now - r.lastEvent > runLimits.idle {
-                r.stopped = "nothing came from it for \(duration(runLimits.idle))"
+                stop(r, "nothing came from it for \(duration(runLimits.idle))")
             } else if now - r.started > runLimits.total {
-                r.stopped = "it ran for \(duration(runLimits.total))"
+                stop(r, "it ran for \(duration(runLimits.total))")
             }
-            if let why = r.stopped {
-                agentSay("thread \(r.thread): the harness is ended: \(why)")
-                r.process.terminate()
-                r.killAt = now + 5_000_000_000
+        } else if let at = r.killAt {
+            if now > at {
+                agentSay("thread \(r.thread): the harness did not end at SIGTERM: SIGKILL")
+                kill(r.process.processIdentifier, SIGKILL)
+                r.killAt = UInt64.max
             }
-        } else if now > r.killAt && r.killAt != 0 {
-            agentSay("thread \(r.thread): the harness did not end at SIGTERM: SIGKILL")
-            kill(r.process.processIdentifier, SIGKILL)
-            r.killAt = 0
+        } else if r.turn.drained || now - r.stoppedAt > 15_000_000_000 {
+            r.process.terminate()
+            r.killAt = now + 5_000_000_000
         }
     }
 
-    // The harness ended: the activity cleared, and what was added to the
-    // thread while it ran read. When the agent said an answer there, the
-    // run answered: nothing is said for it, and a thread that waits again,
-    // the person having written after the answer, is not marked tried, so
-    // that the next pass gives it to the harness again. When it said none,
-    // the harness's result is said for it, cut to what a message holds at a
-    // character's end, or, when there is none, it failed, or the home
-    // refused it, a note that it could not answer and what it said, or for a run the service ended, a note
-    // that says why. What went in marks the thread's count as tried, which
-    // keeps it from being given again until the person writes again; when
-    // the home took nothing, as with its store full, nothing is marked, and
-    // the thread is not given again while this service runs and the count
-    // stays, since a harness's answer would meet the same refusal.
-    func ended() throws {
-        guard let r = run else { return }
+    // The harness ended, and no request of its turn is on its way.
+    func ended(_ r: Run) throws {
         let status = r.process.terminationStatus
         r.events.closeFile() // a child of the harness that holds the pipe holds it alone
-        try? setActivity("")
-        run = nil
+        runs[r.thread] = nil
+        firstSeen[r.thread] = nil
+        try r.turn.add("ended \(status)")
         if status == 0, let id = r.newId { try? id.write(toFile: file(r.thread) + ".session", atomically: true, encoding: .utf8) }
         if status != 0 { agentSay("thread \(r.thread): the harness ended with status \(status) (\(file(r.thread)).err)") }
-        firstSeen[r.thread] = nil
-        let list = try threads(c)
-        guard let t = list.first(where: { $0.number == r.thread }) else { return }
-        let added: [ThreadMessage]
-        do { added = try threadRead(c, thread: t.number, first: r.startMessages, max: UInt32.max).messages } catch let e as Failure where !e.lost {
-            // The person stopped agents on this branch while it ran. The
-            // thread waits again once they allow it and nobody answered.
-            agentSay("thread \(r.thread): done; it cannot be read any more: \(e.message)")
-            return
-        }
-        let answered = added.contains { $0.who == WHO_AGENT }
-        // A run that resumed the thread's session and failed: the session
-        // may be one the harness can no longer resume, so it is forgotten,
-        // and the thread given once more, to a new one, before any note.
-        if r.newId == nil && status != 0 && r.stopped == nil && !answered {
-            try? FileManager.default.removeItem(atPath: file(r.thread) + ".session")
-            agentSay("thread \(r.thread): the run that resumed its session failed: the session is forgotten, and a new one is given the thread")
-            return
-        }
-        var said: String? = nil
-        if let why = r.stopped {
-            if try sayFor(t.number, "The agent was stopped: \(why).", author: "Garden", note: true) { said = "a note that it was stopped" }
-        } else if answered {
-            agentSay("thread \(r.thread): done" + (t.waiting > 0 ? "; the person wrote again while it ran, and it is given again" : ""))
-            return
-        } else if t.waiting > 0 {
-            let text = r.result.trimmingCharacters(in: .whitespacesAndNewlines)
-            if try status == 0 && !text.isEmpty && sayFor(t.number, utf8Prefix(text, THREAD_TEXT_MAX), author: agentName, note: false) {
-                said = "the harness's result"
-            } else if try sayFor(t.number, "The agent could not answer" + (text.isEmpty ? " (status \(status))." : ". It said: " + utf8Prefix(text, 400)), author: "Garden", note: true) {
-                said = "a note that it could not answer"
-            }
-        } else {
-            said = "nothing, since the thread does not wait"
-        }
-        let after = try threads(c).first(where: { $0.number == r.thread })
-        guard let said else {
-            unsaid[r.thread] = after?.messages ?? t.messages
-            agentSay("thread \(r.thread): done; no answer of the agent's came, and the home took nothing said for it: "
-                + "it is not given again while this service runs, until the person writes")
-            return
-        }
-        setTried(r.thread, after?.messages ?? t.messages)
-        agentSay("thread \(r.thread): done; no answer of the agent's came, and \(said) was said for it")
+        _ = try settle(r.turn, r)
     }
 
-    // A message said in the thread for the agent, false when the home
-    // refused it, which is said on the log; a lost connection thrown.
-    func sayFor(_ thread: UInt32, _ text: String, author: String, note: Bool) throws -> Bool {
-        do { _ = try threadSay(c, thread: thread, text: text, author: author, note: note) } catch let e as Failure where !e.lost {
-            agentSay("thread \(thread): what was said for the agent was refused: \(e.message)")
+    // What became of a turn, said in its conversation when its agent did not
+    // say it. Then the turn's file goes. False when that has to wait: the
+    // person does not let agents in, or the home took nothing.
+    //
+    // A turn that changed something and did not end well is not given again.
+    // What it did last is not known, and only the person can say go on. One
+    // that changed nothing can be.
+    //
+    // What goes in marks the thread's count as tried, which keeps it from
+    // being given again until the person writes again. A message that the
+    // person wrote while the turn ran, and that the agent did not read, is
+    // such a message.
+    func settle(_ turn: Turn, _ r: Run?) throws -> Bool {
+        guard let n = turn.field("thread").flatMap({ UInt32($0) }), let first = turn.field("messages").flatMap({ UInt32($0) }) else {
+            turn.settle()
+            return true
+        }
+        do { try threadActivity(c, thread: n, text: nil) } catch let e as Failure where !e.lost { }
+        let added: [ThreadMessage]
+        do { added = try threadRead(c, thread: n, first: first, max: UInt32.max).messages } catch let e as Failure where !e.lost {
+            agentSay("thread \(n): the turn is over; the conversation cannot be read now: \(e.message)")
             return false
         }
+        let status = turn.field("ended")
+        // The person's Stop settles what they wrote before it, and a turn that
+        // they stopped answers nothing that they wrote after it.
+        let halt = added.last { $0.who == WHO_STOP }?.sequence
+        var wrote = added.contains { $0.who == WHO_PERSON && $0.sequence >= halt ?? turn.read }
+        if wrote { setUnread(n, true) }
+        var next = Int64(first) + Int64(added.count)
+        func say(_ text: String, author: String, note: Bool) throws -> Bool {
+            guard let at = try sayFor(n, text, author: author, note: note) else { return false }
+            if at != next { // the person wrote after the conversation was read above
+                wrote = true
+                setUnread(n, true)
+            }
+            next = at + 1
+            return true
+        }
+        var again = false // this turn's own messages get another
+        let answered = added.contains { $0.who == WHO_AGENT }
+        let text = r?.result.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var note: String? = nil
+        if halt != nil || status == "0" && answered && r?.stopped == nil {
+            agentSay("thread \(n): done" + (wrote ? "; the person wrote again while it ran, and it is given again" : ""))
+        } else if let why = r?.stopped {
+            note = "The agent was stopped: \(why)." + (turn.acted ? turnKept : "")
+        } else if turn.acted && (r == nil || status != "0") {
+            note = "The agent was interrupted before it was done." + (text.isEmpty ? "" : " It said: " + utf8Prefix(text, 400)) + turnKept
+        } else if r == nil {
+            again = true
+            agentSay("thread \(n): an interrupted turn had changed nothing: the thread is given again if it waits")
+        } else if r!.newId == nil && status != "0" {
+            // The session may be one the harness can no longer resume.
+            again = true
+            try? FileManager.default.removeItem(atPath: file(n) + ".session")
+            agentSay("thread \(n): the run that resumed its session failed and had changed nothing: a new session is given the thread")
+        } else if try status == "0" && !text.isEmpty && say(utf8Prefix(text, THREAD_TEXT_MAX), author: agentName, note: false) {
+            agentSay("thread \(n): done; the agent had said nothing in the thread, so the harness's result was said for it")
+        } else {
+            note = "The agent could not answer" + (text.isEmpty ? " (status \(status ?? "?"))." : ". It said: " + utf8Prefix(text, 400))
+        }
+        if let note {
+            if try !say(note, author: "Garden", note: true) {
+                unsaid[n] = UInt32(next)
+                return false
+            }
+            if !wrote { setTried(n, UInt32(next)) }
+            agentSay("thread \(n): a note says: \(note)")
+        }
+        if !wrote && !again { setUnread(n, false) }
+        turn.settle()
         return true
+    }
+
+    // A message said in the thread for the agent, and its number there. None
+    // when the home refused it, which is said on the log; a lost connection thrown.
+    func sayFor(_ thread: UInt32, _ text: String, author: String, note: Bool) throws -> Int64? {
+        do { return try threadSay(c, thread: thread, text: text, author: author, note: note) } catch let e as Failure where !e.lost {
+            agentSay("thread \(thread): what was said for the agent was refused: \(e.message)")
+            return nil
+        }
     }
 }
 
@@ -726,14 +847,9 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     if let p = path { setenv("PATH", p, 1) }
     let harness = findHarness(path)
     agentSay(harness.path.map { "the harness is \($0)" } ?? "no harness: \(harness.why)")
-    // garden mcp graph as the harness starts it: this garden, on the profile
-    // this service has, when it has one, serving this instance alone.
-    for (mode, name) in [("graph", "/mcp.json"), ("project", "/mcp-project.json")] {
-        var server: [String: Any] = ["command": bundle + "/Contents/MacOS/garden", "args": ["mcp", mode, "-n", instance.name]]
-        if let p = profile { server["env"] = ["GARDEN_PROFILE": p] }
-        if let json = try? JSONSerialization.data(withJSONObject: ["mcpServers": ["garden": server]], options: [.withoutEscapingSlashes, .sortedKeys]) {
-            FileManager.default.createFile(atPath: state + name, contents: json)
-        }
+    // A harness that outlived an earlier service does nothing more from here on.
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: state)) ?? [] where name.hasSuffix(".turn") {
+        Turn.open(state + "/" + name)?.end()
     }
     // The instance's gateway, once it answers: the guest boots meanwhile.
     guard let first = attach(instance, again: false) else {
@@ -747,7 +863,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     var lastPass: UInt64 = 0
     while agentEnding == 0 { // Bound: the instance's life
         do {
-            try service.watch()
+            for r in service.runs.values { try service.watch(r) }
             let now = DispatchTime.now().uptimeNanoseconds
             if now - lastPass >= 2_000_000_000 {
                 try service.pass()
@@ -755,16 +871,17 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
                 continue
             }
             var fds = [pollfd(fd: c.fd, events: Int16(POLLIN), revents: 0)]
-            if let r = service.run, r.eventsOpen { fds.append(pollfd(fd: r.events.fileDescriptor, events: Int16(POLLIN), revents: 0)) }
+            let reading = service.runs.values.filter { $0.eventsOpen }
+            for r in reading { fds.append(pollfd(fd: r.events.fileDescriptor, events: Int16(POLLIN), revents: 0)) }
             // While a harness runs the loop turns at least twice a second, to
             // see its process end and its limits.
             var left = Int32((lastPass + 2_000_000_000 - now) / 1_000_000 + 1)
-            if service.run != nil { left = min(left, 500) }
+            if !service.runs.isEmpty { left = min(left, 500) }
             if poll(&fds, nfds_t(fds.count), left) < 0 { continue }
             if fds[0].revents != 0 {
                 throw Failure("the connection to \(instance.name) closed or sent an unexpected record", lost: true)
             }
-            if fds.count == 2 && fds[1].revents != 0 { try service.readEvents() }
+            for (i, r) in reading.enumerated() where fds[i + 1].revents != 0 { try service.readEvents(r) }
         } catch let e as Failure where e.lost {
             // A request with no answer in its time, or the connection's end:
             // a pass that failed. The service connects anew while vzrun runs.
@@ -781,7 +898,8 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
             agentSay("\(error)")
         }
     }
-    if let r = service.run {
+    for r in service.runs.values {
+        r.turn.end()
         r.process.terminate()
         agentSay("the harness for thread \(r.thread) was ended")
     }

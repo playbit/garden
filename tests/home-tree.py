@@ -228,15 +228,12 @@ def branch(d, name):
     d.see(f'"Weather   /   {name}"[\\s\\S]*"Let Agents Edit"')
     agents.write(d, "change " + name)
     agents.allow(d, name)
-    agent = agents.Agent(d)
-    thread = next(t["number"] for t in agent("threads")["threads"] if t["origin"] == name)
-    agent.end()
-    return thread
+    return agents.newest(d)
 
 
 def change(d, thread, edits):
     """Save over files as an agent does, each from what it read."""
-    agent = agents.Agent(d)
+    agent = agents.Agent(d, thread)
     for path, edit in edits.items():
         read = agent("thread_file", thread=thread, path=path)
         timed(f"Saved {path}", lambda: agent("thread_save", thread=thread, path=path, text=edit(read["text"]), revision=read["revision"]))
@@ -299,7 +296,7 @@ def layout(d, source):
     the standard one and saves that. The longest file goes the same way."""
     thread = branch(d, "Layout")
     tests.person(d, "Layout", tests.TEST)
-    agent = agents.Agent(d)
+    agent = agents.Agent(d, thread)
 
     def run():
         r = timed("Tested", lambda: tests.test(agent, thread, "tests.await_numbers.main"))

@@ -326,8 +326,8 @@ struct agent_thread {
     uint32_t number;
     uint32_t state;    /* AGENT_THREAD_* */
     uint32_t messages; /* its messages' count */
-    uint32_t waiting;  /* the person's messages after the last of an agent's: no agent */
-                       /* has answered them yet */
+    uint32_t waiting;  /* the person's messages after the last of an agent's or the */
+                       /* person's Stop: no agent has answered them yet */
     char name[64];
     char summary[256];
     char ref[64];     /* the source graph's ref it names (docs/source.md); empty for the */
@@ -348,6 +348,7 @@ struct agent_thread {
 #define AGENT_WHO_AGENT  2 /* an agent, through THREAD_SAY */
 #define AGENT_WHO_NOTE   3 /* a note of Home's, or one an agent adds through THREAD_SAY */
 #define AGENT_WHO_CARD   4 /* an action card: an action an agent asks the person to allow */
+#define AGENT_WHO_STOP   5 /* the person stopped the agent's turn here: nobody takes it up again */
 
 struct agent_thread_read {
     uint32_t thread;
@@ -475,6 +476,7 @@ struct agent_thread_file {
 #define AGENT_FILES_NAME       (-312) /* a new file that Source would refuse the project for */
 #define AGENT_FILES_WORKING    (-313) /* STANDARD: not there yet, so ask again */
 #define AGENT_FILES_UNREADABLE (-314) /* STANDARD: Source could not read the files */
+#define AGENT_FILES_STOPPED    (-315) /* the person stopped this turn and has not written since */
 
 /* Tests of a project's branch (docs/home.md, "Agents in a project's branch").
  * Home serves these only while the person lets agents run tests on the

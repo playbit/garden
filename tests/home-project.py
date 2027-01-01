@@ -30,6 +30,7 @@ class Desktop:
     it gets no lasting build key, and its desktop then starts no programs."""
 
     ENTRY = "sys.garden.main"
+    env = {}  # more of a command's environment
 
     def __init__(self, profile, shots):
         self.profile, self.shots = profile, shots
@@ -41,7 +42,7 @@ class Desktop:
 
     def __call__(self, op, *args, ok=True):
         r = subprocess.run([BUILD / "garden", op, "-n", self.name, *map(str, args)], cwd=ROOT, text=True,
-                           env=dict(os.environ, GARDEN_PROFILE=str(self.profile)), capture_output=True, timeout=300)
+                           env=dict(os.environ, GARDEN_PROFILE=str(self.profile), **self.env), capture_output=True, timeout=300)
         assert r.returncode == 0 or not ok, (op, args, r.stdout[-1500:], r.stderr[-1500:])
         return r.stdout.strip()
 

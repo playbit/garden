@@ -3466,6 +3466,30 @@ the end of the permission each stop a program that never ends. A run whose
 Home ended must be lost, and a new branch of the same name must have no
 permission.
 
+### Two agents at once
+
+`python3 tests/home-pair.py --out /tmp/pair` runs the
+[agent service](m6.md#concurrent-project-conversations) with two turns at once,
+with a stand-in for Claude Code that the test tells what to do. No model runs.
+It installs Garden and gives the permissions for three branches, and then runs
+three parts side by side, each on its own copy of that disk, in about four
+minutes:
+
+- `pair`: each agent must be refused at every tool with the other's
+  conversation, though both branches are open to agents. One then stays
+  silent while the other tests, asks the person something and goes on. Tests
+  of the same name keep their own results and budgets. Both save a long file
+  at once.
+- `stops`: **Stop** during a test, with one more request on its way, and
+  **Stop Agents** on the other branch. What comes late must be refused, by the
+  turn's file and by Home itself. A request that outlives its agent holds the
+  next turn back.
+- `ends`: the service is killed, the stand-in crashes and Garden halts in the
+  middle of a turn. Only a turn that had changed nothing may run again.
+
+`--granted <dir>`, outside the repository, keeps the disk with the permissions
+for the next run. `--part` runs one part.
+
 ### Garden's own tree as a project
 
 After `gmake`, run `python3 tests/home-tree.py --out /tmp/tree`. It takes
@@ -4050,7 +4074,7 @@ the color font from an [offline origin](#installed-ranges-with-an-offline-origin
 place [the original](../tests/noto/README.md#run) at `_build/noto/Noto-COLRv1.ttf`,
 from which the last recipe builds the origin. With a filesystem that has no origin,
 the test stops with `no color font`.
-The panel test ends with `a trial and its private base are both visible` and
+The panel test ends with `a full store took one Stop` and
 `cell 0: exit 0`. `run.sh` returns 0 even when a cell faults, so read both. The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
 checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The

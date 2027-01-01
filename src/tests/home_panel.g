@@ -295,6 +295,7 @@ fn main = {
   defaults ()
   nestedtrial ()
   keybeforepage ()
+  fullstop ()
 }
 
 -- A trial's running revision can itself be customized. Even an
@@ -467,6 +468,24 @@ fn waits = {
   assert shimmers () == 0
   data.live = false
   print "home_panel: what an agent does shimmered, named or not, live or in the sample, and the note that a thread waits while an agent was named and Home was live: white, the notes' grey between bands; with no agent named or in the sample the note was still and the notes' grey, and once the agent answered nothing shimmered\n"
+}
+
+-- A store that takes no more messages still takes the person's Stop, once.
+fn fullstop = {
+  use sys.home.data
+  let t = data.threads.len
+  push data.threads data.Thread { state = data.Open }
+  assert data.post t data.Person 0 "Anne" "Rewrite it"
+  while data.messages.len < data.MESSAGES_MAX { assert data.post t data.Note 0 "Home" "." }
+  data.add128 (ref data.activity[t]) "saving app.g"
+  assert !data.post t data.Agent 0 "Claude" "Done" && data.waiting t == 1 && !data.stopped t
+  data.stopagent t
+  data.stopagent t
+  assert data.stopped t && data.waiting t == 0 && data.activity[t].len == 0
+  assert data.messages.len == data.MESSAGES_MAX + 1
+  sys.home.current = t
+  let _ = shimmers ()
+  print "home_panel: a full store took one Stop\n"
 }
 
 -- The text of the one line that shimmered in the panel described last.
