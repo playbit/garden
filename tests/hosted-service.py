@@ -20,7 +20,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "_build"
-OPEN, DATA, CLOSE, PROGRAM, CUT, WATCH = range(6)
+OPEN, DATA, CLOSE, PROGRAM, CUT, WATCH, SOURCE = range(7)
 ACQUIRE, LIST, INSPECT, RELEASE, LAUNCH, OUTCOME, CONNECT = range(1, 8)
 ACCOUNTS = {1: bytes(range(0x10, 0x20)), 2: bytes(range(0x20, 0x30))}
 
@@ -134,6 +134,7 @@ def main():
             guest.boot()
         second.say(WATCH, 0)
         wait("the second Home looks", 20, lambda: LIST in second.asked)
+        first.say(SOURCE, 0, (ROOT / "src/tests/hello.g").read_bytes())
         first.say(PROGRAM, 0, (kept / "hello.bin").read_bytes())
         for guest in guests:
             guest.ended()

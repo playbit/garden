@@ -166,7 +166,8 @@ with tempfile.TemporaryDirectory(dir=build) as temp:
         boot()
         listing = garden("binaries")
         assert f"binary {digest}: {len(image)} bytes" in listing
-        assert hashlib.sha256(b"abc").hexdigest() in listing and owned(store) == 2
+        # The start by bytes also kept the runtime this Bedrock embeds.
+        assert hashlib.sha256(b"abc").hexdigest() in listing and owned(store) == 3
         assert "exited with 0" in garden("start", "-w", "30", digest, "big")
 
         # A root with a role of more than 1 MiB, the gateway that answers here.

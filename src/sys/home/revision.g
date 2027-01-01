@@ -558,7 +558,7 @@ fn running p ref Page = {
     ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
       if look.button (2200 + i * 2) "Show Window" false then frame.open (frame.APP - i)
       if finder.kept app.hash then ui.text "Kept offline" look.colors.quiet else if !programs.requested && sharing.phase == sharing.Closed then {
-        if look.button (2201 + i * 2) "Keep Offline" false then sharing.pin app.hash
+        if look.button (2201 + i * 2) "Keep Offline" false then sharing.pin app.hash false
       }
     }
   }
@@ -606,7 +606,7 @@ fn view p ref Page, w int, h int = {
           ui.para p.note look.colors.text
           if !p.editing && p.step == Idle && !data.same p.note "Draft saved." then ui.box { row = true, gap = 6 } {
             if look.button 11 "Reload" false then ask p (if saved then Entry else Reading)
-            if saved && p.field.len == 0 && !sharing.receiving () && look.button 14 "Keep Offline" false then sharing.pin p.pin
+            if saved && p.field.len == 0 && !sharing.receiving () && look.button 14 "Keep Offline" false then sharing.pin p.pin false
           }
         }
         ui.key (if p.editing then 99 else 100 + int p.field.version + p.first)

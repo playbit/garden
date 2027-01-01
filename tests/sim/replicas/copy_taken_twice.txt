@@ -1,0 +1,10 @@
+# Another device's file is at the place by now, and came with another record.
+0 look Main r0
+0 fork Anna r0
+1 sync 0 0
+0 hold s0 Anna
+0 await s0 b
+1 save Anna b 4
+1 save Anna c 6
+0 sync 1 0
+0 arrive s0 7

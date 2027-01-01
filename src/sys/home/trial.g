@@ -55,7 +55,7 @@ fn ready result opt int = {
   let status = if let r = result then r else -1
   if status != 0 then {
     waiting = false
-    fail "The program could not be prepared. Check that Sketch accepts a drawing and its source is available."
+    fail (if status == sys.prepare.NOCOMPILER then launch.NOTREADY else if status == sys.prepare.BUSY then launch.TOOBUSY else "The program could not be prepared. Check that Sketch accepts a drawing and its source is available.")
   }
 }
 

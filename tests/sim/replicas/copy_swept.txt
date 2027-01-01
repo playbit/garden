@@ -1,0 +1,15 @@
+# A refused copy brought contents that a sweep gave back before. They go again,
+# although an old record still names them.
+0 look Main r0
+0 fork Anna r0
+0 hold s0 Anna
+0 await s0 a
+0 arrive s0 7
+0 release s0
+0 close Anna
+0 collect
+0 hold s0 Main
+0 await s0 b
+0 refuse 2 1
+0 arrive s0 7
+0 collect

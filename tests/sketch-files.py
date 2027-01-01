@@ -31,7 +31,7 @@ def exercise(tmp):
         log = tmp / phase
         with log.open("wb") as out:
             vm = subprocess.Popen([BUILD / "vzrun", BUILD / "linux/Image", BUILD / "initramfs.cpio",
-                                   line, "4096", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
+                                   line, "2048", "4", f"share={ROOT}", f"disk={disk}", f"agent={socket}"],
                                   cwd=ROOT, stdout=out, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 120

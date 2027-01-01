@@ -288,7 +288,7 @@ fn trouble pane ref files.Browser, into str, branch str = {
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review. It takes projects of up to 1,085 files and 20 MiB. With a smaller one, closing a window of this project can help."
+    fs.Full => "There is no room for this review. Close other windows of this project and try again. It takes projects with up to 20 MiB of G."
     fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
@@ -449,7 +449,7 @@ fn says row view worker.Row, into str, branch str -> buffer 128 byte = {
   } else if k == u32 review.FromSource then {
     data.add128 (ref out) "Changed in "
     data.add128 (ref out) theirs
-  } else data.add128 (ref out) (if k == u32 review.OnBoth then "The same change in both" else if k == u32 review.Conflict || k == u32 review.Whole then "Changed differently in both" else if k == u32 review.Competing then "Both added this name" else if k == u32 review.Rebound then "Now means something else" else if k == u32 review.Unread then "The result has an error" else "Moved")
+  } else data.add128 (ref out) (if k == u32 review.OnBoth then "The same change in both" else if k == u32 review.Conflict || k == u32 review.Whole then "Changed differently in both" else if k == u32 review.Competing then "Both added this name" else if k == u32 review.Rebound then "Now means something else" else if k == u32 review.Unread then if row[0].whole then "Not all of it could be checked" else "It has an error" else "Moved")
   out
 }
 
@@ -474,6 +474,7 @@ fn item i int, into str, branch str, w int = {
     var name = buffer 160 byte
     for b in (part row.name)[0..look.fit (part row.name) 128] { push name b }
     if row.header then for b in ", its comments" { push name b }
+    if row.kind == u32 review.Unread then for b in "The result" { push name b }
     if line 1 (if row.settled || !row.asks then ui.icons.Checkmark else ui.icons.Circle) name (says rows[i..i + 1] into branch) open then {
       job.picked = if open then -1 else i
       ui.again ()
@@ -481,11 +482,6 @@ fn item i int, into str, branch str, w int = {
     if !open then return
     let mine = if row.first then into else "Before"
     let theirs = whose row.theirs into branch
-    if row.kind == u32 review.Unread then {
-      ui.para (part row.pieces[review.CANDIDATE]) look.colors.text
-      ui.para "Open the file below and correct it." look.colors.quiet
-      return
-    }
     let answers = row.asks && !row.settled && current job.view
     if answers then ui.box { row = true, w = ui.FILL, gap = 8 } {
       if row.first && (row.kind == u32 review.Conflict || row.kind == u32 review.Whole) then {
@@ -493,6 +489,17 @@ fn item i int, into str, branch str, w int = {
         choice 6 "Use " branch worker.Theirs i
       }
       choice 4 "Keep Result" "" worker.Accept i
+    }
+    if row.kind == u32 review.Unread then {
+      let why = row.pieces[review.CANDIDATE]
+      let none = why.end == why.start
+      if row.whole then ui.para (if none then "Some version has no G where the others have it, so each file was compared as a whole." else "Some version cannot be read as G, so each file was compared as a whole. This is why:") look.colors.text
+      if !none then {
+        ui.para (part why) look.colors.text
+        ui.para (if why.cut then "Only the beginning is shown." else "There can be more. A name that is missing stops the check before it finds other errors.") look.colors.quiet
+      }
+      if answers then ui.para "Correct it in its file below. Or keep the result as it is, for example when a build makes what is missing." look.colors.quiet
+      return
     }
     ui.box { row = true, w = ui.FILL, gap = 8 } {
       let third = (w - 32) / 3

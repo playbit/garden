@@ -73,8 +73,13 @@ _Static_assert(
 #define INIT_START 1    /* CELL_SPAWN of the cached binary hash under name, a client of */
                         /* the compositor with SYS_CELL_CLIENT, a development start with */
                         /* SYS_CELL_DISCARD, an owner under a replicator, */
-                        /* as at boot. Replaces the cell at name and pins app/<name> */
-                        /* to the requested hash. The cell's index and incarnation; SYS_E_INVALID */
+                        /* as at boot. Replaces the cell at name and saves the program */
+                        /* under the pin app/<name> with all it can start (docs/store.md, */
+                        /* "Saved programs"); the hash of what is saved there starts that */
+                        /* same choice, INIT_E_INCOMPLETE when a part of it is gone. A */
+                        /* program that cannot be saved whole runs all the same, with */
+                        /* INIT_REPLY_UNSAVED in the reply. The */
+                        /* cell's index and incarnation; SYS_E_INVALID */
                         /* for a system cell's name or one with '#', KV_E_CORRUPT for an */
                         /* entry whose bytes are not the hash's (deleted), SYS_E_FULL with */
                         /* no slot, every binary object in use, or as many cells of init's */
@@ -103,12 +108,14 @@ _Static_assert(
 #define INIT_UNPIN 6    /* the pin name deleted: 0, or INIT_E_NOBINARY for no such pin; never */
                         /* refused by the cap */
 #define INIT_BINARIES 7 /* the listing into init's object: the count of binaries */
-#define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the binaries deleted; */
+#define INIT_COLLECT  8 /* mark and sweep of the cache, then a compaction: the binaries deleted, */
+                        /* each copy counted (docs/store.md, "Saved programs"); */
                         /* the roots are the pins, the running cells and every hash a slot */
                         /* of the boot space names; SYS_E_INVALID, with nothing deleted, */
                         /* when a slot holds a root this init cannot read, another */
                         /* version's or one whose line it cannot read. INIT_E_COMPILER */
-                        /* when the trusted grant for compiled rows is absent. SYS_E_FULL */
+                        /* when the trusted grant for compiled rows is absent. */
+                        /* INIT_E_INCOMPLETE when a saved program's record is damaged. SYS_E_FULL */
                         /* when it deleted no binary and the store's device has no room */
                         /* to retire a binary's Space or to write init's store, or when */
                         /* the compiled rows reach more keys than a collection marks. */
@@ -151,11 +158,15 @@ _Static_assert(
 #define INIT_COMPLETIONS 18 /* u32 notice, then one request for all ready agent_completed rows */
 #define INIT_FORGET      19 /* stop watching this exact launch */
 
+/* The holds of the source closure hash deleted, as by UNPIN: 0, also for none. */
+#define INIT_RELEASE 20
+
 /* ROOTS: no slot holds the running build. */
 #define INIT_ROOTS_NONE SYS_BOOT_SLOTS
 
 /* Results of init's own, outside Bedrock's (-1 to -8) and the store's (-65 to -71). */
-#define INIT_E_BUILDS (-44) /* ACTIVATE: slots hold two builds of this source. Name one */
+#define INIT_E_INCOMPLETE (-45) /* a saved program lacks a part, or its record is damaged */
+#define INIT_E_BUILDS     (-44) /* ACTIVATE: slots hold two builds of this source. Name one */
 #define INIT_E_UNTAGGED \
     (-43) /* CHOOSE, ACTIVATE: not prepared under this key, and good is approved */
 #define INIT_E_CHANGED   (-42) /* selection or slots changed since review */
@@ -222,9 +233,10 @@ struct init_request {
 };
 
 #define INIT_DIAGNOSTIC_MAX 512u
+#define INIT_REPLY_UNSAVED  1u /* START success: the program runs and could not be saved whole */
 struct init_reply {
-    uint32_t kind; /* the request's */
-    uint32_t reserved;
+    uint32_t kind;              /* the request's */
+    uint32_t flags;             /* INIT_REPLY_UNSAVED, or zero */
     int64_t  result;            /* the op's result, as each request says, or a negative error */
     uint64_t incarnation;       /* START success: the exact cell started */
     uint8_t  hash[SHA256_SIZE]; /* PUSH: the binary's; STAGE: the root's */
@@ -258,7 +270,7 @@ struct init_binary {
 };
 
 struct init_pin {
-    uint8_t hash[SHA256_SIZE];
+    uint8_t hash[SHA256_SIZE];           /* a saved program's by its entry binary */
     char    name[INIT_PIN_NAME_MAX + 8]; /* NUL-terminated */
 };
 

@@ -1,4 +1,4 @@
-# Bound function identity in G
+# 2026-12-16, bound function identity in G
 
 Local prototype on Garden `160cac0f`, December 16, 2026. Milestones 12 and
 13, [source identity in G](../lang.md#source-identity) and
