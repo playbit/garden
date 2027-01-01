@@ -1,0 +1,8 @@
+# The store fails to drop one of two contents. The other goes.
+0 look Main r2
+0 fork Anna r2
+0 hold s0 Anna
+0 await s0 d
+0 close Anna
+0 refuse 4 1
+0 arrive s0 6
