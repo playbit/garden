@@ -236,9 +236,11 @@ def secret(at):
         with open(at.profile / "garden.boot.lock", "w") as lock:
             fcntl.lockf(lock, fcntl.LOCK_EX)
             vm = subprocess.Popen([runner, "--prepare-source", "ap"], stdin=subprocess.DEVNULL,
-                                  env=dict(os.environ, GARDEN_PROFILE=str(at.profile), **env))
+                                  env=dict(os.environ, GARDEN_PROFILE=str(at.profile), GARDEN_BOOT_PARENT=str(os.getpid()), **env))
             try:
                 wait(lambda: vm.poll() is not None or "Garden device secret" in said(), "the device secret's line", 60)
+                vm.terminate()  # so that it removes its copy of the image
+                vm.wait(30)
             finally:
                 vm.kill()
                 vm.wait()
@@ -254,6 +256,13 @@ def secret(at):
     key.unlink()
     start(asked)
     assert len(key.read_bytes()) == 32 and key.read_bytes() != saved
+    # A disk kept elsewhere gets a key for this boot alone, under which nothing planted is approved.
+    disk = at.profile / "disk.img"
+    disk.rename(at.profile / "moved.img")
+    disk.symlink_to(at.profile / "moved.img")
+    start(asked)
+    disk.unlink()
+    (at.profile / "moved.img").rename(disk)
 
 
 def packaged(at):
