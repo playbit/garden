@@ -151,7 +151,8 @@ static int64_t saved_whole(const struct sys_boot_slot* h) {
     return incomplete(r);
 }
 
-/* The pin that names a saved program: app/<label> of a named start. */
+/* The pin that names a saved program: app/<label> of a named start or
+ * offline/<source>/<declaration> of a hold. */
 struct saved_name {
     char     at[INIT_PIN_NAME_MAX + 1];
     uint32_t len;
@@ -543,4 +544,93 @@ static int64_t saved_needed(const uint8_t hash[32], uint64_t size) {
     }
     (void)kv_end_read(cache, t);
     return r < 0 && r != KV_E_NOTFOUND ? r : found;
+}
+
+/* ---- Holds: a saved program with no cell, for an installed revision ----- */
+
+static struct saved_name hold_name(const struct build_choice* choice) {
+    struct saved_name name = { .at = "offline/", .len = 8 };
+    for (uint32_t i = 0; i < 64; i++) { /* the source, then the declaration */
+        const uint8_t* hash = i < 32 ? choice->source : choice->declaration;
+        if (i == 32)
+            name.at[name.len++] = '/';
+        name.at[name.len++] = "0123456789abcdef"[hash[i % 32] >> 4];
+        name.at[name.len++] = "0123456789abcdef"[hash[i % 32] & 15];
+    }
+    return name;
+}
+
+/* The hold under name into h: saved_named, but a hold that lost its record
+ * is not one that was never made. */
+static int64_t hold_find(const struct saved_name* name, struct sys_boot_slot* h) {
+    uint8_t id[32];
+    int64_t r = saved_named(name, h, id);
+    return r == KV_E_NOTFOUND && pin_find(name->at, name->len) >= 0 ? INIT_E_INCOMPLETE : r;
+}
+
+/* 1 for a hold with all its parts, 0 for none, INIT_E_INCOMPLETE. */
+static int64_t hold_status(const struct build_choice* choice) {
+    struct sys_boot_slot h;
+    struct saved_name    name = hold_name(choice);
+    int64_t              r = hold_find(&name, &h);
+    if (r == 0)
+        r = saved_whole(&h);
+    return r == 0 ? 1 : r == KV_E_NOTFOUND ? 0 : r;
+}
+
+/* The held Program, or KV_E_NOTFOUND without a hold. Source and the
+ * compiler were asked when it was made. */
+static int64_t hold_open(const struct build_choice* choice) {
+    struct sys_boot_slot h;
+    struct saved_name    name = hold_name(choice);
+    struct boot_program  program = { 0 };
+    int64_t              r = hold_find(&name, &h);
+    if (r < 0)
+        return r;
+    r = saved_run(&name, &h, &program);
+    return r < 0 ? r : program.handle;
+}
+
+/* What the program of choice can start, built where it has to be and on
+ * disk. A hold that lacks a part is replaced by a whole one or left alone. */
+static int64_t hold_make(const struct build_choice* choice) {
+    int64_t r = hold_status(choice);
+    if (r == 1)
+        return 0;
+    struct sys_program_key key;
+    r = ask_source(choice, sizeof *choice, &key, sizeof key);
+    if (r < 0)
+        return r;
+    struct saved_name     name = hold_name(choice);
+    struct staging_roots* c = candidate_begin();
+    held = key.code;
+    collected_held = 0;
+    saving = c;
+    r = prepare_target(&key, choice, &c->selection);
+    if (r > 0) {
+        drop(r);
+        r = save_prepare(&name);
+    }
+    if (r == 0)
+        r = finish_pin(prepare_pin(name.at, name.len, c->slot->binding), 0);
+    if (r < 0 && collected_held)
+        garbage = 1; /* the copies of a save that failed after it */
+    saving = NULL;
+    held = NULL;
+    return r;
+}
+
+/* Every hold of the closure, whatever it declares. */
+static int64_t hold_release(const uint8_t source[32]) {
+    struct build_choice choice = { 0 };
+    memcpy(choice.source, source, 32);
+    struct saved_name name = hold_name(&choice);
+    uint32_t          n = name.len - 64; /* up to the declaration */
+    int64_t           r = pins_read();
+    for (uint32_t i = pin_count; r == 0 && i > 0; i--) /* Bound: PINS_MAX */
+        if (pins[i - 1].len == name.len && !memcmp(pins[i - 1].name, name.at, n)) {
+            memcpy(name.at, pins[i - 1].name, name.len);
+            r = pin_del(name.at, name.len);
+        }
+    return r;
 }

@@ -2376,37 +2376,31 @@ static void start_gateway(void) {
             fail("the gateway's AP setup grant");
     }
     if (source_end != 0) {
-        if (build_jobs) {
-            /* The writer alone can request a prepared entry. It conveys no
-             * authority to edit source, manage cells or choose a boot. */
-            int64_t writer;
-            preparations = cell_channel_create(
-                SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
-            if (preparations < 0)
-                fail("preparation Channel");
-            if (home_cell != NONE && home_cell == display_owner) {
-                home_prepare = cell_cap_clone(writer, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
-                if (home_prepare < 0)
-                    fail("Home preparation writer");
-            }
-            struct sys_boot_message m = {
-                .kind = SYS_BOOT_SOURCE,
-                .cell = (uint32_t)source_cell,
-                .send.tag = 1,
-                .gpu_send.tag = 1
-            };
-            struct sys_attachment caps[] = {
-                { (uint64_t)writer, SYS_RIGHT_SAME, SYS_CAP_MOVE },
-                { (uint64_t)source_end,
-                  system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
-                  SYS_CAP_MOVE }
-            };
-            if (cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
-                fail("Source and preparation grants");
-            cell_msg_recv(preparations, 1);
-        } else {
-            tell_or_fail(to_gateway, SYS_BOOT_SOURCE, source_cell, 0, NULL, source_end);
+        /* The writer alone can request a prepared entry. It conveys no
+         * authority to edit source, manage cells or choose a boot. What is
+         * held opens on a boot without a compiler too. */
+        int64_t writer;
+        preparations = cell_channel_create(
+            SYS_CHANNEL_DEPTH, SYS_RIGHT_RECV, SYS_RIGHT_SEND | SYS_RIGHT_DELEGATE, &writer);
+        if (preparations < 0)
+            fail("preparation Channel");
+        if (home_cell != NONE && home_cell == display_owner) {
+            home_prepare = cell_cap_clone(writer, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
+            if (home_prepare < 0)
+                fail("Home preparation writer");
         }
+        struct sys_boot_message m = {
+            .kind = SYS_BOOT_SOURCE, .cell = (uint32_t)source_cell, .send.tag = 1, .gpu_send.tag = 1
+        };
+        struct sys_attachment caps[] = {
+            { (uint64_t)writer, SYS_RIGHT_SAME, SYS_CAP_MOVE },
+            { (uint64_t)source_end,
+              system_root.ready ? SYS_RIGHT_SEND | SYS_RIGHT_RECV : SYS_RIGHT_SAME,
+              SYS_CAP_MOVE }
+        };
+        if (cell_msg_send_attached(to_gateway, &m, sizeof m, caps, 2, 0) < 0)
+            fail("Source and preparation grants");
+        cell_msg_recv(preparations, 1);
         source_end = 0;
     }
     /* A root's home: a Channel between it and the gateway, the gateway's
@@ -7511,7 +7505,7 @@ static int request_fields(const struct init_request* q) {
     int                  uses_name =
         k == INIT_START || k == INIT_PIN || k == INIT_UNPIN || k == INIT_RETIRE || k == INIT_STAGE;
     int uses_hash = k == INIT_START || k == INIT_PIN || k == INIT_STAGE || k == INIT_STAGE_SOURCE
-                 || k == INIT_ACTIVATE || k == INIT_CHOOSE;
+                 || k == INIT_ACTIVATE || k == INIT_CHOOSE || k == INIT_RELEASE;
     uint64_t n = uses_name ? length(q->name, sizeof q->name) : 0;
     bool     conditional = k == INIT_STAGE_SOURCE && q->flags == INIT_STAGE_IF;
     return (conditional || k == INIT_START || q->flags == 0
@@ -7636,6 +7630,7 @@ static int request(const struct sys_event* e, uint32_t index, enum request_mode 
         case INIT_PUSH:         result = push(&q, hash); break;
         case INIT_PIN:
         case INIT_UNPIN:        result = pin_request(&q); break;
+        case INIT_RELEASE:      result = hold_release(q.hash); break;
         case INIT_BINARIES:     result = binaries_request(); break;
         case INIT_COLLECT:      result = collect(); break;
         case INIT_STAGE_SOURCE:
@@ -7798,40 +7793,62 @@ static int64_t prepare_target(
     return r;
 }
 
+/* The Program Home opens an installed revision with: exactly what a hold
+ * keeps, else the current build. */
+static int64_t prepare_choice(const struct build_choice* choice) {
+    int64_t r = hold_open(choice);
+    if (r != KV_E_NOTFOUND)
+        return r;
+    struct sys_program_key    key;
+    struct prepared_selection chosen;
+    r = ask_source(choice, sizeof *choice, &key, sizeof key);
+    if (r < 0)
+        return r;
+    held = key.code;
+    r = prepare_target(&key, choice, &chosen);
+    held = NULL;
+    return r;
+}
+
 /* One private reply writer per request. A closed or full destination
  * must never retain an unsent Program or affect another caller. */
 static void prepare_request(const struct sys_event* e, uint32_t index, bool available) {
-    struct build_choice choice;
-    if (e->size != sizeof choice || e->ncaps != 1) {
+    struct build_hold q = { 0 };
+    if ((e->size != sizeof q.choice && e->size != sizeof q) || e->ncaps != 1) {
         for (uint32_t i = 0; i < e->ncaps; i++)
             drop((int64_t)e->caps[i]);
         cell_event_remove(index);
         cell_msg_recv(preparations, 1);
         return;
     }
-    memcpy(&choice, e->payload, sizeof choice);
+    bool opens = e->size == sizeof q.choice;
+    memcpy(&q, e->payload, e->size);
     int64_t reply = (int64_t)e->caps[0];
     cell_event_remove(index);
-    struct sys_program_key key;
-    int64_t r = available ? ask_source(&choice, sizeof choice, &key, sizeof key) : SYS_E_BUSY;
-    if (!r) {
-        held = key.code;
-        struct prepared_selection chosen;
-        r = prepare_target(&key, &choice, &chosen);
-        held = NULL;
-    }
+    int64_t r = SYS_E_INVALID, status, program = 0;
+    if (!opens && q.op == BUILD_HOLD_STATUS && !q.zero)
+        r = hold_status(&q.choice);
+    else if (!available)
+        r = SYS_E_BUSY;
+    else if (opens)
+        r = program = prepare_choice(&q.choice);
+    else if (q.op == BUILD_HOLD && !q.zero)
+        r = hold_make(&q.choice);
+    status = program > 0 ? 0 : r;
     struct {
         uint8_t             source[32];
         int64_t             status;
         struct sys_cap_slot program;
-    } answer = { .status = r > 0 ? 0 : r, .program.tag = r > 0 };
+    } answer = { .status = status, .program.tag = program > 0 };
     _Static_assert(sizeof answer == 56, "one optional Program");
-    memcpy(answer.source, choice.source, sizeof answer.source);
-    struct sys_attachment a = { (uint64_t)r, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE };
-    int64_t               sent = cell_msg_send_attached(
-        reply, &answer, sizeof answer, r > 0 ? &a : NULL, r > 0, SYS_MSG_NOW);
-    if (sent < 0 && r > 0)
-        drop(r);
+    memcpy(answer.source, q.choice.source, sizeof answer.source);
+    struct sys_attachment a = {
+        (uint64_t)program, SYS_RIGHT_READ | SYS_RIGHT_TRANSFER, SYS_CAP_MOVE
+    };
+    int64_t sent = cell_msg_send_attached(
+        reply, &answer, sizeof answer, program > 0 ? &a : NULL, program > 0, SYS_MSG_NOW);
+    if (sent < 0 && program > 0)
+        drop(program);
     drop(reply);
     cell_msg_recv(preparations, 1);
 }

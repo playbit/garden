@@ -267,7 +267,7 @@ fn commands which int, id int = {
       if app.space != 0 && command 6 "Show Branch" then sources.returnto app.space
       if app.branch.len > 0 && command 6 "Show Branch" then revision.reopen app.branch
       programs.load ()
-      if !programs.requested && !finder.kept app.hash && sharing.phase == sharing.Closed && command 7 "Keep Offline" then sharing.pin app.hash
+      if !programs.requested && !finder.kept app.hash && sharing.phase == sharing.Closed && command 7 "Keep Offline" then sharing.pin app.hash false
     }
     if id >= 0 && command 3 "Inspect Cell" then { running.inspect id }
     if id != NONE && command 4 "Close Window" then close id

@@ -1684,6 +1684,8 @@ Trying the same revision again raises its window. A changed
 revision opens separately. **Show Branch** returns to the editable copy,
 while **Show Source** always shows the revision running in that window.
 **Keep Offline** saves that exact revision even if the draft has moved on.
+For a window program, and from a page of source, it keeps the source and
+assets, not the binaries.
 
 ### Share a function and play a pin
 
@@ -2832,28 +2834,58 @@ available from the **+** menu even when offscreen.
 
 **Devices and offline access.** In the Drawings workspace, choose
 **Caption → Devices → Offline Drawings**. The list counts each local drawing
-once. Aliases follow the target. **Keep Offline** on an on-demand drawing
-asks Source to install the saved revision and its assets. This applies to
-every drawing using that hash. It gives the program no file grant and
-opens no window. **Open** still checks the selected file and revision.
+once. Aliases follow the target.
+
+Two things have to be on this computer before a drawing opens without a
+compiler or a network. Source keeps the *installed revision*, which is the
+program's source and assets. Init keeps a [*hold*](store.md#saved-programs),
+which is the exact binaries that revision starts, the editor and every
+program it can start in turn.
+**Keep Offline** on an on-demand drawing asks for the first and then the
+second. It gives the program no file grant and opens no window.
 
 ```mermaid
 flowchart LR
   F["Personal · Cypress Cove"] -->|Saved program hash| S[Source status]
   S -->|On demand| K[Keep Offline]
-  K -->|Install exact revision| S
+  K -->|"First, install the exact revision"| S
+  K -->|"Then hold its binaries"| H
   S -->|Installed| D[Verify OpenFile declaration]
-  D -->|Matches and file usable| O[Available offline]
-  D -->|Different declaration| I[Incompatible program]
-  A[Account presence] --> I[Instances]
+  D -->|Different declaration| X[Incompatible program]
+  D -->|Matches| H[Init's hold]
+  H -->|Complete| O[Available offline]
+  H -->|None, or a part is missing| N[Not ready offline]
+  N --> K
 ```
 
-Availability describes the last saved file on this local volume. Home
-checks that the installed program accepts the exact OpenFile declaration.
-An on-demand program may still need data on first use. A cached executable
-alone is insufficient. A failed check, unreadable file or unresolved
-conflict does not count as available. Source changes invalidate the check
-even when a reply is in flight. **Check Again** rereads program status.
+A hold belongs to the installed revision on this computer. It names no
+drawing and gives no permission, and nothing about it is written to the
+drawing's file. So:
+
+- Drawings and aliases that use one revision share its hold. **Keep Offline**
+  on one makes all of them available.
+- A program that reaches over 16 programs and blob catalogs, or has a blob
+  that cannot be packed, cannot be held. It stays **Not ready offline**.
+- A drawing updated to another revision needs that revision held. The earlier
+  hold stays for the drawings that still use it.
+- Renaming, removing or updating a drawing releases nothing.
+  `garden src drop <hash>` ends the installed revision, and then its hold.
+  The next collection deletes the bytes. The same drop again ends a hold
+  that a restart, a busy Garden or a boot with `buildport=0` left behind.
+
+**Open** checks the selected file, its revision, its grant and the program's
+declaration again each time, held or not. A held revision starts only the
+binaries in its hold. If no good copy of one is left, the drawing stays closed
+and its file unchanged. It then reads **Not ready offline**, and **Keep
+Offline** builds the hold again if this Garden has its compiler.
+
+Availability describes the last saved file on this local volume. An
+on-demand program may still need data or a build on its next use. A failed
+check, unreadable file or unresolved conflict does not count as available.
+Source changes invalidate the check even when a reply is in flight.
+**Check Again** rereads program status. The
+[offline test](running.md#reopen-kept-drawings-offline) runs these cases on
+an installed desktop.
 
 The local workspace has no device enrollment service. [Account presence](../src/std/instances.g)
 describes boots and can change without changing Personal. It supplies

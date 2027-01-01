@@ -1238,8 +1238,17 @@ For Home, use its [sample and live runs](home.md#8-trying-it) and the
 set `GARDEN_AGENT_HARNESS` to a stand-in before `garden boot`. The real
 harness charges the person's account.
 
-To check Home’s Show Source action with an older source graph, run
-`./run.sh incognito=1 _build/tests/home_source.g.bin`. The test exercises a
+To check Home’s Show Source action with an older source graph, load the
+test into an instance with a gateway and Source, since its program has both
+children and assets:
+
+```sh
+_build/garden boot -n home offscreen=1 incognito=1 service=0 network=0 gateway=0 source=1 _build/apps/gateway.g.bin _build/apps/source.bin
+_build/garden load -n home _build/tests/home_source.g.bin
+_build/garden halt -n home
+```
+
+The console names each part it passed and `exit 0`. The test exercises a
 cell list that arrives first, fragmented program names, an in-flight ref change
 and a thread query during a 35-message namespace save. It also checks
 Home replacement during a request, Source closure and the difference
@@ -3052,6 +3061,40 @@ successful installation through an alias, build the [offline origin](#installed-
 with both fonts and pass `--offline-origin _build/installed-blobs/fs.g.bin`
 to the same script. Both runs check that removing the program updates
 all drawings using that revision.
+
+### Reopen kept drawings offline
+
+The [offline test](../tests/home-offline.py) installs a desktop on a
+disposable profile, draws with one Sketch in two files, chooses **Keep
+Offline** in Home, collects and restarts with the compiler left out of the
+image and the network off. It compares the saved pages, the hash of the held
+editor, the size of the binary that the drawing's cells run and the number
+of build jobs. Build the
+[offline origin](#installed-ranges-with-an-offline-origin) first.
+
+```sh
+python3 tests/home-offline.py --origin _build/installed-blobs/fs.g.bin
+```
+
+Each case works on its own clone of one installed disk, two at a time.
+Name the cases to run fewer. `--base` keeps the installed disk for the next
+run of the same build, in a folder outside the checkout, and `--out` writes
+screenshots.
+
+| Case | What happens between keeping and reopening |
+|---|---|
+| `offline` | collection, no compiler, an edit, another restart, the alias |
+| `warm`, `uncollected`, `collected` | the same with less taken away, for its first frame |
+| `unkept` | the same as `offline` without choosing **Keep Offline**. The drawing stays closed |
+| `keyless` | collection, then `buildport=0`, which removes the compiler and the installation's key, so that only the hold can open the drawing. A drop there, and again on a managed boot |
+| `released` | `garden src drop` and a collection |
+| `damaged` | one byte of the view's program changed on the disk: in either of its two copies, which still opens and mends the hold's, then in every copy, then repaired |
+| `crowded` | the binary cache at its limit, so that making the hold has to collect between its two programs |
+| `full` | a full device while drawing and keeping. The hold is refused, then made after a collection |
+| `replaced` | one of the two drawings updated to a tested Sketch |
+
+Copy the checkout to a short path first if its own is long. A socket's path
+has at most 104 bytes.
 
 **Try a private pen**
 

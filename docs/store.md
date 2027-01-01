@@ -2194,9 +2194,23 @@ toolchain that has one, and what those rows reach. A row of the current
 toolchain whose binary is saved stays too, so that the next start from
 source is still a cache hit. Its edges keep nothing.
 
+**Holds.** Home keeps an installed program that has no cell the same way.
+A `build_choice` with `BUILD_HOLD` on its
+[preparation Channel](source-build.md#where-a8g-and-g2-meet) saves what
+that program can start under the pin `offline/<H>/<D>`, both in hex, and
+answers once it is on disk. A later open of H and D uses the hold before
+it asks Source or a compiler. `BUILD_HOLD_STATUS` answers 1 for a complete
+hold, 0 for none and -45 for one that lacks a part, builds nothing and is
+answered while init is busy. It looks at entries, so a byte damaged on
+disk shows at the next open. A new hold replaces an incomplete one or
+leaves it alone. `INIT_RELEASE` deletes every hold of H. Like UNPIN it is
+in memory until the next commit. Holds, labels and other pins share the
+64 places of the pin table.
+
 A program is pinned by hash as before, and the answer to its start says
-that it is not saved whole, when it reaches over 16 programs and blob catalogs or has a blob that cannot
-be packed. Large installed ranges are kept as their descriptors and come
+that it is not saved whole, when it reaches over 16 programs and blob
+catalogs or has a blob that cannot be packed. A hold of such a program is
+refused. Large installed ranges are kept as their descriptors and come
 from the running Garden, as at a boot.
 
 ## A persistent root's entry
