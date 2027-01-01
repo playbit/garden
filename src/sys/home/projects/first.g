@@ -2,7 +2,7 @@
 -- the library its files may use. A project keeps the version it was made
 -- with, so an update of Garden changes nothing in it. Source reads both
 -- (docs/source.md, "A directory selection").
-const APP str = "-- A window of your own. Change what it says.\nfn main start std.start.Grants = {\n  use std.ui\n  var grants = start\n  var w = ui.window (ref grants)\n  loop {\n    if ui.due () then ui.frame (ref w) { view () } else ui.handle (try recv w.inbox)\n  }\n}\n\nfn greeting -> str = \"Hello\"\n\nconst SIZE int = 32\n\nconst PAPER u64 = 0x3C003C003C003C00\nconst INK u64 = 0x3C00236523652365\n\nfn view = {\n  use std.ui\n  ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = PAPER } {\n    ui.label (greeting ()) INK SIZE true\n  }\n}\n"
+const APP str = "-- A window of your own. Change what it says.\nfn main start std.start.Grants = {\n  use std.ui\n  var grants = start\n  var w = ui.window (ref grants)\n  loop { if ui.due () then ui.frame (ref w) { view () } else ui.handle (try recv w.inbox) }\n}\n\nfn greeting -> str = \"Hello\"\n\nconst SIZE int = 32\nconst PAPER u64 = 0x3C003C003C003C00\nconst INK u64 = 0x3C00236523652365\n\nfn view = {\n  use std.ui\n  ui.box { w = ui.FILL, h = ui.FILL, across = ui.Center, along = ui.Center, color = PAPER } {\n    ui.label (greeting ()) INK SIZE true\n  }\n}\n"
 
 -- What a project's files may use: every name in here, and what those refer
 -- to. Nothing calls it. Its source hash is the one line a project needs.

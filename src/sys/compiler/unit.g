@@ -107,8 +107,8 @@ fn definitions s ref snapshot.Snapshot, data str, base str, files ref buffer Fil
   }
   for f in files {
     if f.prefix == f.end || namespace s source source[f.prefix..f.end - 1] != 0 then continue
-    if s.spaces.len == 1024 then {
-      parse.put out "lang: more than 1024 namespaces\n"
+    if s.spaces.len == 2048 then {
+      parse.put out "lang: more than 2048 namespaces\n"
       return 2
     }
     var depth = 0

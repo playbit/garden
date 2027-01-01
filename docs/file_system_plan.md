@@ -70,6 +70,10 @@ globals, so the service holds a stack for each from the start. Keep rows,
 facts and edits borrowed in the resolver, which also saves copies. One Blob
 stream needs its requests in order anyway.
 
+Use the linked ten-session run to check [native record growth](cells_plan.md#capacity-inside-one-cell).
+Count live Channels, machine stack bytes and owned data stacks separately.
+Keep the session count fixed for that comparison.
+
 **Workloads.** Each boots from a fresh disk and ends by itself.
 Run them unchanged before and after each change.
 
@@ -105,6 +109,13 @@ test lookup of a child, absence of a child and reading a file against
 the same retained view while another writer saves. A reader with a
 subtree grant should need neither a full export nor access to its
 parent. G name resolution belongs to the caller.
+A [prototype](https://github.com/playbit/garden/blob/eefafc1e69e55511a654fc332cee01efc22236a7/tests/fixtures/pinned/pinned_reads.g) did this
+with the operations that exist, on projects of up to 15,507 files
+([measurements](measurements/pinned-namespace-reads.md)). It found two gaps.
+Opening a name that branches contest answers `Ok`, and only the folder's
+listing shows the [other file](file_system.md#sibling-name-collisions).
+All open views share one table of 16,384 entries, so a project above about
+8,000 cannot show Main and another revision at once.
 
 | Operation | Result |
 |---|---|

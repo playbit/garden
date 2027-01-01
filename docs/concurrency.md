@@ -64,6 +64,15 @@ determine whether a Channel can cross cells, even when the compiler
 cannot prove confinement. Pooling storage for I/O is independent of
 placement.
 
+### Waiting inside a cell
+
+**Design for native G.** A Channel or a suspended coroutine costs storage
+in its cell. Work to match a message depends on the operations waiting
+for that resource. An idle reader elsewhere in the cell, or a peak of
+readers since closed, should add no work to the match. One choice may
+wait at several resources but commits once. Remove every registration
+before resuming its owner. [Plan and acceptance](cells_plan.md#capacity-inside-one-cell)
+
 ### Receiving on a Channel
 
 A reader gives permission to receive. Only a

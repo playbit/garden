@@ -1852,7 +1852,9 @@ cell. Native G runs the entry on the cell's machine stack. Each coroutine
 everything it calls. The stack of a coroutine that ended is kept for the
 next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
-stack or frame ends the cell.
+stack or frame ends the cell. The [native runtime plan](cells_plan.md#capacity-inside-one-cell)
+removes the fixed counts of task and Channel records while preserving
+declared queue depths and the separate limits on data stacks.
 
 ### Channels across cells
 
@@ -2532,7 +2534,7 @@ covers only `main` and what it reaches. To build an enrollable binary, use
 `lang build src name` with the named entry in a source directory. Whole-text
 binaries retain their extra initializers and carry no catalog interface.
 
-A source unit holds up to 3,145,728 tokens and 12 MiB of text, excluding
+A source unit holds up to 6,291,456 tokens and 24 MiB of text, excluding
 the two backticks around each quoted identifier. Other limits include 64 bytes
 per name of a definition, variant or namespace, eight namespace levels, 4,096
 definitions and free comments per file, and parser nesting depth 64. The bounded compiler tables

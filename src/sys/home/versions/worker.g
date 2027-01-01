@@ -18,7 +18,8 @@ type Start = rec
 -- given. For a test base is what this version and Main share. Once it runs
 -- size bytes of the memory in Start are the lines that its source says it
 -- prints, and more says that they are not all there. cut says that said is
--- only the start of what there was to say.
+-- only the start of what there was to say. unformatted counts the test's G
+-- files that `lang fmt` would change, and paths has a line for each that fits.
 type Report = rec
   status std.fs.Status,
   stopped buffer 128 byte,
@@ -31,7 +32,9 @@ type Report = rec
   base std.fs.Digest,
   size int,
   more bool,
-  cut bool
+  cut bool,
+  unformatted int,
+  paths buffer std.gateway.TEST_PATHS_MAX byte
 
 fn main start Start = {
   var s = start
@@ -40,7 +43,7 @@ fn main start Start = {
 }
 
 fn run start ref Start -> Report = {
-  use std.fs sys.review.project
+  use std.fs sys.review.project sys.review
   let status, grant = fs.exact (ref start.root) start.revision
   if status != fs.Ok then return Report { status = status }
   var s = try grant
@@ -70,13 +73,34 @@ fn run start ref Start -> Report = {
     if sent == files.len then {
       r.ran = answer >= 0
       r.rejected = answer == REJECTED
+      if start.test then unformatted (ref r) review.answer
       if r.ran then {
         for b in program { push r.programs b }
         if start.test then expect (ref r) start files program
-      } else note (ref r) (if sys.review.said.len > 0 then sys.review.said else if start.test then untested answer else refused answer)
+      } else note (ref r) (if review.said.len > 0 then review.said else if start.test then untested answer else refused answer)
       return r
     }
     if answer != std.gateway.SOURCE_CONTINUE then return Report { status = fs.Unavailable, input = digest }
+  }
+}
+
+-- What Source said of the layout, a struct source_unformatted and paths, comes
+-- before the program's hash. Nothing comes when the files did not check. Source
+-- has paths below the folder with the G source, which project.inputs put first.
+fn unformatted r ref Report, answer str = {
+  if answer.len < 8 then return
+  r.unformatted = int (load u32 answer 0)
+  let end = 8 + int (load u32 answer 4)
+  if end > answer.len then return
+  let above = sys.review.project.above[0..sys.review.project.above.len]
+  var start = 8
+  for i in 8..end {
+    if answer[i] != 10 then continue
+    if r.paths.len + above.len + i + 1 - start <= std.gateway.TEST_PATHS_MAX then {
+      for b in above { push r.paths b }
+      for b in answer[start..i + 1] { push r.paths b }
+    }
+    start = i + 1
   }
 }
 
