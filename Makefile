@@ -376,7 +376,7 @@ $(B)/replicas-small.ok: $(wildcard tests/sim/replicas/small/*.txt)
 $(REPLICAS:=.ok): %.ok: %
 	@echo "test $<"
 	@$< check $(filter %.txt,$^) > $<.log || { cat $<.log; exit 1; }
-	@$< explore 1 1000 > $<.log || { cat $<.log; exit 1; }
+	@$< explore 1 1250 > $<.log || { cat $<.log; exit 1; }
 	@touch $@
 
 $(B)/ostoretest.ok: $(B)/ostoretest

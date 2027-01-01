@@ -2,7 +2,7 @@
  * concurrent saves, publications, closes and copies of branches, records
  * that arrive late, twice or in another order, records that no device would
  * write, and power that goes in the middle of a write (docs/sim.md,
- * "Replicas").
+ * "Replicas"). Some scenarios have filesystems without branches.
  *
  *   replicas run|orders|stops <scenario>
  *   replicas explore <first seed> <seeds>
@@ -122,9 +122,19 @@ struct op {
     int32_t arg[3];
 };
 struct scenario {
+    bool      plain; /* the filesystems here have no branches, and so only Main */
     int       count;
     struct op op[OPS_MAX];
 };
+
+static bool plain; /* so it is in this scenario */
+
+/* What only a project can do. Records that no device wrote are made up from a
+ * project's. */
+static bool of_branches(int kind) {
+    return kind == FORK || kind == PUBLISH || kind == CLOSE || kind == RENAME || kind == LOOK
+        || kind == LATE || kind == JOIN || kind == PIN || kind == LIE;
+}
 
 static int32_t limit(char type) {
     switch (type) {
@@ -270,18 +280,25 @@ static int save_find(const uint8_t stamp[24]) {
     return -1;
 }
 
+/* How a record is laid out, as 7 or 8. One in a project says so at its end, after
+ * the branch. */
+static uint32_t form_of(const uint8_t* bytes, uint32_t size) {
+    uint32_t form = bytes[7] - '0';
+    if (form == 9)
+        memcpy(&form, bytes + size - 4, 4);
+    return form;
+}
+
 static int save_known(const uint8_t* bytes, uint32_t size) {
     int i = save_find(bytes + 40);
     if (i >= 0)
         return i;
     if (save_count == SAVES_MAX)
         fail("limit: too many records");
-    uint32_t form;
-    memcpy(&form, bytes + size - 4, 4);
     struct save* s = &saves[save_count];
     memcpy(s->stamp, bytes + 40, 24);
-    s->branch = word_at(bytes + size - 24);
-    s->file = word_at(bytes + (form == 8 ? 72 : 80));
+    s->branch = plain ? MAIN : word_at(bytes + size - 24);
+    s->file = word_at(bytes + (form_of(bytes, size) == 8 ? 72 : 80));
     return save_count++;
 }
 
@@ -524,7 +541,11 @@ static bool boot(struct replica* r) {
     if (!answered(r))
         return !ended(r);
     struct command c = {
-        .op = 0, .a = n, .b = first_id(n == OTHER ? 1 : n + 1, r->boots), .c = 2, .number = r->boots
+        .op = 0,
+        .a = n,
+        .b = first_id(n == OTHER ? 1 : n + 1, r->boots),
+        .c = plain && n != OTHER ? 0 : 2,
+        .number = r->boots
     }; /* the other project has files with the same IDs */
     if (!ask(r, c))
         return false;
@@ -969,7 +990,10 @@ static const char* text_of(const struct revision* v) {
     return NULL;
 }
 
+/* A filesystem without branches is open itself. */
 static bool in_session(int n, int64_t branch) {
+    if (plain)
+        return true;
     for (int i = 0; i < SLOTS; i++)
         if (held[n][i] && !pinned[n][i] && held_branch[n][i] == branch)
             return true;
@@ -1020,7 +1044,12 @@ static bool show(struct replica* r) {
     r->left = left;
     if (room < 0 || left < 0)
         fail("no room: device %d has room for %lld files and %lld changes", n, room, left);
-    if (!held[n][0] && !held[n][1] && room != files_most)
+    /* Without branches the files are always open, and a deleted one keeps its place. */
+    size_t      extent = 0;
+    const char* files = section(r->d->answer, MAIN, &extent);
+    if (plain ? room < files_most - 1 - births(&r->have, -1)
+                    || room > files_most - rows_of(files, extent)
+              : !held[n][0] && !held[n][1] && room != files_most)
         fail("leaked: device %d has no open session and room for %lld files", n, room);
     if (status == 7)
         fail(
@@ -1365,8 +1394,8 @@ static bool made_up(const uint8_t stamp[24]) {
 static int64_t made(const struct replica* r, int i, uint32_t* count) {
     const struct commit* c = &r->d->disk.commit[r->journal[i]];
     const uint8_t*       b = r->d->disk.arena + c->at;
-    uint32_t             form, deps, removed, name;
-    memcpy(&form, b + c->size - 4, 4);
+    const uint32_t       form = form_of(b, c->size);
+    uint32_t             deps, removed, name;
     *count = word_at(b + (form == 8 ? 80 : 88)) != 0;
     if (form == 8)
         return word_at(b + 72);
@@ -1401,7 +1430,7 @@ static int64_t births(const struct set* s, int i) {
 static bool fits(const struct replica* r, const struct replica* from, int i) {
     const struct commit* c = &from->d->disk.commit[from->journal[i]];
     const uint8_t*       b = from->d->disk.arena + c->at;
-    const bool           small = b[c->size - 4] == 8;
+    const bool           small = form_of(b, c->size) == 8;
     const int64_t        branch = saves[i].branch ? saves[i].branch : saves[i].file;
     size_t               n = 0;
     const char*          s = section(r->shown, branch, &n);
@@ -2398,7 +2427,7 @@ static int64_t check_receipt(struct replica* r, const struct op* o, int64_t numb
              && branch_shown(r, names[where % NAMES], where >= NAMES)
                     != held_branch[r - replica][o->arg[0]];)
             where++;
-    for (int64_t at = -1; at < 2 * NAMES; at++) {
+    for (int64_t at = plain ? 0 : -1; at < 2 * NAMES; at++) {
         if (at >= 0 && !branch_shown(r, names[at % NAMES], at >= NAMES))
             continue;
         if (!ask(r, (struct command){ .op = 16, .a = at, .number = number }))
@@ -2599,6 +2628,8 @@ static uint32_t answers_of(const struct replica* r, const struct op* o) {
                 return MISSING;
             const uint32_t done = !readable(s, n, file) ? UNAVAILABLE : late ? MISSING : OK;
             struct entry   e;
+            if (plain && onto == file)
+                return OCCUPIED; /* in a project that can be another branch's version */
             for (const char* at = t; onto && entry_next(&at, t + m, &e);)
                 if (e.parent == onto)
                     return OCCUPIED;
@@ -3373,7 +3404,8 @@ static void perform(struct replica* r, const struct op* o) {
     }
     check_same(r);
     keep_late(r);
-    if (alive && !sends(o->kind))
+    /* Without branches, what the store refuses does leave some (issue 1108). */
+    if (alive && !sends(o->kind) && !(plain && refused))
         check_named(r, since, status != 0, what);
     free(before);
 }
@@ -3392,6 +3424,7 @@ static uint32_t roll(uint32_t n) {
 /* What a seed decides once. It leaves out some kinds of operation, so that
  * the others meet more often, and uses few names and paths. */
 struct maker {
+    bool     plain;
     int      count;
     uint32_t weight[KINDS], sum, branch_max, path_max;
     /* What a person does next, one after another, with other things in between. */
@@ -3400,14 +3433,15 @@ struct maker {
 };
 
 static struct maker maker_of(uint64_t seed) {
-    struct maker m = { 0 };
+    struct maker m = { .plain = seed % 5 == 0 };
     dice = seed;
     for (int k = 0; k < KINDS; k++)
         m.sum += m.weight[k] =
-            k == SAVE || k == LOOK || k == SEND || (k == LIE ? !roll(3) : roll(3))
+            (k == SAVE || k == LOOK || k == SEND || (k == LIE ? !roll(3) : roll(3)))
+                    && !(m.plain && of_branches(k))
                 ? shape[k].weight
                 : 0;
-    m.branch_max = 2 + roll(NAMES - 1);
+    m.branch_max = m.plain ? 1 : 2 + roll(NAMES - 1);
     m.path_max = 1 + roll(PATHS);
     m.count = 8 + (int)roll(40);
     return m;
@@ -3580,7 +3614,10 @@ static void plan_arrival(struct maker* m, const struct replica* r, struct op o, 
                 *next++ = (struct op){ MOVE, who, { branch, away, near } };
             break;
         }
-        case 4:  *next++ = (struct op){ CLOSE, who, { branch } }; break;
+        case 4:
+            *next++ =
+                plain ? (struct op){ RESTART, who, { 0 } } : (struct op){ CLOSE, who, { branch } };
+            break;
         case 5:  *next++ = (struct op){ COLLECT, dev, { 0 } }; break;
         default: break;
     }
@@ -3969,7 +4006,7 @@ static void settle(uint32_t order) {
                 ? 1
                 : why;
     totals->short_of[why] += !all;
-    const bool made = !all && make_room(order + 2);
+    const bool made = !all && !plain && make_room(order + 2); /* a deletion gives none there */
     totals->made_room += made;
     if (all || made)
         take_late(&replica[0]);
@@ -3986,6 +4023,7 @@ static void prologue(void) {
 /* With a maker the scenario is empty, and is made as it runs. */
 static bool execute(struct scenario* s, struct maker* m) {
     failure[0] = 0;
+    plain = m ? (s->plain = m->plain) : s->plain;
     reset();
     if (setjmp(failed)) {
         for (int i = 0; i <= OTHER; i++)
@@ -4059,6 +4097,8 @@ static void reduce(struct scenario* s, const char* first) {
 
 static void write_scenario(FILE* f, const struct scenario* s) {
     char line[128];
+    if (s->plain)
+        fprintf(f, "plain\n");
     for (int i = 0; i < s->count; i++) {
         op_text(&s->op[i], line, sizeof line);
         fprintf(f, "%s\n", line);
@@ -4079,6 +4119,10 @@ static bool read_scenario(const char* path, struct scenario* out, char known[64]
         sscanf(line, "# fails: %63[^\n]", known);
         if (*line == '#' || *line == '\n')
             continue;
+        if (!strcmp(line, "plain\n") && !s.count) {
+            s.plain = true;
+            continue;
+        }
         char copy[256];
         strcpy(copy, line);
         if (s.count == OPS_MAX - 1 || !op_parse(copy, &s.op[s.count++])) {
@@ -4088,6 +4132,10 @@ static bool read_scenario(const char* path, struct scenario* out, char known[64]
                 path,
                 s.count == OPS_MAX - 1 ? "one operation too many" : "not an operation",
                 line);
+            return false;
+        }
+        if (s.plain && of_branches(s.op[s.count - 1].kind)) {
+            fprintf(stderr, "%s: not without branches: %s", path, line);
             return false;
         }
     }
@@ -4250,7 +4298,7 @@ static int explore(struct share w) {
                     MAP_ANON | MAP_SHARED,
                     -1,
                     0);
-            struct scenario s = { .count = 0 };
+            struct scenario s = { .plain = w.base.plain };
             if (!strcmp(w.how, "explore"))
                 explore_seeds(&w);
             else if (!strcmp(w.how, "orders"))
