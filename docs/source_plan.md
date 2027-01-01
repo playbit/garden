@@ -438,7 +438,7 @@ machine. The tree is never too large because of the code in its functions.
 
 [Loading on demand](source-build.md#load-namespaces-on-demand) lets one
 program run from a tree of any size. [The G preparer](source-build.md#preparing-source-in-g)
-does it for builds outside Garden.
+does it for builds outside Garden, up to the 40 MiB of the framed capture.
 Some operations must still visit every file: an import, an edit,
 `find --refs`, a merge, a whole check. Today each of them [holds the whole tree at once](source.md#a-write-is-an-import) as
 tokens and syntax, which is what the [tree limits](source.md#4-the-graph)
