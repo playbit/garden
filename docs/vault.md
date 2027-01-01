@@ -605,9 +605,9 @@ finds every item.
 ## What the vault does not protect
 
 - A host that controls the VM, a changed Bedrock or init, or the Linux kernel.
-  Garden.app refuses a packaged root other than its own, so changing one
-  [on the disk](system.md#approving-a-system-on-one-instance) gives no
-  other program the device secret.
+  Garden.app refuses a packaged root other than its own. A source root
+  on the disk can still [bring its own Bedrock](system.md#approving-a-system-on-one-instance)
+  when the app starts without the installation's key.
 - The vault cell's memory while it runs, which holds the instance key.
 - A client that is compromised while it runs. It can use its key items
   and read its data items for as long as it runs. It cannot take a key

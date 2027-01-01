@@ -621,7 +621,10 @@ is refused runs good, and powers off if good is refused too.
 | Any other disk, or that profile with `buildport=0` | absent | any |
 
 The last row gets neither the installation's key nor the Keychain's
-device secret. Source roots are never refused by this word. An installed
+device secret. Source roots are never refused by this word. In a boot
+without the key, after `buildport=0` or with a damaged `build-cache.key`,
+a source slot still runs its own Bedrock, and Garden.app still offers
+the device secret. Someone who can write the whole profile can use that. An installed
 Pi adds no such word, so a packaged root on its store still runs unchecked.
 `garden activate` of a refused root commits, and the restart then falls
 back to good.
