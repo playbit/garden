@@ -93,14 +93,14 @@ def explain(root, want, got):
                 print(f"  {label} group:", r[:600])
 
 
-def session(image, action):
-    """Boot the image and return what the action does with its cell."""
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="gprep-") as tmp, tempfile.TemporaryFile() as log:
+def session(image, action, log=False):
+    """Boot the image and return what the action does with its cell, or the console."""
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="gprep-") as tmp, tempfile.TemporaryFile() as output:
         disk, path = Path(tmp) / "store", tmp + "/peer"
         with disk.open("wb") as f:
             f.truncate(driver.STORE_BYTES)
         vm = subprocess.Popen([driver.SEED / "vzrun", driver.KERNEL, image, driver.LINE, "2048", "2",
-                               f"disk={disk}", f"peer={path}", "timeout=3600"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                               f"disk={disk}", f"peer={path}", "timeout=3600"], stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                               env=os.environ | {"GARDEN_BOOT_PARENT": str(os.getpid())})
         try:
             with driver.connect(path, vm) as peer:
@@ -113,12 +113,12 @@ def session(image, action):
             if vm.poll() is None:
                 vm.kill()
                 vm.wait()
-            log.seek(0)
-            console = log.read().decode(errors="replace")
+            output.seek(0)
+            console = output.read().decode(errors="replace")
             if "compiler: done" not in console:
                 print(console[-6000:])
         assert "compiler: done" in console
-        return result
+        return console if log else result
 
 
 def compare(peer, tree, roots):
