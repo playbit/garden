@@ -71,6 +71,8 @@ fn specialize declared ref buffer byte, identities ref buffer hash.Identity, t r
   for _ in tree.nodes { push targets 0 }
   instance.check q t tree bindings s edges targets pins executable fields schemas postorder messages (Some inferred)
   if t.error.len != 0 || t.excess_store then return
+  compiler.validate.suspensions tree t q edges[0..edges.len]
+  if t.error.len != 0 then return
   if let refused = t.output then { if refused.len != 0 then return }
   compiler.validate.spawned_programs errors t tree bindings s q edges[0..edges.len]
   if errors.len != 0 then return
