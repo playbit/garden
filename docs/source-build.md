@@ -660,9 +660,9 @@ The compiler makes no filesystem call, and the filesystem knows no G.
 List a file's own folder before declaring its definitions, as a
 definition cannot have the name of a namespace (`E028`). Give the preparer
 the names in a folder only once the whole listing has been read. The
-prototype gives them a page at a time, and a later root on the same tree
-could then ask forever for a folder that fails on its second page. Only a name
-that no listing has is absent.
+prototype gives them a page at a time. After a folder that fails on its second
+page, a later root given to the same preparer could ask for it forever. Only a
+name that no listing has is absent.
 
 **Only the first namespace on the list is certain.** Every status but `Ok`
 on its folder, its file or an asset that the file names stops the root,
@@ -674,7 +674,7 @@ a first unknown name, and the program may consult none of them.
 | Its folder cannot be listed | Leaves out the folder, and the file if it is wanted too |
 | Its file, or an asset that the file names, cannot be read | Leaves out the file |
 | The program needs it after all | Nothing. The preparer puts it first on a later list |
-| The source read so far fills the preparer's tables | Starts once more with a new preparer and reads no file on a guess. It still lists folders |
+| The program finds no room, as the source read so far fills the preparer's tables | Starts once more with a new preparer and reads no file on a guess. It still lists folders |
 
 A failed guess is no error, since that would refuse valid programs. It is no
 empty file or folder either, since that would hide the failure from a program
