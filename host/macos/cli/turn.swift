@@ -17,7 +17,8 @@
 // A tool runs under a shared lock on the file. The service writes "over" and
 // then waits for the exclusive lock. Once it has that, no request of the turn
 // is on its way and none can follow, also from a process that outlived the
-// harness, so a late answer cannot land in the next turn. The file is deleted
+// harness, so a late answer cannot land in the next turn. No two turns have a
+// file of the same name, so one that starts late finds none. The file is deleted
 // when what became of the turn is settled in the conversation. One that is
 // there without a harness is a turn that was interrupted.
 import Foundation
@@ -33,7 +34,9 @@ final class Turn {
 
     deinit { close(fd) }
 
-    static func make(_ path: String, thread: UInt32, messages: UInt32, author: String, provider: UInt32) throws -> Turn {
+    // base is the conversation's path in the service's directory.
+    static func make(_ base: String, thread: UInt32, messages: UInt32, author: String, provider: UInt32) throws -> Turn {
+        let path = base + "-" + UUID().uuidString.lowercased() + ".turn"
         let fd = Darwin.open(path, O_RDWR | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Failure("cannot make \(path): \(String(cString: strerror(errno)))") }
         let t = Turn(path: path, fd: fd)

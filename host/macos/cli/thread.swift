@@ -178,7 +178,7 @@ let filesRefusals: [Int64: String] = [
     -309: "the project has no room for it, and nothing was saved",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
-    -313: "the person stopped this turn, and nothing was done. Stop here and say nothing more. Their next message starts another turn",
+    -315: "the person stopped this turn, and nothing was done. Stop here and say nothing more. Their next message starts another turn",
     -312: "Garden cannot build a project with a .g file of that name, and nothing was saved. Under src, or anywhere in a project whose bindings are not in src, a .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
 ]
 

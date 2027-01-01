@@ -1365,7 +1365,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         if from < 0 || from > Int(UInt32.max) || max < 0 || max > Int(UInt32.max) { throw RPCError(-32602, "from and max: counts") }
         let r = try threadRead(try connection(try a.instance), thread: UInt32(thread), first: UInt32(from), max: UInt32(max))
         // A read that starts later leaves something between that was not read.
-        if let t = servedTurn, from <= Int(t.read), r.next > t.read { try t.add("read \(r.next)") }
+        if let t = servedTurn, t.field("thread") == String(thread), from <= Int(t.read), r.next > t.read { try t.add("read \(r.next)") }
         return ToolResult(lines: r.messages.map { $0.line } + ["thread \(thread): \(r.messages.count) messages from \(from); the next is \(r.next)"],
                           structured: ["thread": thread, "messages": r.messages.map { $0.json }, "next": Int(r.next)])
     case "garden_thread_say":
