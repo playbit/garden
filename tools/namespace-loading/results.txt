@@ -1,0 +1,67 @@
+All on the M5 Max of the README. base is c53e96d40 and next is f46b594a0.
+
+## meas.py prep 5, load 23 to 29
+hello          base    first   375.8 | open+roots min med max   363.2   374.8   384.9 | open med   374.3 roots med     0.5 | round trip med   407.8
+hello          next    first     3.8 | open+roots min med max     2.9     3.3     4.2 | open med     2.8 roots med     0.5 | round trip med    36.2
+sketch         base    first   390.8 | open+roots min med max   384.6   397.3   408.5 | open med   368.4 roots med    28.9 | round trip med   431.0
+sketch         next    first    39.6 | open+roots min med max    38.4    38.6    40.1 | open med     2.3 roots med    36.4 | round trip med    72.3
+home           base    first   776.8 | open+roots min med max   758.6   762.4   778.7 | open med   372.7 roots med   390.5 | round trip med   799.7
+home           next    first   351.0 | open+roots min med max   337.8   346.3   368.1 | open med     2.3 roots med   344.3 | round trip med   385.3
+compiler       base    first   677.8 | open+roots min med max   661.1   684.0   716.9 | open med   374.1 roots med   319.5 | round trip med   718.9
+compiler       next    first   315.1 | open+roots min med max   262.9   270.0   293.1 | open med     3.4 roots med   266.7 | round trip med   305.8
+hello edit     base    first   355.3 | open+roots min med max   367.9   373.2   417.4 | open med   372.6 roots med     0.6 | round trip med   405.6
+hello edit     next    first     2.6 | open+roots min med max     2.9     3.4     3.5 | open med     2.8 roots med     0.5 | round trip med    37.3
+sketch edit    base    first   388.4 | open+roots min med max   402.2   403.5   442.4 | open med   376.5 roots med    29.9 | round trip med   438.4
+sketch edit    next    first    38.5 | open+roots min med max    38.3    44.6    46.4 | open med     2.4 roots med    41.7 | round trip med    79.9
+home edit      base    first   831.9 | open+roots min med max   777.9   793.5   800.7 | open med   386.1 roots med   407.4 | round trip med   830.8
+home edit      next    first   346.0 | open+roots min med max   339.3   348.8   391.5 | open med     2.6 roots med   346.6 | round trip med   385.1
+compiler edit  base    first   670.0 | open+roots min med max   667.7   678.3   680.8 | open med   373.9 roots med   302.2 | round trip med   712.6
+compiler edit  next    first   295.5 | open+roots min med max   264.5   271.9   278.2 | open med     3.0 roots med   268.9 | round trip med   308.0
+counts listed 2 files 2 bytes 14051 tokens 1399 nodes 966 definitions 74 walks 21 retries 0
+counts listed 8 files 29 bytes 529311 tokens 103736 nodes 72773 definitions 1347 walks 751 retries 23
+counts listed 31 files 205 bytes 2820852 tokens 603949 nodes 414219 definitions 7218 walks 6774 retries 133
+counts listed 8 files 52 bytes 1909298 tokens 452788 nodes 326400 definitions 2308 walks 2009 retries 25
+19:51  up 65 days,  8:43, 1 user, load averages: 22.99 47.66 65.89
+
+## meas.py mem
+trivial    base 144 MiB  next 192 MiB
+hello      base 336 MiB  next 224 MiB
+sketch     base 336 MiB  next 224 MiB
+home       base 368 MiB  next 304 MiB
+compiler   base 352 MiB  next 272 MiB
+all four   base 368 MiB  next 352 MiB
+
+## meas.py e2e 5, load 49 to 69. min median max in ms, then the binary's hash
+hello    | base  894.0  945.5 1035.5 | next  459.0  473.9  486.3 pairs won 5 / 5 5b846e4f58
+sketch   | base 1236.6 1291.7 3265.7 | next  813.5  820.5  997.1 pairs won 5 / 5 c90fff505a
+compiler | base 3176.0 3214.3 4213.3 | next 2678.2 2797.8 8372.4 pairs won 3 / 5 8665d73b78
+home     | base 4053.7 4097.8 4410.0 | next 3492.2 3533.3 3789.5 pairs won 5 / 5 ad16403e6e
+
+## meas.py bulk 3, load 29 to 39
+src         7764784 hello  base    in guest med   365.1 min   362.5 | round trip med   391.4 
+src         7764784 hello  next    in guest med     3.5 min     3.3 | round trip med    32.1 
+src         7764784 home   base    in guest med   764.8 min   754.9 | round trip med   794.8 
+src         7764784 home   next    in guest med   351.3 min   350.8 | round trip med   384.8 
++1.9 MB     9804080 hello  base    in guest med     0.0 min     0.0 | round trip med   214.2 b'the source has more than 3145728 tokens\n'
++1.9 MB     9804080 hello  next    in guest med     4.3 min     4.1 | round trip med    36.7 
++1.9 MB     9804080 home   base    in guest med     0.0 min     0.0 | round trip med   218.4 b'the source has more than 3145728 tokens\n'
++1.9 MB     9804080 home   next    in guest med   349.5 min   346.9 | round trip med   389.2 
++6.1 MB    13882672 hello  base    in guest med     0.0 min     0.0 | round trip med   234.2 b'the source has more than 3145728 tokens\n'
++6.1 MB    13882672 hello  next    in guest med     4.9 min     4.6 | round trip med    53.6 
++6.1 MB    13882672 home   base    in guest med     0.0 min     0.0 | round trip med   235.1 b'the source has more than 3145728 tokens\n'
++6.1 MB    13882672 home   next    in guest med   350.9 min   346.9 | round trip med   401.5 
++12.2 MB   20000560 hello  base    in guest med     0.0 min     0.0 | round trip med   255.7 b'the source has more than 3145728 tokens\n'
++12.2 MB   20000560 hello  next    in guest med     6.2 min     5.8 | round trip med    74.2 
++12.2 MB   20000560 home   base    in guest med     0.0 min     0.0 | round trip med   251.6 b'the source has more than 3145728 tokens\n'
++12.2 MB   20000560 home   next    in guest med   363.4 min   351.1 | round trip med   438.1 
+
+## full.py base next, N=3 J=6, load 39 to 49
+base 0 26.53s status 1 381 results 1 refused source us read 500804 prepare and wait 23770196 bytes 122827747
+next 0 34.26s status 1 381 results 1 refused source us list 11620 prepare and wait 32078822 bytes 122827747 source listed 61 files 718 bytes 7729520 tokens 1724931 nodes 1210551 definitions 15327 walks 15434 retries 250
+next 1 18.17s status 1 381 results 1 refused source us list 4611 prepare and wait 16478301 bytes 122827747 source listed 61 files 718 bytes 7729520 tokens 1724931 nodes 1210551 definitions 15327 walks 15434 retries 250
+base 1 19.65s status 1 381 results 1 refused source us read 446880 prepare and wait 17260113 bytes 122827747
+base 2 19.59s status 1 381 results 1 refused source us read 531195 prepare and wait 17042065 bytes 122827747
+next 2 17.57s status 1 381 results 1 refused source us list 4243 prepare and wait 15793665 bytes 122827747 source listed 61 files 718 bytes 7729520 tokens 1724931 nodes 1210551 definitions 15327 walks 15434 retries 250
+base next 381 same
+base 26.53 19.65 19.59 median 19.65
+next 34.26 18.17 17.57 median 18.17
