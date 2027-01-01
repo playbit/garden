@@ -72,17 +72,53 @@ global rivals buffer 256 Folder
 
 -- A session on one folder of one revision. It takes the project's root, so
 -- only who may choose a revision can call it. What it returns reaches neither
--- another revision nor anything beside the folder.
+-- another revision nor anything beside the folder. So this is the last place
+-- where it shows that two branches made the folder, or one on the way to it.
 fn grant root ref std.fs.Root, revision std.fs.Digest, folder str -> std.fs.Status, opt std.fs.Session = {
   use std.fs
   let status, all = fs.exact root revision
   if status != fs.Ok then return status, None
   var whole = try all
+  var start = 0
+  for i in 0..folder.len + 1 {
+    if i < folder.len && folder[i] != 47 || folder.len == 0 then continue
+    let only = alone (ref whole) folder[0..(if start == 0 then 0 else start - 1)] folder[start..i]
+    if only != fs.Ok then return only, None
+    start = i + 1
+  }
   let top = if folder.len == 0 then fs.lookup (ref whole) 1 else fs.open (ref whole) folder fs.READ (fs.any ())
   if top.status != fs.Ok then return top.status, None
   if let _ = top.info.alias then return fs.Invalid, None
   let narrowed, s = fs.connect root fs.ReadOnly revision top.info.file
   return narrowed, s
+}
+
+-- Ok unless another branch made this name in the folder too.
+fn alone s ref std.fs.Session, folder str, name str -> std.fs.Status = {
+  use std.fs
+  var parent = fs.any ()
+  if folder.len > 0 then {
+    let held = fs.open s folder fs.READ (fs.any ())
+    if held.status != fs.Ok then return held.status
+    if let _ = held.info.alias then return fs.Invalid
+    parent = held.file
+  }
+  let rows = fs.call s { op = fs.LIST, file = parent }
+  if rows.status != fs.Ok then return rows.status
+  var status = fs.Ok
+  while status == fs.Ok {
+    let row = fs.call s { op = fs.NEXT, file = rows.file }
+    if row.status == fs.End then break
+    status = row.status
+    if status != fs.Ok then break
+    let word = row.data[0..row.count]
+    let at_, rest = marked word
+    if at_ < word.len && at_ + word.len - rest == name.len && std.ap.equal name[0..at_] word[0..at_] && std.ap.equal name[at_..name.len] word[rest..word.len] then status = fs.Conflict
+    let _ = fs.call s { op = fs.CLOSE, file = row.file }
+  }
+  let _ = fs.call s { op = fs.CLOSE, file = rows.file }
+  if !fs.same parent (fs.any ()) then { let _ = fs.call s { op = fs.CLOSE, file = parent } }
+  status
 }
 
 fn reader s std.fs.Session -> Reader = {
@@ -237,12 +273,14 @@ fn spelled word str -> bool = {
 }
 
 -- Whether a folder has a G file, at any depth and under a path that a G name
--- can spell. An alias or a contested name in such a place counts as one: who
--- consults it is to hear of it. This looks no further than the first, but it
--- visits all of a folder that has none. Only this knows anything of G here.
-fn sourced r ref Reader, folder std.fs.Token -> std.fs.Status, bool = {
+-- can spell, with up to eight words. An alias in such a place counts as one,
+-- since what it leads to is not known. This looks no further than the first,
+-- but it visits all of a folder that has none. Only this knows anything of G.
+fn sourced r ref Reader, folder std.fs.Token, depth int -> std.fs.Status, bool = {
   use std.fs
   trim beneath
+  var words = depth
+  var level = 0
   var at_ = 0
   var dir = folder
   loop {
@@ -261,8 +299,8 @@ fn sourced r ref Reader, folder std.fs.Token -> std.fs.Status, bool = {
       let body = fs.hasblob row.info || alias
       let at_mark, _ = marked name
       let source = body && name.len > 2 && std.ap.equal name[name.len - 2..name.len] ".g"
-      if spelled name[0..(if source && at_mark == name.len then name.len - 2 else at_mark)] then {
-        if source || alias || !body && at_mark < name.len then found = true else if !body then {
+      if words < 8 && spelled name[0..(if source && at_mark == name.len then name.len - 2 else at_mark)] then {
+        if source || alias then found = true else {
           if beneath.len == 16384 then status = fs.Full else push beneath row.info.file
         }
       }
@@ -270,6 +308,10 @@ fn sourced r ref Reader, folder std.fs.Token -> std.fs.Status, bool = {
     }
     release r rows.file
     if status != fs.Ok || found || at_ == beneath.len then return status, found
+    if at_ == level then {
+      words = words + 1
+      level = beneath.len
+    }
     let held = call r { op = fs.LOOKUP, offset = beneath[at_] }
     if held.status != fs.Ok then return held.status, false
     dir = held.file
@@ -307,6 +349,8 @@ fn list r ref Reader, q ref Ask -> Answer = {
     r.list = opened.file
     r.counts.lists = r.counts.lists + 1
   } else if q.offset != r.at_ || fs.same r.list (fs.any ()) || !std.ap.equal r.listed q.path then return Answer { status = fs.Stale }
+  var words = if q.path.len == 0 then 1 else 2
+  for b in q.path { if b == 47 then words = words + 1 }
   var n = 0
   while page.len + 257 <= PAGE {
     let row = call r { op = fs.NEXT, file = r.list }
@@ -314,7 +358,7 @@ fn list r ref Reader, q ref Ask -> Answer = {
     if row.status != fs.Ok then return Answer { status = row.status }
     var what = FILE
     if let _ = row.info.alias then what = ALIAS else if !fs.hasblob row.info then {
-      let status, found = sourced r row.file
+      let status, found = sourced r row.file words
       if status != fs.Ok then {
         release r row.file
         return Answer { status = status }

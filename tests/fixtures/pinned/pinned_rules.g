@@ -486,7 +486,9 @@ fn deleted s ref std.fs.Session, trunk ref std.fs.Session = {
 fn folders s ref std.fs.Session = {
   use std.fs
   var lab = fs_project_branches.view (fs_project_branches.entry s "Lab").file
-  let start = fs_project_branches.selected (ref lab)
+  var base = fs_project_branches.view (fs_project_branches.fork s "Folders" (fs_project_branches.selected (ref lab)) 280).file
+  fs_client.save (ref base) "lab/pics/readme.txt" "words" 281
+  let start = fs_project_branches.selected (ref base)
   for i in 0..2 {
     let n = u64 (250 + i * 10)
     let hers = fs_project_branches.fork s (if i == 0 then "Hers 0" else "Hers 1") start n
@@ -504,6 +506,26 @@ fn folders s ref std.fs.Session = {
     refused (digest (ref made)) "games.pong.main" fs.Conflict "games/physics"
     refused (digest (ref made)) "draws.main" fs.Conflict "pics/set/a.wgsl"
   }
+  -- Pictures of two branches make no namespace, and neither does a ninth word.
+  let was = prepared (kept s "Lab") "games.pong.main"
+  fs_client.save (ref base) "lab/games/physics/readme.txt" "words" 293
+  let later = fs_project_branches.selected (ref base)
+  var a = fs_project_branches.view (fs_project_branches.fork s "Hers 2" later 282).file
+  var b = fs_project_branches.view (fs_project_branches.fork s "His 2" later 283).file
+  fs_client.save (ref a) "top/physics.g" "fn speed -> int = 7\n" 284
+  fs_client.save (ref b) "top/games/physics.g" "fn speed -> int = 8\n" 285
+  fs_client.save (ref a) "lab/games/physics/a/b/c/d/e/f/x.g" "fn speed -> int = 6\n" 286
+  let nine = fs_project_branches.selected (ref a)
+  fs_client.save (ref a) "lab/games/physics/set/a.wgsl" SHADE 287
+  fs_client.save (ref b) "lab/games/physics/set/a.wgsl" SHADE2 288
+  let both = fs_branch_merge.joined (fs_project_branches.selected (ref a)) (fs_project_branches.selected (ref b))
+  var made = fs_branch_merge.fork2 s "Lab folders 2" both 289
+  alike was (prepared (digest (ref made)) "games.pong.main") true true
+  let top, _ = pinned_reads.grant (ref root) (digest (ref made)) "top"
+  assert top == fs.Conflict
+  var c = fs_project_branches.view (fs_project_branches.fork s "Eight" nine 290).file
+  fs_client.save (ref c) "lab/games/physics/a/b/c/d/e/x.g" "fn speed -> int = 6\n" 291
+  alike was (prepared (keep s "Lab eight" (ref c) 292) "games.pong.main") false false
   print "pinned: a contested folder stops who consults it, whichever branch was first\n"
 }
 
