@@ -4074,7 +4074,7 @@ the color font from an [offline origin](#installed-ranges-with-an-offline-origin
 place [the original](../tests/noto/README.md#run) at `_build/noto/Noto-COLRv1.ttf`,
 from which the last recipe builds the origin. With a filesystem that has no origin,
 the test stops with `no color font`.
-The panel test ends with `a trial and its private base are both visible` and
+The panel test ends with `a full store took one Stop` and
 `cell 0: exit 0`. `run.sh` returns 0 even when a cell faults, so read both. The Home check above
 verifies reflow and caret ink, compares mixed Inter and Noto runs to HarfBuzz,
 checks the colors of Sweden and Ecuador’s flags, and moves and deletes by grapheme. The

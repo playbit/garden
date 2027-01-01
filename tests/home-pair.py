@@ -25,7 +25,7 @@ from desktop.recovery import wait
 
 BUILD = Path(__file__).resolve().parents[1] / "_build"
 TOOLS = {"threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_edit", "thread_save",
-         "thread_tests", "thread_test", "thread_test_stop", "thread_review", "src"}
+         "thread_tests", "thread_test", "thread_layout", "thread_test_stop", "thread_review", "src"}
 EDIT, TEST = "Let Agents Edit", "Let Agents Run Tests"
 ENDLESS = '''fn main = {
   print "started\\n"
@@ -279,7 +279,7 @@ def pair(d, t):
                                ("thread_edit", {"path": "app.g", "old": "Hello", "new": "no"}),
                                ("thread_save", {"path": "app.g", "text": "no", "revision": revision}),
                                ("thread_tests", {}), ("thread_test", {"program": "app.main", "revision": revision}),
-                               ("thread_test_stop", {"run": 1}), ("thread_review", {"revision": revision, "message": "no"})):
+                               ("thread_layout", {"path": "app.g"}), ("thread_test_stop", {"run": 1}), ("thread_review", {"revision": revision, "message": "no"})):
                 turn.refused("is another conversation", tool, **{**args, "thread": thread})
                 turn.refused("is another conversation", tool, **{**args, "thread": str(thread)})
         for args in ["list", ["thread-2", "std"]], ["log", [f"thread-{other.thread}-work"]], ["diff", ["main", "thread-2"]]:
@@ -524,7 +524,7 @@ def ends(d, t):
     more = t.next("Evening")
     more.event(type="system", subtype="init", tools=["mcp__garden__garden_thread_read"])
     more("thread_files")
-    late = subprocess.run([BUILD / "garden", *evening.server["args"]], cwd=ROOT, text=True, stdin=subprocess.DEVNULL, capture_output=True,
+    late = subprocess.run([BUILD / "garden", *evening.server["args"]], cwd=tests.ROOT, text=True, stdin=subprocess.DEVNULL, capture_output=True,
                           env=dict(os.environ, GARDEN_PROFILE=str(d.profile)), timeout=30)
     assert late.returncode and "no such turn. It is over" in late.stderr, late
     # Garden's own conversations are open to an agent of one of them, and what
@@ -535,7 +535,7 @@ def ends(d, t):
         other = agents.Agent(d, more.thread, {"args": ["mcp", "graph", f"turn={path}", "-n", d.name]})
         other("thread_read", thread=thread)
         other.end()
-        assert ("read " in path.read_text()) == read, path.read_text()
+        assert ("\nread " in path.read_text()) == read, path.read_text()
     more.event(type="system", subtype="init", tools=["mcp__garden__garden_thread_read", "Bash"])
     more.gone()
     t.noted("Evening", "gave it tools that no conversation about a project has: Bash")
