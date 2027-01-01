@@ -411,12 +411,32 @@ The guest NIC uses NAT and today's QUIC cell only connects out.
 
 ### 2.6 Playbit's cloud
 
-[Home runs one test](home.md#hosted-workers) on a disposable worker. It
+[Home runs one test](home.md#hosted-workers) on a disposable worker in the
+[integration test](../tests/hosted-ap.py). It
 shows the acting account, size and maximum duration. The worker appears
 in Instances and in another authorized Home. The result stays in my
 project after the worker goes away, with the usage that was recorded.
-Record it now. Collect no payment. Named instances, other programs and
-a local owner of the same grant are still design.
+Record it now. Collect no payment. The provider also supports a
+[configured named instance](hosting.md#a-named-instance). The production
+service and a choice of arbitrary branch tests in Home remain open.
+
+**First useful hosted run.** Today [Home's keeper](../src/sys/home/workers.g)
+builds `tests.hello.main` locally at the graph's main root and uploads it.
+Qualify that path from an installed Home through an admitted AP stream
+to one internal Nitro parent. The [Graviton runs](measurements/hosted-graviton.md)
+and the local AP fixture exercise different parts of this path. Verify the
+AP-to-provider connection, account isolation, quotas, recorded usage,
+lost replies, independent expiry and teardown before offering it to others.
+
+Then let a person run the same [project test](home.md#agents-in-a-projects-branch)
+locally or on a Playbit worker. Show the destination, inputs leaving the
+instance, acting account and budget before sending. Local stays usable
+offline. Editing or running locally grants no hosted use. Pin the same
+program, assets, expected output and revision. Keep the verdict and
+usage beside that revision in the existing review, even after another
+save. Compare time and local CPU from edit to result. Move compilation
+to the worker for batches and measure cold, unchanged and one-edit runs.
+Avoid a separate cloud-only test command, project or result format.
 
 Computing is a resource a program can be given. The provider supplies
 a machine, the account authorizes its use and the program runs by the
