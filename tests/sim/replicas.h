@@ -52,6 +52,7 @@ struct device {
     uint64_t       cut;    /* the power goes before this one; 0 is never */
     uint64_t       refuse; /* this one answers refusal; 0 is none */
     int64_t        refusal;
+    bool           undropped; /* it was to drop a record, which is there still */
 };
 
 /* Runs the device until its pipe closes. asked and answered are one byte

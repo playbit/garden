@@ -403,7 +403,7 @@ two sessions as an app does.
 of `std.fs.copybetween`. The other project is made for this one copy, in a
 process of its own, and holds `d` with files of value 7 and up. Its files have
 the same File IDs as some here. `forge s0 <n>` sends the packet with one bit
-changed or, from 900 on, the last packet again.
+changed or, from 900 on, the last packet again if there was one.
 
 `send <device> <n>` brings one record from another device, `sync` all of them
 in an order that the number gives. `lie <device> <n> <how>` makes records up,
@@ -438,9 +438,15 @@ Two runs of one build give the same.
 - **The source of a copy.** The other project has only Main, and nothing stops it
   or changes it while it sends. Nothing is copied from a device to it.
 - **A filesystem without branches.** Each one here is a project. A copy into the
-  other kind has two checks of its own, which nothing here reaches.
-- **What a power cut leaves.** It can take the record of a save or copy and leave
-  the contents, which nothing finds then.
+  other kind has a check of its own, which nothing here reaches.
+- **Changes at a copy's place that came together.** When one sync brings several
+  records, only the last state is seen. What was at the place can have left and
+  come back in between, so the copy may be refused or not.
+- **Contents that nothing finds.** A power cut can take the record of a save or copy
+  and leave the contents. So can a store that fails to drop them. What a device
+  receives isn't checked for this.
+- **Two places for one copy, and the last File ID.** Each copy asks for one place,
+  and no device runs out of the IDs that it gives to files.
 - **Two stories.** Nobody tells two devices different things under one name. On
   a [paired link](kvts.md#5-in-a-cell) the other end can use a writer's name
   for two records, or a File ID for two files, and devices that heard different
