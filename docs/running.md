@@ -3421,7 +3421,9 @@ alone](../tests/fixtures/home_agents.g).
 [second permission](home.md#agents-in-a-projects-branch). It takes about
 eight minutes, since Garden starts anew for each press of a person's. Editing
 alone must run nothing. Then small programs pass, print something else,
-crash, print too much and do not build. A save during a run must leave its
+crash, print too much and do not build. Files in another layout than `lang
+fmt` writes must be named without changing a result, until they are saved in
+it. A save during a run must leave its
 result with the revision that was run. The agent, the owner, the clock and
 the end of the permission each stop a program that never ends. A run
 whose Home ended must be lost, and a new branch of the same name must have no
@@ -3438,6 +3440,8 @@ the same source and document in different ways, and one also an asset. Garden
 is powered off and starts with no network. Each branch is exported and
 compared with the Mac's files byte for byte. A revision from before a later
 save must still come back exactly, and one of another branch must be refused.
+A test of the imported tree must name no file as one that `lang fmt` would
+change, and must name the one that is then saved in another layout.
 The test prints [how long each step took](measurements/project-import.md).
 
 [A review](home.md#several-versions-of-one-project) then puts each branch into
