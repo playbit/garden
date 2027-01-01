@@ -473,7 +473,8 @@ struct agent_thread_file {
 struct agent_thread_tests {
     uint32_t thread;
     uint32_t op;           /* AGENT_TESTS_* below */
-    uint32_t run;          /* RESULTS: one, or 0 for the branch, all and the request. STOP: it */
+    uint32_t run;          /* RESULTS: one, or 0 for the branch, all and the request. STOP: it. */
+                           /* REVIEW: the one that goes with the request, or 0 for the last */
     uint32_t name_size;    /* RUN: the program's name that follows, at most AGENT_TEST_NAME_MAX */
     uint8_t  revision[32]; /* RUN and REVIEW: the branch's revision. 0 otherwise */
 };
@@ -524,7 +525,7 @@ struct agent_thread_test {
 #define AGENT_TESTS_STALE    (-322) /* the branch is no longer at that revision */
 #define AGENT_TESTS_SPENT    (-323) /* no runs are left until the person allows more */
 #define AGENT_TESTS_BUSY     (-324) /* Home runs another test. It runs one at a time */
-#define AGENT_TESTS_UNTESTED (-325) /* no test of that revision ended on this branch */
+#define AGENT_TESTS_UNTESTED (-325) /* no such test of that revision ended here */
 #define AGENT_TESTS_MERGED   (-326) /* Main has that revision, so there is nothing to review */
 
 /* A text of a thread, whichever way it goes, at most what one message of

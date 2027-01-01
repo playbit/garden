@@ -451,7 +451,8 @@ let tools: [Tool] = [
          description: "Build a project's branch and run one program from it, then wait for its end. The revision is the one that garden_thread_tests "
              + "gives, and is refused if somebody saved since. The program gets \(TEST_SECONDS) seconds, \(TEST_MIB) MiB and no window, file or "
              + "network, so choose one that needs none and ends by itself. The result is of exactly that revision. Each call uses one of "
-             + "the runs that the person allowed, also when the source does not build. Home runs one test at a time. In 'words:18 assert failed', "
+             + "the runs that the person allowed, also when the source does not build. Home runs one test at a time. The result's verdict says why a "
+             + "run is no pass. In 'words:18 assert failed', "
              + "words is the function and 18 its 18th statement. Count only the outermost ones: no use line, and a loop, an if or a block "
              + "with all that is in it as one. A result can also name G files that are not in the standard layout, under unformatted. That "
              + "is a note and no failure. Nothing formats them for you, and a reviewed version stays as it is, so save those that you changed "
@@ -464,9 +465,11 @@ let tools: [Tool] = [
          properties: ["thread": prop("integer", "the thread's number"), "run": prop("integer", "the run's number")],
          required: ["thread", "run"], readOnly: false),
     Tool(name: "garden_thread_review",
-         description: "Ask the person to review one revision of a project's branch, which a test ran at. They see the message and that test's "
-             + "result on the branch's page, and only they can begin, finish or merge the review. A later request takes the place of this one.",
+         description: "Ask the person to review one revision of a project's branch, which a test ran at. They see the message and the "
+             + "result of one run on the branch's page, the last at that revision unless you name another, and what else did not pass at it. Only they "
+             + "can begin, finish or merge the review. A later request takes the place of this one.",
          properties: ["thread": prop("integer", "the thread's number"), "revision": prop("string", "the revision that was tested"),
+                      "run": prop("integer", "the run whose result goes with it, one that ended at that revision; the last by default"),
                       "message": prop("string", "what changed and what the test shows, at most \(TEST_MESSAGE_MAX) bytes in \(TEST_MESSAGE_LINES) lines")],
          required: ["thread", "revision", "message"], readOnly: false),
     Tool(name: "garden_roots",
@@ -1441,7 +1444,9 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let revision = try a.string("revision") else { throw RPCError(-32602, "revision: the revision that was tested") }
         guard let message = try a.string("message") else { throw RPCError(-32602, "message: what changed and what the test shows") }
-        let run = try threadTestsRequest(try connection(try a.instance), UInt32(thread), TESTS_REVIEW, revision: revision, message: message).result
+        let chosen = try a.int("run")
+        guard chosen ?? 1 > 0 else { throw RPCError(-32602, "run: the run's number") }
+        let run = try threadTestsRequest(try connection(try a.instance), UInt32(thread), TESTS_REVIEW, run: chosen ?? 0, revision: revision, message: message).result
         return ToolResult(lines: ["the person was asked to review revision \(revision), with the result of run \(run)"], structured: ["revision": revision, "run": Int(run)])
     case "garden_roots":
         let list = try roots(try connection(try a.instance))
