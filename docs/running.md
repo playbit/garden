@@ -214,7 +214,8 @@ To boot a root with another Bedrock binary in the same profile, halt the
 instance and use `garden boot buildport=0`. This starts a fresh VM
 without the installation's key or compiler, in both a checkout and an
 installed Garden. Garden.app by itself still boots no
-[packaged root](system.md#approving-a-system-on-one-instance) but its own.
+[packaged root](system.md#approving-a-system-on-one-instance) but its own,
+and its vault stays locked until a start with the key.
 
 `garden run` names the cell `<program>@<ref>`. This label must fit in 190
 bytes, so that the inspector's record, which holds 191 bytes of a name,
@@ -2496,7 +2497,8 @@ python3 -Bu tests/source-runtime.py
    not count as a build. Bedrock and the runner refuse an altered
    manifest and a typed `cachekey=` or `packaged=`. Its case `packaged`
    puts other packaged roots on the disk and boots only the one the
-   bundle names.
+   bundle names. Its case `secret` checks that Garden.app asks for the
+   device secret only with the key. It never reaches the Keychain.
    The tests use disposable profiles.
 
 The Mac `source.py` test uses the installed Source and separately
