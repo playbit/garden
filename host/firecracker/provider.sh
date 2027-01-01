@@ -76,14 +76,17 @@ EOF
 systemctl daemon-reload
 systemctl enable garden-host garden-host-sshd
 systemctl restart garden-host garden-host-sshd
+# What the AP has to know this machine by. An sshd that cannot have its port is
+# active for a moment too, so the port itself has to answer with the key.
+key=$(cut -d ' ' -f 1,2 /etc/ssh/ssh_host_ed25519_key.pub)
 for i in 1 2 3 4 5 6 7 8 9 10; do
     if [ "$(stat -c %U /run/garden-host/ap.sock 2>/dev/null)" = garden-ap ] && systemctl is-active --quiet garden-host \
-        && systemctl is-active --quiet garden-host-sshd; then
-        # What the AP has to know this machine by.
-        exec cut -d ' ' -f 1,2 /etc/ssh/ssh_host_ed25519_key.pub
+        && [ "$(ssh-keyscan -T 2 -p 443 -t ed25519 127.0.0.1 2>/dev/null | cut -d ' ' -f 2,3)" = "$key" ]; then
+        echo "$key"
+        exit 0
     fi
     sleep 1
 done
-echo "provider.sh: the service does not run, or its socket is not garden-ap's (\"ap\" in CONFIG):" >&2
+echo "provider.sh: the service does not run, its socket is not garden-ap's (\"ap\" in CONFIG), or port 443 is not its sshd's:" >&2
 journalctl -u garden-host -u garden-host-sshd -n 12 --no-pager -o cat >&2
 exit 1

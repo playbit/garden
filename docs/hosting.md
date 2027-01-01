@@ -334,6 +334,8 @@ flowchart LR
 itself can. That is all the key is good for. [provider.sh](../host/firecracker/provider.sh) gives
 it an sshd of its own that takes this key from one address and opens the service's
 socket and nothing else: no program, file, port or other socket.
+On Ubuntu stopping the parent's own sshd takes `/run/sshd` away from both. Then
+`systemctl restart garden-host-sshd` brings the link back.
 
 **A link that is cut** ends its streams on both sides within 20 seconds, with
 three unanswered questions. Until then the parent cannot hear that an account
@@ -342,7 +344,7 @@ AP answers `42`. A stream that ended is [a client that left](#when-something-die
 its worker and launch go on, and the same IDs find them when the link is back.
 
 **SSH tells of a stream's end behind its last byte.** The service reads requests as
-they come, so it hears of it at once. On a stream that is a guest's it stops reading
+they come, so it hears of it as soon as it has read them. On a stream that is a guest's it stops reading
 16 MiB ahead of the guest. Of an account that signed out with more than that under
 way, about 2 MiB can still reach the worker that it has. That starts no program and
 no worker.
