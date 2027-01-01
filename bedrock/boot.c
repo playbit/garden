@@ -392,9 +392,10 @@ static const char* slot_check(void) {
 
 /* packaged=, the hash of the one packaged root the Mac's runner ships, or
  * none. The runner adds it when the boot gets a lasting installation key,
- * and Garden.app by itself always does. Such a root carries no approval, and its own line says
- * which binaries become the gateway and the vault, so no other may run
- * (docs/system.md, "Approving a system on one instance"). */
+ * and Garden.app by itself always does. Such a root carries no approval,
+ * and its own line says which binaries become the gateway and the vault,
+ * so no other may run (docs/system.md, "Approving a system on one
+ * instance"). */
 static bool foreign(const struct sys_boot_slot* s) {
     const char* shipped = word("packaged=");
     char        root[2 * SHA256_SIZE + 1];

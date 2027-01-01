@@ -615,8 +615,8 @@ finds every item.
 - A host that controls the VM, a changed Bedrock or init, or the Linux kernel.
   Garden.app refuses a packaged root other than its own, and offers the
   secret only [with the installation's key](system.md#approving-a-system-on-one-instance).
-  Someone who can also read `build-cache.key` can forge the approval of a
-  source root, whose vault program then gets the secret.
+  Someone who can write the disk and read or replace `build-cache.key` can
+  forge the approval of a source root, whose vault program then gets the secret.
 - The vault cell's memory while it runs, which holds the instance key.
 - A client that is compromised while it runs. It can use its key items
   and read its data items for as long as it runs. It cannot take a key
