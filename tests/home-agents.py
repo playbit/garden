@@ -279,9 +279,13 @@ def first(d):
     d.click("Try It")
     d.see('"Running"', 20)
     assert "Crashed" not in d("tree")
-    # This Home may not stop programs, so it does not offer that.
+    # An installed Home may stop what it started here, and both are over then.
     page(d, "Evening")
-    assert '"Its Files"' in d("tree") and '"Stop"' not in d("tree")
+    for left in 1, 0:
+        d.click("Stop")
+        wait(lambda: d("tree").count('"Its Files"') == left, "the end of a program")
+    assert "Crashed" not in d("tree") and "Ended with" not in d("tree")
+    assert "preview-" not in d("cells")
     assert "E001" not in d("tree")
     print("A version that did not build and one that crashed said so until the next try", flush=True)
     # A review reads the G by definition, whatever else the branch keeps.

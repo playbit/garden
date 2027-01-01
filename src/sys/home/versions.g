@@ -198,7 +198,7 @@ fn runlist pane ref files.Browser, v int = {
       }
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then source pane i
       let c = data.cellindex r.cell
-      if c >= 0 && data.cells[c].incarnation == r.incarnation && home.running.controllable c && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
+      if c >= 0 && data.cells[c].incarnation == r.incarnation && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
     }
   }
 }

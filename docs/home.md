@@ -2365,7 +2365,7 @@ earlier one did not build. A program that crashes, or ends with another code tha
 0, says so on the same pages until the next **Try It** there.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
-running. **Its Files** opens the exact revision a running program was
+running. **Stop** ends it. **Its Files** opens the exact revision a running program was
 built from. **New Branch...** there starts a copy of your own with the
 project's history behind it, as [an update](source_plan.md#editing-a-constant-in-one-file)
 needs later.

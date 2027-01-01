@@ -199,6 +199,7 @@ fn serve state ref gateway.State, out ref Output, kind u32, b str -> bool = {
   } else if kind == u32 gateway.MsgStart && result >= 0 then {
     let made = Target { cell = u32 result, incarnation = r.incarnation }
     if test then bounded.began made (out.homeGeneration == home.generation)
+    if out.homeGeneration == home.generation && bounded.windowed q then bounded.show made
     emit out (u32 gateway.MsgStarted) (encode made)
     if r.flags & INIT_REPLY_UNSAVED != 0 then emit out (u32 gateway.MsgSourceErr) UNSAVED
   } else if kind == u32 gateway.MsgBinaries || kind == STAGE || kind == ROOTS || kind == STAGE_SOURCE then result = rows (ref state.service) out kind result
