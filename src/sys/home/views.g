@@ -215,6 +215,11 @@ fn top v int -> int = {
   0
 }
 
+fn conversation v int -> int = {
+  for i in 0..nodes.len { if nodes[i].kind == Talk && nodes[i].view == v then return key i }
+  0
+}
+
 -- The row for a file, made when nothing has listed it. Until its folder
 -- is read it has the name it was opened by. The version's own row stands
 -- in when there is no room for one.
@@ -614,6 +619,7 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
+      launch.refusal pane.window
       review.standing pane n.view
       versions.runlist pane n.view
     }
@@ -630,6 +636,7 @@ fn view pane ref files.Browser, w int = {
       tests.list pane n.view
     }
     if n.kind == Project then {
+      launch.refusal pane.window
       projects.standing pane n.view
       projects.lates pane n.view
     }
@@ -761,6 +768,7 @@ fn footer pane ref files.Browser = {
     }
     if n.kind == State then versions.button n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
+      if all[n.view].selector.branch == std.fs.MAIN && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {
         if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
@@ -769,6 +777,7 @@ fn footer pane ref files.Browser = {
       }
     }
     if n.kind == Project then {
+      if granted n.view && !projects.busy n.view && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
       if files.button 51 "Open Link..." icons.Globe false then files.edit pane files.OpenLink ""
     }
     ui.rect { w = ui.FILL }

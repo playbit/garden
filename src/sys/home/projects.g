@@ -291,7 +291,8 @@ fn result s ref std.fs.Session, events wchan Event, project int, folder std.fs.T
 -- prompt with ticket waits, and editing that one of an agent's is. stale
 -- says that the last look failed, and partial that Home had no room for
 -- every branch. more collects that during a look. bare says that a new
--- project's first files could not be saved.
+-- project's first files could not be saved. words is the message that the
+-- branch under way is made for, and empty for any other order.
 type Project = rec
   name buffer 64 byte,
   filesystem arr 16 byte,
@@ -309,6 +310,7 @@ type Project = rec
   heard bool,
   window int,
   ticket int,
+  words buffer 255 byte,
   more bool,
   stale bool,
   partial bool,
@@ -752,6 +754,7 @@ fn order i int, o Order, window int, ticket int -> bool = {
     p.acting = true
     p.window = window
     p.ticket = ticket
+    trim p.words
   }
   p.looked = monotime ()
   true
@@ -931,6 +934,7 @@ fn busy v int -> bool = {
 }
 
 fn warning action files.Action, v int -> str = match action {
+  files.NewTalk => if !local v && unsaved v then "It gets a branch of its own, named after your first words. Everyone who has this project sees that name. Text not saved yet stays in its window." else if !local v then "It gets a branch of its own, named after your first words. Everyone who has this project sees that name." else if unsaved v then "It gets a branch of its own, from the last save here. Text not saved yet stays in its window." else "It gets a branch of its own, so what is here stays as it is until a review puts the change in."
   files.NewBranch => if unsaved v then "It starts from the last save. Text not saved yet stays in its window." else "It starts from exactly what this version shows."
   files.KeepVersion => if local v then "It becomes this file's text. The other versions stay in the project's history." else "It becomes this file for everyone who has this project. The other versions stay in the project's history."
   files.ShareProject => "That Garden can then have this whole project with its history, and change everything in it."
@@ -973,6 +977,49 @@ fn valid text str -> bool = {
   text.len > 0 && text.len <= 64
 }
 
+-- A branch's name from the first words that a person wrote, and a number
+-- when the project has that name. They can rename it on its page.
+const BRIEF int = 32
+
+fn brief filesystem arr 16 byte, text str -> buffer 64 byte = {
+  var words = buffer 64 byte
+  var end = 0
+  for i in 0..text.len {
+    let b = text[i]
+    if b == 10 || i == BRIEF then break
+    if b != 32 then end = i + 1
+  }
+  if text.len > BRIEF && end == BRIEF && text[BRIEF] != 32 then {
+    var i = BRIEF - 1
+    while i > 0 && text[i] != 32 { i = i - 1 }
+    if i > 0 then end = i
+  }
+  end = look.fit text end
+  while end > 0 && mark text[end - 1] { end = end - 1 }
+  for b in text[0..end] {
+    if words.len > 0 || b != 32 then push words (if b == 47 || b < 32 then 45 else b)
+  }
+  if words.len == 0 then return words
+  if words[0] >= 97 && words[0] <= 122 then words[0] = words[0] - 32
+  var name = words
+  for n in 2..views.LIMIT + 2 {
+    if !taken filesystem name then break
+    name = words
+    data.add (ref name) " "
+    data.add (ref name) (look.num "" n)
+  }
+  name
+}
+
+fn mark b byte -> bool = b == 32 || b == 33 || b == 44 || b == 46 || b == 58 || b == 59 || b == 63
+
+fn taken filesystem arr 16 byte, name str -> bool = {
+  for v in views.PERSONAL + 1..views.all.len {
+    if !views.all[v].closed && std.ap.equal (views.filesystem v) filesystem && data.same views.all[v].name name then return true
+  }
+  false
+}
+
 fn submit pane ref files.Browser, action files.Action = {
   let v = (views.node pane.place.id).view
   let i = find (views.filesystem v)
@@ -984,7 +1031,7 @@ fn submit pane ref files.Browser, action files.Action = {
     return
   }
   let s = views.all[v].selector
-  let kind = if action == files.NewBranch then Fork else if action == files.RenameBranch then Rename else if action == files.KeepVersion then Keep else Close
+  let kind = if action == files.NewBranch || action == files.NewTalk then Fork else if action == files.RenameBranch then Rename else if action == files.KeepVersion then Keep else Close
   var o = Order { kind = kind, branch = s.branch, revision = s.revision, seen = views.all[v].revision, request = std.session.request () }
   if kind == Keep then {
     let p = apart.page pane (views.node pane.place.id).entry.id
@@ -994,10 +1041,15 @@ fn submit pane ref files.Browser, action files.Action = {
     return asks pane i o
   }
   let text = pane.input[0..pane.field.len]
-  if kind != Close && !valid text then return tell pane (refusal std.fs.Invalid)
+  if action == files.NewTalk then {
+    o.name = brief (views.filesystem v) text
+    if o.name.len == 0 then return tell pane "Write what you want to change first."
+  }
+  if kind != Close && action != files.NewTalk && !valid text then return tell pane (refusal std.fs.Invalid)
   if kind == Fork && views.full () then return tell pane "Home shows as many versions as it can. No branch was made."
-  data.add (ref o.name) text
+  if action != files.NewTalk then data.add (ref o.name) text
   asks pane i o
+  if action == files.NewTalk && waits pane i then for b in text { push all[i].words b }
 }
 
 fn refusal status std.fs.Status -> str = {
@@ -1017,13 +1069,24 @@ fn refusal status std.fs.Status -> str = {
 
 -- Home stays where it is while a prompt is open. A refused choice between
 -- versions was between others than the page shows now, so its prompt ends.
+-- The branch is there even if the person took the prompt away. Then the
+-- words wait in its message box.
 fn answered i int, status std.fs.Status, made int = {
   use std.fs std.ui
   let p = ref all[i]
   let pane = files.bywindow p.window
   ui.again ()
-  if pane.ticket != p.ticket || pane.editing == files.Browse then return
-  if status == fs.Full && made != 0 && pane.editing == files.NewBranch then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
+  let waited = pane.ticket == p.ticket && pane.editing != files.Browse
+  let words = p.words
+  trim p.words
+  let v = if made == 0 then -1 else views.find { filesystem = p.filesystem, branch = made }
+  if words.len > 0 && status == fs.Ok && v > 0 then home.work.begin v words waited
+  if !waited then {
+    if words.len > 0 && status == fs.Ok && v < 0 then launch.note p.window "The branch was made, but its first message was not kept."
+    return
+  }
+  if words.len > 0 && status == fs.Occupied then return tell pane "This project has that name already. Press Start again, or begin with other words."
+  if status == fs.Full && made != 0 && (pane.editing == files.NewBranch || pane.editing == files.NewTalk) then return tell pane "Saves were made apart here that Home cannot join, so no branch can start from it yet."
   if status == fs.Missing && pane.editing == files.KeepVersion then return tell pane "This file is no longer here."
   let chose = pane.editing == files.KeepVersion
   if status == fs.Conflict && chose then {
@@ -1032,11 +1095,11 @@ fn answered i int, status std.fs.Status, made int = {
   }
   if status != fs.Ok then return tell pane (refusal status)
   if chose then launch.note pane.window ""
-  let v = if pane.editing != files.NewBranch then 0 else views.find { filesystem = p.filesystem, branch = made }
-  if v < 0 then return tell pane "The branch was made. Home will show it when it can."
+  let forks = pane.editing == files.NewBranch || pane.editing == files.NewTalk
+  if forks && v < 0 then return tell pane "The branch was made. Home will show it when it can."
   pane.editing = files.Browse
   if frame.front () == p.window then ui.letgo ()
-  if v > 0 then files.reveal pane (views.top v)
+  if forks then files.reveal pane (if words.len > 0 then views.conversation v else views.top v)
 }
 
 const NOTHING str = "This link leads to nothing you can open. The branch may be closed, or you may not have access."
@@ -1115,5 +1178,4 @@ fn lates pane ref files.Browser, v int = {
       }
     }
   }
-  if all[i].late.len > 0 then launch.refusal pane.window
 }

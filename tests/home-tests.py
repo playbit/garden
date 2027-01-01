@@ -449,8 +449,12 @@ def stops(d, agent, thread):
 
 
 def review(d):
-    page(d, "Evening")
-    d.click("Conversation")
+    """The next morning Home opens with the request, before the other branch."""
+    d.halt()
+    d.boot()
+    d.see('"Work"[\\s\\S]*"Weather   /   Evening"[\\s\\S]*"Asks you to review its changes"[\\s\\S]*"Weather   /   Morning"')
+    d.shot("work")
+    d.click("Asks you to review its changes")
     # The newest run is of a later save than the one the request is for.
     d.see('"An agent asks[^"]*"[\\s\\S]*"Review This..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
     d.shot("conversation")
@@ -624,8 +628,9 @@ def ends(d, agent, thread):
 
 def tested(d, agent, thread):
     moves(d, agent, thread)
+    agent.end()
     review(d)
-    moved(d, agent, thread)
+    moved(d, Agent(d), thread)
 
 
 def one(part, profile, shots, thread):

@@ -83,7 +83,7 @@ def prepare(tmp):
     garden("src", "import", tmp / "src")
     garden("halt")
     home.boot()
-    wait('"Your first drawing"')
+    wait('"New Drawing[.]{3}"')
     home.name("New Drawing", "Sketchpad")
     canvases()
     garden("halt")
@@ -362,10 +362,26 @@ def third(link, shot):
     print("A replacement with the same name inherited neither the link nor the conversation", flush=True)
 
 
+def canceled(shot):
+    """The prompt goes while the project makes the branch. Nothing is sent."""
+    outline("Cove")
+    click("New Conversation...")
+    wait('"What do you want to change')
+    keys("make rain\n")
+    wait('"Waiting for the project..."')
+    click("Cancel")
+    wait('"Make rain"')
+    talk("Make rain")
+    wait('"No messages yet[^"]*"[\\s\\S]*"Draft"[\\s\\S]*"make rain"')
+    shot("canceled")
+    print("A canceled conversation kept its words unsent on the branch that was made", flush=True)
+
+
 def scenario(shot):
     blank, drawn, link, pinned = first(shot)
     yield
     second(blank, drawn, pinned, shot)
+    canceled(shot)
     yield
     third(link, shot)
 

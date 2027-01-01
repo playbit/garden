@@ -78,11 +78,13 @@ fn person start Person = {
 -- Hold every session on the branch called Draft long enough to select
 -- something else meanwhile. In the third start its branch also closes
 -- while a drawing is opened there: the folder and the file were answered,
--- the program's own session was not.
+-- the program's own session was not. A branch for a new conversation waits
+-- as long, so that a person can take the prompt away.
 fn slow requests rchan std.fs.Attach, out wchan std.fs.Attach, stage int = {
   var root = std.fs.Root { clone out }
   var n = 0
   for request in requests {
+    if sys.home.projects.all[0].words.len > 0 then std.time.sleep 2sec
     if held request.blob then {
       std.time.sleep 1sec
       n = n + 1

@@ -639,6 +639,13 @@ fn wanted w ref Review -> bool = {
   v >= 0 && !over v w.revision
 }
 
+fn asks v int -> bool = {
+  for i in 0..reviews.len {
+    if of v reviews[i].filesystem reviews[i].branch reviews[i].revision && wanted (ref reviews[i]) then return true
+  }
+  false
+}
+
 -- The branch is closed, or Main has all of it, or the review of this
 -- revision was finished or found nothing. Main can also get a revision with
 -- a later one, while the branch has saves after both. Only a review finds
