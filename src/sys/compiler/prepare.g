@@ -524,6 +524,7 @@ fn clean t ref Tree, i int = {
 
 -- Bind the names of one definition, then write its text and its edges. An
 -- unresolved name stays as written, for the compiler to judge.
+-- The rest is a guess then, and nothing that it finds is kept.
 fn attempt t ref Tree, i int, out ref buffer byte -> bool = {
   if t.nodes[i].dirty then clean t i
   t.nodes[i].dirty = true
@@ -544,7 +545,6 @@ fn attempt t ref Tree, i int, out ref buffer byte -> bool = {
   t.scope.operand = resolve.Visit
   let why = resolve.definition t.work t.types t.scope t.bindings args sites t.snapshot t.parser source i { n op field =>
     names.owner = 0
-    -- The rest is a guess then, and nothing that it finds is kept.
     names.preparing = t.snapshot.need != 0
     unit.reference names t.scope t.bindings t.snapshot t.parser source n op field
     if names.owner != 0 then { let _ = seed t names.owner }

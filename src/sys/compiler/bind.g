@@ -69,6 +69,8 @@ fn slot b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str
 
 -- From a source directory, a name is missing once the file of its
 -- namespace has been declared. Until then that namespace is wanted.
+-- After one name is unknown the rest of a walk is a guess. It can read a
+-- file too early but not refuse one.
 fn lookup b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str -> Symbol = {
   let i = slot b s input name
   let sym = b.slots[i]
@@ -85,8 +87,6 @@ fn lookup b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name s
   }
   let flags = s.spaces[space].flags
   if flags & (snapshot.WAITING | snapshot.REFUSED) == 0 then return sym
-  -- After one name is unknown the rest of a walk is a guess. It can read a
-  -- file too early but not refuse one.
   if flags & snapshot.WAITING != 0 || s.need == 0 then snapshot.want s space snapshot.READ
   Symbol { }
 }
