@@ -2400,8 +2400,8 @@ later save changes none of them, and the page says **an earlier save**. It
 shows the newest four until **Show All Tests**. **Its Files** opens the
 revision that was run.
 
-A result also names the project's G files that are not in G's standard
-layout, the one that `lang fmt` writes. That is a note. It changes no verdict,
+A result also names the G files that its build read and that are not in G's
+standard layout, the one that `lang fmt` writes. That is a note. It changes no verdict,
 and nothing formats a file by itself, neither a save nor a review. Say an agent
 saves `src/tests/a.g` with an extra empty line and tests it. The test passes,
 and the result says `src/tests/a.g`. A build of Git's tree formats its G files,
@@ -2411,8 +2411,9 @@ asks for a review, since a reviewed version stays exactly what was tested.
 
 Source compares the files once they have all been read and checked, before it
 builds the program. A set that does not get that far has no note. The note has
-at most 512 bytes of paths, and the count of all such files. It covers the
-files that a build takes, below the folder with the `bindings`. The
+at most 512 bytes of paths, and the count of all such files. It covers
+only the files that the build read, below the folder with the `bindings`, and
+is no report on the whole project. The
 [generated](source.md#c-content-leaves) `sys.platform` is not among them. That
 can only keep a name in it that is longer than it needs to be from being noticed.
 
