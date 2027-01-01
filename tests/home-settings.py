@@ -51,7 +51,7 @@ def rewrite(text):
 
 
 def crowd(shot):
-    """Fill Home with six drawings, then ask it for a seventh window."""
+    """Fill Home with six drawings, ask it for a seventh window, then make eight projects."""
     for name in "abcdef":
         select_window(garden, "My Garden")
         time.sleep(.5)
@@ -76,6 +76,14 @@ def crowd(shot):
     wait('"Close a window to make room, then try again."')
     shot("crowded-appearance")
     print("Home said why a seventh window did not open")
+    # Each window and each project holds channels, of CO_CHANNELS_MAX in
+    # lang/co.h. Home ends when it has no more.
+    for n in "abcdefgh":
+        click("File Systems", first=True)
+        home.name("New Project", f"Plan {n}")
+        wait(rf'"Plan {n}   /   Main"[\s\S]*"app.g"', 60)
+    shot("full")
+    print("Home held six drawings and eight projects")
 
 
 EVENING = (("Windows", "#FFFFFF", "#1E1E1E"), ("Text", "#000000", "#F0F0F0"), ("Accent", "#3C3C3C", "#2F6FD0"),

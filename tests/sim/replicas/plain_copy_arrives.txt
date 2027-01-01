@@ -1,0 +1,10 @@
+# Without branches. A folder comes from a project, then a file over the one that
+# is in it, and another device gets both. No file is copied over itself.
+plain
+0 hold s0 Main
+0 await s0 d
+0 arrive s0 7
+0 await s0 d/a
+0 arrive s0 4
+0 bring Main d/a Main
+1 sync 0 0

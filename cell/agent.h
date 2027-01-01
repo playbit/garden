@@ -193,7 +193,7 @@ struct agent_target {
 #define AGENT_THREAD_MESSAGE 120 /* a struct agent_thread_message, then its text */
 /* A struct agent_thread_file, then a LIST's name or a READ's bytes. */
 #define AGENT_THREAD_FILE 130
-/* A struct agent_thread_test, the program's name and its text. */
+/* A struct agent_thread_test, the program's name, paths and its text. */
 #define AGENT_THREAD_TEST 131
 
 /* What the gateway tells the home unasked, between the answers to its
@@ -410,7 +410,15 @@ struct agent_thread_set {
  * it, in order, or one with no path when the entry is a file. PUBLISH shows
  * all of it on Main at once. Until then nobody sees any of it. BEGIN is answered
  * with a THREAD_FILE whose revision names this import. PACK and PUBLISH carry
- * it, and are in CONFLICT once another BEGIN came. */
+ * it, and are in CONFLICT once another BEGIN came.
+ *
+ * STANDARD reads a G file as `lang fmt` writes it, and saves nothing. Source
+ * says what that is, from all G files of the revision, so it takes the
+ * permission for tests, but no run. It is refused as a test is, with
+ * AGENT_TESTS_DENIED, _STALE and _BUSY. The gateway keeps Home's requests back
+ * while Home owes an answer, so the first STANDARD begins the work and is
+ * answered WORKING. The same one again has the form once it is there. An answer
+ * of UNREADABLE comes after one or more THREAD_FILE with what is wrong. */
 struct agent_thread_files {
     uint32_t thread;
     uint32_t op;          /* AGENT_FILES_* */
@@ -420,7 +428,8 @@ struct agent_thread_files {
     uint8_t revision[24]; /* SAVE: the revision it replaces, zeros for a new file. PACK and
                              PUBLISH: what BEGIN gave. 0 otherwise */
     uint8_t digest[32];   /* SAVE and PACK: the SHA-256 of all size bytes. LIST and READ: a
-                             revision, or 0 for what the branch shows now. 0 otherwise */
+                             revision, or 0 for what the branch shows now. STANDARD: the
+                             revision that the branch is at. 0 otherwise */
     uint32_t path_size;   /* path bytes that follow, at most AGENT_THREAD_PATH_MAX */
     uint32_t reserved;    /* 0 */
 };
@@ -433,6 +442,7 @@ struct agent_thread_files {
 #define AGENT_FILES_BEGIN    5 /* a THREAD_FILE whose revision names the import */
 #define AGENT_FILES_PACK     6
 #define AGENT_FILES_PUBLISH  7 /* a THREAD_FILE as REVISION's, of Main */
+#define AGENT_FILES_STANDARD 8 /* as READ, with no file's revision */
 
 struct agent_thread_file {
     uint8_t  revision[24]; /* READ and SAVE: the file's. BEGIN: the import's. A LIST gives none */
@@ -461,8 +471,10 @@ struct agent_thread_file {
     (-310) /* the project does something else, or another save came between \
             */
 #define AGENT_FILES_OFFLINE \
-    (-311)                      /* no answer from the project. A last piece may have been saved */
-#define AGENT_FILES_NAME (-312) /* a new file that Source would refuse the project for */
+    (-311) /* no answer from the project. A last piece may have been saved */
+#define AGENT_FILES_NAME       (-312) /* a new file that Source would refuse the project for */
+#define AGENT_FILES_WORKING    (-313) /* STANDARD: not there yet, so ask again */
+#define AGENT_FILES_UNREADABLE (-314) /* STANDARD: Source could not read the files */
 
 /* Tests of a project's branch (docs/home.md, "Agents in a project's branch").
  * Home serves these only while the person lets agents run tests on the
@@ -472,7 +484,8 @@ struct agent_thread_file {
 struct agent_thread_tests {
     uint32_t thread;
     uint32_t op;           /* AGENT_TESTS_* below */
-    uint32_t run;          /* RESULTS: one, or 0 for the branch, all and the request. STOP: it */
+    uint32_t run;          /* RESULTS: one, or 0 for the branch, all and the request. STOP: it. */
+                           /* REVIEW: the one that goes with the request, or 0 for the last */
     uint32_t name_size;    /* RUN: the program's name that follows, at most AGENT_TEST_NAME_MAX */
     uint8_t  revision[32]; /* RUN and REVIEW: the branch's revision. 0 otherwise */
 };
@@ -489,9 +502,11 @@ struct agent_thread_test {
     uint8_t  input[32];    /* SHA-256 of the files that were built, zeros before that */
     uint8_t  base[32];     /* the revision that it and Main share, zeros before that */
     uint32_t flags;        /* AGENT_TEST_PASSED and the rest */
-    uint32_t name_size;    /* of the program's name, which the text follows: what the */
-                           /* program printed, what is wrong with the source, or why */
-                           /* there is no result */
+    uint32_t name_size;    /* of the program's name. The paths follow it, and then the text: */
+                           /* what the program printed, what is wrong with the source, or */
+                           /* why there is no result */
+    uint32_t unformatted;  /* how many G files `lang fmt` would change. No verdict depends on it */
+    uint32_t paths_size;   /* of their paths in the project, a line each, as many as fit */
 };
 #define AGENT_TEST_BUILDING 1
 #define AGENT_TEST_RUNNING  2
@@ -515,12 +530,13 @@ struct agent_thread_test {
 #define AGENT_TEST_MESSAGE_MAX   1024
 #define AGENT_TEST_MESSAGE_LINES 12 /* and no other character that breaks a line or turns it */
 #define AGENT_TEST_OUTPUT_MAX    2048
+#define AGENT_TEST_PATHS_MAX     512
 
 #define AGENT_TESTS_DENIED   (-321) /* the person does not let agents run tests here */
 #define AGENT_TESTS_STALE    (-322) /* the branch is no longer at that revision */
 #define AGENT_TESTS_SPENT    (-323) /* no runs are left until the person allows more */
 #define AGENT_TESTS_BUSY     (-324) /* Home runs another test. It runs one at a time */
-#define AGENT_TESTS_UNTESTED (-325) /* no test of that revision ended on this branch */
+#define AGENT_TESTS_UNTESTED (-325) /* no such test of that revision ended here */
 #define AGENT_TESTS_MERGED   (-326) /* Main has that revision, so there is nothing to review */
 
 /* A text of a thread, whichever way it goes, at most what one message of
@@ -555,7 +571,7 @@ _Static_assert(
         <= SYS_MSG_MAX,
     "a THREAD_FILES is one message of the home's Channel");
 _Static_assert(sizeof(struct agent_thread_tests) == 48, "a THREAD_TESTS is 48 bytes and its texts");
-_Static_assert(sizeof(struct agent_thread_test) == 120, "a THREAD_TEST is 120 bytes and its texts");
+_Static_assert(sizeof(struct agent_thread_test) == 128, "a THREAD_TEST is 128 bytes and its texts");
 _Static_assert(sizeof(struct agent_source_changed) == 72, "a SOURCE_CHANGED is 72 bytes");
 _Static_assert(
     sizeof(struct agent_thread_say) <= sizeof(struct agent_thread_message)

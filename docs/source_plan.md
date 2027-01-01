@@ -271,7 +271,26 @@ it if the merge changed the inputs.
 [`garden project import`](home.md#agents-in-a-projects-branch) does this from
 a directory, and `garden thread export` writes an exact revision back.
 
-Use a single integration checkout while GitHub holds upstream. Import
+**Review in Garden.** An agent [asks for review](home.md#agents-in-a-projects-branch)
+from the branch's conversation. Keep the request with its base, proposed
+revision, target, explanation and test evidence. The unit of review is
+the whole project change, including assets, documentation and deletions.
+Use the source graph to show changed definitions and callers. A function
+hash alone cannot identify the change. [Garden's own tree](measurements/project-review-tree.md)
+can now be reviewed through **Finish Review** in Home.
+
+**Target.** Let another person with access open the proposal by link,
+comment on the exact change, try it and request a revision. Keep earlier
+comments and results attached to what they saw. A new save can supersede
+a proposal without silently moving its approval. Retain the inputs and
+discussion through restart and independently of an agent's permission to
+keep working. Check the [target heads at publication](#branches-and-checkpoints).
+Only a person with authority on the target can accept. Reuse project
+history, conversations and review. Once collaborators can do this across
+Gardens, the entire review and merge can stay in Garden without any text
+export, Git hosting or second review database.
+
+**While GitHub holds upstream**, use a single integration checkout. Import
 a known commit as the project base. Edit only the Garden branch. [Carry the
 reviewed revision to Git](running.md#send-a-garden-revision-to-git) with
 [garden-git.py](../tools/garden-git.py), which commits the exported files
@@ -279,9 +298,10 @@ as they are, on the commit they started from. If upstream moved, keep
 the proposal, take the merged candidate back into Garden, and review and
 run it there. No live two-way mirror or Git credentials in a test.
 
-An agent [submits the review](home.md#agents-in-a-projects-branch) through
-`garden`. Still open: finishing that review in Home for a project as large
-as Garden, then one change carried from an agent to a PR.
+The [wrapping pilot](https://github.com/playbit/garden/pull/1112) reached
+a review request through `garden mcp project`. Next demonstrate a person
+starting and completing the [whole exchange in Home](home.md#daily-work-in-a-project).
+Retire the Git handoff for projects whose upstream moves to Garden.
 
 ### Acceptance and retirement
 
@@ -374,6 +394,11 @@ Run three independent comparisons toward
 | Project reads | One pinned filesystem revision | Supply ordinary scoped lookups and reads. Run a small root from a project beyond the current whole-tree limits without framing the project. Exercise external bindings, changed artwork, a concurrent save, a conflicted read and restart. |
 | Stored names | A ref or draft pinned once | Walk namespace entries to the selected source hash and reuse the [verified closure reader](../lang/share.c). Compare with [whole-tree reads](../apps/source.c), including missing or inconsistent records, older pins, retired builtins, persistent initializers and children. Establish which stored forms support direct lookup. |
 
+The project reads have [measurements](measurements/pinned-namespace-reads.md)
+and [rules for the caller](source-build.md#reading-from-a-pinned-folder). The
+prototype pins external bindings as names and hashes. It does not fetch
+their definitions or build the prepared program.
+
 Compare canonical records, source and code hashes, requirements, diagnostics
 and executable bytes under the same compiler and target. Account for the
 intentional change to unrelated errors separately. Check Hello, Sketch,
@@ -389,6 +414,43 @@ written again in C. The prototype's copy still missed two kinds of record.
 Keep whole-tree reads for named builds until the G
 frontend can resolve names in a stored tree, then delete them with it.
 
+#### G preparation, measured
+
+[The prototype](measurements/demand-preparation.md) built the same binaries
+as the whole-tree reader for all 381 programs of `src/`. Extend **one
+selected unit**. A file is parsed once into it, and its numbers stay.
+
+```mermaid
+flowchart LR
+    W["Walk a definition of sketch.main"] -->|"std.ui.windowon: std not listed"| Q["Queue the directory and go on"]
+    Q -->|"end of the walk"| S["List and parse all that was queued"]
+    S -->|"walk it again"| W
+    W -->|"nothing queued"| R["Write its record"]
+```
+
+What a walk finds after its first unknown name is a guess. It may queue a
+file, and binds and refuses nothing. A chain of types is followed to its end
+before the next walk, so that a long body is not walked once for each file.
+
+A lookup asks for a directory's names or one file's bytes, and nothing else.
+It asks before it can take a name for absent, so it never reaches an outer
+name past a namespace that is unread or refused. A caller that reads one
+pinned revision can answer the same two questions. It lists a directory as
+a namespace only when somewhere below it is a `.g` file whose path spells a
+[name](lang.md#namespaces-and-files). A folder of only notes or artwork would
+otherwise hide an outer name. Such a reader has to look below each folder to
+know. The prototype cannot ask that about one folder when a lookup reaches
+it, which would be cheaper.
+
+| To land it | |
+|---|---|
+| Change | `prepare.g`, the lookups in `snapshot.g`, `bind.g` and `unit.g`, the notes of `resolve.g`, how the compiler cell holds the records in `guest.g`, and the fresh unit in `tools/compiler/batch.g`. The format of the records stays |
+| Remove | The pass that parses, declares and types the whole tree before the first root. Its tables with an entry for each token stay, now as large as the limits |
+| Size | 663 lines added and 218 removed in the compiler and `/batch`, without 519 added and 29 removed in tests |
+| Decide first | A build with `tools/native-build.py` alone no longer reports an error in a file that it did not read. `gmake`, `tools/programs.py` and the host tests in CI still run `lang check`, which reads every file. Should `shop.art.main` be refused when `shop.g` is broken or has a definition `art`? It is as soon as it uses any name from outside, such as `print`, since that lookup reads `shop.g`. A `main = {}` builds |
+| Fix first | An empty program needs 184 MiB and not 104, since the tables are sized for the limits. Types and aliases in chains through many files take about 2.5 times as long as before, 33 to 47 ms in the worst cases made |
+| Leave | The framed capture and its 40 MiB, until project reads replace it |
+
 **Remove with the last caller.** A local run should need no whole-directory
 copy, global token numbering across unrelated files or project-sized
 parser tables. Retire whole-tree reconstruction for named builds when
@@ -396,6 +458,123 @@ verified direct lookup covers them. As directory editing replaces graph
 editing, remove the retained browse tree and its reparse and invalidation
 paths once browsing and review no longer use them. Preserve the stored
 data contract, whole-project operations and explicit transfer formats.
+
+### Reading a whole tree file by file
+
+**D0 and M14 design.** I add games to Garden's tree for years. Importing
+it, renaming a function and asking who calls it keep working on a 2 GiB
+machine. The tree is never too large because of the code in its functions.
+
+[Loading on demand](source-build.md#load-namespaces-on-demand) lets one
+program run from a tree of any size, and [a prototype does it](#g-preparation-measured).
+Some operations must still visit every file: an import, an edit,
+`find --refs`, a merge, a whole check. Today each of them [holds the whole tree at once](source.md#a-write-is-an-import) as
+tokens and syntax, which is what the [tree limits](source.md#4-the-graph)
+bound.
+
+**Hold what every file declares and the body of one.** In `src/`
+[declarations are 12 % of the tokens](measurements/source-declarations.md).
+With the largest file beside them the most in memory is 442,000 tokens,
+against 2,452,458 for the whole tree.
+
+```mermaid
+flowchart TD
+    F["Files of the tree"] -->|"1. one at a time, bodies dropped"| T["Declarations<br/>names, kinds, constructors, signatures"]
+    F -->|"2. one at a time, in full"| B["Bind this file's definitions"]
+    T --> B
+    B --> W["Text, its hash, direct references"]
+    W -->|"text written, file dropped"| R["Reference table of the whole tree"]
+    R -->|"3. hash groups, callees first"| O["Objects and namespaces that are new"]
+```
+
+For example, `games/pong.g` calls `physics.speed ball`. Pass 1 leaves
+`fn speed b Ball -> f32` in memory. Pass 2 reads Pong again, binds the call
+to `games.physics.speed` and writes the definition. Pong is dropped before
+the next file is read. `speed` may itself call something in Pong. Pass 3
+needs only the table for that.
+
+1. **Use the resolver as it is.** It asks the other files for a name's
+   kind, its owner, its constructors and a callee's parameter types, and
+   never for a body. Parse a declaration into the ordinary nodes without
+   its body. After each file go back to the mark where declarations end.
+2. **Keep the stored bytes.** Definitions, groups, namespaces and their
+   hashes must equal today's for every tree that fits. Report diagnostics
+   in the same order. Move the session only after pass 3 has succeeded.
+3. **Keep the import stream's text, not its syntax.** Both passes read the
+   staged pieces. Refuse a file that changes between them.
+
+**An edit starts from the records.** A [stored definition](source.md#4-the-graph)
+has its text's hash and the name and hash of everything it refers to. Its
+text names definitions from the root, so adding a nearer one cannot change
+what it means. Nor can a changed parameter, since a stored text spells every
+constructor. Read the records of the working root into the reference
+table, without their text. Then parse the edited text with the heads of what
+it refers to, and only the stored texts whose references can have changed:
+
+| The edit | Stored texts to read again |
+|---|---|
+| Changes a body, a signature or a value | None |
+| Deletes a definition | None. Its callers keep their text and lose the reference |
+| Adds a name | Those with an unresolved word spelled like it, or a builtin it now hides |
+| Changes an enum's constructors | The direct referrers of that enum, and unresolved words as above |
+| Moves a name or a namespace | The direct referrers of what moved |
+
+Then run pass 3 over the whole table. It hashes the 5 MB of records that
+`src/` has, so there is no second rule for which hashes an edit reaches.
+Finding the unresolved words scans the stored text a definition at a time.
+Add no index until that scan is measured and too slow. The table is made
+from the store on each operation and can be dropped at any time.
+
+**Records alone do not prove a tree.** A prototype that built programs from
+them [accepted some that leave out a name their tree defines](measurements/stored-names.md),
+and an older definition kept as text only records no references. So the first
+use of a tree that this Source did not write itself binds every text once,
+a file at a time, and compares the references it finds with the records.
+Step 2 takes that prototype's cases for its acceptance. Named builds keep
+their whole read until the G front end can look names up in a stored tree, as
+[decided there](#measuring-namespace-loading).
+
+**Other whole-tree operations.** `find --refs` reads the table, then the
+text of each match. A merge compares two sides and a base by name and
+hash, and parses only what it changes. A review holds three whole readings
+beside the graph's own today. It is the first to run out of memory in 2 GiB,
+[by estimate](measurements/source-limits-doubled.md#a-review-of-gardens-own-tree)
+once Garden's tree has a quarter more G. A whole check takes one program at
+a time through the verified closure, then each definition no program
+reaches. Keep [what it verifies](source.md#structural-commits).
+
+**What still bounds a tree.** The names it declares and their signatures
+stay in memory. On 2026-12-31 `src/` had 16,929 of the 65,536 names a unit
+can hold and 720 of 2,047 namespaces, and gained about 560 definitions a
+day. With their constructors, names run out in the second half of March
+2027. Raise both limits in step 1, as far as the memory of a 2 GiB machine
+allows. A name costs an entry in a few tables and no syntax. A file still
+has to fit beside the declarations.
+
+| Step | Done when |
+|---|---|
+| 1. Import in passes | The same root hash and objects as today for `src/`, its earlier revisions and the language fixtures, and the same refusals. Four copies of `src/` under separate names, 68,000 names, import on a 2 GiB VM. Cut an import at each stage and find the old session. |
+| 2. Read from records | `list`, `show`, `find` and `hash` print the same bytes. Remove the kept tree. |
+| 3. Edit from records | Random puts, deletes, moves and places give the root that importing their export gives. Plant a mistake in each row of the table above and see the test fail. |
+| 4. Merge and check by program | The same conflicts, merges and diagnostics. |
+| 5. Remove the whole-tree unit | No operation makes one. The source cell stops [setting tables aside](source.md#a-write-is-an-import) for the largest tree when it starts, so its memory follows what a person works on. |
+
+Measure import, one put, a rename with many callers and `find --refs` at
+each step, with their peak memory, on `src/` and on the four copies. An
+import parses every file twice. Accept that cost if the time an edit takes
+goes down.
+
+Share the first pass with [loading on demand](#g-preparation-measured) where
+it fits. That prototype keeps each file it reads whole, bodies included, which
+is 603,949 tokens for Home and all 1.7 million for a batch. The
+[G reader](source-build.md#preparing-source-in-g) holds the whole tree too,
+so the build outside Garden needs step 1 as well.
+
+**To decide before step 1.** Source reads with the C front end and the
+build with the G one. Building step 1 in both keeps one behavior and costs
+the work twice. Building it in G alone first needs Source to import
+through the G reader. Start in C, where the limit is met first, unless
+Source moves to the G reader before then.
 
 ## Run a draft locally
 
@@ -664,6 +843,26 @@ First installation uses management.
 
 #### The installed development Garden
 
+**First personal installation.** Give the person one stable, signed
+[Garden.app](vzrun.md#9-gardenapp-by-itself) and a dedicated profile outside
+all checkouts. Keep earlier disks and development profiles intact. Point
+the Dock, bundled CLI and agent service at the same installation. Verify
+[vault access](vault.md#unlocking) with the provisioned app identity.
+The person signs in through Home. Check restart online and offline.
+Account presence alone does not restore files. Seed Garden's own project
+from one known revision and reopen it without a checkout.
+
+**Next compatible update.** Today a changed bundle disk version offers
+replacement. Keep the same profile directory, disk and device identity
+when installing a compatible update. Use the existing trial, confirmation
+and previous-system path. Check compatibility and approval before writing.
+Test interruption and failed startup on disposable copies first. Return
+to the working system with new work intact. If either version cannot
+read the data safely, refuse the trial and keep the previous app usable.
+Verify account access, settings, an unfinished conversation, a branch,
+review and files across both upgrade and return. A backup followed by a
+fresh desktop fails this test.
+
 Use the installed compiler and target inputs for the
 [daily development loop](system.md#d0-one-change-through-garden-alone).
 First exercise an isolated source draft through [MCP](m6.md#developing-through-garden).
@@ -799,8 +998,8 @@ slots in a VM on a Mac. Still open:
 
 - Test both banks on a shared Pi store, including panel recovery.
 - Test loss of a device flush, which killing a VM does not exercise.
-- Decide what may admit a [packaged root](system.md#approving-a-system-on-one-instance),
-  which has no approval.
+- Decide what may admit a [packaged root](system.md#approving-a-system-on-one-instance)
+  on an installed Pi. Garden.app names the one it ships.
 - Preserve the last verified fallback across two different builds
   activated in a row without the key. Today the owner stages and activates
   again with the key.

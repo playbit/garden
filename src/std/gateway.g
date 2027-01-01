@@ -328,6 +328,7 @@ const SOURCE_SESSION u32 = 4
 const SOURCE_NAMESPACE u32 = 128
 const SOURCE_DEFINITION u32 = 65536
 const SOURCE_ONE_VERSION u32 = 131072
+const SOURCE_FORMAT u32 = 262144
 const SOURCE_TREE u32 = 16384
 const SOURCE_REFS u32 = 8192
 const SOURCE_HEAD u32 = 32768
@@ -433,6 +434,9 @@ fn preview program str, files str, digest arr 32 byte, offset int, test bool -> 
   message MsgStart (encode (previewed test))[8..280] q
 }
 
+-- What `lang fmt` writes for the G file at path among these files.
+fn format path str, files str, digest arr 32 byte, offset int -> buffer byte = message MsgSource "" (piece SourceDerive SOURCE_FORMAT path files digest offset)
+
 -- A test has no window. The gateway starts one at a time for Home, with
 -- this much memory, and stops it after this long.
 fn previewed test bool -> AskStart = if test then AskStart { kind = MsgStart, rammib = TEST_MIB } else AskStart { kind = MsgStart, flags = CLIENT }
@@ -515,7 +519,7 @@ type ThreadFiles = rec
   path u32,
   reserved u32
 
-type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3 | FilesRevision#4 | FilesBegin#5 | FilesPack#6 | FilesPublish#7
+type FilesOp = enum#u32 FilesList#1 | FilesRead#2 | FilesSave#3 | FilesRevision#4 | FilesBegin#5 | FilesPack#6 | FilesPublish#7 | FilesStandard#8
 
 const THREAD_PATH_MAX int = 512
 const THREAD_PIECE_MAX int = 3072
@@ -537,6 +541,8 @@ const FILES_FULL int = -309
 const FILES_BUSY int = -310
 const FILES_OFFLINE int = -311
 const FILES_NAME int = -312
+const FILES_WORKING int = -313
+const FILES_UNREADABLE int = -314
 
 -- struct agent_thread_tests: what an agent asks about tests of the branch
 -- that a project's conversation belongs to. The program's name follows it,
@@ -559,7 +565,8 @@ const TEST_PASSED u32 = 1
 const TEST_CUT u32 = 2
 const TEST_LATE u32 = 4
 const TEST_CHECKED u32 = 8
-const TEST_TEXTS int = TEST_NAME_MAX + TEST_OUTPUT_MAX
+const TEST_PATHS_MAX int = 512
+const TEST_TEXTS int = TEST_NAME_MAX + TEST_PATHS_MAX + TEST_OUTPUT_MAX
 
 -- Why a request about tests was refused, beside the FILES_ reasons
 -- (cell/agent.h, AGENT_TESTS_*).
@@ -679,8 +686,8 @@ fn threadfile g ref Gateway, revision fs.Token, length int, folder u32, text str
   send g.out (copy b[0..48 + text.len])
 }
 
--- struct agent_thread_test with its header and room for the program's name
--- and the text after it.
+-- struct agent_thread_test with its header and room for the program's name,
+-- the paths and the text after it.
 type TellTest = rec
   kind MessageKind,
   size u32,
@@ -692,20 +699,25 @@ type TellTest = rec
   base arr 32 byte,
   flags u32,
   name u32,
+  unformatted u32,
+  paths u32,
   bytes arr TEST_TEXTS byte
 
--- first has every field but the size and the bytes.
-fn threadtest g ref Gateway, first TellTest, name str, text str -> bool = {
-  if name.len > TEST_NAME_MAX || text.len > TEST_OUTPUT_MAX then return false
+-- first has every field but the sizes and the bytes.
+fn threadtest g ref Gateway, first TellTest, name str, paths str, text str -> bool = {
+  if name.len > TEST_NAME_MAX || paths.len > TEST_PATHS_MAX || text.len > TEST_OUTPUT_MAX then return false
   var a = first
-  let end = name.len + text.len
+  let start = name.len + paths.len
+  let end = start + text.len
   a.kind = MsgThreadTest
-  a.size = u32 (120 + end)
+  a.size = u32 (128 + end)
   a.name = u32 name.len
+  a.paths = u32 paths.len
   blit a.bytes[0..name.len] name
-  blit a.bytes[name.len..end] text
+  blit a.bytes[name.len..start] paths
+  blit a.bytes[start..end] text
   let b = encode a
-  send g.out (copy b[0..128 + end])
+  send g.out (copy b[0..136 + end])
 }
 
 -- struct agent_done with its header.

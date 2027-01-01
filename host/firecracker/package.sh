@@ -10,6 +10,7 @@
 #   run.py         the runner, and agentport.py, its agent stream, and boots.py
 #   garden         what the Mac's garden runs here over ssh
 #   service.py     playbit.host/1, with hosting.py and ledger.py
+#   provider.sh    installs it for an access point on another machine
 #   SHA256SUMS     of all the above
 #
 # No key, store, desktop, test corpus or path of this checkout goes in.
@@ -40,5 +41,5 @@ for name in root hello service; do
 done
 cp _build/linux-firecracker/Image "$OUT/Image"
 cp _build/native/seed/image.cpio "$OUT/compiler.cpio"
-(cd host/firecracker && cp run.py agentport.py boots.py garden hosting.py ledger.py service.py "../../$OUT/")
-(cd "$OUT" && shasum -a 256 Image *.cpio *.py garden > SHA256SUMS && cat SHA256SUMS)
+(cd host/firecracker && cp run.py agentport.py boots.py garden hosting.py ledger.py service.py provider.sh "../../$OUT/")
+(cd "$OUT" && shasum -a 256 Image *.cpio *.py *.sh garden > SHA256SUMS && cat SHA256SUMS)

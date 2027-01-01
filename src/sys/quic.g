@@ -20,7 +20,7 @@ const ZERO MonoTime = 0
 type Stream = rec port Port, reply opt wchan arr byte, readdeadline MonoTime
 
 -- Streams issued to callers across all connections. Each holds two Channels
--- and a reader coroutine here, and a cell has CO_CHANNELS_MAX (96) Channels.
+-- and a reader coroutine here, and a cell has CO_CHANNELS_MAX (152) Channels.
 -- The dispatcher's own, four connections and eight dials leave room for 32.
 const ENDPOINTS int = 32
 

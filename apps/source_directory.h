@@ -154,6 +154,60 @@ static int              hold_directory_assets(const struct share_assets* assets)
     return 1;
 }
 
+/* Say which of the directory's files differ from their short form, while they
+ * are loaded and resolved. The build sees only definitions of the store. The
+ * PART leaves the hash alone in the last reply. A form that does not fit has
+ * nothing to be compared with. */
+static void say_unformatted(struct unit* u) {
+    char                      paths[SOURCE_UNFORMATTED_MAX];
+    struct source_unformatted said = { 0 };
+    uint32_t                  first = u->file_count - dir.count; /* after what bindings name */
+    for (uint32_t i = 0; i < dir.count; i++) {
+        struct files       f = dir.sources[i];
+        struct source_file h;
+        char               path[SOURCE_PATH_MAX + 1];
+        const char*        bytes;
+        if (!next_file(&f, &h, path, &bytes)
+            || strcmp(path, u->paths + u->files[first + i].path) != 0)
+            fail("a directory's files are not those that were loaded");
+        fmt_file(u, first + i, FMT_SHORT);
+        if (u->out_overflow || (u->out_len == h.len && !memcmp(u->out, bytes, h.len)))
+            continue;
+        said.count++;
+        if (h.path_len < sizeof paths - said.size) {
+            memcpy(paths + said.size, path, h.path_len);
+            said.size += h.path_len;
+            paths[said.size++] = '\n';
+        }
+    }
+    answer_bytes(AGENT_SOURCE_OUT, (const char*)&said, sizeof said);
+    answer_bytes(AGENT_SOURCE_OUT, paths, said.size);
+    answer_send(SOURCE_PART, 0);
+    wait_taken();
+}
+
+/* Say what `lang fmt` writes for one of the directory's files. */
+static int say_form(struct graph* g, const char* path) {
+    uint32_t external, names;
+    int status = graph_directory(g, directory_load, &dir, DIRECTORY_CHECKED, &external, &names);
+    if (status)
+        return status;
+    struct unit* u = &g->u;
+    for (uint32_t f = external; f < u->file_count; f++) {
+        if (strcmp(u->paths + u->files[f].path, path) != 0)
+            continue;
+        fmt_file(u, f, FMT_SHORT);
+        if (u->out_overflow) {
+            out_put3(g->err, "source: the standard layout of ", path, " is too long\n");
+            return 2;
+        }
+        answer_bytes(AGENT_SOURCE_OUT, u->out, u->out_len);
+        return 0;
+    }
+    out_put3(g->err, "source: no G file ", path, " among those that a build takes\n");
+    return 2;
+}
+
 static int derive(struct graph* g, const struct source_request* q, struct files f) {
     uint8_t root[32], digest[32];
     sha256(f.at, f.len, digest);
@@ -165,13 +219,16 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
     kv_stat(g->s, &before);
     if (!graph_begin(g) || !directory_read(g, f, &dir))
         return graph_end(g, 2);
+    if (q->flags & SOURCE_FORMAT)
+        return graph_end(g, say_form(g, q->name));
     int status = graph_derive(g, q->name, directory_load, &dir, root);
     if (!status && q->flags & SOURCE_LINK) {
         uint32_t d = names_full(g->ck, q->name);
         if (!d || g->ck->defs[d].kind != D_FN) {
             out_put3(g->err, "source: ", q->name, " is not a program\n");
             status = 2;
-        }
+        } else
+            say_unformatted(&g->u);
     }
     graph_end(g, status);
     if (status)

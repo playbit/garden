@@ -1,0 +1,158 @@
+--- a/src/gallium/drivers/v3d/v3d_program.c
++++ b/src/gallium/drivers/v3d/v3d_program.c
+@@ -38,6 +38,8 @@
+ #include "v3d_context.h"
+ /* packets here are the same across V3D versions. */
+ #include "broadcom/cle/v3d_packet_v42_pack.h"
++#include "util/u_queue.h"
++#include <pthread.h>
+
+ static struct v3d_compiled_shader *
+ v3d_get_compiled_shader(struct v3d_context *v3d,
+@@ -325,12 +327,108 @@
+                                    nir_metadata_control_flow, NULL);
+ }
+
++struct prepared_shader {
++        struct v3d_uncompiled_shader shader;
++        struct util_queue_fence fence;
++        bool pending;
++        const struct v3d_compiler *compiler;
++        struct v3d_fs_key key;
++        nir_shader *nir;
++        struct v3d_prog_data *prog;
++        uint64_t *code;
++        uint32_t size;
++};
++
++/* Experiment for Garden's single, process-lifetime GLES device. Only
++ * the workers compile. Upload and cache ownership stay on the GL thread.
++ */
++static struct util_queue prep_queue;
++static pthread_once_t prep_once = PTHREAD_ONCE_INIT;
++static bool prep_ready;
++
++static void
++prep_init(void)
++{
++        prep_ready = util_queue_init(&prep_queue, "fs", 8, 2, 0, NULL);
++}
++
++static void
++prep_log(const char *message, void *data)
++{
++        /* No context callbacks from a worker. Retry failures synchronously. */
++}
++
++static void
++prep_run(void *data, void *global, int thread)
++{
++        struct prepared_shader *p = data;
++        p->code = v3d_compile(p->compiler, &p->key.base, &p->prog, p->nir,
++                              prep_log, NULL, p->shader.program_id, 1, &p->size);
++        ralloc_free(p->nir);
++}
++
++static void
++prep_start(struct v3d_context *v3d, struct v3d_uncompiled_shader *shader)
++{
++        nir_shader *s = shader->base.ir.nir;
++        if (s->info.stage != MESA_SHADER_FRAGMENT || V3D_DBG(PRECOMPILE))
++                return;
++        pthread_once(&prep_once, prep_init);
++        if (!prep_ready)
++                return;
++        struct prepared_shader *p = (struct prepared_shader *)shader;
++        /* Guess one ordinary single-target draw. The exact variant key at
++         * draw time is authoritative, including texture and robustness bits.
++         */
++        p->compiler = v3d->screen->compiler;
++        p->key.base.robust_uniform_access = v3d->robust_buffer;
++        p->key.base.robust_storage_access = v3d->robust_buffer;
++        p->key.logicop_func = PIPE_LOGICOP_COPY;
++        p->key.ignore_sample_mask = true;
++        p->key.cbufs = 1;
++        p->key.can_earlyz_with_discard =
++                s->info.fs.uses_discard && !s->info.fs.uses_fbfetch_output;
++        p->nir = nir_shader_clone(NULL, s);
++        if (!p->nir)
++                return;
++        util_queue_fence_init(&p->fence);
++        p->pending = true;
++        util_queue_add_job(&prep_queue, p, &p->fence, prep_run, NULL, sizeof(*p));
++}
++
++static uint64_t *
++prep_take(struct v3d_uncompiled_shader *so, const struct v3d_key *key,
++          struct v3d_compiled_shader *shader)
++{
++        if (so->base.ir.nir->info.stage != MESA_SHADER_FRAGMENT)
++                return NULL;
++        struct prepared_shader *p = (struct prepared_shader *)so;
++        if (!p->pending)
++                return NULL;
++        util_queue_fence_wait(&p->fence);
++        /* Mesa's Linux wait observes completion with a relaxed load.
++         * Acquire the worker's release exchange before using its output. */
++        __atomic_thread_fence(__ATOMIC_ACQUIRE);
++        util_queue_fence_destroy(&p->fence);
++        p->pending = false;
++        bool match = key && p->code && !memcmp(key, &p->key, sizeof(p->key));
++        if (match) {
++                shader->prog_data.base = p->prog;
++                shader->qpu_size = p->size;
++                return p->code;
++        }
++        free(p->code);
++        if (p->prog)
++                ralloc_free(p->prog);
++        return NULL;
++}
++
+ static void *
+ v3d_uncompiled_shader_create(struct pipe_context *pctx,
+                              enum pipe_shader_ir type, void *ir)
+ {
+         struct v3d_context *v3d = v3d_context(pctx);
+-        struct v3d_uncompiled_shader *so = CALLOC_STRUCT(v3d_uncompiled_shader);
++        struct v3d_uncompiled_shader *so = calloc(1, sizeof(struct prepared_shader));
+         if (!so)
+                 return NULL;
+
+@@ -422,6 +520,7 @@
+                 nir_log_shaderi(s);
+         }
+
++        prep_start(v3d, so);
+         if (V3D_DBG(PRECOMPILE))
+                 v3d_shader_precompile(v3d, so);
+
+@@ -504,12 +603,14 @@
+                 int program_id = uncompiled->program_id;
+                 uint64_t *qpu_insts;
+
+-                qpu_insts = v3d_compile(v3d->screen->compiler, key,
+-                                        &shader->prog_data.base, s,
+-                                        v3d_shader_debug_output,
+-                                        v3d,
+-                                        program_id, variant_id,
+-                                        &shader->qpu_size);
++                qpu_insts = prep_take(uncompiled, key, shader);
++                if (!qpu_insts) {
++                        qpu_insts = v3d_compile(v3d->screen->compiler, key,
++                                                &shader->prog_data.base, s,
++                                                v3d_shader_debug_output, v3d,
++                                                program_id, variant_id,
++                                                &shader->qpu_size);
++                }
+
+                 /* qpu_insts being NULL can happen if the register allocation
+                  * failed. At this point we can't really trigger an OpenGL API
+@@ -1086,6 +1187,7 @@
+                 v3d_free_compiled_shader(shader);
+         }
+
++        prep_take(so, NULL, NULL);
+         ralloc_free(so->base.ir.nir);
+         free(so);
+ }

@@ -1,5 +1,33 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+The independent loader with kernel compression presented Home at
+9.320 s and the first shortcut response at 9.537 s on one cold boot.
+Home and Skyview pixels matched the uncompressed controls.
+[Jan 1, firmware payload](../pi5-firmware-payload.md)
+
+With the same experimental V3D driver and a single Linux start,
+one cold boot presented Home at 9.813 s and the shortcut response
+at 10.030 s. The matched warm comparison was 10.581 s with the
+Linux selector and 9.794 s with the independent loader.
+[Jan 1, independent loader](../pi5-loader.md)
+
+With the worker acquire fence, one physical cold start took 1,236 ms
+from GPU service readiness to first flip. Home appeared at 10.275 s
+on the firmware clock. Home and Skyview matched the stock pixels.
+[Jan 1, cold start](../pi5-cold-shader.md)
+
+V3D shader compilation accounted for 98% of the 273–283 ms draw
+submission on two warm controls. Preparing fragment variants on two
+workers reduced the submission to 20.3–20.4 ms. The experimental
+driver is separate from the stock image.
+[Dec 31, shader preparation](../pi5-shader-overlap.md)
+
+On four protected warm boots, eight pipeline creations took 460–477 ms
+and four submissions took 398–406 ms before the first flip. The second
+submission alone took 270–277 ms. Requesting the performance governor
+gave no clear first-frame improvement.
+[Dec 31, first frame on GLES](../pi5-first-frame-budget.md)
+
 Two protected warm restarts with the recovery gesture reached the first
 frame in 10.564–10.631 s and responded to Alt-Space in 11.050–11.080 s.
 Both rearmed B. [Dec 30, recovery during startup](../pi5-gesture.md)

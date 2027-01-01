@@ -203,7 +203,8 @@ fn opened = {
   views.all[p.view].arrived = true
   p.tried = r.result
   let pane = files.bywindow p.window
-  if pane.place.id == views.top p.source && pane.editing == files.Browse then files.reveal pane (views.top p.view)
+  let here = pane.place.id == views.top p.source || views.talk pane.place.id && (views.node pane.place.id).view == p.source
+  if here && pane.editing == files.Browse then files.reveal pane (views.top p.view)
 }
 
 fn filled r ref worker.Report -> bool = {
@@ -253,9 +254,33 @@ fn standing pane ref files.Browser, v int = {
   data.addtext (ref text) views.all[main].name
   data.addtext (ref text) (if views.all[v].merged then " has everything saved here." else " does not have the latest saves from here.")
   std.ui.para text look.colors.text
-  if waits v then std.ui.para "Comparing the two versions..." look.colors.quiet
+  progress pane v
+}
+
+-- How the review that a person just asked for gets on, until it has a page,
+-- or why none can be asked for.
+fn progress pane ref files.Browser, v int = {
+  let main = target v
+  if main < 0 || main == v || !views.granted v then return
+  if blocked v >= 0 then return crowd (blocked v)
+  if waits v then return std.ui.para "Comparing the two versions..." look.colors.quiet
   if job.source != v || job.view != 0 then return
-  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else if !waits v then trouble pane views.all[main].name views.all[v].name
+  if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble pane views.all[main].name views.all[v].name
+}
+
+-- The reviews of this branch that Main has not taken. Nothing says which of
+-- several began last, so then the row leads to the branch's page, which
+-- lists them.
+fn unfinished pane ref files.Browser, v int = {
+  var one = -1
+  var n = 0
+  for i in views.PERSONAL + 1..views.all.len {
+    let r = ref views.all[i]
+    if r.source != v || r.merged || r.closed || views.exact i || !views.granted i then continue
+    one = i
+    n = n + 1
+  }
+  if n == 1 then files.link pane (views.top one) "Not finished" "" else if n > 1 then files.link pane (views.top v) (look.num2 n " reviews are not finished") ""
 }
 
 fn held there worker.Version -> int = match there {
@@ -288,8 +313,8 @@ fn trouble pane ref files.Browser, into str, branch str = {
     fs.Invalid => "A review cannot read this. An alias, for example, has to be replaced by the file."
     fs.Missing => "Some of these saves are not on this computer yet."
     fs.Busy => "Somebody keeps saving here. Try again in a moment."
-    fs.Full => "There is no room for this review. Close other windows of this project and try again. It takes projects with up to 20 MiB of G."
-    fs.Unavailable => "The comparison stopped. Try again to go on from where it was."
+    fs.Full => "There is no room for this review. Close other windows of this project and try again. It takes projects with up to 40 MiB of G."
+    fs.Unavailable => "The comparison stopped. Try again to go on from where it was. If it stops again, this Garden may be short of memory."
     fs.Denied => "You may not save in this project."
     _ => "The project did not answer. Try again to go on from where it was."
   })

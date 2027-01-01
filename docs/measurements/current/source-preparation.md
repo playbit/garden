@@ -1,11 +1,24 @@
 # Source preparation outside Garden
 
+## Reading only what a program consults, M5 Max
+
+In a prototype, preparing Hello took 2.7 ms and Home 336 ms in the guest,
+against 377 and 780 ms with the whole tree read. From start to binary, Hello
+took 0.40 s and not 0.81, and Home 2.5 s and not 3.0. A batch of all 381
+programs took about as long as before. All binaries were the same.
+[Dec 31, preparing a program from the files it consults](../demand-preparation.md)
+
 ## Stored source on an M5 Max
 
 Hello reached 887 tokens and Home's session reached 797,487 of
 2,367,471. Reading their containing files whole would cover 1,482
 and 838,081 tokens respectively, before any additional scope lookups.
 [Dec 31, stored source by program](../namespace-inputs.md)
+
+With only the other files' declarations, each of the 718 files of `src/` reads
+the same. Declarations are 301,326 of 2,452,458 tokens as full forms, and the
+largest file is 156,514.
+[Dec 31, what a file needs from the others](../source-declarations.md)
 
 ## M5 Max, a loaded Mac
 
