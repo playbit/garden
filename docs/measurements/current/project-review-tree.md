@@ -9,6 +9,6 @@ missing name.
 
 Before that change, under a load of 15 to 60, the same took 10–18 s and 17–26 s.
 Home and its cells peak at 290 MiB, and Source with its review at most at
-834 MiB of their 956. A small project's review takes 0.26 s.
+846 MiB of their 956. A small project's review takes 0.26 s.
 [2026-12-31, reviewing Garden's own tree](../project-review-tree.md) ·
 [2027-01-01, the source limits doubled](../source-limits-doubled.md#a-review-of-gardens-own-tree), 710 → 834 MiB

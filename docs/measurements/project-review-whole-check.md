@@ -22,6 +22,11 @@ before and after, two runs each. The same tree without `sys.platform` took
 Home reaches. All of those programs are then held back, and the definitions
 that only they reached are checked one at a time.
 
+Memory was measured on main at `82adc8abd`, which has the
+[source limits doubled](source-limits-doubled.md), with this change. When it
+answers, the review's cell can still create a Memory object of 110 MiB, in both
+reviews. Without this change it was 122–124 MiB, on another Mac.
+
 ## Setup
 
 Before is main at `bdcf5c91d`. The
@@ -29,5 +34,4 @@ Before is main at `bdcf5c91d`. The
 cells, macOS 27.3.1, 2,048 MiB and Home's default window size, offscreen. Other sessions were
 at work, with a one-minute load of 108 to 174 on 18 cores. The
 [earlier runs](project-review-tree.md) were under a load of 15 to 60, where the
-first review took 10–18 s before this change. Memory was not measured again. The
-reviews ran within the same shares.
+first review took 10–18 s before this change.
