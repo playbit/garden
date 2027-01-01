@@ -38,8 +38,9 @@
 // ended. The next turn of the thread starts once no request of the last is
 // on its way. A turn that ended badly after it changed something is never
 // given again: a note says so and the person goes on. One that had changed
-// nothing is given again. That holds too for what a service that ended
-// left behind.
+// nothing is given again when the service or Garden ended under it, or when
+// it resumed a session, which may be one that cannot be resumed. A first turn
+// that fails by itself gets a note.
 //
 // Its files are under the instance's directory, the repository's _build or
 // the profile: <name>.agent.log, its lines, which vzrun opens for it, and
@@ -386,6 +387,13 @@ final class AgentService {
         return f
     }
 
+    // Whether its files are known. A thread that could not be read may have a
+    // turn there that is not settled, so nothing starts for it.
+    func named(_ n: UInt32) -> Bool {
+        _ = file(n)
+        return files[n] != nil
+    }
+
     func tried(_ n: UInt32) -> UInt32? {
         (try? String(contentsOfFile: file(n) + ".tried", encoding: .utf8)).flatMap { UInt32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
@@ -422,7 +430,7 @@ final class AgentService {
             let now = DispatchTime.now().uptimeNanoseconds
             var waiting: [ThreadInfo] = []
             for t in list where t.state == 2 && runs[t.number] == nil && left[t.number] == nil && (t.waiting > 0 || !(t.ref.isEmpty && t.origin.isEmpty) && unread(t.number))
-                && tried(t.number) != t.messages {
+                && named(t.number) && tried(t.number) != t.messages {
                 if firstSeen[t.number] == nil { firstSeen[t.number] = now }
                 waiting.append(t)
             }
@@ -487,8 +495,10 @@ final class AgentService {
             guard let turn = Turn.open(file(t.number) + ".turn") else { continue } // another store's, or nothing to read yet
             left[t.number] = turn
         }
-        for (n, turn) in left where unsaid[n] != list.first(where: { $0.number == n })?.messages {
+        for (n, turn) in left {
             turn.end()
+            // Without the person's leave its conversation cannot be read, and it waits.
+            guard let t = list.first(where: { $0.number == n }), !(t.ref.isEmpty && t.origin.isEmpty), unsaid[n] != t.messages else { continue }
             if turn.drained { _ = try settle(turn, nil) } // list is older than what this says: the next pass may start one
         }
     }
@@ -716,14 +726,26 @@ final class AgentService {
             return false
         }
         let status = turn.field("ended")
-        let halt = added.last { $0.who == WHO_STOP }?.sequence ?? 0 // the person's Stop settles what they wrote before it
-        let wrote = added.contains { $0.who == WHO_PERSON && $0.sequence >= max(turn.read, halt) }
+        // The person's Stop settles what they wrote before it, and a turn that
+        // they stopped answers nothing that they wrote after it.
+        let halt = added.last { $0.who == WHO_STOP }?.sequence
+        var wrote = added.contains { $0.who == WHO_PERSON && $0.sequence >= halt ?? turn.read }
         if wrote { setUnread(n, true) }
+        var next = Int64(first) + Int64(added.count)
+        func say(_ text: String, author: String, note: Bool) throws -> Bool {
+            guard let at = try sayFor(n, text, author: author, note: note) else { return false }
+            if at != next { // the person wrote after the conversation was read above
+                wrote = true
+                setUnread(n, true)
+            }
+            next = at + 1
+            return true
+        }
         var again = false // this turn's own messages get another
         let answered = added.contains { $0.who == WHO_AGENT }
         let text = r?.result.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var note: String? = nil
-        if added.contains(where: { $0.who == WHO_STOP }) || status == "0" && answered && r?.stopped == nil {
+        if halt != nil || status == "0" && answered && r?.stopped == nil {
             agentSay("thread \(n): done" + (wrote ? "; the person wrote again while it ran, and it is given again" : ""))
         } else if let why = r?.stopped {
             note = "The agent was stopped: \(why)." + (turn.acted ? turnKept : "")
@@ -737,19 +759,17 @@ final class AgentService {
             again = true
             try? FileManager.default.removeItem(atPath: file(n) + ".session")
             agentSay("thread \(n): the run that resumed its session failed and had changed nothing: a new session is given the thread")
-        } else if try status == "0" && !text.isEmpty && sayFor(n, utf8Prefix(text, THREAD_TEXT_MAX), author: agentName, note: false) {
+        } else if try status == "0" && !text.isEmpty && say(utf8Prefix(text, THREAD_TEXT_MAX), author: agentName, note: false) {
             agentSay("thread \(n): done; the agent had said nothing in the thread, so the harness's result was said for it")
         } else {
             note = "The agent could not answer" + (text.isEmpty ? " (status \(status ?? "?"))." : ". It said: " + utf8Prefix(text, 400))
         }
         if let note {
-            let said = try sayFor(n, note, author: "Garden", note: true)
-            let after = try threads(c).first(where: { $0.number == n })?.messages ?? 0
-            if !said {
-                unsaid[n] = after
+            if try !say(note, author: "Garden", note: true) {
+                unsaid[n] = UInt32(next)
                 return false
             }
-            if !wrote { setTried(n, after) }
+            if !wrote { setTried(n, UInt32(next)) }
             agentSay("thread \(n): a note says: \(note)")
         }
         if !wrote && !again { setUnread(n, false) }
@@ -757,14 +777,13 @@ final class AgentService {
         return true
     }
 
-    // A message said in the thread for the agent, false when the home
-    // refused it, which is said on the log; a lost connection thrown.
-    func sayFor(_ thread: UInt32, _ text: String, author: String, note: Bool) throws -> Bool {
-        do { _ = try threadSay(c, thread: thread, text: text, author: author, note: note) } catch let e as Failure where !e.lost {
+    // A message said in the thread for the agent, and its number there. None
+    // when the home refused it, which is said on the log; a lost connection thrown.
+    func sayFor(_ thread: UInt32, _ text: String, author: String, note: Bool) throws -> Int64? {
+        do { return try threadSay(c, thread: thread, text: text, author: author, note: note) } catch let e as Failure where !e.lost {
             agentSay("thread \(thread): what was said for the agent was refused: \(e.message)")
-            return false
+            return nil
         }
-        return true
     }
 }
 

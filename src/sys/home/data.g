@@ -332,10 +332,11 @@ type Shown = rec
   checks buffer 64 byte,
   behind int
 
--- Who wrote a message: a person, an agent, a note of the system's, or an
--- agent's card that asks before an action on cell (Reload at main). A
--- person's message waits until an agent's follows it in its thread, which
--- the conversation says under it (sys.home.panel). The numbers are kept
+-- Who wrote a message: a person, an agent, a note of the system's, an
+-- agent's card that asks before an action on cell (Reload at main), or the
+-- person who stopped the agent. A person's message waits until an agent's or
+-- a Stop follows it in its thread, which the conversation says under it
+-- (sys.home.panel). The numbers are kept
 -- in the store of threads; 1 is none of them.
 type MessageAuthor = enum#u32 Person#0 | Agent#2 | Note#3 | Card#4 | Stop#5
 
@@ -358,6 +359,10 @@ const STABLE int = 1
 const THREADS_MAX int = 64
 
 const MESSAGES_MAX int = 4096
+
+-- A full store takes a Stop more a thread (stopagent).
+const MESSAGES_HELD int = MESSAGES_MAX + THREADS_MAX
+
 const TEXT_MAX int = 4194304
 
 persist threads buffer Thread
@@ -451,7 +456,7 @@ fn wantthreads = if !live && threads.len == 0 then sample.threads ()
 fn text m int -> str = texts[messages[m].offset..messages[m].offset + messages[m].len]
 
 -- How many messages thread t has, and how many of them are a person's
--- after the last of an agent's: those wait.
+-- after the last of an agent's or a Stop: those wait.
 fn count t int -> int = {
   var n = 0
   for m in 0..messages.len { if messages[m].thread == t then n = n + 1 }
@@ -479,11 +484,14 @@ fn waiting t int -> int = {
 }
 
 -- The person stops the agent's turn in thread t. The message settles the
--- turn, so no agent takes it up again, and stays in the history.
-fn stopagent t int -> bool = {
-  if !post t Stop 0 "Home" "You stopped the agent here." then return false
+-- turn, so no agent takes it up again, and stays in the history. A full
+-- store takes it too: one a thread, since the next follows a person's
+-- message, which a full store refuses.
+fn stopagent t int = {
+  if stopped t then return
+  append t Stop 0 "Home" "You stopped the agent here."
+  activity[t] = buffer 128 byte
   save ()
-  true
 }
 
 -- Whether the person stopped the last turn and has asked for nothing since.
@@ -783,11 +791,15 @@ fn start text str, origin str -> int = {
 -- refusal saying why, when the store has no room for it.
 fn post t int, who MessageAuthor, cell int, author str, text str -> bool = {
   if !room 1 text.len then return false
+  append t who cell author text
+  true
+}
+
+fn append t int, who MessageAuthor, cell int, author str, text str = {
   var g = Message { thread = t, who = who, cell = cell, offset = texts.len, len = text.len }
   for c in author { if g.author.len < 32 then push g.author c }
   for c in text { push texts c }
   push messages g
-  true
 }
 
 -- Message m's text made s, when the store has room for it.

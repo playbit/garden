@@ -8,8 +8,9 @@
 -- summary too long, is answered with DONE -1 (SYS_E_INVALID).
 --
 --   THREADS       a THREAD a thread, its number, state, messages, how many
---                 of the person's wait for an agent (none while the G
---                 model answers them, sys.home.llm), name, summary, ref
+--                 of the person's wait for an agent, none of those before
+--                 their last Stop (and none while the G model answers
+--                 them, sys.home.llm), name, summary, ref
 --                 (data.refname), session (data.sessionname) and the branch
 --                 it was started from (Thread.origin); DONE with the count.
 --                 A project's branch has no ref and no session, and its
@@ -20,7 +21,9 @@
 --   THREAD_SAY    an agent's message or a note appended and the store
 --                 committed, the thread's changes asked again after an
 --                 agent's; DONE with the message's number in the thread, or
---                 -1 when the store has no room, which the panel says
+--                 -1 when the store has no room, which the panel says, or
+--                 when the person stopped the agent there and has not
+--                 written since
 --   THREAD_SET    the thread's name, 1 to 63 bytes, or its summary, at most
 --                 255, kept; or, kept nowhere, the agent that answers the
 --                 threads, at most 31 bytes, which a thread's first note
@@ -124,7 +127,7 @@ fn read g ref std.gateway.Gateway, q std.gateway.ThreadRead = {
 fn say g ref std.gateway.Gateway, q std.gateway.ThreadSay, text str = {
   use std.gateway std.ui
   let t = int q.thread
-  if t >= data.threads.len || data.threads[t].state == data.Branch || !views.open t || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote || q.who == u32 gateway.AuthorAgent && data.stopped t then {
+  if t >= data.threads.len || data.threads[t].state == data.Branch || !views.open t || q.who != u32 gateway.AuthorAgent && q.who != u32 gateway.AuthorNote || data.stopped t then {
     done g gateway.MsgThreadSay (-1)
     return
   }
@@ -186,8 +189,8 @@ fn set g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
 }
 
 -- The agent named, on thread 0, or an open thread's activity, each one
--- line and empty for none; the window described anew when it changed. An
--- activity is cleared for any thread, so that one whose thread was merged
+-- line and empty for none; the window described anew when it changed. What
+-- an agent that the person stopped still does is not shown. An activity is cleared for any thread, so that one whose thread was merged
 -- or discarded under the agent can still be taken away.
 -- While the G model answers this Home's threads, it is the agent, and a
 -- name told from outside is not taken.
@@ -203,7 +206,7 @@ fn told g ref std.gateway.Gateway, q std.gateway.ThreadSet, text str = {
     data.agent = buffer 64 byte
     data.add (ref data.agent) text
     std.ui.again ()
-  } else if !agent && !data.same data.activity[t] text then {
+  } else if !agent && !(text.len > 0 && data.stopped t) && !data.same data.activity[t] text then {
     data.activity[t] = buffer 128 byte
     data.add128 (ref data.activity[t]) text
     std.ui.again ()

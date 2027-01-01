@@ -345,7 +345,7 @@ type Cost = rec elements int, nodes int
 
 type MessageCost = rec offset int, width int, cost Cost
 
-global costs arr data.MESSAGES_MAX MessageCost
+global costs arr data.MESSAGES_HELD MessageCost
 
 -- What message m costs in the conversation: a bubble its two boxes, its
 -- fill and its text width wide in Medium; a card at most nine

@@ -256,10 +256,11 @@ fn conversation pane ref files.Browser, w int, t int = {
       }
     } else {
       if if bound then agents.gate t == 0 else true then {
-        if data.activity[t].len > 0 && !data.stopped t then {
+        if data.activity[t].len > 0 then {
           ui.para data.activity[t] look.colors.quiet
           if (bound || !llm.on) && look.button 59 "Stop" false then {
-            if data.stopagent t then tests.leave t
+            data.stopagent t
+            tests.leave t
             ui.again ()
           }
         } else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet

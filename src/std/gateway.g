@@ -537,6 +537,7 @@ const FILES_FULL int = -309
 const FILES_BUSY int = -310
 const FILES_OFFLINE int = -311
 const FILES_NAME int = -312
+const FILES_STOPPED int = -313
 
 -- struct agent_thread_tests: what an agent asks about tests of the branch
 -- that a project's conversation belongs to. The program's name follows it,

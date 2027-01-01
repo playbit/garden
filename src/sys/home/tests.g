@@ -167,6 +167,7 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadTests, text str = {
   let t = int q.thread
   let why = if sound q text then gate t else gateway.FILES_INVALID
   if why != 0 then return done g why
+  if (q.op == u32 gateway.TestsRun || q.op == u32 gateway.TestsReview) && data.stopped t then return done g gateway.FILES_STOPPED
   let i = projects.find data.threads[t].filesystem
   if q.op == u32 gateway.TestsRun || q.op == u32 gateway.TestsResults && q.run == 0 then {
     var p = Pending { ask = q, look = projects.next i }
@@ -196,12 +197,13 @@ fn abandon g ref std.gateway.Gateway = {
   }
 }
 
--- The person may have stopped agents while Home looked.
+-- The person may have stopped this agent, or all of them, while Home looked.
 fn answer g ref std.gateway.Gateway, p Pending = {
   let t = int p.ask.thread
   let why = gate t
   if why != 0 then return done g why
-  done g (if p.ask.op == u32 std.gateway.TestsRun then begin t p.name p.ask.revision else tell g t (-1))
+  if p.ask.op != u32 std.gateway.TestsRun then return done g (tell g t (-1))
+  done g (if data.stopped t then std.gateway.FILES_STOPPED else begin t p.name p.ask.revision)
 }
 
 -- One result, or with none given the branch, all of its results and what a
@@ -358,7 +360,8 @@ fn cancel = {
   std.ui.again ()
 }
 
--- The person stopped the agent in thread t, which may wait for a run.
+-- The person stopped the agent in thread t, which may wait for a run. One
+-- that has not begun is refused (answer).
 fn leave t int = if job.number != 0 && here job.filesystem job.branch t then cancel ()
 
 fn take event opt versions.worker.Report = {

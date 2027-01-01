@@ -366,7 +366,7 @@ let tools: [Tool] = [
          description: "The threads of Garden Home, the home's: each a conversation a person has in Home with an agent, which "
              + "you answer, kept by Home (docs/home.md 3). A line a thread: its number, its state (branch for 0, main, and 1, "
              + "stable, which are no conversations; open; landed; discarded), how many messages it has, how many of them "
-             + "wait (the person's, after the last of an agent's: no agent has answered them yet), the ref of the source "
+             + "wait (the person's, after the last of an agent's or their own stop: no agent has answered them yet), the ref of the source "
              + "graph it names, where its changes land, the session its work goes into before a commit, which Home "
              + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. The conversation "
              + "of a project's branch has no ref and no session, and garden_thread_files, garden_thread_file, garden_thread_edit and garden_thread_save "
@@ -376,8 +376,9 @@ let tools: [Tool] = [
     Tool(name: "garden_thread_read",
          description: "A thread's messages, in order, from a sequence number: a line each, its sequence number, who wrote it "
              + "(person, agent, note: a note of Home's or one an agent added, card: an action an agent asks the person to "
-             + "allow), the author's name and the text; then the sequence number after the last, where the next read starts. "
-             + "The person's messages after the last of an agent's wait for your answer.",
+             + "allow, stop: the person stopped the agent here), the author's name and the text; then the sequence number "
+             + "after the last, where the next read starts. The person's messages after the last of an agent's or a stop wait "
+             + "for your answer. What they asked before a stop is no longer asked for, unless they say so again.",
          properties: ["thread": prop("integer", "the thread's number, from garden_threads"),
                       "from": prop("integer", "the first message's sequence number; 0, the first, by default"),
                       "max": prop("integer", "how many at most; all by default")],
@@ -1354,7 +1355,8 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let max = try a.int("max") ?? Int(UInt32.max)
         if from < 0 || from > Int(UInt32.max) || max < 0 || max > Int(UInt32.max) { throw RPCError(-32602, "from and max: counts") }
         let r = try threadRead(try connection(try a.instance), thread: UInt32(thread), first: UInt32(from), max: UInt32(max))
-        if let t = servedTurn, r.next > t.read { try t.add("read \(r.next)") }
+        // A read that starts later leaves something between that was not read.
+        if let t = servedTurn, from <= Int(t.read), r.next > t.read { try t.add("read \(r.next)") }
         return ToolResult(lines: r.messages.map { $0.line } + ["thread \(thread): \(r.messages.count) messages from \(from); the next is \(r.next)"],
                           structured: ["thread": thread, "messages": r.messages.map { $0.json }, "next": Int(r.next)])
     case "garden_thread_say":

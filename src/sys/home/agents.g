@@ -85,7 +85,7 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadFiles, text str = {
   var why = if sound q text then 0 else gateway.FILES_INVALID
   if why == 0 && q.op >= u32 gateway.FilesBegin then return seed g q text
   if why == 0 then why = gate t
-  if why == 0 && q.op == u32 gateway.FilesSave && data.stopped t then why = gateway.FILES_DENIED
+  if why == 0 && q.op == u32 gateway.FilesSave && data.stopped t then why = gateway.FILES_STOPPED
   if why == 0 && q.size > gateway.THREAD_FILE_MAX then why = gateway.FILES_LARGE
   if why == 0 then {
     let i = projects.find data.threads[t].filesystem

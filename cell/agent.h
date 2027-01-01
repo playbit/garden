@@ -326,8 +326,8 @@ struct agent_thread {
     uint32_t number;
     uint32_t state;    /* AGENT_THREAD_* */
     uint32_t messages; /* its messages' count */
-    uint32_t waiting;  /* the person's messages after the last of an agent's: no agent */
-                       /* has answered them yet */
+    uint32_t waiting;  /* the person's messages after the last of an agent's or the */
+                       /* person's Stop: no agent has answered them yet */
     char name[64];
     char summary[256];
     char ref[64];     /* the source graph's ref it names (docs/source.md); empty for the */
@@ -462,8 +462,9 @@ struct agent_thread_file {
     (-310) /* the project does something else, or another save came between \
             */
 #define AGENT_FILES_OFFLINE \
-    (-311)                      /* no answer from the project. A last piece may have been saved */
-#define AGENT_FILES_NAME (-312) /* a new file that Source would refuse the project for */
+    (-311) /* no answer from the project. A last piece may have been saved */
+#define AGENT_FILES_STOPPED (-313) /* the person stopped this turn and has not written since */
+#define AGENT_FILES_NAME    (-312) /* a new file that Source would refuse the project for */
 
 /* Tests of a project's branch (docs/home.md, "Agents in a project's branch").
  * Home serves these only while the person lets agents run tests on the

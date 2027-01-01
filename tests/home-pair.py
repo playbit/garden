@@ -298,6 +298,16 @@ def pair(d, t):
         assert f'"Good {name.lower()}"' in turn("thread_file", path="app.g")["text"]
     d.shot("working")
 
+    # Files of many pieces, saved on both branches of the project at once.
+    with ThreadPoolExecutor(2) as pool:
+        long = {name: f"-- {name} 0123456789\n" * 20000 for name in both}
+        saves = [pool.submit(turn, "thread_save", path="long.txt", text=long[name]) for name, turn in both.items()]
+        for save in saves:
+            save.result()
+    for name, turn in both.items():
+        assert turn("thread_file", path="long.txt", line=20000, count=1)["text"].strip() == f"-- {name} 0123456789"
+    print("Two long files were saved at once, each on its own branch", flush=True)
+
     # Evening's model is slow from here on. Morning goes on without it.
     r = morning.test()
     assert r["passed"] and r["text"] == "Morning\n", r
@@ -397,7 +407,18 @@ def stops(d, t):
             d.shot("stopped")
             assert wait(lambda: [x for x in agents_state(d, evening.thread) if x["state"] == "stopped"], "the test's end")
             assert waiting.result()["isError"] or waiting.result()["structuredContent"]["state"] == "stopped", waiting.result()
+            # Home refuses by itself, also one that has no turn to ask.
+            direct = agents.Agent(d, evening.thread)
+            for tool, args in (("thread_edit", {"path": "app.g", "old": "Good night", "new": "late"}),
+                               ("thread_test", {"program": "tests.endless.main", "revision": revision}),
+                               ("thread_review", {"revision": revision, "message": "late"}),
+                               ("thread_say", {"text": "late"}), ("thread_say", {"text": "late", "note": True})):
+                direct.refused("stopped", tool, thread=evening.thread, **args)
+            assert direct("thread_tests", thread=evening.thread)["runs_left"] == 19
+            direct.end()
             agents.write(d, "say good evening")
+            d.see('"Saved here. Waiting for an agent."')
+            assert '"Stop"' not in d("tree"), "the stopped agent's work is shown again"
             t.none("Evening")
             late.refused("this turn is over", "thread_say", thread=evening.thread, text="late")
     after = t.next("Evening")
@@ -422,9 +443,23 @@ def stops(d, t):
     d.shot("revoked")
     assert "Morning" not in d("thread", "list")
     evening("thread_edit", path="app.g", old='"Good night"', new='"Good evening"')
-    evening.say("Done.")
-    evening.end()
     print("An agent whose branch was closed to agents ended, and the other saved", flush=True)
+
+    # The person writes, the agent answers and then looks only for what is
+    # newer. It ends, and something else has a request of its turn on its way.
+    t.write("Evening", "and at noon")
+    evening.say("Done.")
+    evening("thread_read", **{"from": 1000})
+    with evening.file.open() as held:
+        fcntl.flock(held, fcntl.LOCK_SH)
+        evening.end()
+        t.none("Evening")
+    evening = t.next("Evening")
+    assert "and at noon" in str(evening("thread_read"))
+    evening.say("At noon too.")
+    evening.end()
+    t.none("Evening")
+    print("The next turn waited for a request that outlived the agent, and got the message it had not read", flush=True)
 
     # Morning's turn had saved. Once agents may again, the person decides.
     d.halt()

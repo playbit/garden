@@ -3441,9 +3441,12 @@ minutes:
 - `pair`: each agent must be refused at every tool with the other's
   conversation, though both branches are open to agents. One then stays
   silent while the other tests, asks the person something and goes on. Tests
-  of the same name keep their own results and budgets.
+  of the same name keep their own results and budgets. Both save a long file
+  at once.
 - `stops`: **Stop** during a test, with one more request on its way, and
-  **Stop Agents** on the other branch. What comes late must be refused.
+  **Stop Agents** on the other branch. What comes late must be refused, by the
+  turn's file and by Home itself. A request that outlives its agent holds the
+  next turn back.
 - `ends`: the service is killed, the stand-in crashes and Garden halts in the
   middle of a turn. Only a turn that had changed nothing may run again.
 

@@ -77,7 +77,7 @@ func threadRequest(_ c: Connection, _ type: UInt32, _ payload: [UInt8], thread: 
     let r = try request(c, type, payload, wholeMs: 10000)
     if r.result < 0 {
         let which = thread.map { "no thread \($0) in Home's table, " } ?? ""
-        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a conversation whose person does not let agents in, a field it does not take, or a full store of threads")
+        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a conversation whose person does not let agents in or stopped the agent, a field it does not take, or a full store of threads")
     }
     return r
 }
@@ -169,6 +169,7 @@ let filesRefusals: [Int64: String] = [
     -309: "the project has no room for it, and nothing was saved",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
+    -313: "the person stopped this turn, and nothing was done. Stop here and say nothing more. Their next message starts another turn",
     -312: "Garden cannot build a project with a .g file of that name, and nothing was saved. Under src, or anywhere in a project whose bindings are not in src, a .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
 ]
 
@@ -257,6 +258,14 @@ func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], r
         base = b
     }
     let digest = Array(SHA256.hash(data: bytes))
+    // A project holds one arriving file. Two agents on its branches would
+    // each replace the other's between two pieces, so one save goes at a time.
+    let turn = open(home + "/" + c.instance.name + ".save.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard turn >= 0 else { throw Failure("cannot open the save lock: \(String(cString: strerror(errno)))") }
+    defer { close(turn) }
+    while flock(turn, LOCK_EX) != 0 {
+        guard errno == EINTR else { throw Failure("cannot take the save lock: \(String(cString: strerror(errno)))") }
+    }
     var offset = 0
     while true { // Bound: the pieces of THREAD_FILE_MAX
         let end = min(offset + THREAD_PIECE_MAX, bytes.count)

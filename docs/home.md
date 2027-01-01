@@ -631,7 +631,7 @@ enum upgrade. A thread's number is its place in the first, `main` 0 and
 `stable` 1, and the ref it names is that number's, `thread-<n>`: a ref's
 name is `a` to `z`, `0` to `9` and `-`, and a thread's own name is a
 person's words. Home holds 64 threads, 4,096 messages and 4 MiB of
-text, and removes nothing: a message past them is refused with a line
+text, and removes nothing: a message past them, unless it is a Stop, is refused with a line
 over the composer, the draft kept. A thread's ref exists once an agent
 committed to it, and until then its source is `main`'s. An agent works
 in the thread's session, `thread-<n>-work`, opened on its ref, and
@@ -2455,7 +2455,9 @@ once, and each agent reaches
 What the agent does is at the foot of the conversation, with **Stop**. That
 ends this turn and a test that runs on the branch, and leaves the permissions
 and every other conversation as they are. Home then refuses that agent's
-saves and answers until the person writes again. What was saved stays. An
+saves, tests, requests for a review and answers until the person writes again.
+In a conversation about Garden's own source Home refuses its answers, and the
+service ends its other tools within about two seconds. What was saved stays. An
 agent that ended without finishing leaves a note, and is not started again by
 itself once it had begun to change something.
 
