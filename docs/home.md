@@ -2438,9 +2438,10 @@ at a time.
 
 ##### Agents in a project's branch
 
-**Let Agents Edit** on a branch's page lets agents list, read and save the
-files of that one branch. Main and an exact revision do not offer it. The
-page says what follows from it. Garden's agent service runs Claude Code
+**Let Agents Edit** lets agents list, read and save the files of one branch.
+It is on the branch's page and beside the message box of its conversation.
+Main and an exact revision do not offer it. Both places say what follows
+from it. Garden's agent service runs Claude Code
 on this Mac, which sends what it reads to Anthropic, as another agent
 sends it to its own maker. Before the grant no file of a project leaves
 Garden this way, and neither do the name and the messages of its
@@ -2482,6 +2483,14 @@ survives a rename and a restart. It ends when Home sees that the branch
 was closed, and a new branch with the same name does not have it. Home
 keeps 64.
 
+The conversation has the rest of the work within reach. **Run**, **Files** and
+**Review...** are above it. After the last message come what an agent asked
+a person to review, the newest test result, and the branch's reviews that
+are not finished. All of it is the state that the branch's page shows, and
+survives a restart. An agent names itself, so that name has a line
+of its own there and is never in what Home says. What an agent writes scrolls
+above the message box, so it cannot move **Stop Agents** or **Stop Tests**.
+
 The work runs in the project's own cell. Each path starts at the branch's
 root and cannot leave it. A save names the revision that the agent
 read, and with none it makes a new file. A new name of a G file that Source
@@ -2509,8 +2518,8 @@ A read, also of a part, a save and an edit give the whole file's
 without a word. The agent finds the old ID there and puts the new one in
 its place. A constant that names a path needs no change.
 
-**Let Agents Run Tests** is a permission of its own. The page offers it once
-agents may edit the branch, and takes it only from a person. It lets an
+**Let Agents Run Tests** is a permission of its own. The same two places offer
+it once agents may edit the branch, and take it only from a person. It lets an
 agent build the branch and run one program from it, 20 times in all. The
 page shows how many are left, and a person can allow 20 more when none are.
 A run gets one minute, 256 MiB of memory and storage that is thrown away.
@@ -2578,6 +2587,11 @@ and the result says `src/tests/a.g`. A build of Git's tree formats its G files,
 so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
+
+**D0 target.** Show [the supervisor's verdict](system.md#judging-a-test)
+for this revision in the conversation and review. Keep the reason for an
+incomplete run visible. Truncating diagnostics alone should leave the
+verdict unchanged. The rules above still apply to today's runs.
 
 `garden_thread_layout` tells the agent what that layout is. It takes the
 file and the branch's revision, and answers with edits, each a piece of text

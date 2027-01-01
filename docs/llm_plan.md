@@ -460,7 +460,10 @@ runs.
 - Each conversation has at most one answer running or waiting. They run
   in the order of their Go, and `Waiting` says how many are ahead.
 - A program that takes no event for 30 s while the engine writes to it
-  loses its conversation. Until then the others wait.
+  loses its conversation. Until then the others wait. In the
+  [test experiment](native_compiler_plan.md#shortening-the-development-cycle),
+  supply a shorter duration only to the mock provider. Check that the
+  next conversation waits, then advances through the same timeout path.
 - `sys.llm` holds four open conversations and refuses a fifth with
   `Failed`. One that failed counts until its program drops it. An idle conversation holds a place, so a program
   drops one it is done with.

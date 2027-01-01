@@ -6,8 +6,8 @@
 // its boot space) and that disk's version (disk.version). Started with no
 // arguments, as a double click starts it, vzrun in such a bundle boots the
 // person's disk in a window. The disk and the run's files are the
-// profile, a directory: ~/.garden, or the one GARDEN_PROFILE names in the
-// environment, for a second Garden beside the first and for a test:
+// profile, a directory: the one GARDEN_PROFILE names in the environment, for
+// a test, or the one the signed bundle names, or ~/.garden:
 //
 //   disk.img        the disk, unpacked from the bundle's when there is none
 //   disk.version    the version of the app that unpacked it
@@ -238,13 +238,18 @@ func shortVersion(_ version: String?) -> String {
 }
 
 // The profile's directory: GARDEN_PROFILE's, made whole from where this
-// process was started, or ~/.garden. host/macos/cli/port.swift has the same.
+// process was started, else the bundle's GardenProfile (host/macos/sign.sh),
+// made whole from the home folder, or ~/.garden. A start from the Dock has no
+// environment of the person's, so an app with a profile of its own carries its
+// name. host/macos/cli/port.swift has the same.
 func profileDirectory() -> String {
     if let home = standaloneHome { return home } // selected once when this standalone app locked its profile
     if let named = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !named.isEmpty {
         return URL(fileURLWithPath: named).standardizedFileURL.path
     }
-    return NSHomeDirectory() + "/.garden"
+    let named = Bundle.main.object(forInfoDictionaryKey: "GardenProfile") as? String
+    return URL(fileURLWithPath: named ?? ".garden", relativeTo: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true))
+        .standardizedFileURL.path
 }
 
 // The bundle's disk into the profile: the tar unpacked beside its place by
