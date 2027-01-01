@@ -644,9 +644,11 @@ persistent declaration index, invalidation graph or serialized syntax.
 
 #### Reading from a pinned folder
 
-**Design, tried in a [prototype](measurements/pinned-namespace-reads.md).**
-The preparer asks for one listing or one file at a time. Its caller has a
-read-only session on the source folder of one revision and answers from it.
+**Design, tried in a [prototype](measurements/pinned-namespace-reads-guesses.md).**
+The preparer returns an ordered list of namespaces. Each wants its folder
+listed, its file read, or both. Its caller has a read-only session on the
+source folder of one revision. It supplies them in order, a folder before
+its file, and calls again.
 The compiler makes no filesystem call, and the filesystem knows no G.
 
 | In the folder | What the caller says |
@@ -658,10 +660,28 @@ The compiler makes no filesystem call, and the filesystem knows no G.
 | A name that two branches made | A file or a namespace under the plain name. Asking for it answers `Conflict` |
 | An asset that a constant names | List every folder on the way first. Each listing shows the contested names in it |
 
-Only an entry that no listing has is absent. Once the preparer asks for a
-file or a folder, every status but `Ok` stops that root, `Missing`
-included. List a file's own folder before declaring its definitions, as a
-definition cannot have the name of a namespace (`E028`).
+List a file's own folder before declaring its definitions, as a
+definition cannot have the name of a namespace (`E028`). Give the preparer
+the names in a folder only once the whole listing has been read. The
+prototype gives them a page at a time. After a folder that fails on its second
+page, a later root given to the same preparer could ask for it forever. Only a
+name that no listing has is absent.
+
+**Only the first namespace on the list is certain.** Every status but `Ok`
+on its folder, its file or an asset that the file names stops the root,
+`Missing` included. The others are guesses. The preparer looks for them after
+a first unknown name, and the program may consult none of them.
+
+| A guess | What the caller does |
+|---|---|
+| Its folder cannot be listed | Leaves out the folder, and the file if it is wanted too |
+| Its file, or an asset that the file names, cannot be read | Leaves out the file |
+| The program needs it after all | Nothing. The preparer puts it first on a later list |
+| The program finds no room, as the source read so far fills the preparer's tables | Starts once more with a new preparer and reads no file on a guess. It still lists folders |
+
+A failed guess is no error, since that would refuse valid programs. It is no
+empty file or folder either, since that would hide the failure from a program
+that needs it.
 
 Whoever holds the project's root lists the folders above the source folder
 before narrowing to it. The narrowed session cannot see that two branches
