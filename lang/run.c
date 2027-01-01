@@ -375,28 +375,56 @@ int run_runtime(struct checker* ck, char* after, struct out* out) {
     return status ? status : emit_checked_runtime(after, exports, out);
 }
 
+/* What is said of a definition by now is all the tree's check says of it. */
+static void said_before(struct checker* ck) {
+    for (uint32_t d = 1; d < DEFS_MAX; d++) {
+        if (ck->said[d] == SAID_NOW) {
+            ck->said[d] = SAID_BEFORE;
+        }
+    }
+}
+
 /* One root's checks from a fresh check_begin, those of a program full.
  * count is the unit's definitions, numbered as they were: the table is a
- * function of the unit. Marks what the root reached in covered. Returns the
- * errors, each said, or UINT32_MAX for a fault of the compiler's, said. */
+ * function of the unit. A root that reaches what has an error is held back:
+ * it would say that error again, a cycle's from where it enters. Marks what
+ * a clean root reached in covered. Returns 0 for one that is clean, or
+ * UINT32_MAX for a fault of the compiler's, said. */
 static uint32_t root_checks(
-    struct checker* ck, char* after, uint32_t d, uint32_t count, bool full, uint8_t* covered) {
+    struct checker* ck,
+    char*           after,
+    uint32_t        d,
+    uint32_t        count,
+    bool            full,
+    uint8_t*        covered,
+    uint8_t*        said) {
     if (check_begin(ck, ck->u) != 0 || ck->def_count != count) {
         out_put(ck->u->err, "lang: internal: the definitions changed between two checks\n");
         return UINT32_MAX;
     }
+    ck->said = said;
     program_add(ck, d);
     ck->root = d;
-    uint32_t errors = program_passes(ck, after, full, false, NULL);
-    for (uint32_t i = 0; i < ck->prog_count; i++) {
+    uint32_t errors = program_reach(ck, after);
+    for (uint32_t i = 0; errors == 0 && i < ck->prog_count; i++) {
+        errors = said[ck->prog[i]] == SAID_BEFORE;
+    }
+    if (errors != 0) {
+        return errors;
+    }
+    errors = program_passes(ck, after, full, false, NULL);
+    for (uint32_t i = 0; errors == 0 && i < ck->prog_count; i++) {
         covered[ck->prog[i]] = 1;
     }
+    said_before(ck);
     return errors;
 }
 
 /* Step 1 of the tree's check (run_tree): every definition of the tree a
- * root, resolved and checked in one checker, counted in defs. Returns the
- * errors, each said. */
+ * root, resolved and checked in one checker, counted in defs. In the
+ * tree's check (said) a name of nothing keeps no other definition from
+ * being checked. What uses the one that has it finds no type there, as
+ * with a plain name of nothing. Returns the errors, each said. */
 static uint32_t every_definition(struct checker* ck, char* after, uint32_t* defs) {
     /* Bound: one turn per definition of the unit. */
     for (uint32_t d = 1; d < ck->def_count; d++) {
@@ -406,7 +434,13 @@ static uint32_t every_definition(struct checker* ck, char* after, uint32_t* defs
         }
     }
     uint32_t errors = program_reach(ck, after);
-    return errors != 0 ? errors : check(ck);
+    if (errors != 0 && (ck->said == NULL || ck->errors == 0)) {
+        return errors; /* or the tree was refused whole */
+    }
+    if (errors != 0) {
+        said_before(ck);
+    }
+    return check(ck);
 }
 
 /* During identity lookup diagnostics from an unrelated live edit do not
@@ -476,7 +510,7 @@ int run_find_program(
 }
 
 /* Explicit whole-tree check for a directory or graph revision
- * (docs/source.md 6). Stop at the first step that fails.
+ * (docs/source.md 6), in three steps.
  *
  * 1. Every definition of the tree is a root: each resolves, and each is
  *    checked, a function without type variables or block parameters as
@@ -495,6 +529,13 @@ int run_find_program(
  *    twice) is as wrong in one nothing calls yet. Not the last checks: what
  *    they refuse, a raw fn, is fine until a program reaches it.
  *
+ * Decision: an error holds back the roots that reach it and nothing else,
+ * so one that stays, a name that only a build supplies, hides no error
+ * beside it. The first pass that finds errors in a definition says them,
+ * and later ones stay silent about it (enum said): the checker would name
+ * again what the resolver already has. So another error in the same
+ * definition, or a later pass's in what reaches it, can wait until this one
+ * is gone.
  * Decision: the roots of steps 2 and 3 are checked one at a time, each
  * from check_begin, since those passes read the program from the
  * checker's tables: a program's stacks are counted over what its root
@@ -503,13 +544,11 @@ int run_find_program(
  * N_NAME, lang/resolve.c) and resolves them again as what they became:
  * the same definition, but ref_keep, which only a rendering reads, is not
  * to be relied on after this.
- * Decision: the check ends at the first root of steps 2 and 3 that fails.
- * A function two programs reach would say its error once for each, and no
- * line says which program it was said for.
  * Decision: a function with type variables or block parameters is checked
  * once per use (lang/check.c, check_def), so one that nothing in the tree
  * uses is held to its syntax and to its qualified names alone. No program
  * holds it, and main is not one: step 2 refuses a generic main.
+ * An error of no definition, a full table, ends the check.
  * Step 1 holds the whole tree in the tables of one program (TYPES_MAX,
  * GNODES_MAX, EDGES_MAX), and says E004 when it does not fit: a tree of
  * some 65,536 instances and blocks, where the unit holds 65,535
@@ -518,41 +557,48 @@ int run_find_program(
  * again: 180 microseconds a root with 4,000 definitions no program
  * reaches, 0.7 s for that tree, under the sanitizers. One run for all of
  * them would count their stacks together, which is no program's count.
- * Print one summary for the tree. */
+ * Print one summary for a tree without errors. */
 int run_tree(struct checker* ck, char* after, struct out* out) {
     static uint8_t covered[DEFS_MAX];
     static uint8_t named[DEFS_MAX];
+    static uint8_t said[DEFS_MAX];
     uint32_t       count = ck->def_count;
     uint32_t       defs = 0;
     uint32_t       programs = 0;
-    if (every_definition(ck, after, &defs) != 0) {
+    memset(said, SAID_NOTHING, sizeof said);
+    ck->said = said;
+    bool failed = every_definition(ck, after, &defs) != 0;
+    if (failed && (ck->errors == 0 || said[0] != SAID_NOTHING)) {
         return 1;
     }
+    said_before(ck);
     /* What step 1's resolver marked, read before step 2's check_begin
      * makes the definitions again. */
     for (uint32_t d = 1; d < count; d++) {
         named[d] = ck->defs[d].kind == D_FN && ck->defs[d].named;
     }
     memset(covered, 0, sizeof covered);
-    /* Bound, all three loops: one turn per definition of the unit. */
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind != D_FN || !(named[d] || tok_is(ck, ck->defs[d].tok, "main"))) {
-            continue;
+    /* Bound, both turns and the loop in them: one turn per definition of the unit. */
+    for (int full = 1; full >= 0; full--) {
+        for (uint32_t d = 1; d < count; d++) {
+            bool program =
+                ck->defs[d].kind == D_FN && (named[d] || tok_is(ck, ck->defs[d].tok, "main"));
+            if (full ? !program : ck->defs[d].kind == D_VARIANT || covered[d]) {
+                continue;
+            }
+            uint32_t errors = root_checks(ck, after, d, count, full, covered, said);
+            if (errors == UINT32_MAX) {
+                return 2;
+            }
+            if (said[0] != SAID_NOTHING) {
+                return 1;
+            }
+            failed |= errors != 0;
+            programs += (uint32_t)full;
         }
-        uint32_t errors = root_checks(ck, after, d, count, true, covered);
-        if (errors != 0) {
-            return errors == UINT32_MAX ? 2 : 1;
-        }
-        programs++;
     }
-    for (uint32_t d = 1; d < count; d++) {
-        if (ck->defs[d].kind == D_VARIANT || covered[d]) {
-            continue;
-        }
-        uint32_t errors = root_checks(ck, after, d, count, false, covered);
-        if (errors != 0) {
-            return errors == UINT32_MAX ? 2 : 1;
-        }
+    if (failed) {
+        return 1;
     }
     out_printf(out, "%u definitions, %u programs\n", defs, programs);
     return 0;

@@ -3,6 +3,10 @@ $ check main
 $ check
 = 1
 E008 spare:1 Type expected int, got bool
+E022 lib.holds:2 Shrunk kept under v, by forget
+E022 lib.starts:2 Shrunk kept in a block, which the function it is given to does not see
+E021 lib.stowed:1 RootEscapes kept -> the result of span
+E021 lib.handed:1 RootEscapes kept -> the coroutine's result
 $ check lib.holds
 = 1
 E022 lib.holds:2 Shrunk kept under v, by forget

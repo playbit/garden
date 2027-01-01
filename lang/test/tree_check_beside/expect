@@ -1,0 +1,13 @@
+$ check
+= 1
+E007 lib.start:1 Unresolved made.NUMBER (pending)
+E007 lib.start:1 Unresolved made.PLACE (pending)
+E007 lib.Item:0 Unresolved made.Place (pending)
+E007 lib.both:1 Unresolved made.NUMBER (pending)
+E008 lib.text:1 Type expected int, got str
+E008 lib.each:1 Type expected int, got str
+E008 lib.no_source:1 Type sourceof takes the name of a function or type
+E022 lib.holds:2 Shrunk kept under v, by forget
+E022 b.main:2 Shrunk left under v
+$ fmt
+= 0

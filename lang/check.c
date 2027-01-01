@@ -63,6 +63,14 @@ static void check_line(
     struct out* err = ck->u->err;
     char        name[DEF_STR_MAX];
     ck->errors++;
+    if (ck->said != NULL) {
+        uint32_t of = def_inst_of(ck, ck->def); /* an instance's errors are its generic type's */
+        uint8_t* said = &ck->said[of != 0 ? of : ck->def];
+        if (*said == SAID_BEFORE) {
+            return;
+        }
+        *said = SAID_NOW;
+    }
     out_printf(
         err,
         "E%03d %s:%u %s ",
@@ -88,6 +96,16 @@ void check_error(struct checker* ck, int code, const char* kind, const char* fmt
     va_start(ap, fmt);
     check_line(ck, code, kind, "", fmt, ap);
     va_end(ap);
+}
+
+void said_elsewhere(struct checker* ck) {
+    if (ck->said != NULL && ck->said[ck->def] == SAID_NOTHING) {
+        ck->said[ck->def] = SAID_ELSEWHERE;
+    }
+}
+
+bool said_unsure(const struct checker* ck) {
+    return ck->said != NULL && ck->said[ck->def] != SAID_NOTHING;
 }
 
 void check_unresolved(struct checker* ck, bool pending, const char* fmt, ...) {
@@ -974,6 +992,9 @@ void check_instance(struct checker* ck, uint32_t g) {
 done:
     ck->frame_count = 0;
     scope_pop(ck, 1);
+    if (ck->said != NULL && ck->said[d] == SAID_NOW) {
+        ck->said[d] = SAID_BEFORE; /* one use says what is wrong, not each of hundreds */
+    }
     ck->inst = 0;
     ck->gnode = 0;
 }
@@ -1165,6 +1186,7 @@ uint32_t program_requirements(const struct checker* ck, uint32_t* out, uint32_t 
 }
 
 uint32_t check_begin(struct checker* ck, struct unit* u) {
+    ck->said = NULL;
     return begin(ck, u, 0);
 }
 

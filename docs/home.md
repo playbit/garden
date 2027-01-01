@@ -2200,9 +2200,9 @@ computer that has the project. Home keeps only what is on screen.
   shown. An edit since then asks again.
 - **Changes that need no answer** are already in the result.
 - **What Source could not check** is a question too. It has the compiler's
-  message, which is not always all: a missing name stops the check before it
-  finds other errors. **Keep Result** takes exactly the files that the result
-  has then, and a later save asks again. When a version cannot even be read as G, no
+  errors, also those beside a name that is missing. Only the definitions they
+  name, and what uses those, can have more. **Keep Result** takes exactly the
+  files that the result has then, and a later save asks again. When a version cannot even be read as G, no
   definitions can be compared. The review then goes file by file and says so.
 - **The result** is a branch. Its files open, run and save like those of
   any other version. A save there is judged again by itself.
@@ -2558,9 +2558,8 @@ directory from Git keeps those.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
 file. **Run** without a program's name checks every program, and the first one
-needs it. Each review of this tree says so too, and the person keeps the
-result with that error. Until Source can check the rest of such a tree, an
-error that the review did not name can go along. The Text Editor holds
+needs it. Each review of this tree says so too, beside any other error, and
+the person keeps the result with it. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
 The versions that a project shows at once share room for 16,384 files and
 folders, which is four of this tree today and three once it has more than

@@ -1060,7 +1060,8 @@ static int has_zero(struct checker* ck, uint32_t t, uint32_t depth, int global) 
         case TY_VEC:
         case TY_SLICE:   /* sixteen zero bytes, the empty slice (lang.md 3, "Slices") */
         case TY_OBJ:
-        case TY_PROG:    return 1;
+        case TY_PROG:
+        case TY_ERR:     return 1; /* a field's type that already failed, said there */
         case TY_PROGRAM: return 0;
         case TY_FIX:
         case TY_PACKED:  return has_zero(ck, ty->a, depth + 1, global);
@@ -1087,7 +1088,7 @@ static int has_zero(struct checker* ck, uint32_t t, uint32_t depth, int global) 
 }
 
 int type_has_zero(struct checker* ck, uint32_t t) {
-    return t != TY_ERR && has_zero(ck, t, 0, 0);
+    return has_zero(ck, t, 0, 0);
 }
 
 int global_has_zero(struct checker* ck, uint32_t t) {
