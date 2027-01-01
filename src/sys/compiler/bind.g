@@ -41,7 +41,7 @@ type Argument = rec
 type Bindings = rec
   table cap Memory,
   slots view Symbol in table,
-  owners opt view u32,
+  owners opt ref buffer u32,
   edges buffer Edge
 
 fn create count int -> Bindings = {
@@ -67,9 +67,28 @@ fn slot b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str
   panic "full source name table"
 }
 
+-- From a source directory, a name is missing once the file of its
+-- namespace has been declared. Until then that namespace is wanted.
+-- After one name is unknown the rest of a walk is a guess. It can read a
+-- file too early but not refuse one.
 fn lookup b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, name str -> Symbol = {
   let i = slot b s input name
-  b.slots[i]
+  let sym = b.slots[i]
+  if s.found.len == 0 then return sym
+  var space = s.recent
+  if sym.owner != 0 then space = s.definitions[int sym.owner - 1].ns else {
+    let data = input.source
+    let prefix = name[0..snapshot.above name]
+    let ns = s.spaces[space]
+    let n = if ns.end == 0 then 0 else ns.end - ns.start - 1
+    if space == 0 || n != prefix.len || !lex.same data[ns.start..ns.start + n] prefix then space = snapshot.consult s data prefix
+    if space == 0 then return sym
+    s.recent = space
+  }
+  let flags = s.spaces[space].flags
+  if flags & (snapshot.WAITING | snapshot.REFUSED) == 0 then return sym
+  if flags & snapshot.WAITING != 0 || s.need == 0 then snapshot.want s space snapshot.READ
+  Symbol { }
 }
 
 -- Nullary system calls with an integer representation. monotime
@@ -196,8 +215,8 @@ fn connected b ref Bindings, s ref snapshot.Snapshot, reverse bool -> bool = {
   queue.len == s.definitions.len
 }
 
-fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser, collision (fn int, str, bool -> bool) -> str = {
-  for i in 0..s.definitions.len {
+fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser, first int, collision (fn int, str, bool -> bool) -> str = {
+  for i in first..s.definitions.len {
     let d = s.definitions[i]
     let root = p.nodes[int d.node]
     if root.kind != parse.Type then continue
@@ -234,12 +253,12 @@ fn variants b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p re
 fn read b ref Bindings, s ref snapshot.Snapshot, input ref parse.Input, p ref parse.Parser -> str = {
   let names_error = identities b s input p
   if names_error.len > 0 then return names_error
-  for i in 2..s.spaces.len {
+  for i in 2..s.space_count {
     let ns = s.spaces[i]
     if (lookup b s input input.source[ns.start..ns.end - 1]).owner != 0 then return "namespace collides with declaration"
   }
   let edge_error = edges b s input
   if edge_error.len > 0 then return edge_error
   if !connected b s false || !connected b s true then return "disconnected source group"
-  variants b s input p { _ _ _ => false }
+  variants b s input p 0 { _ _ _ => false }
 }

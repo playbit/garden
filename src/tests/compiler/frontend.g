@@ -4,7 +4,7 @@ fn check_unit data str, tx wchan arr byte = {
   var status = 2
   if data.len >= 6 && int (load u32 data 2) <= data.len - 6 then {
     let end = 6 + int (load u32 data 2)
-    var s = compiler.snapshot.create ()
+    var s = compiler.snapshot.create 1024 0
     s.standalone = data[0] != 0
     var u = compiler.lex.Unit { }
     var p = parse.Parser { }

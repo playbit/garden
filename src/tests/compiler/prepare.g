@@ -18,7 +18,7 @@ fn answer data str, tx wchan arr byte = {
   let end = first + int (load u32 data base)
   var errors = buffer byte
   let started = monotime ()
-  let ok = prepare.directory data[first..end] data[5..base] errors { tree =>
+  let ok = prepare.directory data[first..end] data[5..base] errors { tree refs =>
     let opened = monotime ()
     var pos = end
     var total = 0
@@ -27,7 +27,7 @@ fn answer data str, tx wchan arr byte = {
       let root = data[pos + 4..pos + 4 + n]
       pos = pos + 4 + n
       var why = buffer byte
-      let size = prepare.closure tree root why
+      let size = prepare.closure tree refs root why
       total = total + size
       if size == 0 then put (clone tx) 1 why[0..why.len] else {
         let records = try memcreate ((size + 4095) / 4096 * 4096)
@@ -36,6 +36,7 @@ fn answer data str, tx wchan arr byte = {
         put (clone tx) 0 dst[0..(if hashes then 32 else size)]
       }
     }
+    print "counts listed " tree.counts.listed " files " tree.counts.files " bytes " tree.counts.bytes " tokens " tree.unit.tokens.len " nodes " tree.parser.nodes.len " definitions " tree.nodes.len " walks " tree.counts.tries " retries " tree.counts.retries "\n"
     print "prepare us open " (int ((opened - started) / 1us)) " roots " (int ((monotime () - opened) / 1us)) " bytes " total "\n"
   }
   if !ok then put tx 2 errors[0..errors.len]

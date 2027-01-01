@@ -182,20 +182,23 @@ fn build input str, op u32, tx wchan arr byte = {
 -- Return offsets into the original records. The host checks the views
 -- and the lexical boundaries of each definition independently.
 fn inspect input str, op u32, tx wchan arr byte = {
-  use sys.compiler sys.compiler.instance sys.compiler.bind sys.compiler.reach
-  var s = compiler.snapshot.create ()
-  let data = input[32..input.len]
+  use sys.compiler sys.compiler.instance sys.compiler.bind sys.compiler.reach sys.compiler.parse
+  var s = compiler.snapshot.create 1024 0
+  var records = buffer byte
+  parse.put records input[32..input.len]
+  let data = records[0..records.len]
   var header = arr 4 byte
   var u = compiler.lex.Unit { }
-  var parser = compiler.parse.Parser { }
+  var parser = parse.Parser { }
   var errors = buffer byte
   let count = compiler.guest.read s data input[0..32] "" u parser errors
   if count == 0 then {
     sendbytes (clone tx) errors[0..errors.len]
     return
   }
-  var scope = compiler.resolve.create u.tokens.len
-  var tree = compiler.types.Source { input = compiler.parse.Input { data, u.tokens[0..u.tokens.len] }, nodes = parser.nodes[0..parser.nodes.len], refs = scope.refs[0..2 * u.tokens.len] }
+  let refs = compiler.resolve.create u.tokens.len
+  var scope = compiler.resolve.Scope { refs = refs.words, half = refs.half }
+  var tree = compiler.types.Source { input = parse.Input { data, u.tokens[0..u.tokens.len] }, nodes = parser.nodes[0..parser.nodes.len], refs = scope.refs[0..2 * u.tokens.len] }
   var bindings = bind.create count
   var issue = bind.read bindings s tree.input parser
   var args = buffer bind.Argument
@@ -353,7 +356,7 @@ fn nodes p ref sys.compiler.parse.Parser, out view byte, start int = {
 }
 
 fn syntax data str, tx wchan arr byte = {
-  use sys.compiler.render sys.compiler.parse sys.compiler.lex
+  use sys.compiler.parse sys.compiler.render sys.compiler.lex
   var u = lex.Unit { }
   let why = lex.scan u data
   var header = arr 4 byte
@@ -364,7 +367,9 @@ fn syntax data str, tx wchan arr byte = {
     return
   }
   var p = parse.Parser { }
-  var input = parse.Input { data, u.tokens[0..u.tokens.len] }
+  var text = buffer byte
+  parse.put text data
+  var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
   var errors = buffer byte
   parse.file p input "" (Some (ref errors))
   if errors.len != 0 then {

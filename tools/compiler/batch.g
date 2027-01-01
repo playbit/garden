@@ -95,27 +95,52 @@ fn prepare trees rchan Tree, names rchan Name, reply wchan Prepared = {
   let source = try recv trees
   let input = map slice byte source.input
   var errors = buffer byte
-  let started = monotime ()
-  let ok = compiler.prepare.directory input[source.base..source.length] input[0..source.base] errors { tree =>
-    let opened = monotime ()
-    var total = 0
-    for name in names {
-      var why = buffer byte
-      let size = compiler.prepare.closure tree name.bytes[0..name.size] why
-      if size == 0 then {
-        let answer = refuse name.id why[0..why.len]
-        try send reply Prepared { true, name.id, answer.size, clone answer.output }
-        continue
+  var held = Name { }
+  var refused = false
+  var careful = false
+  var again = true
+  while again {
+    again = false
+    let started = monotime ()
+    let ok = compiler.prepare.directory input[source.base..source.length] input[0..source.base] errors { tree refs =>
+      tree.careful = careful
+      let opened = monotime ()
+      var total = 0
+      var tried = 0
+      loop {
+        if held.size == 0 then { if let name = recv names then held = name else break }
+        var why = buffer byte
+        let size = compiler.prepare.closure tree refs held.bytes[0..held.size] why
+        -- Programs share what was read. One that finds no room left starts
+        -- a tree of its own, and then one that reads nothing on a guess.
+        if size == 0 && tree.full && !(careful && tried == 0) then {
+          careful = tried == 0
+          again = true
+          break
+        }
+        careful = false
+        tree.careful = false
+        let id = held.id
+        held.size = 0
+        tried = tried + 1
+        if size == 0 then {
+          let answer = refuse id why[0..why.len]
+          try send reply Prepared { true, id, answer.size, clone answer.output }
+          continue
+        }
+        var output = try memcreate (pages size)
+        let bytes = try map output
+        compiler.prepare.write tree bytes[0..size]
+        total = total + size
+        try send reply Prepared { false, id, size, clone output }
       }
-      var output = try memcreate (pages size)
-      let bytes = try map output
-      compiler.prepare.write tree bytes[0..size]
-      total = total + size
-      try send reply Prepared { false, name.id, size, clone output }
+      print "source us list " (int ((opened - started) / 1us)) " prepare and wait " (int ((monotime () - opened) / 1us)) " bytes " total "\n"
+      let c = tree.counts
+      print "source listed " c.listed " files " c.files " bytes " c.bytes " tokens " tree.unit.tokens.len " nodes " tree.parser.nodes.len " definitions " tree.nodes.len " walks " c.tries " retries " c.retries "\n"
     }
-    print "source us read " (int ((opened - started) / 1us)) " prepare and wait " (int ((monotime () - opened) / 1us)) " bytes " total "\n"
+    refused = !ok
   }
-  if ok then return
+  if !refused then return
   for name in names {
     let answer = refuse name.id errors[0..errors.len]
     try send reply Prepared { true, name.id, answer.size, clone answer.output }

@@ -28,7 +28,9 @@ fn inspect source str, out ref buffer byte, run (fn ref snapshot.Snapshot, ref p
   var u = lex.Unit { }
   let issue = lex.scan u source
   if issue.len != 0 then return limit out issue
-  var input = parse.Input { source, u.tokens[0..u.tokens.len] }
+  var text = buffer byte
+  parse.put text source
+  var input = parse.Input { text[0..text.len], u.tokens[0..u.tokens.len] }
   var p = parse.Parser { }
   parse.file p input "file.g" (Some (ref out))
   if p.fault != parse.OK || out.len != 0 then return 1
@@ -79,7 +81,8 @@ fn check s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, out
   var b = bind.create (s.definitions.len + 1)
   let problem = unit.declarations b s p input out
   if problem.len != 0 then return limit out problem
-  var scope = resolve.create input.tokens.len
+  let refs = resolve.create input.tokens.len
+  var scope = resolve.Scope { refs = refs.words, half = refs.half }
   var tree = types.Source { input = parse.Input { input.source, input.tokens }, nodes = p.nodes[0..p.nodes.len], refs = scope.refs[0..2 * input.tokens.len] }
   var imports = buffer unit.Import
   var issues = buffer unit.Issue
