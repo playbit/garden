@@ -568,7 +568,7 @@ def ends(d, t):
     more = t.next("Evening")
     more.event(type="system", subtype="init", tools=["mcp__garden__garden_thread_read"])
     more("thread_files")
-    late = subprocess.run([BUILD / "garden", *evening.server["args"]], cwd=ROOT, text=True, stdin=subprocess.DEVNULL, capture_output=True,
+    late = subprocess.run([BUILD / "garden", *evening.server["args"]], cwd=tests.ROOT, text=True, stdin=subprocess.DEVNULL, capture_output=True,
                           env=dict(os.environ, GARDEN_PROFILE=str(d.profile)), timeout=30)
     assert late.returncode and "no such turn. It is over" in late.stderr, late
     # Garden's own conversations are open to an agent of one of them, and what
@@ -579,7 +579,7 @@ def ends(d, t):
         other = agents.Agent(d, more.thread, {"args": ["mcp", "graph", f"turn={path}", "-n", d.name]})
         other("thread_read", thread=thread)
         other.end()
-        assert ("read " in path.read_text()) == read, path.read_text()
+        assert ("\nread " in path.read_text()) == read, path.read_text()
     more.event(type="system", subtype="init", tools=["mcp__garden__garden_thread_read", "Bash"])
     more.gone()
     t.noted("Evening", "gave it tools that no conversation about a project has: Bash")
