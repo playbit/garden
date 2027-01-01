@@ -148,14 +148,13 @@ def desktop(profile, shots, where=None):
         harness = where / "claude"
         harness.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{Path(__file__).resolve()}' --stand-in '{where}' \"$@\"\n")
         harness.chmod(0o755)
+        d.env = dict(GARDEN_AGENT_HARNESS=str(harness))
     return d
 
 
 def boot(d, *extra):
     """Garden with its agent service and the stand-in, or without either."""
-    env = dict(GARDEN_AGENT_HARNESS=str(d.where / "claude")) if d.where else {}
     options = [o for o in project.OPTIONS if not (d.where and o == "service=0")]
-    os.environ.update(env)  # every part's service finds its own before the next boots
     d("boot", *options, project.MEMORY, *extra)
     d.see('"Your first drawing"', 60)
     d.outline("File Systems", "Weather")
@@ -525,6 +524,18 @@ def ends(d, t):
     more = t.next("Evening")
     more.event(type="system", subtype="init", tools=["mcp__garden__garden_thread_read"])
     more("thread_files")
+    late = subprocess.run([BUILD / "garden", *evening.server["args"]], cwd=ROOT, text=True, stdin=subprocess.DEVNULL, capture_output=True,
+                          env=dict(os.environ, GARDEN_PROFILE=str(d.profile)), timeout=30)
+    assert late.returncode and "no such turn. It is over" in late.stderr, late
+    # Garden's own conversations are open to an agent of one of them, and what
+    # it reads of another is no reading of its own.
+    path = d.where / "turn"
+    path.write_text(f"thread {more.thread}\nmessages 0\nauthor Claude\n")
+    for thread, read in (morning.thread, False), (more.thread, True):
+        other = agents.Agent(d, more.thread, {"args": ["mcp", "graph", f"turn={path}", "-n", d.name]})
+        other("thread_read", thread=thread)
+        other.end()
+        assert ("read " in path.read_text()) == read, path.read_text()
     more.event(type="system", subtype="init", tools=["mcp__garden__garden_thread_read", "Bash"])
     more.gone()
     t.noted("Evening", "gave it tools that no conversation about a project has: Bash")
@@ -581,7 +592,6 @@ def exercise(tmp, shots, parts, keep):
         runs = []
         for part, copy in copies.items():
             runs.append(pool.submit(one, part, copy, shots, tmp / ("h" + part.__name__)))
-            time.sleep(2)  # each boot reads its stand-in from this process's environment
         for run in runs:
             run.result()
 

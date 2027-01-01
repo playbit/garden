@@ -493,7 +493,8 @@ final class AgentService {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: state)) ?? []).filter { $0.hasSuffix(".turn") }
         if names.isEmpty { return }
         for t in list where runs[t.number] == nil && names.contains(where: { $0.hasPrefix("thread-\(t.number)-") }) {
-            guard let turn = Turn.open(file(t.number) + ".turn") else { continue } // another store's, or nothing to read yet
+            let own = (file(t.number) as NSString).lastPathComponent + "-"
+            guard let name = names.first(where: { $0.hasPrefix(own) }), let turn = Turn.open(state + "/" + name) else { continue } // another store's, or nothing to read yet
             left[t.number] = turn
         }
         for (n, turn) in left {
@@ -561,7 +562,7 @@ final class AgentService {
             sessionFlag = ["--session-id", newId!]
         }
         let project = t.ref.isEmpty
-        let turn = try Turn.make(file(n) + ".turn", thread: n, messages: t.messages, author: agentName)
+        let turn = try Turn.make(file(n), thread: n, messages: t.messages, author: agentName)
         var server: [String: Any] = ["command": bundle + "/Contents/MacOS/garden",
                                      "args": ["mcp"] + (project ? ["project", "thread=\(n)"] : ["graph"]) + ["turn=" + turn.path, "-n", instance.name]]
         if let p = profile { server["env"] = ["GARDEN_PROFILE": p] }
