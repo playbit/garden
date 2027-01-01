@@ -1,7 +1,7 @@
+-- run: peer closed true
 -- run: order 3 7 8 4 1 5 6 10 2 9
 -- run: canceled 11 12
 -- run: grants released
--- run: peer closed true
 -- run: release order: ok
 -- What a dropped owner holds goes depth first: the newest message of a queue
 -- first, a message's fields in order, all that one holds before the next,
@@ -147,18 +147,20 @@ type Hidden = rec unread rchan wchan int
 fn peer = {
   let out, unread = channel wchan int 1
   let done, report = channel bool 2
-  let _ = try spawn cell lender out done
+  let lent = try spawn cell lender out done
   assert try recv report
   let tx, rx = channel Hidden 17
   try send tx Hidden { unread }
   drop rx
-  print "peer closed " (try recv report) "\n"
+  let closed = try recv report
+  assert (try await lent) == 0
+  print "peer closed " closed "\n"
 }
 
 fn main = {
+  peer ()
   order ()
   canceled ()
   grants ()
-  peer ()
   print "release order: ok\n"
 }
