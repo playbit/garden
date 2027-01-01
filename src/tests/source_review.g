@@ -38,9 +38,10 @@ fn one key arr 32 byte -> sys.review.Picks = {
   out
 }
 
-fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = {
+fn ask state ref sys.gateway.State, picks sys.review.Picks -> int = send state (sys.review.request picks)
+
+fn send state ref sys.gateway.State, body str -> int = {
   use sys.review sys.gateway.service
-  let body = review.request picks
   let digest = sha256 body
   var out = sys.gateway.Output { }
   let began = monotime ()
@@ -464,13 +465,102 @@ fn every state ref sys.gateway.State = {
   print "review: showed every kind of item\n"
 }
 
+-- One file of a project whose G is in src. Only that is compared by
+-- definition, and every name is the file's own in the project.
+fn nested side int, out ref buffer byte, path str = {
+  use sys.review
+  let ours = side == review.TARGET
+  let theirs = side == review.SOURCE
+  if review.same path "src/app.g" then review.add out path (if theirs then "-- Ben's\n\nconst ICON str = blob \"./app/icon.png\"\n\nfn main = exit (ICON.len + w.read ())\n" else "-- Shared\n\nconst ICON str = blob \"./app/icon.png\"\n\nfn main = exit (ICON.len + w.read ())\n")
+  if review.same path "src/w.g" then review.add out path (if ours then "fn read -> int = 2\n" else if theirs then "fn read -> int = 3\n" else "fn read -> int = 1\n")
+  if review.same path "src/bindings" then review.add out path "G1\n"
+  if review.same path "src/app/icon.png" then review.add out path (if theirs then "Ben's icon" else "icon")
+  if review.same path "docs/notes.md" then review.add out path (if ours then "Anna's notes" else "notes")
+  if review.same path "bindings" || review.same path "lang/broken.g" then review.add out path (if ours then "fn (" else "fn ((")
+}
+
+-- A tree that is laid out as Garden's is. The G beside src is not compiled.
+fn folders state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  trim review.decisions
+  for c in "src/" { push review.top c }
+  for side in 0..3 {
+    var set = buffer byte
+    nested side (ref set) "bindings"
+    nested side (ref set) "docs/notes.md"
+    nested side (ref set) "lang/broken.g"
+    nested side (ref set) "src/app.g"
+    nested side (ref set) "src/app/icon.png"
+    nested side (ref set) "src/bindings"
+    nested side (ref set) "src/w.g"
+    review.give side set
+  }
+  assert ask state (none ()) == 0 && review.outcome == review.Planned && review.open () == 1
+  has (item review.Conflict "w.read") review.SOURCE "fn read -> int = 3"
+  item review.FromSource "src/app/icon.png"
+  item review.FromTarget "docs/notes.md"
+  item review.FromTarget "lang/broken.g"
+  item review.FromTarget "bindings"
+  assert (item review.FromSource "src/app.g").header
+  file "src/app.g" "-- Ben's\n\nconst ICON str = blob \"./app/icon.png\"\n\nfn main = exit (ICON.len + w.read ())\n"
+  file "src/app/icon.png" "Ben's icon"
+  file "docs/notes.md" "Anna's notes"
+  file "lang/broken.g" "fn ("
+  file "src/w.g" "fn read -> int = 2\n"
+  var plan = buffer byte
+  review.put (ref plan) review.planned
+  review.give review.CANDIDATE plan
+  assert ask state (none ()) == 0 && review.outcome == review.Compared
+  review.decide (item review.Conflict "w.read") review.Target
+  assert review.ready ()
+  trim review.decisions
+  print "review: compared a tree whose G is in a folder\n"
+  moved state
+}
+
+-- A result whose G left that folder. What Source says is then about its own
+-- plan, whose unresolved name is no reason for comparing whole files.
+fn moved state ref sys.gateway.State = {
+  use sys.review
+  review.reset ()
+  for c in "src/" { push review.top c }
+  for side in 0..4 {
+    let out = side == review.CANDIDATE
+    var set = buffer byte
+    review.add (ref set) (if out then "app.g" else "src/app.g") (if side == review.SOURCE then "fn main = exit platform.B\n" else "fn main = exit platform.A\n")
+    review.add (ref set) (if out then "bindings" else "src/bindings") "G1\n"
+    review.give side set
+  }
+  assert ask state (none ()) == 1 && review.outcome == review.Files && review.said.len == 0
+  let _ = item review.Unread ""
+  print "review: gave no reason of Source's for a result whose G moved\n"
+}
+
+-- A file can go without its bytes only if the base has one by its path.
+fn shared state ref sys.gateway.State = {
+  use sys.review
+  revisions ()
+  weather review.SOURCE (text "fn read -> int = 10\n\n" "const SCALE int = 1\n\nconst POLL int = 60\n\n" "fn display  -> int = read () * SCALE -- shown\n")
+  var body = buffer byte
+  review.put (ref body) (review.request (none ()))
+  assert send state body == 0
+  var changed = 0
+  for i in 24..body.len - 17 {
+    if load u32 body (i + 4) != review.ABSENT || !review.same body[i + 8..i + 17] "weather.g" then continue
+    body[i + 8] = 120
+    changed = changed + 1
+  }
+  assert changed == 1 && send state body < 0
+  print "review: refused a file that the base does not have\n"
+}
+
 -- Add the rest of that project to one of the three revisions.
 fn crowd side int = {
   use sys.review
-  let old = review.sets[side]
-  let f = try review.find review.revisions[old.start..old.end] "weather.g"
+  let old = review.entries[review.seek side "weather.g"].bytes
   var body = buffer byte
-  review.put (ref body) review.revisions[old.start + f.bytes.start..old.start + f.bytes.end]
+  review.put (ref body) review.revisions[old.start..old.end]
   review.put (ref body) "\nfn unit -> int = 1\n"
   if side == review.BASE then review.put (ref body) "\nfn wind -> int = 4\n"
   var set = buffer byte
@@ -581,6 +671,8 @@ fn main boots rchan sys.gateway.Boot = {
       meanings (ref state)
       destinations (ref state)
       every (ref state)
+      folders (ref state)
+      shared (ref state)
       large (ref state)
       chains (ref state)
       unasked (ref state)

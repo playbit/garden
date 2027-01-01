@@ -23,9 +23,6 @@ global checked buffer 80 byte
 
 global main buffer 80 byte
 
--- The candidate's files with their icons, as a build takes them.
-global whole buffer byte
-
 -- The comparison in sys.review, and which of them checked has settled.
 global loaded int
 
@@ -71,12 +68,11 @@ fn hex out ref buffer byte, id arr 32 byte = {
 -- Say which input stopped the review.
 fn stop what str, status std.fs.Status -> std.fs.Status = { project.refuse what status }
 
-fn showing root ref std.fs.Root, file int -> std.fs.Status, std.fs.Revision = {
-  let status, grant = std.fs.branch root file
-  if status != std.fs.Ok then return status, buffer 80 byte
-  var s = try grant
-  let read, bytes = std.fs.revision s
-  return read, bytes
+-- The revision that a branch shows, by its entry. It opens no view of it,
+-- which for a large project can be one too many.
+fn showing c ref std.fs.Session, file int -> std.fs.Status, std.fs.Revision = {
+  let status, bytes = std.fs.selected c file
+  return status, bytes
 }
 
 -- One folder of the catalogue holds a review, so its name is one word.
@@ -163,7 +159,7 @@ fn pinned bytes str -> buffer byte = {
 }
 
 -- What pin saved, as the filesystem reduced it.
-fn reduced c ref std.fs.Session, root ref std.fs.Root, bytes str -> std.fs.Status, buffer 80 byte = {
+fn reduced c ref std.fs.Session, bytes str -> std.fs.Status, buffer 80 byte = {
   use std.fs
   if bytes.len <= 32 then {
     var one = buffer 80 byte
@@ -173,7 +169,7 @@ fn reduced c ref std.fs.Session, root ref std.fs.Root, bytes str -> std.fs.Statu
   let entry = fs.open c (pinned bytes) fs.READ (fs.any ())
   if entry.status != fs.Ok then return entry.status, buffer 80 byte
   let _ = fs.close c entry.file 0 { }
-  return showing root entry.info.file
+  return showing c entry.info.file
 }
 
 -- Whether a revision has every save of another.
@@ -182,40 +178,57 @@ fn has c ref std.fs.Session, all str, part str -> std.fs.Status, bool = {
   return status, same both part
 }
 
+-- Sets that were replaced leave their bytes behind. Past this, view reads all
+-- of its sets again.
+const ROOM int = 2 * project.BYTES
+
+-- The shared revision that top was read from.
+global rooted Hash
+
 -- Give sys.review a target, a source and what they share, and checked too
 -- when judging. Everything is read here, so an input that is missing or has
 -- two versions of a file stops a review before the candidate changes. In a
 -- join after the first, mine, the candidate is what takes something in.
--- Every join is judged against the candidate that the first one read.
+-- A set that is this revision already is not read again.
 fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine bool, judging bool -> std.fs.Status = {
   use std.fs
-  let joins = judging && loaded > 0 && sets[CANDIDATE].present
-  if !joins then reset ()
+  forget ()
+  comparison = 0
+  let later = judging && loaded > 0
+  if revisions.len > ROOM then {
+    for side in 0..4 { drop side }
+    trim entries
+    trim revisions
+  }
+  if !judging then drop CANDIDATE
   let known, base = fs.common c target source
   if known != fs.Ok then return stop "base" known
   if base.len <= 8 then return stop "base" fs.Missing
   for i in 0..4 {
-    if i > SOURCE && (!judging || joins) then break
+    if i > SOURCE && !judging then break
     let side = if i == TARGET && mine then CANDIDATE else if i == SOURCE && !same source (record.bytes record.current.source) then TARGET else i
     let what = if side == BASE then "base" else if side == TARGET then "target" else if side == SOURCE then "source" else "candidate"
     var bytes = buffer byte
     if i == BASE then put (ref bytes) base else if i == TARGET then put (ref bytes) target else if i == SOURCE then put (ref bytes) source else put (ref bytes) checked
+    let name = sha256 bytes
+    if same origins[i] name && (i != BASE || later || same rooted name) then continue
     let pinned = pin c bytes
     if pinned != fs.Ok then return stop what pinned
-    let status, grant = fs.exact root (sha256 bytes)
+    let status, grant = fs.exact root name
     if status != fs.Ok then return stop what status
     var s = try grant
-    var set = buffer byte
     stopped_in = side
-    let read = project.read s false (ref set)
+    if i == BASE && !later then {
+      var folder = project.root s
+      if folder.len > 0 then push folder 47
+      if !same folder top then reset ()
+      trim top
+      for b in folder { push top b }
+      rooted = name
+    }
+    let read = project.read s i
     if read != fs.Ok then return read
-    give i set
-    if i < CANDIDATE then continue
-    var bodies = buffer byte
-    let all = project.read s true (ref bodies)
-    if all != fs.Ok then return all
-    trim whole
-    put (ref whole) bodies
+    origins[i] = name
   }
   fs.Ok
 }
@@ -224,12 +237,12 @@ fn view c ref std.fs.Session, root ref std.fs.Root, target str, source str, mine
 -- candidate has to take in next. The first join makes it from the target
 -- and the source. A later one takes in what the target became. End means
 -- that nothing is left, or that the target already has it all.
-fn wants c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, record.Join = {
+fn wants c ref std.fs.Session -> std.fs.Status, record.Join = {
   use std.fs
   unchecked ()
   let none = record.Join { }
   let source = record.bytes record.current.source
-  let there, now = showing root record.current.target.file
+  let there, now = showing c record.current.target.file
   if there != fs.Ok then return stop "target" there, none
   for b in now { push main b }
   if record.current.candidate.file == 0 then {
@@ -238,7 +251,7 @@ fn wants c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, record.Joi
     if all then return fs.End, none
     return fs.Ok, record.Join { true, record.named now, record.named source }
   }
-  let here, mine = showing root record.current.candidate.file
+  let here, mine = showing c record.current.candidate.file
   if here != fs.Ok then return stop "candidate" here, none
   let one, over = has c now mine
   let two, current = has c mine now
@@ -253,7 +266,7 @@ fn wants c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, record.Joi
 
 -- Whether the candidate has what the last join takes in, which it follows
 -- before the plan is written.
-fn begun c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, bool = {
+fn begun c ref std.fs.Session -> std.fs.Status, bool = {
   use std.fs
   if record.current.candidate.file == 0 then {
     let entry = fs.open c (inside "/candidate") fs.READ (fs.any ())
@@ -261,7 +274,7 @@ fn begun c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status, bool = {
     if entry.status == fs.Ok then { let _ = fs.close c entry.file 0 { } }
     return entry.status, true
   }
-  let status, now = showing root record.current.candidate.file
+  let status, now = showing c record.current.candidate.file
   if status != fs.Ok then return status, false
   return has c now (record.bytes record.joins[record.joins.len - 1].took)
 }
@@ -280,12 +293,12 @@ fn prepare c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   unchecked ()
   var j = record.Join { }
   if record.current.waiting then {
-    let status, there = begun c root
+    let status, there = begun c
     if status != fs.Ok then return stop "candidate" status
     if !there then record.drop_last ()
   }
   if record.current.waiting then j = record.joins[record.joins.len - 1] else {
-    let status, next = wants c root
+    let status, next = wants c
     unchecked ()
     if status != fs.Ok then return status
     if record.joins.len == record.JOINS then return stop "joins" fs.Full
@@ -310,12 +323,12 @@ fn prepare c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
 -- target has everything. Once the record has no room for a join, this takes
 -- the target as the last one did, so that every question can be settled
 -- before a new review goes on. publish then answers Conflict.
-fn look c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+fn look c ref std.fs.Session -> std.fs.Status = {
   use std.fs
   forget ()
   unchecked ()
   if record.current.waiting || record.current.candidate.file == 0 then return stop "candidate" fs.Busy
-  let status, _ = wants c root
+  let status, _ = wants c
   if status == fs.Ok && record.joins.len < record.JOINS then {
     unchecked ()
     return stop "candidate" fs.Busy
@@ -400,12 +413,12 @@ fn retake c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   let read = view c root main (record.bytes record.current.source) false (planning == Merge)
   if read != fs.Ok then return read
   if planning == Merge then {
-    var mine = buffer byte
-    put (ref mine) revisions[sets[CANDIDATE].start..sets[CANDIDATE].end]
-    reset ()
     give BASE plans[0..half]
-    give TARGET mine
     give SOURCE plans[half..plans.len]
+    drop TARGET
+    sets[TARGET] = sets[CANDIDATE]
+    sets[CANDIDATE] = Span { }
+    origins[CANDIDATE] = arr 32 byte
   }
   planning = if planning == Other then This else if planning == This then Merge else Over
   fs.Ok
@@ -427,28 +440,21 @@ fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
   let had = if joining then record.bytes last.had else record.bytes (record.named checked)
   let took = if joining then record.bytes last.took else if chosen == Target then record.bytes (record.named main) else record.bytes record.current.source
   if joining then {
-    let status = follow c root had took
+    let status = follow c had took
     if status != fs.Ok then return status
   }
   let here, mine = fs.branch root record.current.candidate.file
   if here != fs.Ok then return stop "candidate" here
   var start = buffer byte
   if joining then put (ref start) (joined had took) else put (ref start) had
-  let kept, both_sides = reduced c root start
+  let kept, both_sides = reduced c start
   if kept != fs.Ok then return stop "candidate" kept
   let all, untouched = fs.exact root (sha256 both_sides)
   if all != fs.Ok then return stop "candidate" all
-  let one, ours = fs.exact root (sha256 had)
-  if one != fs.Ok then return stop "target" one
-  let two, theirs = fs.exact root (sha256 took)
-  if two != fs.Ok then return stop "source" two
   var work = try mine
   var both = try untouched
-  var target = try ours
-  var source = try theirs
-  var plan = buffer byte
-  put (ref plan) planned
-  let written = project.write work plan both target source
+  give CANDIDATE planned
+  let written = project.write work both root
   stopped_in = CANDIDATE
   unchecked ()
   forget ()
@@ -460,7 +466,7 @@ fn settle c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
 
 -- Make the candidate follow a join. One that is there already was made
 -- before power went.
-fn follow c ref std.fs.Session, root ref std.fs.Root, had str, took str -> std.fs.Status = {
+fn follow c ref std.fs.Session, had str, took str -> std.fs.Status = {
   use std.fs
   if record.current.candidate.file == 0 then {
     var made = project.saved c (inside "/candidate") (fs.any ()) (joined had took)
@@ -472,7 +478,7 @@ fn follow c ref std.fs.Session, root ref std.fs.Root, had str, took str -> std.f
     record.current.candidate = fs.FileRef { made.info.filesystem, made.info.file }
   }
   for _ in 0..4 {
-    let status, now = showing root record.current.candidate.file
+    let status, now = showing c record.current.candidate.file
     if status != fs.Ok then return stop "candidate" status
     let one, ours = has c now had
     let two, theirs = has c now took
@@ -490,10 +496,10 @@ fn follow c ref std.fs.Session, root ref std.fs.Root, had str, took str -> std.f
 -- has something to do. Asking again after a lost answer finds the target
 -- already there.
 -- The target has what these joins would ask about.
-fn publish c ref std.fs.Session, root ref std.fs.Root -> std.fs.Status = {
+fn publish c ref std.fs.Session -> std.fs.Status = {
   use std.fs
   if !judged () then return stop "questions" fs.Invalid
-  let there, now = showing root record.current.target.file
+  let there, now = showing c record.current.target.file
   if there != fs.Ok then return stop "target" there
   var next = buffer byte
   put (ref next) checked

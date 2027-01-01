@@ -65,7 +65,7 @@ type Table = rec
   operand u32,
   written bool,
   recording_body bool,
-  in_callback bool,
+  block u32,
   check_only bool,
   scope u32,
   in_declaration bool,

@@ -216,8 +216,10 @@ struct cell {
     uint32_t output_len;
     uint64_t frame_pending;    /* the frame a FRAME event must name; 0 for none */
     uint64_t frame_pending_ns; /* when it was shown */
-    /* Chronological console chunks through log_past, retained until fresh_state. */
+    /* Chronological console chunks through log_past, retained until the
+     * slot's next start, which moves them (bedrock/cell.c, log_keep). */
     uint64_t             log_past;
+    bool                 log_read; /* read whole since the cell ended */
     struct sys_log_chunk log[SYS_LOG_CHUNKS];
 
     /* Pending sends, active per-handle waits and unposted TAKEN, CLOSED
@@ -356,9 +358,13 @@ struct program_binary {
     uint32_t           object, blocks, assets; /* assets = one plus frozen object, if installed */
     int32_t            asset_error;            /* last per-entry refusal reported by init */
     uint64_t           size, asset_table; /* least bytes of a Memory of its slots, 0 for none */
+    uint32_t           runtime;           /* one plus the frozen artifact the binary names, */
+    uint32_t           runtime_size;      /* and its bytes, or zero for Bedrock's own */
     struct sys_program interface;
 };
-bool     cell_program_read(struct program_binary* p);
+bool cell_program_read(struct program_binary* p, const struct vm_runtime* runtime);
+/* A frozen artifact other than Bedrock's own, checked whole. */
+int64_t  cell_runtime_read(struct cell* c, uint64_t handle, uint64_t size, struct vm_runtime* out);
 int64_t  cell_program_asset_install(struct cell* c, struct program_binary* p, uint64_t handle);
 void     cell_program_load(const char* path);
 uint32_t cell_program_asset_mask(void);

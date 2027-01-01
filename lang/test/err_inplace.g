@@ -1,4 +1,8 @@
 -- expect: E013 call:1 Discarded Both, which no binding holds: bind it first
+-- expect: E013 tried:1 Discarded opt Both, which no binding holds: bind it first
+-- expect: E013 triedsome:1 Discarded opt Both, which no binding holds: bind it first
+-- expect: E013 triedpick:1 Discarded opt Both, which no binding holds: bind it first
+-- expect: E013 triedtext:1 Discarded opt Label, which no binding holds: bind it first
 -- expect: E013 cons:1 Discarded Both, which no binding holds: bind it first
 -- expect: E013 block:1 Discarded Both, which no binding holds: bind it first
 -- expect: E013 own:3 Discarded Both, which no binding holds: bind it first
@@ -13,13 +17,15 @@
 -- expect: E013 looped:1 Discarded rchan int, which no binding holds: bind it first
 -- A value holding a handle where its context does not take it, used in
 -- place, lies in no binding the emitter drops (lang.md 4, "Handles are
--- single-owner"): a part read out of a call's result (call), of a
+-- single-owner"): a part read out of a call's result (call), of an option
+-- that try takes apart (tried, triedsome, triedpick, triedtext), of a
 -- construction (cons) or of a block's value that is its own binding
 -- (block), a choice with a branch that yields its own binding (own) or a
 -- new value (fresh), or one whose storage is not followed (chans), and a
 -- capability mapped or cloned, a channel received or sent on and a task
 -- awaited that no binding holds. A choice of places outside it lends the
 -- place that ran, which keeps and drops its value (lent), and is clean;
+-- so is a part read twice through try on a binding (triedplace);
 -- so are a choice taken (taken) and a match on a call's result, whose arm
 -- takes the handles (matched).
 type Both = rec m cap Memory, n int
@@ -30,6 +36,13 @@ fn mkr -> rchan int = { let _, rx = channel int 1; rx; }
 fn mkw -> wchan int = { let tx, _ = channel int 1; tx; }
 fn seven -> int = 7
 fn call = { print (mk ()).n "\n"; }
+fn mko -> opt Both = Some (mk ())
+fn tried = { print (try mko ()).n "\n"; }
+fn triedsome = { print (try (Some (mk ()))).n "\n"; }
+fn triedpick c bool = { print (try (if c then mko () else None)).n "\n"; }
+type Label = rec m opt cap Memory, s str
+fn triedtext = { print (try (Some (Label { memcreate 4096, "x" }))).s "\n"; }
+fn triedplace = { let o = Some (Label { memcreate 4096, "x" }); print (try o).s " " (try o).s "\n"; }
 fn cons = { print Both { try memcreate 4096, 1 }.n "\n"; }
 fn block = { print { var z = mk (); z; }.n "\n"; }
 fn own = { var o = Some (mk ()); let y = mk (); print (if let h = o then h else y).n "\n"; }

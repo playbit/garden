@@ -208,6 +208,7 @@ struct queue {
 struct program_image {
     struct sys_image_id id;
     uint32_t            memory, size, blocks, assets; /* zero blocks denotes inert content */
+    uint32_t            runtime, runtime_size;        /* zero for Bedrock's own runtime */
     uint32_t            chain;
 };
 

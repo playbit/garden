@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Garden's own tracked tree becomes a project in an installed Garden. Two
 branches change it apart, across an offline restart, and each comes back as a
-directory with the right bytes."""
+directory with the right bytes. Both are reviewed into Main."""
 from importlib import import_module
 import argparse
 import hashlib
@@ -95,6 +95,49 @@ def small(d, scratch):
         d.click("Run")
         d.see('"' + re.escape(quiet) + '"')
     print("Files that no program names did not stop a build", flush=True)
+    shaped(d)
+
+
+def opened(d, project, branch, *names):
+    """Open a file of a branch in the text editor."""
+    d.outline("File Systems", project)
+    d.click(branch)
+    for name in names:
+        d.click(name)
+    d.click("Open")
+
+
+def shaped(d):
+    """G in src is compared by definition, and everything else as files."""
+    d.outline("File Systems", "Shape")
+    d.click("Main")
+    d.click("New Branch...")
+    d.see('"New branch from what is saved here"')
+    d.keys("Reword\n")
+    d.see('"Shape   /   Reword"[\\s\\S]*"docs"')
+    opened(d, "Shape", "Reword", "src", "std", "greeting.g")
+    d.replace('fn hello -> str = "hello"', '"hello"', "howdy", controls=False)
+    opened(d, "Shape", "Reword", "src", "tests", "greeting.txt")
+    d.click("from the first revision")
+    d.keys("new ")
+    d.save()
+    opened(d, "Shape", "Reword", "docs", "notes.md")
+    d.click("No program reads this file.")
+    d.keys("really ")
+    d.save()
+    d.outline("Reword")
+    d.click("Review...")
+    d.see('"Shape   /   Review of Reword"[\\s\\S]*"Nothing here needs an answer[^"]*"', 60)
+    d.shot("shape")
+    tree = d("tree")
+    for name in "std.greeting.hello", "src/tests/greeting.txt", "docs/notes.md":
+        assert f'"{name}"' in tree, name
+    assert tree.count('"Changed in Reword"') == 3, tree
+    d.click("Finish Review")
+    d.see('"Main has this result[^"]*"', 60)
+    opened(d, "Shape", "Main", "src", "std", "greeting.g")
+    d.see('"howdy"|howdy')
+    print("A project with its G in src was reviewed by definition", flush=True)
 
 
 def notes(d, scratch):
@@ -167,9 +210,18 @@ def first(d, source, scratch):
     return re.search(r"revision (\w+)", said)[1]
 
 
+def version(d, name):
+    """Its page, from the project's. In the list on the left a branch's files
+    can be between the two."""
+    d.outline("Weather")
+    d.see('"This project is not shared with anyone."')
+    d.click(name)
+    d.see(f'"Weather   /   {name}"')
+
+
 def branch(d, name):
     """A branch of Main with a conversation that agents answer."""
-    agents.page(d, "Main")
+    version(d, "Main")
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')
     d.keys(name + "\n")
@@ -262,6 +314,36 @@ def layout(d):
     print("A test named the one file that was not in the standard layout", flush=True)
 
 
+def reviewed(d, source, scratch):
+    """Both branches go into Main, one after the other. A build makes
+    sys.platform, which Git does not track, so each result has an error that a
+    person keeps."""
+    def begin(branch, questions, *names):
+        version(d, branch)
+        d.click("Review...")
+        timed("Compared", lambda: d.see(f'"Weather   /   Review of {branch}"[\\s\\S]*"{questions}"', 120))
+        d.shot("review-" + branch)
+        tree = d("tree")
+        for name in names:
+            assert f'"{name}"' in tree, (name, tree)
+
+    def finish():
+        d.see('"E007 [^"]*platform')
+        timed("Kept the result", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
+        timed("Finished", lambda: (d.click("Finish Review"), d.see('"Main has this result[^"]*"', 60)))
+
+    begin("Evening", "One question is open.", SOURCE + ", its comments", ASSET, DOC)
+    assert d("tree").count('"Changed in Evening"') == 3
+    finish()
+    begin("Night", "2 questions are open.", "Changed differently in both", DOC)
+    timed("Took a file from Night", lambda: (d.click("Use Night"), d.see('"One question is open."', 120)))
+    finish()
+    out = scratch / "out"
+    export(d, branch(d, "Morning"), out)
+    expect(source, out, {SOURCE: lambda t: "-- Two.\n" + t + "\n-- One.\n", ASSET: lambda t: t + "\n// One.\n", DOC: lambda t: "Two.\n" + t})
+    print("Main has what two reviews decided, byte for byte", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path)
@@ -278,6 +360,7 @@ def main():
             base = first(d, source, t)
             apart(d, source, t, base)
             layout(d)
+            reviewed(d, source, t)
             small(d, t)
             notes(d, t)
             together(d, t)

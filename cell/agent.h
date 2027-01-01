@@ -45,8 +45,10 @@ struct agent_header {
                       /* SYS_E_INVALID for a piece out of order, INIT_E_TOOBIG, SYS_E_FULL */
 /* A struct agent_start, optionally with zero hash and a source_request
  * (BUILD, LINK, optionally BUILD_PINNED) appended. The gateway links and starts in one turn.
- * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR
- * on failure, then DONE with the cell's index or the negative start error. */
+ * SOURCE_OUT with the linked hash, STARTED on success, optional SOURCE_ERR,
+ * then DONE with the cell's index or the negative start error. SOURCE_ERR
+ * after STARTED says that the program could not be saved whole, and without
+ * STARTED why the start failed. */
 #define AGENT_START       11
 #define AGENT_START_WATCH 64 /* reserve one COMPLETED after STARTED and DONE */
 #define AGENT_FORGET      39 /* runner only: agent_target, relinquish a wait without stopping */

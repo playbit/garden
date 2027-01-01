@@ -114,7 +114,7 @@ fn reply pane ref files.Browser = {
   let d = composer pane
   let active = frame.front () == pane.window
   let p = page pane
-  let focused = active && d.field.id != 0 && ui.focus == d.field.id
+  let focused = active && p.keyed
   ui.box { w = ui.FILL, padx = 14, pady = 10, gap = 7, color = look.colors.chrome } {
     if bound && !views.granted view then ui.para (views.state view) look.colors.quiet else if closed t then ui.para (if data.threads[t].state == data.Landed then "Merged into main. This conversation is closed." else "Discarded branch. This conversation is closed.") look.colors.quiet else {
       ui.box { row = true, w = ui.FILL, across = ui.Center } {
@@ -133,6 +133,7 @@ fn reply pane ref files.Browser = {
             if what == ui.edit.PASTE then clip.sourcepaste gesture
             what != ui.edit.PASTE && clip.publish text
           }
+          look.keepkeyed (ref p.keyed)
         } else ui.box { w = ui.FILL, h = 48, pad = 7, clip = true } {
           ui.para d.text[0..d.field.len] look.colors.text
         }
@@ -277,6 +278,7 @@ type Body = rec state data.LoadState, text buffer 65536 byte
 type Page = rec
   ticket int,
   focus bool,
+  keyed bool,
   parts arr 6 int,
   end int,
   first int,

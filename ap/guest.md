@@ -483,7 +483,9 @@ The field accepts the 23-character Playbit account key or the 136 lowercase
 hex digits of a recovered `GAC1` package. Home masks both forms and sends
 the credential directly to the vault. The AP receives the email and slot.
 
-Only Home and the AP cell receive the account Channel. Home deposits the
+Home also gets a writer for [service streams](protocol.md#service-streams)
+to the hosting service (`std.service.Open`). The AP cell names the service
+and the account. Only Home and the AP cell receive the account Channel. Home deposits the
 account key with the vault and submits a generation and a key slot with
 each attempt. The AP cell offers a confirmed identity after SignedIn and
 keeps it only on confirmation of the same pending generation. Cancel

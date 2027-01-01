@@ -1,0 +1,12 @@
+# Device 0 saw both files on Anna when it closed it, and gave back the large one.
+# The late save of device 1 follows them and can't be opened here. The small file
+# can, but nobody misses it, so it is not offered.
+0 look Main r0
+0 fork Anna r0
+0 save Anna b 2
+0 save Anna a 1
+1 sync 0 0
+0 close Anna
+0 collect
+1 save Anna c 4
+0 sync 1 0

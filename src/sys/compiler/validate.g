@@ -437,32 +437,49 @@ fn signatures t ref types.Table, tree ref types.Source, q ref instance.Queue, fi
   }
 }
 
+-- The one reference that a message about a suspension names, as C does:
+-- the first argument of the call, else the first root held elsewhere,
+-- else the oldest binding. In a block it counts only what the block holds
+-- itself: the call that runs the block suspends too, and checks the rest.
+fn waiting t ref types.Table, item instance.Use -> u32, bool = {
+  let own = u32 (item.stacks & 0xffffffff)
+  let block = u32 (item.stacks >> 32)
+  let outside = if block == 0 then u16 0 else t.loans[int block - 1].receiver
+  var found = u32 0
+  var order = 0
+  var id = item.ordinal
+  while id > block {
+    let loan = t.loans[int id - 1]
+    if loan.shrinking && loan.definition != 0 then {
+      let place = if loan.token == own then int loan.argument else 256 + int t.values[int loan.definition - 1].mark
+      if found == 0 || place <= order then {
+        found = id
+        order = place
+      }
+    }
+    id = loan.live
+  }
+  if found != 0 then return found, true
+  id = item.token
+  while id != 0 {
+    let loan = t.loans[int id - 1]
+    if loan.shrinking && loan.definition != 0 && loan.token != 0 && loan.receiver > outside then found = id
+    id = loan.live
+  }
+  found, false
+}
+
 fn waits t ref types.Table, f instance.Function = {
   for i in int f.first_use - 1..t.uses.len {
     let item = t.uses[i]
     if item.kind == instance.Suspension then {
-      var id = item.token
-      while id != 0 {
+      let id, held = waiting t item
+      if id != 0 then {
         let loan = t.loans[int id - 1]
-        if loan.shrinking && loan.definition != 0 && loan.token != 0 then {
-          t.statement = item.statement
-          t.member = f.member
-          types.detail t 22 "suspended borrow" loan.definition loan.token 0
-          let _ = types.collect t
-        }
-        id = loan.live
-      }
-      id = item.ordinal
-      while id != 0 {
-        let loan = t.loans[int id - 1]
-        if loan.shrinking && loan.definition != 0 then {
-          t.statement = item.statement
-          t.member = f.member
-          let position = if loan.token == u32 item.stacks then u32 loan.argument + 1 else u32 0
-          types.detail t 22 "suspended borrow" loan.definition 0 position
-          let _ = types.collect t
-        }
-        id = loan.live
+        t.statement = item.statement
+        t.member = f.member
+        types.detail t 22 "suspended borrow" loan.definition (if held then 0 else loan.token) (if held && loan.token == u32 (item.stacks & 0xffffffff) then u32 loan.argument + 1 else 0)
+        if !types.collect t then return
       }
     }
     if item.last then break
@@ -479,6 +496,8 @@ fn caller q ref instance.Queue, edge instance.Call, member u32 -> u32 = {
   0
 }
 
+-- Only the coroutines of this program run between its own steps, not
+-- those of a program it starts.
 fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, edges slice instance.Call = {
   var concurrent = false
   for edge in edges {
@@ -491,9 +510,11 @@ fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, e
         t.function = caller q edge t.member
         t.statement = u32 (unit.statement tree.input tree.definitions[index] (int n.token))
         types.detail t 21 "coroutine result" target.definition 0 0
-        let _ = types.collect t
+        if !types.collect t then return
       }
-      concurrent = true
+      let member = types.member tree.definitions n.token
+      let by = caller q edge (u32 member)
+      if if by != 0 then q.functions[int by - 1].live else tree.definitions[member].roles & resolve.LIVE != 0 then concurrent = true
     }
   }
   if concurrent then {
@@ -501,6 +522,7 @@ fn suspensions tree ref types.Source, t ref types.Table, q ref instance.Queue, e
       let f = q.functions[i]
       t.function = u32 i + 1
       if f.live && f.first_use != 0 then waits t f
+      if t.error.len != 0 then return
     }
     t.function = 0
   }

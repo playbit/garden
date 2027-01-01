@@ -130,8 +130,9 @@
  * a bit its host's AT_HWCAP has not, before any instruction of it runs. */
 #define SYS_BINARY_ISA 20
 /* SHA-256 over the runtime target, exports and bytes (tools/cell-runtime.py).
- * A root supplied by init may select another exact build at CELL_SPAWN.
- * Otherwise the embedded version applies. A fork keeps its parent's. */
+ * A root supplied by init may select another exact build at CELL_SPAWN,
+ * and a selected program runs on the one its Image holds. Otherwise the
+ * embedded version applies. A fork keeps its parent's. */
 #define SYS_BINARY_RUNTIME 24
 /* The hashed artifact is packed little-endian. The tag with NUL, the
  * 4-byte ISA word and three 7-byte NUL-terminated names each followed
@@ -1197,17 +1198,23 @@
 /* Managed preparation, init Instance WRITE only. IMAGE takes a = Instance,
  * b = IPA of sys_image_id, c = READ handle to frozen Memory, d = byte length,
  * e = asset handle as for PUBLISH, f = 1 for non-startable content (code
- * equals binary, no assets), 0 for a G program. c..e zero probes for a
- * live binding, returning zero on a miss. Success gives an Image handle.
+ * equals binary, no assets), 0 for a G program linked against Bedrock's
+ * own runtime. Another program supplies the runtime artifact its header
+ * names: f = READ handle to its frozen Memory, d's high half its bytes.
+ * The Image holds it for every start of that program. c..e
+ * zero with f = 0 or 1 probes for a live binding, returning zero on a
+ * miss. Success gives an Image handle.
  * SELECT takes a = Instance, b = IPA of c sys_program_rows, d = IPA of
  * the root sys_program_key, e = f = 0. Row zero is the entry. Each bit
  * names one direct target, including a possible self reference. Return
  * a Program with READ and TRANSFER. An ordinary Channel can carry it
  * with both rights or attenuate it to READ. No DUPLICATE. Neither
  * call consumes input handles. Drop the temporary Images after SELECT. */
-#define SYS_OP_PROGRAM_IMAGE  48
-#define SYS_OP_PROGRAM_SELECT 49
-#define SYS_SELECTION_MAX     64 /* one bit per entry in a direct dependency mask */
+#define SYS_OP_PROGRAM_IMAGE    48
+#define SYS_IMAGE_CONTENT       1
+#define SYS_IMAGE_RUNTIME_SHIFT 32
+#define SYS_OP_PROGRAM_SELECT   49
+#define SYS_SELECTION_MAX       64 /* one bit per entry in a direct dependency mask */
 
 #define SYS_PAUSE  1 /* CELL_PAUSE's c */
 #define SYS_RESUME 2
@@ -1373,8 +1380,8 @@
  * (docs/source.md 6), SEND and RECV, whose records are cell/source.h's,
  * and as its cell the source cell's index. The gateway reads through
  * EOF. The source cell holds the other end as its boot capability.
- * In a verified installation, send also carries a delegable SEND grant
- * for explicit preparation (docs/source-build.md). */
+ * send also carries a delegable SEND grant for explicit preparation, on
+ * a boot without a compiler too (docs/source-build.md). */
 #define SYS_BOOT_SOURCE 16
 /* GPU_CELL, to the compositor on a line that has a GPU's cell too, after
  * its DISPLAY, whose flags say that it comes, its INPUT and its TREE, and
@@ -1438,7 +1445,10 @@
     (1u << 31)                           /* CLIENT to Home: its private clipboard service channel */
 #define SYS_BOOT_CLIENT_VAULT (1u << 30) /* CLIENT to Home: its control Channel to the vault */
 #define SYS_BOOT_CLIENT_LLM   (1u << 28) /* CLIENT to Home: SEND to the llm cell (std.llm.Open) */
-#define SYS_BOOT_CLIENT_PEER  (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
+/* CLIENT to Home: SEND to the AP client, which opens the hosting service
+ * for the signed-in account (std.service.Open). */
+#define SYS_BOOT_CLIENT_SERVICE (1u << 29)
+#define SYS_BOOT_CLIENT_PEER    (1u << 27) /* CLIENT to Home: the peer port, docs/kvts.md */
 /* CLIENT to the Home with the peer port: its compartment of the vault, for the
  * secrets it shares with other Gardens (docs/vault.md) */
 #define SYS_BOOT_CLIENT_PAIRS (1u << 26)
@@ -1479,7 +1489,7 @@
 #define SYS_BOOT_SLOT_TRIAL       2 /* what STAGE writes */
 #define SYS_BOOT_SLOT_MAGIC       SYS_U64(0x544F4C534E445247) /* "GRDNSLOT" little-endian */
 #define SYS_BOOT_SLOT_APPROVED    5 /* what STAGE writes: a selection with init's approval of it */
-#define SYS_BOOT_SLOT_SELECTION   4 /* the same pairs and indexes, from before approvals */
+#define SYS_BOOT_SLOT_SELECTION   4 /* the same without one: a saved program, or an older slot */
 #define SYS_BOOT_SLOT_SOURCE      3 /* source-selected slot, with a checked program list */
 #define SYS_BOOT_SLOT_VERSION     2 /* packaged slot, with a role line */
 #define SYS_BOOT_SLOT_EMPTY       0 /* state: no root */
@@ -1861,9 +1871,12 @@ struct sys_boot_message {
      * INSTANCE uses display. A duplex AGENT, INIT or SOURCE uses gpu_send.
      * A halt-only INIT and AP_SETUP use send for their writers. An offline
      * AGENT has no tag. */
-    struct sys_cap_slot display;  /* DISPLAY */
-    struct sys_cap_slot input;    /* INPUT */
-    struct sys_cap_slot memory;   /* TREE, GPU_RING, BINARY */
+    struct sys_cap_slot display; /* DISPLAY */
+    struct sys_cap_slot input;   /* INPUT */
+    union {
+        struct sys_cap_slot memory;  /* TREE, GPU_RING, BINARY */
+        struct sys_cap_slot service; /* CLIENT_SERVICE: SEND to open conversations */
+    };
     struct sys_cap_slot send;     /* CLIENT */
     struct sys_cap_slot recv;     /* CLIENT reader or OWNER store snapshot */
     struct sys_cap_slot gpu_send; /* GPU_CELL writer, GPU, PEER or OWNER duplex port */
@@ -1899,6 +1912,10 @@ static inline int sys_boot_slots(struct sys_boot_message* m, uint32_t n) {
         }
         if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_LLM && n == 1) {
             m->models.tag = 1;
+            return 1;
+        }
+        if (m->kind == SYS_BOOT_CLIENT && m->flags == SYS_BOOT_CLIENT_SERVICE && n == 1) {
+            m->service.tag = 1;
             return 1;
         }
         if (n != 2) {

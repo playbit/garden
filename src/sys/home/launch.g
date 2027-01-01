@@ -1,5 +1,6 @@
 -- Ordinary launches get only the scene endpoints. The text editor
--- also receives a file grant and handles requests to close its window.
+-- also receives a file grant and the Channel to the model, when Home has
+-- one, and handles requests to close its window.
 type Window = rec
   scene u32,
   space int,
@@ -37,6 +38,9 @@ fn prepare service wchan arr byte, entry arr 32 byte, reply wchan Prepared -> bo
   let status, program = request service entry
   send reply Prepared { status, program }
 }
+
+const NOTREADY str = "This program is not ready on this computer, and this Garden has no compiler."
+const TOOBUSY str = "Home is busy. Try again."
 
 fn note window int, message str = {
   if frame.iscode window then revision.tell (revision.page window) message else finder.note window message
@@ -114,7 +118,7 @@ fn edit window int, view int, root std.fs.Root, target std.fs.FileRef, name str,
     named = free ()
     let tx, rx = channel arr 32 byte 1
     found = Some tx
-    job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, reply = reply })
+    job.task = Some (spawn coro run (Some rx) { root = Some (clone root.tx), view = views.scope view, target = target, name = label, path = own, slot = named, begin = version, models = llm.lend (), reply = reply })
     if !code then checked (arr 32 byte) else if !std.ap.equal check (arr 32 byte) then checked check else if !real.queue real.AskHash (-2) CHECK "main" "" then checked (arr 32 byte)
     note window ""
   } else note window "Windows are unavailable in this Garden."
@@ -182,6 +186,8 @@ fn ready answer opt Prepared = {
     var prepared = value
     if prepared.status != 0 then {
       cancel ()
+      if prepared.status == sys.prepare.NOCOMPILER then return note window NOTREADY
+      if prepared.status == sys.prepare.BUSY then return note window TOOBUSY
       return note window (look.num "Preparation failed. Check the program source. Status " prepared.status)
     }
     if let program = prepared.entry then {
