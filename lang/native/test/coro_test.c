@@ -6,7 +6,7 @@
  *
  *   corotest [FIRST [COUNT [-v]]]
  *
- * Without arguments it runs 200 and compares them with EXPECTED. A change
+ * Without arguments it runs 0 to 200 and compares them with EXPECTED. A change
  * that should keep what programs see keeps every line. To find the program
  * that differs build this
  * with the scheduler from before the change too (-DCORO='"path"') and compare
@@ -39,10 +39,11 @@ void __asan_handle_no_return(void) {}
 static uint64_t seed;
 static bool     quiet, verbose;
 /* Of the programs that run without arguments. The scheduler that searched
- * all tasks and channels gives the same, but for a wake it owed to nobody: a
- * note of room reached a send whose closed channel's slot was in use again.
- * Change this with what programs see. */
-static const uint64_t EXPECTED = 0x09bdec519774dc73;
+ * all tasks and channels gives the same, but for two mistakes: a note of room
+ * woke a send whose closed channel's slot was in use again, and closing a
+ * channel ended a send that Bedrock still held. Change this with what programs
+ * see. */
+static const uint64_t EXPECTED = 0x3619871536c56b7b;
 static uint64_t*      together; /* the digests so far, shared with the children */
 static uint64_t       digest = 1469598103934665603u;
 static uint32_t       lines;
@@ -121,6 +122,10 @@ static struct {
     bool     cell, ended, taken;
 } handles[HANDLES];
 static uint32_t handle_high;
+/* As in bedrock/cap.c: the index freed last is the next one used, and a
+ * table has one generation for all of them. */
+static uint32_t freed[HANDLES], freed_count;
+static uint64_t generation;
 
 static struct owed {
     uint32_t kind;
@@ -143,15 +148,10 @@ static uint32_t at(uint64_t h) {
 }
 
 static uint64_t enter(uint32_t tx, uint32_t rx) {
-    uint32_t i = 1;
-    while (handles[i].used)
-        ++i;
-    CHECK(i < HANDLES);
-    if (i > handle_high)
-        handle_high = i;
-    uint64_t generation = handles[i].generation + 1;
+    uint32_t i = freed_count ? freed[--freed_count] : ++handle_high;
+    CHECK(i < HANDLES && !handles[i].used);
     memset(&handles[i], 0, sizeof handles[i]);
-    handles[i].generation = generation;
+    handles[i].generation = ++generation;
     handles[i].used = true;
     handles[i].tx = tx;
     handles[i].rx = rx;
@@ -222,9 +222,15 @@ static void let_go(uint32_t tx, uint32_t rx) {
 static struct message take(struct pipe* p) {
     struct message m = p->queue[0];
     memmove(p->queue, p->queue + 1, --p->count * sizeof m);
-    if (m.seq)
-        owe(SYS_EVENT_TAKEN, at(m.handle) ? m.handle : 0, m.seq);
-    tell_room((uint32_t)(p - pipes));
+    /* A send is done when its message is in the buffer, or taken if there
+     * is none. */
+    struct message* in = p->depth ? &p->queue[p->depth - 1] : &m;
+    if ((!p->depth || p->count >= p->depth) && in->seq) {
+        owe(SYS_EVENT_TAKEN, at(in->handle) ? in->handle : 0, in->seq);
+        in->seq = 0;
+    }
+    if (p->count == QUEUE - 1 || p->count < p->depth)
+        tell_room((uint32_t)(p - pipes));
     return m;
 }
 
@@ -272,6 +278,8 @@ static uint32_t run_delivery(struct pipe* polled, uint64_t handle, uint32_t poll
         struct pipe* from = NULL;
         for (uint32_t i = 1; i <= pipe_count && !from; ++i) {
             struct pipe* p = &pipes[i];
+            if (p->credit && !p->count)
+                tell_room(i); /* a reader waits */
             if (p->credit && p->count)
                 from = p;
             else if (p->credit && !p->senders) {
@@ -288,7 +296,7 @@ static uint32_t run_delivery(struct pipe* polled, uint64_t handle, uint32_t poll
             --polls;
             ++got;
             post_message(polled, handle);
-        } else if (!from)
+        } else if (!from && owed_first == owed_last)
             break;
     }
     return got;
@@ -435,6 +443,25 @@ static bool step(void) {
     return true;
 }
 
+/* The scheduler knows every send that Bedrock accepted until it reads that
+ * one's event. */
+static void check_pending(void) {
+    uint32_t n = 0;
+    for (uint32_t i = 1; i <= pipe_count; ++i)
+        for (uint32_t k = 0; k < pipes[i].count; ++k)
+            n += pipes[i].queue[k].seq != 0;
+    for (uint32_t i = owed_first; i < owed_last; ++i)
+        n += owed[i].kind != SYS_EVENT_ROOM && owed[i].word && owed[i].word != UINT64_MAX;
+    for (uint32_t i = cq_tail; i != cq_head; ++i) {
+        const struct sys_event* e = &cq[i % SYS_CQ_ENTRIES];
+        uint64_t                word = 0;
+        if (e->kind == SYS_EVENT_TAKEN || e->kind == SYS_EVENT_CLOSED)
+            memcpy(&word, e->payload, sizeof word);
+        n += word != 0;
+    }
+    CHECK(pending.count == n);
+}
+
 static int64_t op_wait(uint64_t until) {
     for (uint32_t i = 0; cq_head == cq_tail; ++i) {
         if (until && now >= (int64_t)until)
@@ -449,6 +476,7 @@ static int64_t op_wait(uint64_t until) {
 }
 
 static void doorbell(void) {
+    check_pending();
     bool refused = false, unsent = false, sent = false;
     while (the_ring.tail != the_ring.head) {
         struct sys_slot* s = &the_ring.slots[the_ring.tail];
@@ -587,6 +615,7 @@ int64_t cell_cap_drop(int64_t h) {
     CHECK(i);
     say("  drop %llx", (unsigned long long)h);
     handles[i].used = false;
+    freed[freed_count++] = i;
     for (uint32_t k = owed_first; k < owed_last; ++k)
         if (owed[k].kind != SYS_EVENT_ENDED && owed[k].endpoint == (uint64_t)h)
             owed[k].endpoint = 0;
@@ -756,6 +785,7 @@ static struct {
 } channel[CHANNELS];
 static int64_t  task[TASKS], cell[CELLS];
 static uint32_t alive, steps, tasks_made;
+static uint32_t local_kind[1 << 16]; /* by the record of a channel within the cell */
 
 static bool open_rx(uint32_t i) {
     return channel[i].rx && channel_of(channel[i].rx, RX);
@@ -791,7 +821,6 @@ static void make(uint32_t i) {
             struct outgoing out = { .n = 1 };
             out.caps[0].handle = (uint64_t)(tx ? ch->tx : ch->rx);
             out.ends[0] = tx ? e.tx : e.rx;
-            CHECK(!cell_cap_drop((int64_t)enter(0, 0))); /* so that handles do not run in step */
             ++*(tx ? &pipes[p].senders : &pipes[p].receivers);
             *(tx ? &pipes[p].sends : &pipes[p].receives) = true;
             CHECK(
@@ -801,6 +830,7 @@ static void make(uint32_t i) {
         }
     } else
         e = app_channel(below(&program, 4));
+    local_kind[index_of(e.tx ? e.tx : e.rx)] = channel[i].kind;
     channel[i].tx = e.tx;
     channel[i].rx = e.rx;
     say("channel %u kind %u wire %u: %d %d",
@@ -845,9 +875,12 @@ static void keep(int64_t h, uint32_t from) {
     for (uint32_t i = 0; i < CHANNELS; ++i)
         if (!channel[i].tx && !channel[i].rx) {
             *(tx ? &channel[i].tx : &channel[i].rx) = h;
-            channel[i].kind = WORD;
             struct channel* ch = channel_of(h, tx ? TX : RX);
-            channel[i].wire = ch && (tx ? ch->tx : ch->rx);
+            int64_t         cap = ch ? tx ? ch->tx : ch->rx : 0;
+            uint32_t        k = at((uint64_t)cap);
+            channel[i].wire = cap;
+            channel[i].kind =
+                cap ? pipes[tx ? handles[k].tx : handles[k].rx].kind : local_kind[index_of(h)];
             say("keeps an end as %u", i);
             return;
         }
@@ -894,6 +927,23 @@ static void send_one(uint32_t me, uint32_t i) {
             ok = app_post_record(channel[i].tx, (const uint8_t*)r, 16, 0, 0);
             then = 0;
         }
+    } else if (channel[i].kind >= READERS && open_tx(i)) { /* an end, perhaps its own */
+        bool     tx = channel[i].kind == WRITERS;
+        uint32_t k = tx && !below(&program, 3) ? i : below(&program, CHANNELS);
+        /* Or a reader whose writer is closed, perhaps with a send still pending. */
+        for (uint32_t m = 0; !tx && m < CHANNELS && open_tx(k); ++m)
+            k = (k + 1) % CHANNELS;
+        int64_t* end = tx ? &channel[k].tx : &channel[k].rx;
+        if ((k != i && channel[k].kind != WORD) || !(tx ? open_tx(k) : open_rx(k)) || *end == then)
+            return;
+        int64_t h = channel[i].tx;
+        r[0] = (uint64_t)*end;
+        *end = 0;
+        ok = app_send_record(h, (const uint8_t*)r, 8, tx ? 1 : 2, 0, then);
+        say("%u sends an end of %u to %u: %lld", me, k, i, (long long)ok);
+        if (then && ok && channel[j].rx == then)
+            receive_one(me, j);
+        return;
     } else
         return;
     say("%u sends %llu to %u: %lld", me, (unsigned long long)r[0], i, (long long)ok);
@@ -1115,7 +1165,59 @@ static uint64_t body(uint64_t me) {
     return me;
 }
 
+static uint64_t send_word(uint64_t tx) {
+    return (uint64_t)app_send((int64_t)tx, 7, 0);
+}
+static uint64_t send_itself(uint64_t tx) {
+    return (uint64_t)app_send_record((int64_t)tx, (const uint8_t*)&tx, 8, 1, 0, 0);
+}
+static int64_t start(uint64_t (*entry)(uint64_t), int64_t tx) {
+    return app_coro_spawn((uint64_t)(uintptr_t)entry, 0, NULL, 0, STACK, (uint64_t)tx);
+}
+static bool sent(int64_t sender) {
+    uint64_t ok = 0;
+    return app_await(sender, &ok, 0) && ok == 1;
+}
+
+/* Program 0. A send that Bedrock has accepted outlives its channel here, which
+ * random programs seldom come to. */
+static _Noreturn void outlive(void) {
+    pending_limit = 128;
+    made_kind = READERS;
+    struct ends carrier = app_wire_channel(1);
+    ++pipes[pipe_count].receivers;
+    pipes[pipe_count].receives = true;
+    /* The writer is dropped and the reader goes to the other cell. */
+    made_kind = WORD;
+    struct ends e = app_wire_channel(0);
+    int64_t     sender = start(send_word, e.tx);
+    app_yield();
+    CHECK(app_local_drop(e.tx));
+    CHECK(app_send_record(carrier.tx, (const uint8_t*)&e.rx, 8, 2, 0, 0) == 1);
+    CHECK(task_of(sender)->state == SENDING && sent(sender));
+    /* The message is the channel's own writer. Another channel then has the
+     * record, and its waits stay as they are when the send ends. */
+    made_kind = WRITERS;
+    e = app_wire_channel(0);
+    CHECK(app_send_record(carrier.tx, (const uint8_t*)&e.rx, 8, 2, 0, 0) == 1);
+    sender = start(send_itself, e.tx);
+    app_yield();
+    CHECK(task_of(sender)->state == SENDING && !channel_of(e.tx, TX));
+    struct ends next;
+    do
+        next = app_channel(0);
+    while (index_of(next.tx) != index_of(e.tx));
+    int64_t one = start(send_word, next.tx), two = start(send_word, next.tx);
+    app_yield();
+    CHECK(sent(sender));
+    uint64_t word;
+    CHECK(app_recv(next.rx, &word) && app_recv(next.rx, &word) && sent(one) && sent(two));
+    finish("outlived");
+}
+
 static _Noreturn void run(void) {
+    if (!seed)
+        outlive();
     program.state = seed * 2 + 1;
     outside.state = seed * 6 + 5;
     below(&program, 2);
@@ -1138,8 +1240,8 @@ static _Noreturn void run(void) {
 }
 
 int main(int argc, char** argv) {
-    uint64_t first = argc > 1 ? strtoull(argv[1], NULL, 0) : 1;
-    uint64_t count = argc > 2 ? strtoull(argv[2], NULL, 0) : argc > 1 ? 1 : 200;
+    uint64_t first = argc > 1 ? strtoull(argv[1], NULL, 0) : 0;
+    uint64_t count = argc > 2 ? strtoull(argv[2], NULL, 0) : argc > 1 ? 1 : 201;
     quiet = argc == 1;
     verbose = argc > 3;
     together = mmap(NULL, sizeof *together, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
