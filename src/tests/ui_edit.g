@@ -373,7 +373,7 @@ fn words = {
 -- anything else is false, and so is one longer than any field holds.
 -- What a paste gathered is erased.
 fn limits = {
-  use std.ui.edit
+  use std.ui.edit std.ui
   begin (ref short) tight "one xy"
   assert edit.ed.limit == 8
   assert edit.paste tight "abc" 0 && says tight "one xyab" && sel 8 8
@@ -429,7 +429,7 @@ fn limits = {
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE 0 && text[0] == 0 && text[255] == 0
   edit.unbind (ref line)
   let was = line.len
-  assert !std.ui.set (ref line) huge huge && line.len == was && std.ui.set (ref line) huge huge[0..65536] && std.ui.set (ref line) huge ""
+  assert !ui.set (ref line) huge huge && line.len == was && ui.set (ref line) huge huge[0..65536] && ui.set (ref line) huge ""
   begin (ref note) page ""
   assert edit.holds feed && edit.paste page "a\r\nb" 0 && says page "a\nb" && !edit.holds sep
   assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0
