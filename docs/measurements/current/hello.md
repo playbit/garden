@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+Idle M4 Pro, [Jan 1, native G values released without recursion](../iterative-drop.md#testshello).
+Bedrock is unchanged. Three boots measured 1,019 ns synchronous and 5 ns
+batched, medians.
+
 M4 Pro, [Jan 1, native tasks and Channels in tables that grow](../native-record-tables.md#exchanges).
 Twelve alternating pairs measured 1,162 → 1,157.5 ns synchronous
 and 6 → 6 ns batched, medians.

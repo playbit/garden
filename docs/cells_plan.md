@@ -286,13 +286,12 @@ an integer should do the same work with a thousand unrelated readers
 as with none, including after those readers go away.
 
 Today the [native scheduler](../lang/native/coro.c) holds its records to
-the [current limits](lang.md#channels). A higher Channel limit can cost
-stack space in *every* coroutine. Dropping the last reader can drop a queued
-reader, which drops its own messages. Dropping a finished task can do the
-same through its result. The [stack check](../tools/native-stack.py) uses
-both counts to bound this recursion. A temporary increase to keep
-[Home running](https://github.com/playbit/garden/pull/1101) must still fit
-that proof.
+the [current limits](lang.md#channels). Neither limit affects the machine
+stack of a coroutine. Dropping the last reader can drop a queued reader,
+which drops its own messages, and dropping a finished task can do the same
+through its result. That [takes no stack](../lang/native/coro.c) for each
+level, and the [stack check](../tools/native-stack.py) refuses such a
+recursion.
 
 Keep the G operations, [placement](#3-channel-placement), ownership and
 failure rules. Allocate records against the cell's memory budget. A real
@@ -302,15 +301,15 @@ still need admission control.
 
 ### Four changes
 
-1. **Release owned values iteratively.** Mark the last reader closed
-   immediately. Use the retiring Channel or completed task itself to link
-   pending cleanup. Drain before another coroutine runs, without allocating
-   or recursing down the ownership chain. Keep a cursor in the owner where
-   release order matters. Release each value once, including unread grants.
-   A writer may still own the Channel. A canceled task can still owe a
-   completion. Recycle only after all such obligations end. Remove both
-   count-based recursion allowances and [prove the new reserve](native_compiler_plan.md#4-account-for-coroutine-memory)
-   before removing either limit.
+1. **Release owned values iteratively.** Done. The last reader closes at
+   once. The retiring Channel or completed task links itself into a list of
+   owners, with a cursor to its next value. The list is empty before another
+   coroutine runs. The order is depth first: the newest message first, its
+   fields in order, all that one holds before the next, and the owner's own
+   end last. Nothing is allocated until the list is empty, and a record there
+   is not free: a task has yet to give back its record, and a Channel still
+   counts a queued message. A writer may still own the Channel. A canceled task that still owes a completion is
+   released when it ends.
 2. **Keep offers with the operation.** A plain send or receive needs one.
    A `select` needs space for its own cases in a frame live through the
    wait, retry and final transfer or discard. Remove the per-task array
@@ -324,7 +323,7 @@ still need admission control.
    enumerate live records.
 4. **Delete the native counts.** Task and Channel records are in
    [tables that grow](../lang/native/table.h), with saved deliveries and
-   selected values in their owners. After 1–3, delete the native frame and
+   selected values in their owners. After 2 and 3, delete the native frame and
    Channel count constants and the scratch arrays of their size. Keep the
    proven bounds until then.
 
@@ -367,8 +366,9 @@ report deadlock while an external completion can make progress.
 
 ### Acceptance
 
-- Run [nested drops](../tests/compiler/nested_drop.g) and chains mixing
-  queued endpoints and task results beside a parked task. Check one
+- Run [nested drops](../tests/compiler/nested_drop.g), chains that
+  [mix queued endpoints and task results](../tests/compiler/mixed_drop.g)
+  beside a parked task, and the [release order](../tests/compiler/release_order.g). Check one
   release per owner, stale handles, delayed completion, reuse and real
   exhaustion. Include [cancellation](../src/tests/channel_cancel.g),
   simultaneous readiness, moves, a full ring and late deliveries.

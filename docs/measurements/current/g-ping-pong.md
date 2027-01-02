@@ -34,6 +34,11 @@ in turn. The same exchange in a longer program, beside a task that sleeps:
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
 
+Idle M4 Pro: 50.8 ns built by the native compiler and 50.7 ns before owned
+values were released without recursion, 12 alternating pairs.
+
+- [Jan 1, iterative drops](../iterative-drop.md#time)
+
 M4 Pro, twelve alternating pairs built by the native compiler: 54.5 ns with
 records in fixed arrays and 56.5 ns in tables that grow.
 
