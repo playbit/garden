@@ -430,7 +430,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:", "waits: begin"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:", "waits: begin", "many_sends:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -512,6 +512,8 @@ def output(log, expected, main_bounds=None, *, control=False):
         starts = (6,) * 3 if control else (23,) * 3
     if expected[0] == "waits: begin":
         starts = (2,)
+    if expected[0].startswith("many_sends:"):
+        starts = (4, 7, 7, 7)
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     lend = expected[0] == "lend: ok"
@@ -562,8 +564,6 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0].startswith("spawn_bench:"):
         starts = (2,) * 20 + ("fred",) * 62
         expected = [*expected, "spawn_bench: 20 pairs through CELL_READY, named <us> us, bound <us> us"]
-    if expected[0] == "waits: begin":
-        starts = (2,)
     if expected[0].startswith("vault_bench:"):
         starts = ("vault",)
     if expected[0].startswith("spawn_count:"):

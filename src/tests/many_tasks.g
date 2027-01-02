@@ -4,7 +4,7 @@
 -- run: many_tasks: beside 1,000 idle channels: <n.nn> ns
 -- run: many_tasks: beside 10,000 idle channels: <n.nn> ns
 -- run: many_tasks: after the channels: <n.nn> ns
--- run: many_tasks: dropped 4000 channels, each queued in the next
+-- run: many_tasks: dropped 1000 channels, each queued in the next
 -- run: many_tasks: 1000 tasks and 10000 channels at once: ok
 -- Native G has no limit on either (docs/lang.md, "Channels"). Each round trip
 -- between two coroutines should cost the same beside the others and after
@@ -13,10 +13,11 @@
 const TASKS int = 1000
 const PEAK int = 10000
 
--- The cell has buffers for about as many messages of a Link.
-const DEEP int = 4000
+-- The cell's 64 KiB for buffers hold somewhat more of these.
+const DEEP int = 1000
 
-type Link = rec next opt rchan Link
+-- A task cannot leave the cell, so these Channels are all in it.
+type Link = rec next opt rchan Link, held opt task int
 
 fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1) } }
 
