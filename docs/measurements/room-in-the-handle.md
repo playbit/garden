@@ -30,7 +30,8 @@ boot with either build, so its medians say nothing of the change.
 ## Many waiters at one queue
 
 Any handle can wait now, so one queue can have more waiters than the 128 of
-a cell before. On the host, built with `-O2` on a busy M5 Max, one cell waited
-with 65,000 handles at one queue. Each wait took about 45 ns to add. The
-take that told them all held the lock for about 0.45 ms. The cell had sent
-65,000 times to make them wait.
+a cell before. In Bedrock's host test model, built with `-O2` on a busy M5
+Max, one cell waited with 65,000 handles at one empty rendezvous. Each wait
+took 42 to 53 ns to add, without its doorbell. The pull that told them all
+took 0.45 to 0.63 ms of CPU time, work that Bedrock does under its lock. Six
+runs. The cell had sent 65,000 times to make them wait.
