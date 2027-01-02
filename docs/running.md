@@ -4775,6 +4775,8 @@ closes more. [fs_branch_prefix](../tests/fixtures/fs-store/fs_branch_prefix.g)
 sweeps a project that an older local branch shares files with.
 [fs_branch_refused](../tests/fixtures/fs-store/fs_branch_refused.g) checks
 what refused saves and copies leave behind.
+[fs_views](../tests/fixtures/fs-store/fs_views.g) keeps nine versions of a
+project of 4,717 files and folders open at once, and saves in each.
 `tests/fs-peer.py` mounts an existing project through Init. For one
 fixture alone, build and boot its `_build/tests/NAME.g.bin` with a fresh `disk=`.
 

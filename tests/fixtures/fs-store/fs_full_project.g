@@ -1,7 +1,7 @@
 -- A disk from before projects had branches, whose tree held as many files as
 -- it could and whose journal has room for a few more saves. It still opens,
 -- and everything is on Main.
-const SAVES int = sys.fs.GENERATIONS - 4
+const SAVES int = sys.fs.GENERATIONS - 6
 
 fn tree k int -> buffer byte = {
   var name = buffer byte

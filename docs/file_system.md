@@ -1559,8 +1559,8 @@ sequenceDiagram
   `recover`. A branch holds up to 16,384 files and folders with its root, and
   all open views together 65,536. Nine views, as many as there are sessions beside
   one on the catalogue, have room for 7,281 each. A file or folder takes
-  [about 1.5 KB](measurements/fs-open-versions.md) in each view that shows it, and
-  only while that view is open. The catalogue has room of its own for 1,024 entries
+  [about 1.5 KB](measurements/fs-open-versions.md) in each view that shows it. When
+  a view closes, the service keeps that memory for the next one. The catalogue has room of its own for 1,024 entries
   besides Main, closed ones included. Opening a view returns `Full` when its
   files do not fit beside the others. A save that adds files can also return
   `Full` while somebody else's view is open, and its handle is then gone. So
