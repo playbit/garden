@@ -74,6 +74,6 @@ old searches went.
 ## Repeat
 
 ```sh
-git show 134cb6b39:lang/native/coro.c > _build/before.c
+git show ab9ec133f:lang/native/coro.c > _build/before.c
 python3 -B tests/waits.py --rounds 5 before=_build/before.c waits=lang/native/coro.c
 ```
