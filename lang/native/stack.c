@@ -250,6 +250,8 @@ struct pair app_borrow(const struct pair* field) {
     return (struct pair){ (uintptr_t)field + field->lo, field->hi & COUNT };
 }
 
+/* Only the retained seed (tools/compiler/package) still calls this. Delete it
+ * with the seed's next release. */
 struct pair app_unpack(struct pair value, struct pair* scratch) {
     if (!(value.hi & SHORT))
         return value;

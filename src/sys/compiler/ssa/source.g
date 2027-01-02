@@ -198,6 +198,7 @@ type TaskPlan = rec
 
 type Signature = rec ty u32, formals u32, scrub bool
 
+-- unpack is as in input.Program.
 type Imports = rec
   table layout.Table,
   lent bool,
@@ -252,7 +253,7 @@ type Imports = rec
   assign int,
   keep int,
   borrow int,
-  unpack int,
+  unpack bool,
   range int,
   desc int,
   descriptors slice u16,
@@ -1152,7 +1153,7 @@ fn print_values f ref Func, s ref Builder, imports ref Imports, tree ref types.S
   if count > s.count then return "missing print arguments"
   if !imports.source_print && imports.builtin[input.ENDPRINT] == 0 then return "unsupported prelude printer"
   let start = s.count - count
-  if imports.unpack == 0 then s.count = start
+  if !imports.unpack then s.count = start
   var arg = first
   for i in start..start + count {
     let item = instance.through t inferred[int arg]
@@ -1288,9 +1289,9 @@ fn global_string f ref Func, s ref Builder, offset int, ptr ref int, length ref 
 -- A small slice can be packed into the two words of the value.
 -- Decode it at each length test and load, retaining the original
 -- pair for the next iteration when the iterable is an expression.
-fn unpack_iteration f ref Func, s ref Builder, symbol int, base int, length int -> int, int = {
+fn unpack_iteration f ref Func, s ref Builder, packed bool, base int, length int -> int, int = {
   putwide s base length
-  if !holder.unpack_with f s symbol (s.count - 1) then return 0, 0
+  if !holder.unpack_with f s packed (s.count - 1) then return 0, 0
   let data = take s
   data, s.extra[s.count]
 }
@@ -1320,7 +1321,7 @@ fn iterate f ref Func, s ref Builder, imports ref Imports, seq types.Type, part 
     let _, initial = aggregate.counted f s header
     length = initial
   }
-  let packed = seq.kind == types.Slice && imports.unpack != 0
+  let packed = seq.kind == types.Slice && imports.unpack
   var limit = length
   if packed then {
     let _, count = unpack_iteration f s imports.unpack base length
@@ -2857,6 +2858,7 @@ fn parameters f ref Func, s ref Builder, imports ref Imports, tree ref types.Sou
     arg = arg + 1
     if ty == input.STR then {
       s.path.slots[copy locals + input.LOCALS] = emit f s { op = ARG, ty = INT, imm = arg }
+      if value.kind != types.Slice && arg < 64 then f.counted = f.counted | u64 1 << u64 arg
       arg = arg + 1
     }
     param = item.b
@@ -4898,7 +4900,7 @@ fn lower_index f ref Func, s ref Builder, imports ref Imports, targets slice u32
     }
   } else {
     var original = if s.count > 0 then s.origin[s.count - 1] else 0
-    if entry == 0 && imports.unpack != 0 && (instance.through t inferred[int place.a]).kind == types.Slice then {
+    if entry == 0 && imports.unpack && (instance.through t inferred[int place.a]).kind == types.Slice then {
       original = s.extra[s.count - 1]
       if !holder.unpack_with f s imports.unpack (s.count - 1) then return "slice capacity"
     }
@@ -6389,7 +6391,7 @@ fn let_places t ref types.Table, tree ref types.Source, fields slice u32, inferr
 -- preceding iteration may have replaced a record field.
 -- The return gives back those of the outermost block.
 fn lower f ref Func, pool ref Pool, imports ref Imports, tree ref types.Source, t ref types.Table, inferred slice u32, decl parse.Node, entry int, ready int, signature u32, targets slice u32, writes view u32 -> str = {
-  f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT), move = imports.move }
+  f = Func { entry = entry, result = (if entry == 1 then INT else input.UNIT), move = imports.move, clear = imports.clear }
   if entry == 0 then {
     let word = fault_name tree decl
     if !fits pool word.len then return "literal pool capacity"

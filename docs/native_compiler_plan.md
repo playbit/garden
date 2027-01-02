@@ -308,9 +308,9 @@ the frontend driver and the full source tree. This test stops before
 emission. A frozen closure alone can omit errors in unused declarations.
 The [test driver](../tests/compiler/test.py) uses the existing C checker
 and a private stream of checked functions. The [G compiler](../src/sys/compiler/)
-optimizes runtime SSA and generates ARM64 code for both runtime and app
-functions. App code goes from verified SSA to instruction selection and
-register allocation. The [program suite](../tests/compiler/program.py)
+generates ARM64 code for both runtime and app functions. The runtime's
+three functions go through the [passes of N4](#n4-optimize-the-same-loops).
+A program's functions go through [their own](#passes-over-a-programs-functions). The [program suite](../tests/compiler/program.py)
 compares Hello, layout, data stack, arithmetic, atomic and persistence cases
 against separate controls. It also runs Home, Sketch and system services.
 Any unsupported operation fails the suite. It skips the programs named in
@@ -614,13 +614,52 @@ each prefix of the pipeline with N1 and rerun N3 with optimization on.
    condition flags where legal. Inspect the resulting loop, including
    which checks were removed and why.
 
+#### Passes over a program's functions
+
+[`refine.g`](../src/sys/compiler/ssa/refine.g) rewrites each function that
+comes from source, between two runs of the verifier.
+
+```mermaid
+flowchart LR
+  lower[Lower source to SSA] --> v1[Verify]
+  v1 --> small[Small copies and<br/>clears become operations]
+  small --> walk[Walk the blocks with<br/>ranges and known conditions]
+  walk --> cut[Cut branches, thread joins,<br/>drop unread frame stores]
+  cut -->|changed, four rounds at most| walk
+  cut --> write[Write out short loops<br/>with a constant count]
+  write -->|changed, twice at most| walk
+  write --> hoist[Hoist what a loop<br/>holds still, order blocks]
+  hoist --> fold[Fold addresses<br/>into accesses]
+  fold --> v2[Verify]
+  v2 --> emit[Select, allocate, encode]
+```
+
+The walk visits blocks in dominance order and keeps, for each value, its
+least and greatest possible number and whether a condition is known. A
+check that the ranges decide disappears with its branch. An expression
+already computed on the way is used again. A load is used again only
+when its address is rooted in the frame, a global or constant data.
+Two reads of mapped memory stay two reads, since another cell can write
+between them. A load from the frame takes the value that was stored
+there, if no call could have changed it. Only operations that cannot
+fault move out of a loop.
+
+[`unroll.g`](../src/sys/compiler/ssa/unroll.g) writes out a loop that
+constants make run 16 times at most, if its turns compute no more than
+256 values in all. The loop has no call and ends only at its head or in
+a failed check. The walk then sees constant indices, so the bounds checks
+of a fixed array go, and what one turn stores the next one reads from a
+register. Loops around such a loop get one more turn of the same.
+
 The AArch64 emitter shares loop rotation and byte-fill unrolling
 between applications and the runtime. After copying the incoming
 values, a backedge can repeat a simple header comparison and branch
 directly to the body. For a single invariant byte store, the emitter
 can group eight iterations when the index starts nonnegative, advances
-by one and the bound matches the destination length. The original loop
-handles the tail. A check against a different length must still run.
+by one and the bound matches the destination length. Where the walk
+removed the bounds check, an index that starts above zero also needs a
+limit that is never negative. The original loop handles the tail. A check
+against a different length must still run.
 The [application fixture](../tests/compiler/loops.g) exercises these
 rules independently of the three [runtime benchmarks](measurements/native-loops.md).
 
@@ -1170,9 +1209,9 @@ and review any budget change explicitly before switching the default.
 If a criterion fails, keep the working compiler selected and isolate
 the responsible pass or dependency.
 
-**The execution budget is not met** for [Garden's own programs](measurements/native-execution.md).
-Protecting packets takes 3.5 times as long as through C and describing a
-frame of changing text twice as long. The passes of [N4](#n4-optimize-the-same-loops)
-run on the runtime's three loops only. Give them to the functions of
-programs next, then put small functions in their callers and keep small
-records in registers.
+**The execution budget is not met** for [Garden's own programs](measurements/native-optimizer.md).
+Protecting packets takes 1.6 times as long as through C, a signature 1.5
+times and opening a project with 500 saves 1.2 times. Put small functions in
+their callers and keep small records in registers next. Packets and
+signatures take longer than their instruction counts explain, so find out
+what the CPU waits for there.

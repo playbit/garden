@@ -134,7 +134,7 @@ fn startup f ref Func, s ref Builder, builtin ref arr input.BUILTINS int -> str 
 
 fn management id int -> bool = id >= input.INPUT_WRITE && id <= input.INSTANCE_SPACES || id >= input.INSTANCE_CHANGES && id <= input.SPACE_WRITE
 
-fn manage f ref Func, s ref Builder, symbol int, id int, unpack int -> bool = {
+fn manage f ref Func, s ref Builder, symbol int, id int, unpack bool -> bool = {
   if id == input.INSTANCE_CHANGES then {
     put s (aggregate.literal f s 0)
     return invoke f s symbol 1 input.CAP

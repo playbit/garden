@@ -29,14 +29,19 @@ fn member s view u64, start int, limit int -> int = {
   limit
 }
 
-fn edge live view u64, f ref ssa.Func, inputs view Set, pred int, target int = {
+-- A folded value is made where it is used and has no register.
+fn need live view u64, folded view bool, v int = { if !folded[v] then add live v }
+
+fn third op int -> bool = op == ssa.STORE || op == ssa.ACAS || op == ssa.UPDATE || op == ssa.ELEMENTS
+
+fn edge live view u64, f ref ssa.Func, inputs view Set, folded view bool, pred int, target int = {
   if target == 0 then return
   for i in 0..f.nv / 64 + 1 { live[i] = live[i] | inputs[target][i] }
   let block = f.blocks[target]
   for n in block.first..block.end {
     let v = f.values[n]
     if v.op != ssa.PHI then break
-    if v.ty != ssa.MEM then add live (if block.p == pred then v.a else v.b)
+    if v.ty != ssa.MEM then need live folded (if block.p == pred then v.a else v.b)
   }
 }
 
@@ -53,24 +58,29 @@ type Plan = rec
   slots int,
   forced arr SLOTS u64,
   tied arr SLOTS int,
+  folded arr SLOTS bool,
   loc arr SLOTS int
 
-type Flow = rec inputs view Set, graph view Set, across Set
+type Flow = rec
+  inputs view Set,
+  graph view Set,
+  folded view bool,
+  across Set
 
 -- All phi destinations, even unused ones, are written simultaneously.
 fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
   let block = f.blocks[id]
   var live = arr WORDS u64
-  edge live f flow.inputs id block.yes
-  edge live f flow.inputs id block.no
-  add live block.ctrl
-  add live f.lengths[id]
+  edge live f flow.inputs flow.folded id block.yes
+  edge live f flow.inputs flow.folded id block.no
+  need live flow.folded block.ctrl
+  need live flow.folded f.lengths[id]
   var i = block.end
   while i > block.first {
     i = i - 1
     let v = f.values[i]
     live[i / 64] = live[i / 64] & (0xffffffffffffffff ^ u64 1 << u64 (i % 64))
-    if build && v.ty != ssa.MEM then {
+    if build && v.ty != ssa.MEM && !flow.folded[i] then {
       if v.op == ssa.PHI then {
         for j in block.first..i { if f.values[j].ty != ssa.MEM then add live j }
       }
@@ -83,11 +93,11 @@ fn walk f ref ssa.Func, flow ref Flow, build bool, id int -> bool = {
     }
     if v.op == ssa.CALL then {
       if build then { for k in 0..f.nv / 64 + 1 { flow.across[k] = flow.across[k] | live[k] } }
-      for k in 0..v.b { add live f.args[v.a + k] }
+      for k in 0..v.b { need live flow.folded f.args[v.a + k] }
     } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
-      add live v.a
-      add live v.b
-      if v.op == ssa.STORE || v.op == ssa.ACAS then add live v.c
+      need live flow.folded v.a
+      need live flow.folded v.b
+      if third v.op then need live flow.folded v.c
     }
   }
   var changed = false
@@ -118,7 +128,7 @@ fn nextuse f ref ssa.Func, pos int, id int -> int = {
     let v = f.values[j]
     if v.op == ssa.CALL then {
       for k in 0..v.b { if f.args[v.a + k] == id then return j }
-    } else if v.a == id || v.b == id || (v.op == ssa.STORE || v.op == ssa.ACAS) && v.c == id then return j
+    } else if v.a == id || v.b == id || third v.op && v.c == id then return j
     if f.blocks[v.block].ctrl == id || f.lengths[v.block] == id then return j
   }
   f.nv + 1
@@ -169,24 +179,24 @@ fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
       if v.op == ssa.CALL then {
         for k in 0..v.b {
           let arg = f.args[v.a + k]
-          if held[p.loc[arg]] != arg then return false
+          if !p.folded[arg] && held[p.loc[arg]] != arg then return false
         }
         for r in 0..FIRST_SLOT { if p.clobber & bit r != 0 then held[r] = 0 }
       } else if v.op != ssa.PHI && v.op != ssa.MEMRESULT then {
-        if v.a != 0 && held[p.loc[v.a]] != v.a || v.b != 0 && held[p.loc[v.b]] != v.b then return false
-        if (v.op == ssa.STORE || v.op == ssa.ACAS) && held[p.loc[v.c]] != v.c then return false
+        if v.a != 0 && !p.folded[v.a] && held[p.loc[v.a]] != v.a || v.b != 0 && !p.folded[v.b] && held[p.loc[v.b]] != v.b then return false
+        if third v.op && v.c != 0 && !p.folded[v.c] && held[p.loc[v.c]] != v.c then return false
       }
-      if v.ty == ssa.MEM then continue
+      if v.ty == ssa.MEM || p.folded[i] then continue
       let r = p.loc[i]
       if p.forced[i] != 0 && (r >= FIRST_SLOT || p.forced[i] & bit r == 0) then return false
       if p.tied[i] != 0 && r != p.loc[p.tied[i]] then return false
       held[r] = i
     }
     var live = arr WORDS u64
-    edge live f flow.inputs id block.yes
-    edge live f flow.inputs id block.no
-    add live block.ctrl
-    add live f.lengths[id]
+    edge live f flow.inputs flow.folded id block.yes
+    edge live f flow.inputs flow.folded id block.no
+    need live flow.folded block.ctrl
+    need live flow.folded f.lengths[id]
     j = member live 1 (f.nv + 1)
     while j <= f.nv {
       if held[p.loc[j]] != j then return false
@@ -196,15 +206,37 @@ fn audit f ref ssa.Func, p ref Plan, flow ref Flow -> bool = {
   true
 }
 
+-- The register that would save a copy. A phi shares one with what flows
+-- into it, and a conversion that has nothing to check with its operand.
+fn wanted f ref ssa.Func, p ref Plan, joins view int, i int -> u64 = {
+  let v = f.values[i]
+  var want = u64 0
+  if joins[i] != 0 then want = taken p joins[i]
+  if v.op == ssa.PHI then {
+    want = want | taken p v.a | taken p v.b
+  } else if v.op == ssa.CONVERT || v.op == ssa.EXTEND then want = want | taken p v.a
+  want
+}
+
+fn taken p ref Plan, id int -> u64 = if p.loc[id] != 0 && p.loc[id] < FIRST_SLOT && !p.folded[id] then bit p.loc[id] else u64 0
+
 -- The interference matrix grows quadratically. Allocate only the
 -- rows this function needs, on a data stack.
 fn allocate f ref ssa.Func, p ref Plan -> bool = {
+  var joins = arr SLOTS int
+  for i in 1..f.nv + 1 {
+    let v = f.values[i]
+    if v.op == ssa.PHI && v.ty != ssa.MEM then {
+      if joins[v.a] == 0 then joins[v.a] = i
+      if joins[v.b] == 0 then joins[v.b] = i
+    }
+  }
   var rows = buffer Set
   for _ in 0..f.nv + f.nb + 2 { push rows (arr WORDS u64) }
-  var flow = Flow { inputs = rows[0..f.nb + 1], graph = rows[f.nb + 1..rows.len] }
+  var flow = Flow { inputs = rows[0..f.nb + 1], graph = rows[f.nb + 1..rows.len], folded = p.folded[0..SLOTS] }
   if !analyze f flow then return false
   for i in 1..f.nv + 1 {
-    if f.values[i].ty == ssa.MEM then continue
+    if f.values[i].ty == ssa.MEM || p.folded[i] then continue
     var allowed = if p.forced[i] != 0 then p.forced[i] else p.available
     if p.tied[i] != 0 then {
       let src = p.tied[i]
@@ -222,6 +254,8 @@ fn allocate f ref ssa.Func, p ref Plan -> bool = {
       if !p.spill || !evict f p flow i allowed then return false
       continue
     }
+    let want = free & wanted f p joins[0..SLOTS] i
+    if want != 0 then free = want
     var r = 0
     while free & 1 == 0 {
       r = r + 1

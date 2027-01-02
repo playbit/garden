@@ -15,16 +15,15 @@ mov x30,x0
 movz x0,#0
 movz x30,#65535
 movn x30,#0
-movz x3,#65535
-movk x3,#65535,lsl #16
-movk x3,#65535,lsl #32
-movk x3,#32767,lsl #48
-movn x4,#65535
-movk x4,#0,lsl #16
-movk x4,#0,lsl #32
-movk x4,#32768,lsl #48
-movn x5,#0
-movk x5,#65534,lsl #16
+orr x3,xzr,#0x7fffffffffffffff
+orr x4,xzr,#0x8000000000000000
+orr x5,xzr,#0xfffffffffffeffff
+movz x6,#0x5678
+movk x6,#0x1234,lsl #32
+movz x7,#5,lsl #48
+movn x8,#5,lsl #16
+movk x8,#0xdcbf,lsl #32
+movk x8,#0xfffe,lsl #48
 adds x0,x30,x0
 ldrb w30,[x0,x30]
 strb w0,[x30,x0]
@@ -41,6 +40,8 @@ b #-134217728
 b #134217724
 cbz x0,#-1048576
 cbz x30,#1048572
+cbnz x0,#1048572
+cbnz x30,#-1048576
 uxtb w1,w1
 brk #0
 ret
@@ -58,30 +59,95 @@ ldr x30,[sp,#32760]
 str x0,[sp]
 sxtw x30,w0
 uxtb w0,w30
-movn x16,#65535
-movk x16,#0,lsl #16
-movk x16,#0,lsl #32
-movk x16,#32768,lsl #48
+orr x16,xzr,#0x8000000000000000
 cmn x10,#1
 ccmp x9,x16,#0,eq
 sdiv x16,x9,x10
 msub x8,x16,x10,x9
+udiv x8,x9,x10
+lsr x8,x9,#5
+and x8,x9,#31
 smulh x16,x9,x10
 mul x9,x9,x10
 cmp x16,x9,asr #63
 umulh x16,x9,x10
 mul x10,x9,x10
 cmp x16,#0
+mul x16,x9,x10
+mov w10,w16
+cmp x10,x16
+mul x10,x9,x10
 sub x16,x9,x10
 sxth x8,w16
 cmp x8,x16
-mov w16,w8
-eor x17,x16,x8
-orr x17,x17,x8,lsr #63
-cmp x17,#0
-mov x8,x16
+subs x8,x9,#4095
+add x16,x9,#1
+uxtb w8,w16
+cmp x8,x16
+add x8,x9,#7
+tst x8,#0xffffffff00000000
+tst x9,#0x8000000000000000
+mov x8,x9
+tst x9,#0x8000000000000000
+mov x8,x9
+cmp x9,w9,sxth
+mov x8,x9
+tst x9,#0xffffffffffffff80
+mov x8,x9
+cmp x9,x9,sxtx
+mov x8,x9
+cmp x9,x9,sxtx
+mov x8,x9
+mov x8,x9
 lsl x10,x9,x10
 uxtb w10,w10
+lsl x10,x9,#13
+lsl x10,x9,#0
+lsr x10,x9,#63
+and x10,x9,#0xff
+orr x10,x9,#0x3fffc00
+eor x10,x9,#0xfffffffffffff000
+and x10,x9,#0xffffffffffffdfff
+eor x10,x9,#1
+csel x8,x16,x9,lt
+ldr x8,[x9,x10,lsl #3]
+ldrb w8,[x9,x10]
+ldrsw x8,[x9,#16380]
+ldr x8,[sp,#40]
+movz x16,#32768
+add x14,x9,x16
+ldr x8,[x14]
+strh w11,[x9,x10,lsl #1]
+str wzr,[sp,#36]
+ldur x16,[x10]
+stur x16,[x9]
+ldur q0,[sp,#32]
+ldur q1,[sp,#48]
+ldur q2,[sp,#64]
+ldur q3,[sp,#72]
+stur q0,[x9,#16]
+stur q1,[x9,#32]
+stur q2,[x9,#48]
+stur q3,[x9,#56]
+ldurh w16,[x9,#7]
+ldurh w17,[x9,#8]
+sturh w16,[sp,#32]
+sturh w17,[sp,#33]
+ldur q0,[x10]
+ldur q1,[x10,#16]
+str q0,[x9,#512]
+str q1,[x9,#528]
+movz x16,#500
+add x15,x10,x16
+ldur x16,[x15]
+ldur x17,[x15,#4]
+stur x16,[x9]
+stur x17,[x9,#4]
+movi v0.2d,#0
+stur q0,[x9]
+stur q0,[x9,#8]
+stur wzr,[sp,#32]
+stur wzr,[sp,#33]
 fmov s0,w9
 fmov s1,w10
 fadd s0,s0,s1
@@ -145,22 +211,6 @@ casalh w16,w11,[x9]
 sxth x16,w16
 cmp x16,x10
 cset x8,eq
-ldur x2,[x1]
-stur x2,[x0]
-ldur q0,[x1]
-stur q0,[x0]
-ldur q0,[x1]
-ldur q1,[x1,#8]
-stur q0,[x0]
-stur q1,[x0,#8]
-ldur q0,[x1]
-ldur q1,[x1,#16]
-ldur q2,[x1,#32]
-ldur q3,[x1,#40]
-stur q0,[x0]
-stur q1,[x0,#16]
-stur q2,[x0,#32]
-stur q3,[x0,#40]
 mov x6,x4
 mov x16,x3
 mov x3,x4
@@ -209,7 +259,7 @@ def decode(artifact, target, *, control=False):
             ins = insns[pc // 4]
             op = ins.split()[0]
             allowed = ("mov", "movk", "movn", "movz", "uxtb", "ldrb", "strb", "adds", "add", "sub",
-                       "cmp", "cset", "cbz", "b", "ret", "brk")
+                       "cmp", "cset", "cbz", "cbnz", "b", "ret", "brk")
             cond = op in ("b.eq", "b.ne", "b.lo", "b.hs", "b.vs", "b.vc", "b.ge", "b.lt", "b.gt", "b.le")
             if control:
                 allowed += ("ands", "and", "subs", "cneg", "sturb")
@@ -219,7 +269,7 @@ def decode(artifact, target, *, control=False):
                 if control and r in ("wzr", "xzr"):
                     continue
                 assert re.fullmatch(r"[xw](?:[0-9]|1[0-6])", r), (pc, ins, r)
-            if op in ("b", "cbz") or cond:
+            if op in ("b", "cbz", "cbnz") or cond:
                 target_pc = pc + int(ins.split("#")[-1], 0)
                 assert target_pc % 4 == 0 and lo <= target_pc < hi, (pc, ins, target_pc)
             elif op in ("ret", "brk"):

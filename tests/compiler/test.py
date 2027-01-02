@@ -175,7 +175,7 @@ def check(peer, bodies):
                     (BUILD / name / f"pass{level}.bin").write_bytes(page)
                 if name == "stock" and level >= 3:
                     assert all(i.split()[0] not in ("brk", "adds") for i in insns)
-                    assert sum(i.startswith(("cbz", "b.")) for i in insns) >= 4
+                    assert sum(i.startswith(("cbz", "cbnz", "b.")) for i in insns) >= 4
                     if level == 4:
                         assert sum(i.startswith("b.lt #-") for i in insns) >= 3
                         assert "strb " * 8 in " ".join(i.split()[0] for i in insns)

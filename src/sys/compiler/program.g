@@ -634,6 +634,8 @@ fn encode obj ref arm64.object.File, pool ref ssa.Pool, data str -> str = {
       print "native function " i " failed: " why "\n"
       return why
     }
+    let proof = ssa.refine.run f
+    if proof.len > 0 then return proof
     if !object.add obj f i then {
       print "native function " i " blocks " f.nb " values " f.nv " failed to encode\n"
       return "app encoding failed"
@@ -1250,6 +1252,8 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     for note in notes { writes[int note.node] = 0 }
     swap_operands t item inferred
     if why.len != 0 then return why
+    let proof = ssa.refine.run f
+    if proof.len != 0 then return proof
     if !object.add obj f (i + 1) then return "app encoding failed"
     paths[i + 1].frame = obj.frame + (if signatures[i].scrub then 64 else 0)
   }

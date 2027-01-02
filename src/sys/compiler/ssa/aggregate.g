@@ -188,7 +188,7 @@ fn sequence f ref Func, s ref Builder, p ref input.Program, op input.Op -> bool 
   let stride = p.table.types[elem].size
   if s.count == 0 then return false
   var original = s.origin[s.count - 1]
-  if p.unpack != 0 && (op.imm == 0 || layout.slice p.table op.imm) && !(op.op == input.SLICE && op.id == 1) then {
+  if p.unpack && (op.imm == 0 || layout.slice p.table op.imm) && !(op.op == input.SLICE && op.id == 1) then {
     original = s.extra[s.count - 1]
     if !holder.unpack f s p (s.count - 1) then return false
   }
@@ -522,5 +522,5 @@ fn copies f ref Func, move int, clear int, captures opt ref arr SLOTS bool, resu
     v.imm = v.imm - delta
   }
   f.storage = f.storage - delta
-  compact f alias
+  compact f alias[0..alias.len]
 }

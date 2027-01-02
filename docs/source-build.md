@@ -428,7 +428,9 @@ against another runtime page, and that page changes with its source and
 with the version of Clang. With its own Bedrock the seed runs whatever
 this checkout does to the ABI. What it shares with the checkout is the kernel, the
 runner's boot line, the framing between `batch.g` and `native-build.py`,
-the target inputs and the language.
+the target inputs and the language. The compiler it builds also links
+with this checkout's [native runtime](../lang/native/). A function that only
+the seed still calls stays there until the seed's next release.
 
 An edit of the compiler costs one build by the seed. An edit of any
 other program costs none. `batch.bin` keeps its time when its bytes stay
