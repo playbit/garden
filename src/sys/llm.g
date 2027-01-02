@@ -5,8 +5,10 @@
 -- answers in Go order on the GPU (sys.llm.engine): the conversation is
 -- rendered and made tokens by sys.llm.chat, prefilled, and decoded
 -- greedily, each token's text sent as a Piece as it is made, and a Done
--- ends the answer with its counts. The answer joins the conversation. The
--- engine loads the model at the cell's start. Until it has, answers wait.
+-- ends the answer with its counts. The answer joins the conversation, and
+-- the GPU keeps its state until another conversation is read, so that the
+-- next answer reads only what is new. The engine loads the model at the
+-- cell's start. Until it has, answers wait.
 
 -- The model: the GGUF of Qwen4-35B-A3B with the v8b G LoRA (tools/qwen4),
 -- 33.5 GB, a public blob put with garden blob put. Its bytes are mapped
@@ -122,7 +124,12 @@ fn converse k int, turns rchan std.llm.Turn, wake wchan int -> int = {
       default => { }
     }
   }
+  let last = places[k].id == kept
   places[k] = Place { }
+  if last then select {
+    send wake 1 _ => { }
+    default => { }
+  }
   0
 }
 
@@ -244,8 +251,8 @@ fn serve gputx wchan std.wgpu.Note, gpurx rchan std.wgpu.Note, jobs rchan int ->
         loop {
           let job = if let j = nextjob () then j else break
           run g job (ref p)
-          engine.releasehistory g
         }
+        if !goeson () then engine.releasehistory g
       }
     }
   }
@@ -264,6 +271,15 @@ fn quit why str = {
 -- Whether the program still wants the answer of a job: its conversation is
 -- open, and this is its last Go.
 fn mine j ref Job -> bool = places[j.place].id == j.id && places[j.place].order == j.order
+
+-- The conversation whose history the GPU holds (sys.llm.engine.held).
+global kept u64
+
+-- Whether that conversation can go on.
+fn goeson -> bool = {
+  for k in 0..PLACES { if kept != 0 && places[k].id == kept && !places[k].over then return true }
+  false
+}
 
 -- The conversation of a job ended from this side, unless its program has
 -- dropped it: its events close, and its place waits for that (converse).
@@ -295,7 +311,9 @@ fn render orders rchan u64, counts wchan int -> int = {
 global prompt buffer i32
 
 -- The conversation at place k in the history (sys.llm.engine.settoken),
--- up to the context: its tokens, -1 for an oversized word.
+-- up to the context: its tokens, -1 for an oversized word. What the GPU
+-- holds stays when it is of this conversation and the same tokens. Others
+-- than the model chose can come of an answer's text.
 fn tokens k int -> int = {
   trim prompt
   chat.start (ref prompt)
@@ -309,16 +327,22 @@ fn tokens k int -> int = {
   }
   chat.prompt (ref prompt)
   let n = prompt.len
-  if n < ops.MAX_CTX then { for i in 0..n { engine.settoken i (u32 prompt[i]) } }
+  if n < ops.MAX_CTX then {
+    if kept != places[k].id || engine.held >= n then engine.held = 0
+    for i in 0..engine.held { if engine.token i != u32 prompt[i] then engine.held = 0 }
+    kept = places[k].id
+    for i in 0..n { engine.settoken i (u32 prompt[i]) }
+  }
   n
 }
 
--- The answer of a job: the conversation's ids prefilled, and the answer
--- decoded greedily (q4.c, serve and decode): each token's text a Piece,
--- then the Done, Stop at an end-of-generation token, Limit at maxtokens
--- or the context's end, Failed past the deadline. A step is started
--- before the one before it is read back. An answer no longer wanted, or
--- whose program takes no Piece, ends without more.
+-- The answer of a job: the conversation's ids after those the GPU holds
+-- prefilled, and the answer decoded greedily (q4.c, serve and decode):
+-- each token's text a Piece, then the Done, Stop at an end-of-generation
+-- token, Limit at maxtokens or the context's end, Failed past the
+-- deadline. A step is started before the one before it is read back. An
+-- answer no longer wanted, or whose program takes no Piece, ends without
+-- more. After an error of the device the next answer reads everything.
 fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   use std.llm
   var j = job
@@ -330,9 +354,9 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   if n < 0 then return finish (ref j) llm.Failed "one tokenizer word exceeds 256 KiB" 0 0
   if n >= ops.MAX_CTX then return finish (ref j) llm.Failed "the prompt has at least 1,048,576 tokens and leaves no room to reply" ops.MAX_CTX 0
   let most = if maxtokens < ops.MAX_CTX - n then maxtokens else ops.MAX_CTX - n
-  if !engine.reset g (n + most) then return finish (ref j) llm.Failed "the GPU could not allocate the requested context" n 0
+  if !engine.room g (n + most) && !engine.reset g (n + most) then return finish (ref j) llm.Failed "the GPU could not allocate the requested context" n 0
   if !mine (ref j) then return
-  var i = 0
+  var i = engine.held
   var x = u32 0
   while i < n {
     let c = ops.chunksize i (n - i)
@@ -345,17 +369,19 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   var made = 1
   var pos = n
   if !piece (ref j) (tok.piece (i32 x)) then return
+  engine.settoken n x
   if !tok.eog (i32 x) && made < most then engine.start g pos
   while !tok.eog (i32 x) && made < most {
     if made + 1 < most then engine.start g (pos + 1)
     x = engine.finish g (pos % 2)
     pos = pos + 1
     made = made + 1
+    engine.settoken pos x
     if !mine (ref j) then return
     if !piece (ref j) (tok.piece (i32 x)) then return
     if monotime () > deadline then return finish (ref j) llm.Failed "the reply took past 15 minutes" n made
   }
-  let _ = engine.quiet g
+  if !engine.quiet g then engine.held = 0
   finish (ref j) (if tok.eog (i32 x) then llm.Stop else llm.Limit) "" n made
 }
 

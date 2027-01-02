@@ -4524,7 +4524,9 @@ init grants it the gpu cell and the model's blob constant. It loads
 the model with `sys.llm.engine`, about 30 s on an M5 Max, prints the
 SHA-256 of its op list and runs the three
 prompts of `src/tests/llm_engine.ids`, each a line of ids and a line of the
-64 ids q4 made from them, which it compares. It also scores synthetic pooled
+64 ids q4 made from them, which it compares. Each history then goes on after
+its answer with 41 more tokens in larger buffers, and the test prints how many of the
+next 64 ids are those of a whole read. It also scores synthetic pooled
 keys at the final context position and checks all 512 selected indices.
 Run nothing else on the GPU meanwhile: q4 and the cell each hold 33.5 GB.
 
@@ -4544,6 +4546,10 @@ the cell with conversations and drops them, six times, before loading completes.
 Then it has three at once, which the cell answers in turn: a short one of
 Home's kind, one of 2,724 tokens whose message spans three Says, and the
 short one with 8 tokens at most. The first goes on with a second message.
+The long one is asked again and goes on at once, so the engine reads only
+what is new. A conversation that replays that transcript must begin its
+answer in the same way, and the test prints for how many bytes. On the v6
+weights the whole answer is the same.
 Next come one token from a conversation longer than 8,192 tokens, a
 context filled with one token per digit and an 8 MiB word, both refused.
 Last it drops conversations while they queue, while the engine reads them
@@ -4563,7 +4569,8 @@ Home with `tests.home_stream` as the llm cell, import the source tree and
 submit a request from an unselected new thread. During the fixture's open
 fence, `garden src show thread-2-work app.thread2.helper` reads its first
 definition. The fixture then sends a type error and waits for Home to drop the conversation.
-The repair should commit `app.thread2.main` to the thread and leave a short
+Its next answer ends before its error is found, and Home sends that repair in the
+same conversation. The repair should commit `app.thread2.main` to the thread and leave a short
 reply in chat. Follow up with `inspect the code` to verify the model receives
 the current body of main. Use the new thread's number in both names.
 For the cancellation case, submit `hold for discard`, discard that thread

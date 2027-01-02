@@ -80,11 +80,14 @@ type Mark = rec
   fixlen int
 
 -- A coroutine's ends: the Channel it opens conversations on, the open
--- one, its wake-up channel and the serve loop's poke.
+-- one, its wake-up channel and the serve loop's poke. Between an answer and
+-- its repair the conversation's events are in idle, where hear does not
+-- listen.
 type Me = rec
   models wchan std.llm.Open,
   turns opt wchan std.llm.Turn,
   events opt rchan std.llm.Event,
+  idle opt rchan std.llm.Event,
   woken rchan int,
   poke wchan int
 
@@ -225,7 +228,7 @@ fn hear s int, me ref Me -> bool = select {
   recv me.woken _ => true
   recv me.events event => {
     let look = took s event
-    if slots[s].answered then hangup me
+    if slots[s].answered then pause s me
     nudge me
     look
   }
@@ -275,6 +278,15 @@ fn took s int, event opt std.llm.Event -> bool = {
 fn hangup me ref Me = {
   me.turns = None
   me.events = None
+  me.idle = None
+}
+
+-- The conversation kept after its answer for a repair to go on in, unless
+-- it failed or the slot has not all of the answer.
+fn pause s int, me ref Me = {
+  let events = me.events
+  me.events = None
+  if slots[s].status == u32 std.llm.Failed || slots[s].clipped then hangup me else me.idle = events
 }
 
 -- The llm cell has gone: Home no longer answers its threads, so that the
@@ -290,6 +302,7 @@ fn gone = {
 fn converse s int, models wchan std.llm.Open, woken rchan int, poke wchan int -> int = {
   var me = Me { models = models, woken = woken, poke = poke }
   turn s me
+  hangup me
   slots[s].over = true
   release s me
   activity slots[s].thread ""
@@ -492,7 +505,7 @@ fn receive s int, t int, session str, namespace str, me ref Me -> Received = {
       if first == 0 then break
     }
   }
-  hangup me
+  if !slots[s].answered then hangup me
   result.code = stream.code
   result
 }
@@ -679,7 +692,9 @@ fn wait s int, me ref Me -> int = {
 -- The answer as it is so far, or whole once its Done came.
 fn answerof s int -> str = slots[s].answer[0..slots[s].answer.len]
 
--- A conversation opened and its answer asked for. It has the thread's
+-- An answer asked for. A repair goes on in the conversation of the answer it
+-- is of, when that came whole, so that the llm cell reads only what is new.
+-- Otherwise a conversation is opened. It has the thread's
 -- messages earlier turns answered, a person's as the user's,
 -- and every agent's, as the assistant's; the person's messages this turn
 -- takes, with the source the last is about after it, so that one written
@@ -693,6 +708,7 @@ fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
   slots[s].status = u32 llm.Stop
   slots[s].answer = buffer ANSWER_MAX byte
   slots[s].clipped = false
+  if resume s me then return true
   if let chat = llm.open (clone me.models) then {
     var c = chat
     let whole = tellall s t namespace context (ref c) && llm.answer (ref c) llm.TOKENS_MAX
@@ -703,6 +719,35 @@ fn ask s int, t int, namespace str, context str, me ref Me -> bool = {
   }
   gone ()
   false
+}
+
+-- The compiler's lines on the last answer said in the conversation kept
+-- with it, and its repair asked for: false when none is kept or it ended.
+fn resume s int, me ref Me -> bool = {
+  let events = me.idle
+  me.idle = None
+  let turns = me.turns
+  me.turns = None
+  if let e = events then if let t = turns then {
+    use std.llm
+    var c = llm.Chat { turns = t, events = e }
+    let repair = repairof s (slots[s].ntries - 1)
+    if llm.say (ref c) llm.User repair[0..repair.len] && llm.answer (ref c) llm.TOKENS_MAX then {
+      me.turns = Some (clone c.turns)
+      me.events = Some (clone c.events)
+      return true
+    }
+  }
+  false
+}
+
+-- What is said to the model of try k: the compiler's lines on it.
+fn repairof s int, k int -> buffer 1200 byte = {
+  var repair = buffer 1200 byte
+  for c in "The compiler says:\n" { push repair c }
+  for c in triedfix s k { push repair c }
+  for c in "\nSend the corrected definitions in short blocks." { push repair c }
+  repair
 }
 
 -- The conversation said, a message at a time: false when it was refused. A
@@ -745,10 +790,7 @@ fn tellall s int, t int, namespace str, context str, chat ref std.llm.Chat -> bo
   for k in 0..slots[s].ntries {
     let a = copy triedanswer s k
     if !llm.say chat llm.Assistant a then return false
-    var repair = buffer 1200 byte
-    for c in "The compiler says:\n" { push repair c }
-    for c in triedfix s k { push repair c }
-    for c in "\nSend the corrected definitions in short blocks." { push repair c }
+    let repair = repairof s k
     if !llm.say chat llm.User repair[0..repair.len] then return false
   }
   true

@@ -95,7 +95,8 @@ of a prefill chunk. At full capacity KV takes 20 GiB and pooled keys
 take 1.25 GiB in addition to the weights. QSA scores all visible pools
 in tiles, keeping the best 512 across tiles. Long prompts use fewer
 queries per submission to bound the work given to the GPU at once. The engine
-releases this GPU history after each answer. A dropped conversation gives
+keeps this GPU history for the conversation's next answer and releases it when
+that conversation is dropped or another is read. A dropped conversation gives
 its place back at once, and the engine stops at its next chunk or token.
 A program that keeps its conversation and takes nothing for 30 s loses
 it, so that it cannot hold up the others.
@@ -170,9 +171,15 @@ cell's engine has not run them yet:
   sys.fs that has not answered by then, or is restarting, refuses the
   start, and the role is gone until the next boot, as on a store without
   the model. It answered in time in every boot of step 15.
-- **One answer at a time.** The engine makes the answers in turn. Each
-  re-reads its whole conversation: 573 tokens a second of prefill for
-  1,022 tokens on an M5 Max. A repair re-reads what came before it.
+- **One answer at a time.** The engine makes the answers in turn, and
+  keeps the state of one conversation ([A kept state](#the-queue)).
+  Home's follow-up re-reads its thread, since the source in its prompt
+  is new each turn. So does the repair of an answer that Home stopped
+  midway: the kept state has tokens past what Home took, and recurrent
+  layers cannot go back.
+- **An idle conversation holds its GPU history** until its program drops it
+  or another conversation is read: 21.25 KiB a position with room for the
+  reply, so 21 GiB at the longest context.
 - **One conversation at a time in Home**, with 64 KiB of answer and 32 KiB
   of earlier tries: Home's share of memory was 212 MiB on a 2 GiB machine
   when this was decided, an eighth of it, and had little room. Its static
@@ -282,7 +289,8 @@ What it buys:
   stays text. Only ids the model sampled are acted on.
 - **Repairs without starting over.** At `<|g_check|>` the cell stops, the
   coroutine checks, and the engine prefills only the result on the kept
-  state, where a repair now re-reads the whole conversation. The model has
+  state, where the repair of a stopped answer now re-reads the whole
+  conversation. The model has
   recurrent layers, so a kept state continues only the whole sequence,
   which is exactly this case.
 - **Context on demand.** With `<|g_show|>` the model asks for the
@@ -475,13 +483,33 @@ runs.
   GPU step, and swapping models. The 33.5 GB model loads in 25 to 33 s,
   so swapping must group work by model.
 
-**A kept state** saves the most in a long conversation. The engine now
-prefills everything at each ask, at about 570 tokens a second. If the
-history of the last conversation stays on the GPU, its next Go prefills
-only the new turns. The cost is 21.25 KiB a token, or 170 MiB for 8,192
-tokens. Another conversation's Go replaces it. The cell keeps each
-conversation's token ids, as sampled, so it can rebuild a replaced state
-without asking the program or tokenizing an answer again.
+**A kept state** saves the most in a long conversation. The last
+conversation's history stays on the GPU, and its next Go prefills only
+the new turns. Each Go makes the whole conversation tokens again and
+compares them with those the state is of. The state goes on only when it
+is the start of them, so it is a cache: what the model reads depends on
+the conversation alone. An answer's text can make other tokens than the
+model chose, and then the conversation is read whole. In 24 further turns
+of 12 conversations it never did.
+
+```mermaid
+sequenceDiagram
+  participant P as Program
+  participant L as sys.llm
+  participant G as GPU
+  P->>L: Say a 2,724-token conversation, Go
+  L->>G: read 2,724 tokens
+  G-->>P: a 47-token answer
+  Note over G: keeps 2,771 tokens
+  P->>L: Say one more message, Go
+  L->>L: 2,797 tokens, the first 2,771 as kept
+  L->>G: read 26 tokens
+  G-->>P: the next answer
+```
+
+The same ids read in other chunks are summed in another order, so a
+close choice later in an answer can be another one. That holds for any
+two ways to cut a prompt, with or without a kept state.
 
 ### Playbit's hosted models
 
@@ -542,7 +570,7 @@ Each step builds and runs before the next.
 |---|---|---|
 | 17 | Conversations in `std.llm` | Done. `sys.llm` serves `Open`, and Home uses it. Init and the desktop's supervisor make the Channel once and clone its writer for each new Home. GLM1's records are gone, and `cell/llm.h` keeps init's grant. On the v6 weights `tests.llm_ask` gives the text, counts and statuses it gave before, a second turn reads the first answer, and after a conversation dropped while it is read or answered the next one's text comes in under 0.3 s on an M5 Max. `tests.llm_talk` covers the queue without a model. Home shows the load, repairs, follows up and discards with `tests.home_stream`. Not run: the v8b weights. |
 | 18 | A second program | Done. The text editor [rewrites a selection](../src/sys/text_editor/rewrite.g). Home sends it the writer in [`text_editor.Ask`](../src/sys/text_editor.g), since its `Open` already uses all eight attachments. `tests/editor-rewrite.py` has an answer running in a Home thread: the editor shows one ahead, then its text, and closing the editor midway leaves Home's answer whole. On the v6 weights the editor's coroutine answered eight short requests on an M5 Max, seven of them in 0.4 to 1.1 s each and the first after the load. Seven answers did what was asked. That model puts code in a fence although it is told not to, so the editor takes off a fence around the whole answer. Not run: the v8b weights. |
-| 19 | A kept state | The second turn of a 2,830-token conversation prefills only what is new. Its ids equal those of the same ids prefilled whole, or the difference is explained. Check first that prefill can start between chunks and off a pool of four tokens. Record the time to the first token before and after. |
+| 19 | A kept state | Done. The second turn of a 2,797-token conversation reads 26 tokens, and its first token comes after 0.14 to 0.16 s in place of 8.9 to 9.1 s on an M5 Max ([measured](measurements/llm-kept-state.md)). Its answer is that of a conversation that replays the same text and is read whole. The engine's ids differ from a whole read's in some cuts, where cuts at the chunk sizes `main` uses differ as much. Home sends the repair of a finished answer in the same conversation. Not run: the v8b weights. |
 | 20 | Another machine | Step 4 of the [machines plan](machines_plan.md#placing-workers-from-g), with Home and the editor unchanged. A link has eight directions, so it carries four conversations. |
 | 21 | A hosted model | On an instance with no weights and a signed-in account, the editor rewrites a selection. The account's count matches the tokens in Done. A second account's count is unchanged. Past its limit, a Go is `Failed` with the reason. Dropping a `Chat` stops the GPU's work. |
 | 22 | Claude | With the person's key, a two-turn conversation that uses a tool. The key appears in no cell's Memory, log or store. A missing key is `Failed` with the reason. |
