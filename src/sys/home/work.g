@@ -27,13 +27,13 @@ fn ensure t int -> int = {
   roots[t]
 }
 
-fn outline pane ref files.Browser, selected int -> int = {
+fn outline pane ref files.Browser, rows ref buffer int, selected int -> int = {
   var sel = selected
   for i in 2..data.threads.len {
     let t = data.threads.len + 1 - i
     if data.threads[t].state == data.Project then continue
     let root = ensure t
-    if root != 0 then sel = sources.tree pane root sel
+    if root != 0 then sel = sources.tree pane rows root sel
   }
   sel
 }

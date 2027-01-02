@@ -20,6 +20,7 @@ tests = import_module("home-tests")
 BUILD, ROOT = project.BUILD, project.ROOT
 sys.path.insert(0, str(ROOT / "tools"))
 from blobid import base58  # noqa: E402
+from desktop.recovery import caption_menu, wait  # noqa: E402
 
 
 def tree(path):
@@ -138,6 +139,73 @@ def shaped(d):
     opened(d, "Shape", "Main", "src", "std", "greeting.g")
     d.see('"howdy"|howdy')
     print("A project with its G in src was reviewed by definition", flush=True)
+
+
+UP, LEFT, RIGHT, DOWN = 103, 105, 106, 108
+
+
+def keyed(d, *codes):
+    for code in codes:
+        d("input", f"key {code} down", f"key {code} up")
+
+
+def listed(d):
+    """What the front browser's list on the left shows, from the top."""
+    tree = d("tree")
+    left = min(map(int, re.findall(r'box at (-?\d+),0 24x32 [^\n]+\[input\]', tree)))
+    lines = [(float(y), name) for x, y, _, _, name in re.findall(project.BOX + '"([^"]*)"', tree) if left <= float(x) < left + 247 and float(y) > 76]
+    return [name for _, name in sorted(lines)]
+
+
+def scrolled(d, by):
+    """Every name that list has, by turning the wheel until nothing new comes."""
+    seen, new = set(), True
+    while new:
+        before = len(seen)
+        for _ in range(4):
+            seen.update(listed(d))
+            d("input", "move 150 400", f"wheel 0 {by}")
+            time.sleep(.05)
+        new = len(seen) > before
+    return seen
+
+
+def wide(d, scratch):
+    """40 folders of 102 files are open in the list at once, in one window."""
+    source = scratch / "wide"
+    files = {f"{a:02}-{n:03}.txt" for a in range(40) for n in range(102)}
+    for name in files:
+        file = source / f"tree/in{name[:2]}" / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(name)
+    d("project", "import", "Wide", source)
+    d.outline("File Systems", "Wide")
+    d.click("Main")
+    d.see('"Wide   /   Main"[\\s\\S]*"tree"')
+    d.outline("tree")
+    d.see('"in00"')
+    keyed(d, RIGHT)
+    while "in39" not in listed(d):
+        d("input", "move 150 400", "wheel 0 -400")
+        time.sleep(.1)
+    d.click("in39", first=True)
+    for a in reversed(range(40)):
+        d.see(f'"{a:02}-000.txt"')
+        keyed(d, RIGHT, UP)
+    d.see('"in00"[\\s\\S]*"in39"')
+    assert files <= scrolled(d, -400) and files <= scrolled(d, 400)
+    d.shot("wide")
+    d.outline("tree")
+    caption_menu(d)
+    d.click("Open in New Window")
+    wait(lambda: listed(d)[:3] == ["tree", "in00", "in01"], "the folder in a window of its own")
+    keyed(d, DOWN, DOWN, RIGHT)
+    wait(lambda: listed(d)[:4] == ["tree", "in00", "in01", "01-000.txt"], "the folder to open")
+    keyed(d, LEFT)
+    wait(lambda: listed(d)[:4] == ["tree", "in00", "in01", "in02"], "the folder to close")
+    caption_menu(d)
+    d.click("Close Window")
+    print("4,080 files were in one window's list, and another window had its own", flush=True)
 
 
 def notes(d, scratch):
@@ -372,6 +440,7 @@ def main():
             apart(d, source, t, base)
             layout(d, source)
             reviewed(d, source, t)
+            wide(d, t)
             small(d, t)
             notes(d, t)
             together(d, t)

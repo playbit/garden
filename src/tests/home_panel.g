@@ -562,8 +562,9 @@ fn settingsvisit = {
   use sys.home.files sys.home std.ui
   let pane = files.bywindow home.frame.FILES
   files.visit pane files.SETTINGS files.SETTINGS
-  let _ = files.makeoutline pane
-  assert files.outline.len == 6 && files.outline[1] == files.NETWORK && files.outline[5] == files.ACCOUNT
+  var outline = buffer int
+  let _ = files.makeoutline pane (ref outline)
+  assert outline.len == 6 && outline[1] == files.NETWORK && outline[5] == files.ACCOUNT
   ui.describe { files.browser pane 771 800 }
   var storage = u64 0
   for i in 0..ui.count {
@@ -581,7 +582,8 @@ fn settingsvisit = {
     if e.kind == ui.TextElement && said ui.latin.lines[e.off].run.source "Volume" then details = true
   }
   assert highlighted && details
-  assert pane.place.id == files.STORAGE && files.makeoutline pane == 2
+  outline = buffer int
+  assert pane.place.id == files.STORAGE && files.makeoutline pane (ref outline) == 2
   assert (files.bywindow (home.frame.FILES - 1)).place.id == files.DRAWINGS
   ui.enqueue { kind = ui.ReleaseInput, owner = storage } 1
   ui.describe { files.browser pane 771 800 }

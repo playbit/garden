@@ -3487,6 +3487,9 @@ Main, [with its times](measurements/project-review-tree.md). The second has to
 settle the document that both changed. Main, exported through a new branch,
 must have what the two reviews decided.
 
+A project of 4,080 files in 40 folders then has all of them in one window's
+list at once. Another window must have its own open folders.
+
 Two small projects are then built. One has the shape of Garden's tree
 ([garden_project](../tests/fixtures/garden_project)), and one has 1,100 notes
 beside its program. The first then goes through a review of a definition, an

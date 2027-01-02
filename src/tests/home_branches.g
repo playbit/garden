@@ -31,7 +31,8 @@ fn main = {
   trim real.text
   files.visit a root (root - 1)
   files.visit b other (other - 1)
-  assert files.makeoutline a == 1 && files.outline.len == 5
+  var outline = buffer int
+  assert files.makeoutline a (ref outline) == 1 && outline.len == 5
   let d = work.composer a
   let _ = std.ui.set (ref d.field) d.text "Keep UTC"
   assert (work.composer b).field.len == 0
@@ -84,8 +85,9 @@ fn sourcebrowser = {
   let b = files.bywindow (home.frame.FILES - 1)
   files.visit a root item
   files.visit b files.SOURCES files.REFS
-  assert files.makeoutline a == 3
-  assert files.outline.len == 5
+  var outline = buffer int
+  assert files.makeoutline a (ref outline) == 3
+  assert outline.len == 5
   assert sources.editable root == data.MAIN && sources.editable item == data.MAIN
   sources.checked 0 gateway.SOURCE_CHANGED (home.look.words "2020304050607080900010203040506070809000102030405060708090000000")
   assert sources.tips[0].id != root

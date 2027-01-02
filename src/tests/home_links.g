@@ -43,7 +43,7 @@ fn moved v int = {
   assert (views.node inner).listing == views.Unlisted && (views.node whole).state == data.Unasked
   assert data.same (views.path views.Target { v, 200 }) ""
   folder v whole 201
-  assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner 0 == outer
+  assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner == outer
   assert data.same (views.path views.Target { v, 200 }) "out/in" && data.same (views.path views.Target { v, 201 }) "out"
 }
 

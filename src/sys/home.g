@@ -152,7 +152,7 @@ fn desktop connection std.gateway.Home, window std.ui.Window, copies opt rchan b
       recv w.inbox m => std.ui.handle (try m)
       recv activations picked => if let event = picked then frame.activate event else activations = None
       recv services.copies event => selection h services event
-      recv services.clipboard packet => received h services packet
+      recv services.clipboard reply => if let packet = reply then received h packet else cutoff h services
     }
   }
 }
@@ -173,18 +173,19 @@ fn selection h ref std.gateway.Home, services ref Services, event opt bool = {
   } else services.copies = None
 }
 
-fn received h ref std.gateway.Home, services ref Services, packet opt arr byte = {
-  if let bytes = packet then {
-    if let link = h.clipboard then {
-      var port = link
-      clip.reply port bytes
-      h.clipboard = Some port
-    }
-  } else {
-    services.clipboard = None
-    h.clipboard = None
-    clip.gone ()
+-- A paste goes as deep into the kit as Home does, so it borrows the packet.
+fn received h ref std.gateway.Home, packet str = {
+  if let link = h.clipboard then {
+    var port = link
+    clip.reply port packet
+    h.clipboard = Some port
   }
+}
+
+fn cutoff h ref std.gateway.Home, services ref Services = {
+  services.clipboard = None
+  h.clipboard = None
+  clip.gone ()
 }
 
 -- The loop with a gateway: the requests that wait sent, then the window
@@ -315,7 +316,7 @@ fn serve w ref std.ui.Window, g ref std.gateway.Gateway, h ref std.gateway.Home,
           sign_in.vaultgone ()
         }
         recv services.copies event => selection h services event
-        recv services.clipboard packet => received h services packet
+        recv services.clipboard reply => if let packet = reply then received h packet else cutoff h services
       }
     }
   }
