@@ -56,22 +56,26 @@ private func until(_ seconds: Int, _ problem: String, _ holds: () throws -> Bool
     while portNow() < end {
         if getppid() == 1 { throw Failure("the update that asked for this is gone") }
         if let why = ended() { throw Failure(why) }
-        do { if try holds() { return } }
+        do {
+            if try holds() { return }
+            last = ""
+        }
         catch let e as Failure where !e.lost { last = ": " + e.message }
         usleep(100_000)
     }
     throw Failure(problem + last)
 }
 
-// What Home says on its File Systems page, which mounts every project. The
-// press is repeated, since one that comes before Home listens is lost.
+// What Home says on its File Systems page, which mounts every project. Another
+// page may have New Project... too, so it counts right after this page's heading.
+// The press is repeated, since one that comes before Home listens is lost.
 private func opensWork(_ c: Connection) throws {
     var pressed: UInt64 = 0
     var late: [String] = []
     try until(120, "Home did not show this disk's file systems") {
         let said = try tree(c).nodes.filter { !$0.text.isEmpty && $0.visW > 0 && $0.visH > 0 }
         late = said.map(\.text).filter { $0.hasSuffix(" has not answered yet. Home keeps asking.") }
-        if said.contains(where: { $0.text == "New Project..." }) && late.isEmpty { return true }
+        if late.isEmpty && zip(said, said.dropFirst()).contains(where: { $0.text == "File Systems" && $1.text == "New Project..." }) { return true }
         if let first = late.first { throw Failure(first) }
         if portNow() - pressed > 5_000_000_000, let link = said.first(where: { $0.text == "File Systems" }) {
             let x = Int(link.visX + link.visW / 2), y = Int(link.visY + link.visH / 2)
