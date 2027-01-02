@@ -1779,7 +1779,6 @@ static bool settle(void) {
             fail("recv: Bedrock refused a pull\n");
         changed(ch);
     }
-    demands.slots = 0;
     return refused;
 }
 
@@ -1787,12 +1786,15 @@ static bool settle(void) {
 enum { SLOTS_MAX = SYS_RING_SLOT_COUNT - 1 - 2 };
 
 /* Before an op among pushed pulls, so that no slot is used again before its
- * result is read. */
+ * result is read. The first of them never rings, so a send and the pull of its
+ * reply stay in one doorbell. */
 static void take_slot(void) {
-    if (demands.slots == SLOTS_MAX) {
+    if (demands.asked.first && demands.slots == SLOTS_MAX) {
         hcall_flush();
         (void)settle();
     }
+    if (!demands.asked.first)
+        demands.slots = 0;
     ++demands.slots;
 }
 
@@ -2056,6 +2058,7 @@ static int64_t transmit(
         current->then = 0;
         return cell_msg_send_attached(ch->tx, bytes, size, caps, count, flags);
     }
+    cell_assert(!demands.asked.first);
     hcall_flush(); /* the three slots need one doorbell */
     uint32_t slot = enqueue(SYS_OP_MSG_SEND, flags, (uint64_t)ch->tx, (uintptr_t)bytes, size);
     push_pull(reply, SYS_RECV_IF_SENT);
@@ -3609,7 +3612,7 @@ static int64_t send_record(
         return 0;
     }
     if (ch && ch->size) {
-        /* Keep the packed snapshot live while an offer is sched.
+        /* Keep the packed snapshot live while an offer is parked.
          * A shared scratch buffer could be overwritten by another task. */
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;

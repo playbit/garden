@@ -46,6 +46,6 @@ values were released without recursion, 12 alternating pairs.
 
 M4 Pro at a load of about 5: 61.8 ns with waits, receive demand and deadlines
 in lists and a heap, and 55.0 ns before, 20 rounds in turn. Beside 80 parked
-receives it reads 63 lines of memory where it read 1,389.
+receives it reads 63 lines of memory where it read 1,364.
 
 - [Jan 1, waits at their resources](../native-resource-waits.md)

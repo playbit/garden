@@ -8,9 +8,10 @@
  *
  * Without arguments it runs 0 to 200 and compares them with EXPECTED. A change
  * that should keep what programs see keeps every line. To find the program
- * that differs build this
- * with the scheduler from before the change too (-DCORO='"path"') and compare
- * the two outputs. */
+ * that differs build this with the scheduler from before the change too
+ * (-DCORO='"path"') and compare the two outputs. check_pending needs the
+ * table of pending sends that waits in lists came with, so take its CHECK out
+ * for a scheduler that is older. */
 #include "cell/cell.h"
 
 #include <stdarg.h>
@@ -43,7 +44,7 @@ static bool     quiet, verbose;
  * woke a send whose closed channel's slot was in use again, and closing a
  * channel ended a send that Bedrock still held. Change this with what programs
  * see. */
-static const uint64_t EXPECTED = 0x3619871536c56b7b;
+static const uint64_t EXPECTED = 0x313f51aaf183a674;
 static uint64_t*      together; /* the digests so far, shared with the children */
 static uint64_t       digest = 1469598103934665603u;
 static uint32_t       lines;
@@ -475,6 +476,19 @@ static int64_t op_wait(uint64_t until) {
     return cq_head - cq_tail;
 }
 
+/* The pipe on which the other cell sends as Bedrock refuses one of our pulls,
+ * or 0. Its message comes after the scheduler has read its events and before it
+ * looks whether to sleep, which random steps seldom do. */
+static uint32_t quick;
+
+static void send_quickly(void) {
+    struct pipe* p = &pipes[quick];
+    if (!p->credit)
+        return;
+    p->queue[p->count++] = (struct message){ .word = ++next_word, .size = 16 };
+    run_delivery(NULL, 0, 0);
+}
+
 static void doorbell(void) {
     check_pending();
     bool refused = false, unsent = false, sent = false;
@@ -548,6 +562,8 @@ static void doorbell(void) {
             default: wrong("an op the model lacks", __LINE__);
         }
         s->result = r;
+        if (quick && r == SYS_E_BUSY)
+            send_quickly();
         if (s->op != SYS_OP_MSG_RECV || s->flags != SYS_RECV_CANCEL)
             if (!below(&outside, 3))
                 step();
@@ -1180,10 +1196,10 @@ static bool sent(int64_t sender) {
     return app_await(sender, &ok, 0) && ok == 1;
 }
 
-/* Program 0. A send that Bedrock has accepted outlives its channel here, which
- * random programs seldom come to. */
-static _Noreturn void outlive(void) {
-    pending_limit = 128;
+/* Programs that random ones seldom come to, all in program 0. */
+
+/* A send that Bedrock has accepted outlives its channel. */
+static void outlive(void) {
     made_kind = READERS;
     struct ends carrier = app_wire_channel(1);
     ++pipes[pipe_count].receivers;
@@ -1213,12 +1229,50 @@ static _Noreturn void outlive(void) {
     CHECK(sent(sender));
     uint64_t word;
     CHECK(app_recv(next.rx, &word) && app_recv(next.rx, &word) && sent(one) && sent(two));
-    finish("outlived");
+    say("outlived");
+}
+
+static uint64_t receive_all(uint64_t rx) {
+    uint64_t r[2];
+    while (app_recv_record((int64_t)rx, (uint8_t*)r, 16, 0, 0)) {}
+    return 0;
+}
+
+/* Two tasks take turns at two handles of one receiver. Each time one waits,
+ * Bedrock refuses its pull and the other's message comes, so the cell never
+ * sleeps. After about as many refusals as the ring has slots, a send still goes
+ * out in one doorbell with the pull for its reply. */
+static void ride(void) {
+    uint32_t shared = new_pipe(RECORD, 1), to = new_pipe(WORD, 1), from = new_pipe(WORD, 1);
+    ++pipes[shared].senders;
+    ++pipes[to].receivers;
+    ++pipes[from].senders;
+    int64_t rx = import_end(enter(0, shared), RX), other = import_end(enter(0, shared), RX);
+    int64_t tx = import_end(enter(to, 0), TX), reply = import_end(enter(0, from), RX);
+    start(receive_all, other);
+    app_yield();
+    for (uint32_t turns = SYS_RING_SLOT_COUNT / 2 - 4; turns <= SYS_RING_SLOT_COUNT / 2; ++turns) {
+        quick = shared;
+        for (uint32_t i = 0; i < turns; ++i) { /* two refusals each */
+            uint64_t r[2];
+            CHECK(app_recv_record(rx, (uint8_t*)r, 16, 0, 0) == 1);
+        }
+        quick = 0;
+        pipes[from].queue[pipes[from].count++] = (struct message){ .word = turns, .size = 8 };
+        uint64_t word = 0;
+        CHECK(app_send(tx, turns, reply) == 1 && app_recv(reply, &word) == 1 && word == turns);
+        (void)take(&pipes[to]);
+    }
+    say("rode");
 }
 
 static _Noreturn void run(void) {
-    if (!seed)
+    if (!seed) {
+        pending_limit = 128;
         outlive();
+        ride();
+        finish("written out");
+    }
     program.state = seed * 2 + 1;
     outside.state = seed * 6 + 5;
     below(&program, 2);
