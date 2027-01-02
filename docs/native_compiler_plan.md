@@ -204,8 +204,7 @@ from [data stacks](stacks.md). [Measured use](measurements/coroutine-machine-sta
 covers Home, the filesystem, networking, the compiler and a mix of one
 deep coroutine and many small ones.
 
-**Next, [remove fixed record counts](cells_plan.md#capacity-inside-one-cell).**
-The stack proof does not depend on them. The check refuses any recursion
+The stack proof needs no count of records. The check refuses any recursion
 without a limit, and [a parked neighbour](../tests/compiler/nested_drop.g)
 shows that a long chain of drops stays within the
 [24 KiB reserve](measurements/iterative-drop.md).

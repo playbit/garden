@@ -34,11 +34,6 @@ before its scheduler gave turns in a busy cell and 2,681 ns through C.
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
 
-Idle M4 Pro: 2,898 ns built by the native compiler and 2,911 ns before owned
-values were released without recursion, 12 alternating pairs.
-
-- [Jan 1, iterative drops](../iterative-drop.md#time)
-
 M4 Pro, twelve alternating pairs built by the native compiler: 2,968.5 ns
 with records in fixed arrays and 2,882.5 ns in tables that grow.
 
