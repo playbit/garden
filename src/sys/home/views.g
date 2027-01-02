@@ -683,7 +683,16 @@ fn view pane ref files.Browser, w int = {
   }
   if n.state == data.Unasked then want id
   let closed = n.kind != Project && all[n.view].closed
-  ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
+  var count = 0
+  var found = 0
+  var row = child id
+  while row != 0 {
+    count = count + 1
+    if n.kind == Project || inside row then found = found + 1
+    row = after row
+  }
+  let many = count >= LONG
+  ui.box (if many then ui.Box { w = ui.FILL, maxh = pane.height / 2, padx = 12, scroll = true } else ui.Box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true }) {
     if n.kind == State then ui.box { w = ui.FILL, padx = 8, gap = 6 } {
       tests.requests pane n.view
       tests.list pane n.view
@@ -694,17 +703,11 @@ fn view pane ref files.Browser, w int = {
     }
     if n.kind == State && granted n.view then apart.standing pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
-    var found = 0
-    var row = child id
-    while row != 0 {
-      if n.kind == Project || inside row then found = found + 1
-      row = after row
-    }
     if found > 0 && n.state == data.Refused && !closed then ui.box { pad = 8 } {
       ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
     row = child id
-    while row != 0 {
+    while row != 0 && !many {
       files.link pane row (note row) ""
       row = after row
     }
@@ -712,6 +715,32 @@ fn view pane ref files.Browser, w int = {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
+  if many then {
+    row = child id
+    var reached = 0
+    ui.list 33 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } count (2 * files.rowheight pane.height) { i =>
+      while reached < i {
+        row = after row
+        reached = reached + 1
+      }
+      files.link pane row (note row) ""
+    }
+  }
+}
+
+-- A folder's page with this many rows describes those in view alone.
+-- What is above them has a place of its own then, and the two scroll
+-- apart.
+const LONG int = 64
+
+fn long id int -> bool = {
+  var row = child id
+  var count = 0
+  while row != 0 && count < LONG {
+    row = after row
+    count = count + 1
+  }
+  count == LONG
 }
 
 -- What a person does with the work that a conversation is about.

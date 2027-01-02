@@ -157,27 +157,42 @@ def listed(d):
     return [name for _, name in sorted(lines)]
 
 
-def scrolled(d, by):
-    """Every name that list has, by turning the wheel until nothing new comes."""
+def shown(d):
+    """What the whole display says."""
+    return re.findall(project.BOX + '"([^"]*)"', d("tree"))
+
+
+def scrolled(d, by, x=150, names=listed):
+    """Every name a list has, by turning the wheel until nothing new comes."""
     seen, new = set(), True
     while new:
         before = len(seen)
         for _ in range(4):
-            seen.update(listed(d))
-            d("input", "move 150 400", f"wheel 0 {by}")
+            seen.update(names(d))
+            d("input", f"move {x} 400", f"wheel 0 {by}")
             time.sleep(.05)
         new = len(seen) > before
     return seen
 
 
+def top(d):
+    d("input", "move 150 400", "wheel 0 200000")
+    time.sleep(.3)
+
+
 def wide(d, scratch):
-    """40 folders of 102 files are open in the list at once, in one window."""
+    """40 folders of 102 files are open in the list at once, in one window.
+    The page of a folder of 1,020 has each of them, and so has the list."""
     source = scratch / "wide"
     files = {f"{a:02}-{n:03}.txt" for a in range(40) for n in range(102)}
     for name in files:
         file = source / f"tree/in{name[:2]}" / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(name)
+    many = {f"m{n:04}.txt" for n in range(1020)}
+    (source / "many").mkdir()
+    for name in many:
+        (source / "many" / name).write_text(name)
     d("project", "import", "Wide", source)
     d.outline("File Systems", "Wide")
     d.click("Main")
@@ -193,8 +208,10 @@ def wide(d, scratch):
         d.see(f'"{a:02}-000.txt"')
         keyed(d, RIGHT, UP)
     d.see('"in00"[\\s\\S]*"in39"')
-    assert files <= scrolled(d, -400) and files <= scrolled(d, 400)
+    top(d)
+    assert files <= scrolled(d, -500)
     d.shot("wide")
+    top(d)
     d.outline("tree")
     caption_menu(d)
     d.click("Open in New Window")
@@ -206,6 +223,22 @@ def wide(d, scratch):
     caption_menu(d)
     d.click("Close Window")
     print("4,080 files were in one window's list, and another window had its own", flush=True)
+    for _ in range(2):
+        d.outline("File Systems", "Wide", "Main", "many")
+        d.see('"m0000.txt"')
+        page = lambda d: [name for *_, name in shown(d)]
+        assert many <= scrolled(d, -600, 600, page)
+        d.shot("many-page")
+        d.click("m1019.txt")
+        d.see('"Status"')
+        top(d)
+        assert many <= scrolled(d, -500)
+        d.shot("many-list")
+        d.click("Open")
+        d.see('"Saved"')
+        d.halt()
+        d.boot()
+    print("A folder of 1,020 files showed each one, and again after a restart", flush=True)
 
 
 def notes(d, scratch):
