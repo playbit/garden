@@ -18,12 +18,12 @@ type Checked = rec rows Rows, fault buffer 256 byte, more bool
 -- alone, so once the draft is another it shows values and changes nothing.
 global now Checked
 
-global seen buffer document.LIMIT byte
+global seen document.Kept
 global any bool
 
 -- What Restore puts back: the file as it was last read, or what the caller
 -- brings (rebase).
-global original buffer document.LIMIT byte
+global original document.Kept
 
 global first Checked
 
@@ -45,7 +45,22 @@ fn plain text str -> bool = {
 }
 
 fn draft -> str = document.text[0..document.field.len]
-fn checked -> bool = any && same seen (draft ())
+
+-- Whether the draft is the text that was checked last. The texts are compared
+-- once after a change of either, as in document.dirty.
+global compared int = -1
+
+global matches bool
+
+fn checked -> bool = {
+  if !any then return false
+  if compared != document.stamp () then {
+    matches = same (document.of (ref seen)) (draft ())
+    compared = document.stamp ()
+  }
+  matches
+}
+
 fn current -> bool = checked () && now.fault.len == 0
 
 fn find c ref Checked, name str -> int = {
@@ -64,14 +79,17 @@ fn collect started opt cell, answers rchan compiler.constants.Constant -> Checke
     }
     if let status = await child then if status == 0 then return c
   }
-  trim c.rows
-  trim c.fault
-  for b in "The compiler could not check this text." { push c.fault b }
+  failed "The compiler could not check this text."
+}
+
+fn failed why str -> Checked = {
+  var c = Checked { }
+  for b in why { push c.fault b }
   c
 }
 
 -- The text being checked, and its answer until the window takes it.
-global asked buffer document.LIMIT byte
+global asked document.Kept
 
 global busy bool
 global answer opt Checked
@@ -81,8 +99,9 @@ global answer opt Checked
 fn checker program P, path buffer 255 byte, asks rchan bool, done wchan bool = {
   for _ in asks {
     let out, answers = channel compiler.constants.Constant 4
-    let child = if let q = compiler.constants.request path asked out then spawn prog program q else None
-    answer = Some (collect child answers)
+    let large = asked.len > compiler.constants.LIMIT
+    let child = if let q = compiler.constants.request path (document.of (ref asked)) out then spawn prog program q else None
+    answer = Some (if large then failed "This file is over 64 KiB, which is too long for controls." else collect child answers)
     if !send done true then return
   }
 }
@@ -95,9 +114,9 @@ global stale bool
 fn reopen = {
   any = false
   stale = busy
-  original = document.saved
+  document.put (ref original) (document.of (ref document.saved))
   first = Checked { }
-  if same original (draft ()) then trim presses
+  if same (document.of (ref original)) (draft ()) then trim presses
 }
 
 -- Make a press that waited, then say whether the draft needs a check.
@@ -107,8 +126,7 @@ fn reopen = {
 fn ask -> bool = {
   step ()
   if !document.loaded || busy || checked () then return false
-  trim asked
-  for b in if any then draft () else original[0..original.len] { push asked b }
+  if any then document.put (ref asked) (draft ()) else document.put (ref asked) (document.of (ref original))
   busy = true
   true
 }
@@ -123,7 +141,8 @@ fn take = {
     return
   }
   now = c
-  seen = asked
+  document.put (ref seen) (document.of (ref asked))
+  compared = -1
   if !any then first = c
   any = true
   if c.fault.len == 0 then name ()
@@ -141,8 +160,7 @@ fn name = {
 fn rebase text str, source str, checked Checked -> bool = {
   if !replace 0 document.field.len text then return false
   mark 0 0
-  trim original
-  for b in source { push original b }
+  document.put (ref original) source
   first = checked
   trim presses
   std.ui.again ()
@@ -176,7 +194,7 @@ fn apply p Press = {
   let i = find (ref now) p.name
   if i < 0 then return
   let c = now.rows[i]
-  if c.form != constants.Literal || !plain seen[c.first..c.end] then return
+  if c.form != constants.Literal || !plain seen.bytes[c.first..c.end] then return
   let limit = if c.kind == constants.U32 then 4294967295 else 9223372036854775807
   let least = if c.kind == constants.U32 then 0 else -limit - 1
   if n > 0 && c.value > limit - n || n < 0 && c.value < least - n then return
@@ -210,6 +228,7 @@ fn replace start int, end int, text str -> bool = {
     return false
   }
   mark start end
+  document.room (document.field.len + text.len)
   if !std.ui.paste (ref document.field) document.text text then return false
   mark start (start + text.len)
   true
@@ -268,7 +287,7 @@ fn controls = {
   }
   if now.fault.len > 0 then ui.para now.fault INK
   if now.more then ui.text "This file has more constants than fit here." DIM
-  if full > 0 && full == document.field.len then ui.text "4096 byte limit reached" DIM
+  if full > 0 && full == document.field.len then ui.text "4 MiB limit reached" DIM
 }
 
 -- A check takes a few milliseconds. The line stays as the last one left
@@ -285,7 +304,7 @@ fn control name buffer 64 byte = {
     return
   }
   let c = now.rows[i]
-  let number = c.form == constants.Literal && plain seen[c.first..c.end]
+  let number = c.form == constants.Literal && plain seen.bytes[c.first..c.end]
   let other = c.form != constants.Refused && !number
   ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
     ui.box { w = 150 } { ui.cut name INK ui.Start }
@@ -310,7 +329,7 @@ fn control name buffer 64 byte = {
   if other then {
     ui.box { row = true, gap = 6 } {
       ui.text "Written as" DIM
-      ui.text seen[c.first..c.end] INK
+      ui.text seen.bytes[c.first..c.end] INK
     }
     if same giving name then give c
   }
@@ -339,8 +358,8 @@ fn restore c compiler.constants.Constant = {
   let i = find (ref first) c.name
   if i < 0 then return
   let old = first.rows[i]
-  let text = original[old.first..old.end]
-  if same text seen[c.first..c.end] then return
+  let text = original.bytes[old.first..old.end]
+  if same text seen.bytes[c.first..c.end] then return
   if button 4 "Restore" false && current () then { let _ = replace c.first c.end text }
 }
 

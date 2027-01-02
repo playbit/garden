@@ -64,16 +64,23 @@ type Cached = rec
   rowbase int,
   rows int
 
+-- A description visits a line for each of its text elements at most, and
+-- once more for the dots of one that is cut. So the lines are at most those
+-- of the last description and of this one, and the unused ones (STALE).
+const VISITS int = 2 * ELEMENTS
+
+const LINES int = STALE + 2 * VISITS
+
 -- The hash buckets hold a line slot plus one; zero ends a chain.
 global buckets arr ELEMENTS int
 
 global generation int
 global lines buffer Cached
-global visits buffer int
+global visits buffer VISITS u32
 
 -- Where a kept block's slots from the last description are after begin
 -- collects unused lines. Empty when every slot is still where it was.
-global moved buffer int
+global moved buffer LINES int
 
 -- Keep inactive lines until collecting them pays for copying the live
 -- runs. Charge each line one plus its bytes and glyphs.
@@ -111,7 +118,7 @@ fn begin = {
     var live = buffer Cached
     var keptrows = buffer WrappedRow
     for j in 0..visits.len {
-      let slot = visits[j]
+      let slot = int visits[j]
       moved[slot] = j
       let bucket = int (lines[slot].hash % u32 ELEMENTS)
       lines[slot].chain = buckets[bucket]
@@ -139,7 +146,7 @@ fn visit slot int = {
   if lines[slot].stamp == generation then return
   lines[slot].stamp = generation
   livecost = livecost + lines[slot].run.source.len + lines[slot].run.glyphs.len + 1
-  push visits slot
+  push visits (u32 slot)
 }
 
 -- FNV-1a of the source bytes, mixed with the normalized font weight.
@@ -188,6 +195,19 @@ fn spacedline all str, ink u64, limit int, coord int, spacing int -> int = {
   }
   let s = all[0..fits]
   said = said + fits
+  let slot = shared s coord spacing
+  els[i].off = slot
+  if limit != NOWRAP then {
+    els[i].b.w = min limit (across lines[slot].run.advance)
+    els[i].wrap = true
+  }
+  els[i].color = ink
+  i
+}
+
+-- The slot of the line s, shaped unless it is known, which this
+-- description uses.
+fn shared s str, coord int, spacing int -> int = {
   let h = fingerprint s coord
   var slot = lineof s coord spacing h
   if slot < 0 then {
@@ -214,13 +234,7 @@ fn spacedline all str, ink u64, limit int, coord int, spacing int -> int = {
     shapes = shapes + 1
   }
   visit slot
-  els[i].off = slot
-  if limit != NOWRAP then {
-    els[i].b.w = min limit (across lines[slot].run.advance)
-    els[i].wrap = true
-  }
-  els[i].color = ink
-  i
+  slot
 }
 
 -- How wide text element i is before it is laid out: what its box says,
@@ -435,17 +449,6 @@ fn packet i int, parent u32, x i32, y i32, r ref std.text.Run, pen int, start in
   row
 }
 
--- The three dots a cut line ends in, at the weight of the line cut last.
-global dots std.text.Run
-
-global dotted bool
-
-fn dotsat coord int = {
-  if dotted && dots.coord == coord then return
-  dots = std.text.shape "..." coord
-  dotted = true
-}
-
 -- A cut line's nodes: the whole line, placed along the element's width
 -- as it says, where it fits; else the glyphs that leave room for three
 -- dots, and the dots after them.
@@ -455,14 +458,17 @@ fn emitcut i int, parent u32, x i32, y i32 = {
   let room = els[i].w * 64
   var n = r.glyphs.len
   var shift = 0
+  var ending = -1
+  var wider = 0
   if scaled em r.advance <= room then shift = (els[i].w - (scaled em r.advance + 63) / 64) * int (u32 els[i].b.along) / 2 else {
-    dotsat r.coord
+    ending = shared "..." r.coord 0
+    wider = scaled em lines[ending].run.advance
     n = 0
     while n < r.glyphs.len {
       var next = n + 1
       while next < r.glyphs.len && r.glyphs[next].cluster == r.glyphs[n].cluster { next = next + 1 }
       let last = r.glyphs[next - 1]
-      if scaled em (last.pen + last.advance) + scaled em dots.advance > room then break
+      if scaled em (last.pen + last.advance) + wider > room then break
       n = next
     }
   }
@@ -475,9 +481,10 @@ fn emitcut i int, parent u32, x i32, y i32 = {
     j = last
     told = upto
   }
-  if n == r.glyphs.len || scaled em dots.advance > room then return
+  if n == r.glyphs.len || wider > room then return
+  let dots = ref lines[ending].run
   let end = if n == 0 then 0 else r.glyphs[n - 1].pen + r.glyphs[n - 1].advance
-  let _ = packet i parent x y (ref dots) (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len rowfirst
+  let _ = packet i parent x y dots (-end) 0 dots.glyphs.len 8 0 dots.glyphs.len rowfirst
 }
 
 -- The byte of its line that glyph k's cluster starts at, and the
@@ -668,7 +675,7 @@ fn xof t view byte, i int, a int, p int -> int = {
 -- goes on past the row's line feed, or the caret on it, in color over
 -- the hint too.
 fn rowline t view byte, r int, color u64, hint str, hintcolor u64, coord int, shown bool = {
-  let row = edit.rows[r]
+  let row = edit.rowat r
   let a = int row.start
   let b = int row.end
   let secret = edit.ed.flags & FIELD_SECRET != 0

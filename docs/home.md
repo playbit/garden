@@ -1326,7 +1326,7 @@ has a selection, and the field keeps its anchor and caret.
 
 **Fields.** A field (`std.ui.field`, `hinted`, `std.ui.latin.field`)
 edits text that is the program's: bytes in an array of its own, at
-most 65,536 (`std.ui.edit.TEXT`), and beside them a record
+most 4 MiB (`std.ui.edit.TEXT`), and beside them a record
 (`std.ui.Field`) with the length, the selection and a version. The kit
 reads no text to see whether the program changed it: a program that
 writes the text gives the version another value, and `std.ui.set` does
@@ -1341,7 +1341,7 @@ and undo restores its original bytes. The same paragraph boundaries govern
 Home’s message and composer budgets.
 
 A field is one line, scrolled left and right to keep its caret in
-view, or many (`FIELD_MULTI`): wrapped at its width, 4,096 rows at
+view, or many (`FIELD_MULTI`): wrapped at its width, 1,048,576 rows at
 most, as high as its box says or as its rows within the box's `minh`
 and `maxh`, and a list of its rows that the scene scrolls. Enter
 submits a field of one line. In one of many lines it breaks the line
@@ -1394,11 +1394,20 @@ the row.
 Later frames share a 4 KiB budget across the fields. Each field takes
 the paragraphs nearest its view first. A paragraph stays together even
 when it alone exceeds the budget. The scrollbar's thumb settles as the
-estimated height becomes exact. At the 4,096-row limit the final row
-holds the whole remaining suffix. When that boundary is ambiguous the
-kit lays out synchronously to locate its first byte. Four multiline fields
+estimated height becomes exact. At the limit of 1,048,576 rows, which
+is as high as a list can be, the final row
+holds the whole remaining suffix. Once the rows reach the limit the kit lays
+out all of the text in one frame to find where that row begins. Four multiline fields
 can keep their row tables. A fifth visible field wraps synchronously in
-the paragraph scratch table, leaving the four retained layouts in place.
+a table that all further ones share, leaving the four retained layouts in place.
+
+The row tables are ranges of one buffer, and the undone bytes are in another.
+Both grow with the texts, so a program with a short field holds little, and
+they use two of its data stacks however many fields it has. A longer table moves
+to the end of the buffer, and the next field that is described closes the gaps.
+The kit shapes a paragraph in pieces of 64 KiB, and a field of one line holds no
+more than that. An edit that leaves more than 64 KiB in the paragraphs it touched,
+such as a long paste, only finds them again. Their rows follow in the next frames.
 
 ```mermaid
 flowchart LR
@@ -2747,7 +2756,7 @@ file. **Run** without a program's name checks every program, and the first one
 needs it. Each review of this tree says so too, and the person keeps the
 result with that error. Until Source can check the rest of such a tree, an
 error that the review did not name can go along. The Text Editor holds
-4,096 bytes, so a person cannot change most of these files in Garden yet.
+4 MiB, the largest file that an import takes.
 The versions that a project shows at once share room for 16,384 files and
 folders, which is four of this tree today and three once it has more than
 4,095. A review needs two of them. When other windows leave too little, the

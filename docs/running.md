@@ -3631,7 +3631,7 @@ choose **Rewrite...** to say what should change. The new text shows below
 the file as it is written. You can edit it before **Replace**, which one undo
 takes back. Without a model the button does not show.
 
-The editor accepts one body of up to 4096 bytes of UTF-8 field text with
+The editor accepts one body of up to 4 MiB of UTF-8 field text with
 tabs and LF. It refuses aliases, binary data, CRLF and oversized files. A
 file with several saved versions opens with the one that its supplier
 passes, and a save replaces the versions that were there then. A successful

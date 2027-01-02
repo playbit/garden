@@ -91,7 +91,7 @@ fn run request Open, compiler opt P = {
       }
     } else if check && !ui.inflight then {
       status = document.refresh (ref s)
-      part = 0
+      part = changed ()
       check = false
       if status != fs.Ok || !document.changed || document.dirty () then ui.again ()
     } else if !ui.inflight && status == fs.Ok && document.changed && !document.dirty () then select {
@@ -127,7 +127,7 @@ fn asked what Ask, poke wchan bool = {
   if let models = ask.models then rewrite.given models poke
   if ask.close then closing = true else if !std.fs.same ask.begin.revision (std.fs.any ()) then {
     status = document.take (ref ask.begin)
-    part = 0
+    part = changed ()
   }
   std.ui.again ()
 }
@@ -150,7 +150,7 @@ fn message -> str = {
     fs.Missing | fs.Denied => "File removed or access lost. Reopen from the owner."
     fs.Conflict => "People saved this file apart. Its page in Home shows every version."
     fs.Invalid => "Expected UTF-8 text with LF line endings."
-    fs.Full => "Out of space or file exceeds 4096 bytes."
+    fs.Full => "Out of space, or the file is over 4 MiB."
     fs.Offline => "Disconnected. Reopen to verify the saved version."
     fs.Ok => ""
     _ => "File unavailable. Check again before saving."
@@ -159,18 +159,37 @@ fn message -> str = {
 
 -- The window has no desktop clipboard grant. Keep copy, cut and paste
 -- private to this editor, including across a reload.
-global clipboard buffer document.LIMIT byte
+global clipboard document.Kept
 
 fn clip op int, bytes str, f ref std.ui.Field, t view byte -> bool = {
   use std.ui
   if op == ui.edit.PASTE then {
     let e = ref ui.edit.ed
-    if clipboard.len == 0 || !ui.edit.takes (ui.min e.head e.anchor) (ui.max e.head e.anchor) clipboard then return false
-    return ui.paste f t clipboard
+    if clipboard.len == 0 || !ui.edit.takes (ui.min e.head e.anchor) (ui.max e.head e.anchor) (document.of (ref clipboard)) then return false
+    return ui.paste f t (document.of (ref clipboard))
   }
-  trim clipboard
-  for b in bytes { push clipboard b }
+  document.put (ref clipboard) bytes
   true
+}
+
+-- The field cannot get more room during a frame. So it gets enough before one
+-- for every key that a frame can have, each of them a paste.
+const TYPING int = 65536
+
+-- Whether this frame both copies and pastes, so that what it pastes is not
+-- known yet.
+fn recopied -> bool = {
+  use std.ui
+  var copies = false
+  var pastes = false
+  for i in 0..ui.keyn {
+    let key = ui.keyevents[i]
+    if key.modifiers == std.scene.MOD_META then {
+      if key.logical == ui.edit.KEY_C || key.logical == ui.edit.KEY_X then copies = true
+      if key.logical == ui.edit.KEY_V then pastes = true
+    }
+  }
+  copies && pastes
 }
 
 fn edit = {
@@ -179,6 +198,7 @@ fn edit = {
     ui.grab ()
     focus = false
   }
+  document.room (if recopied () then document.LIMIT else document.field.len + TYPING + ui.KEYS * clipboard.len)
   let _ = ui.latin.field 1 (ref document.field) document.text { w = ui.FILL, h = ui.FILL, pad = 14, color = PAPER, radius = 6 } INK "Empty file" DIM (ui.latin.medium ()) { op _ bytes =>
     clip op bytes (ref document.field) document.text
   }
@@ -225,9 +245,11 @@ fn screen = {
       }
     } else if document.loaded then ui.box { row = true, w = ui.FILL, minh = (if rewrite.on () then 28 else 0), across = ui.Center } {
       ui.box { w = ui.FILL } {
-        ui.text (if document.field.len == document.LIMIT then "4096 byte limit reached" else if document.joined then "Not saved yet. Saving replaces the versions that Home showed." else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
+        ui.text (if document.field.len == document.LIMIT then "4 MiB limit reached" else if document.joined then "Not saved yet. Saving replaces the versions that Home showed." else if document.dirty () then "Unsaved changes" else if status == fs.Ok && !document.changed then "Saved" else "Last read version") DIM
       }
-      if (!code || controls.source) && rewrite.offered () && button 18 "Rewrite..." false then rewrite.open ()
+      if (!code || controls.source) && rewrite.offered () then {
+        if rewrite.long () then ui.text "Select 4096 bytes or less to rewrite" DIM else if button 18 "Rewrite..." false then rewrite.open ()
+      }
     }
   }
 }
@@ -238,8 +260,16 @@ const PAGE int = 512
 
 fn edge n int -> int = {
   var end = std.ui.min (n * PAGE) document.incoming.len
-  while end < document.incoming.len && document.incoming[end] & 192 == 128 { end = end - 1 }
+  while end < document.incoming.len && document.incoming.bytes[end] & 192 == 128 { end = end - 1 }
   end
+}
+
+-- The page where the text on offer first differs from the draft.
+fn changed -> int = {
+  let first = document.apart ()
+  var page = std.ui.max 0 (std.ui.min first (document.incoming.len - 1)) / PAGE
+  if edge (page + 1) <= first && edge (page + 1) < document.incoming.len then page = page + 1
+  page
 }
 
 -- A click queued during Check belongs to the version on screen.
@@ -262,7 +292,7 @@ fn compare = {
     }
     ui.key (20 + start)
     ui.box { w = ui.FILL, maxh = ui.max 32 (ui.winh / 4), scroll = true, pad = 10, color = PAPER } {
-      if end == 0 then ui.text "Empty file" DIM else ui.para document.incoming[start..end] INK
+      if end == 0 then ui.text "Empty file" DIM else ui.para document.incoming.bytes[start..end] INK
     }
     ui.box { row = true, gap = 8 } {
       if button 4 "Discard draft" false then document.accept ()

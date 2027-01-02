@@ -22,8 +22,12 @@ type Job = rec task opt task bool
 global job Job
 global phase Phase
 
+-- The longest passage, and the longest text in its place: what a model reads
+-- and writes in one conversation.
+const PASSAGE int = 4096
+
 -- What was selected, and where.
-global passage buffer document.LIMIT byte
+global passage buffer PASSAGE byte
 
 global start int
 
@@ -34,16 +38,16 @@ global wishfield std.ui.Field
 global grab bool
 
 -- The answer as it comes, with room for a code fence and space around a text
--- of document.LIMIT bytes (fit). Over: nothing more comes, and it is whole when
+-- of PASSAGE bytes (fit). Over: nothing more comes, and it is whole when
 -- note does not say why it is not. While it comes, note says how far the model is.
-const ANSWER int = document.LIMIT + 128
+const ANSWER int = PASSAGE + 128
 
 global answer buffer ANSWER byte
 global over bool
 global note buffer 192 byte
 
 -- The new text, which the person can edit before it is used.
-global text arr document.LIMIT byte
+global text arr PASSAGE byte
 
 global field std.ui.Field = std.ui.Field { flags = std.ui.FIELD_MULTI }
 
@@ -108,7 +112,7 @@ fn hold models wchan std.llm.Open, ask str = {
     ends.models = None
     return say "The model has stopped."
   }
-  let _ = llm.say (ref chat) llm.System SYSTEM && llm.say (ref chat) llm.User ask && llm.answer (ref chat) document.LIMIT
+  let _ = llm.say (ref chat) llm.System SYSTEM && llm.say (ref chat) llm.User ask && llm.answer (ref chat) PASSAGE
   for event in chat.events {
     match event {
       llm.Loading => say "Loading the model..."
@@ -188,7 +192,7 @@ fn close = {
 -- unless they are in the file by now.
 fn advance = {
   if phase != Working then return
-  let shown = answer[0..std.ui.min answer.len document.LIMIT]
+  let shown = answer[0..std.ui.min answer.len PASSAGE]
   let _ = std.ui.set (ref field) text shown[0..whole shown]
   if !over then return
   job.task = None
@@ -246,8 +250,8 @@ fn fit = {
   let before = margin passage (first passage)
   let after = last passage
   let edge = margin body lo
-  if before + hi - edge + passage.len - after > document.LIMIT then return say "The new text would exceed 4096 bytes."
-  var full = buffer document.LIMIT byte
+  if before + hi - edge + passage.len - after > PASSAGE then return say "The new text would exceed 4096 bytes."
+  var full = buffer PASSAGE byte
   for b in passage[0..before] { push full b }
   for b in body[edge..hi] { push full b }
   for b in passage[after..passage.len] { push full b }
@@ -264,7 +268,7 @@ fn cancel = {
 }
 
 fn replace = {
-  if !kept () then say "The selected text has changed since." else if controls.replace start (start + passage.len) text[0..field.len] then close () else say "The file would exceed 4096 bytes."
+  if !kept () then say "The selected text has changed since." else if controls.replace start (start + passage.len) text[0..field.len] then close () else say "The file would exceed 4 MiB."
   std.ui.again ()
 }
 
@@ -272,6 +276,7 @@ fn replace = {
 
 fn selected -> str = document.text[std.ui.min document.field.anchor document.field.caret..std.ui.max document.field.anchor document.field.caret]
 fn offered -> bool = phase == Closed && on () && first (selected ()) < (selected ()).len
+fn long -> bool = (selected ()).len > PASSAGE
 
 -- The first line of the passage that has something on it.
 fn line -> str = {

@@ -159,7 +159,7 @@ fn update g ref std.gateway.Gateway, draft str = {
     }
   }
   review.reset ()
-  review.give review.BASE (project sys.text_editor.controls.original)
+  review.give review.BASE (project (sys.text_editor.document.of (ref sys.text_editor.controls.original)))
   review.give review.TARGET (project upstream)
   review.give review.SOURCE (project draft)
   let text = review.request picks
@@ -206,7 +206,7 @@ fn settle g ref std.gateway.Gateway, draft str = {
   }
   for a in answers { if !a.chosen then return }
   let f = try review.find review.planned "reader.g"
-  if f.bytes.end - f.bytes.start > sys.text_editor.document.LIMIT then {
+  if f.bytes.end - f.bytes.start > LIMIT then {
     trim answers
     say "The updated file is larger than this editor's limit." draft
     return
@@ -410,7 +410,7 @@ fn swapped text str, old str, new str -> buffer LIMIT byte = {
 fn fixed -> buffer LIMIT byte = swapped (swapped PROGRAM "gardn" "garden") "= 14 " "= 16 "
 
 fn main startup rchan std.gateway.Boot = {
-  use sys.text_editor.controls sys.text_editor.document std.ui std.fs
+  use sys.text_editor.document sys.text_editor.controls std.ui std.fs
   let opened = std.gateway.open startup
   var home = try opened
   let link = home.gateway
@@ -448,7 +448,7 @@ fn main startup rchan std.gateway.Boot = {
       save = false
       let wrote = document.save (ref s)
       sys.text_editor.status = if wrote == fs.Ok || wrote == fs.Conflict then document.refresh (ref s) else wrote
-      if wrote == fs.Ok && sys.text_editor.status == fs.Ok && !document.changed then assert controls.same document.incoming (controls.draft ())
+      if wrote == fs.Ok && sys.text_editor.status == fs.Ok && !document.changed then assert controls.same (document.of (ref document.incoming)) (controls.draft ())
       print "controls: saved " (u32 wrote) "\n"
       ui.again ()
     }

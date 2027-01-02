@@ -19,11 +19,12 @@
 -- run: ui_edit: a line longer than its room scrolled to keep its head in view and no further
 -- run: ui_edit: a field of many lines wrapped at its room, went up and down at one x, broke its line or submitted at Enter as it says, kept a caret at the end of a row cut inside a word, took a press by its rows, and said each row's part of a selection
 -- run: ui_edit: a row that ended at several spaces left out those past its edge, with no row of spaces after it and no word that fit moved down, and the row's end and Ctrl-K never went back from a caret among them
--- run: ui_edit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew
+-- run: ui_edit: 1049575 line feeds were 1048576 rows, the last with the rest, through an edit, and one undo brought all of them back; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew
 -- run: ui_edit: first view <us> us, 553 paragraph bytes, 16 deferred frames; 1639 rows agree with full layout in <us> us
 -- run: ui_edit: a key took the engine <n> ns in a line of 40 bytes, <n> us in the last of 819 paragraphs of 80 bytes and <n> us in the middle one, each less than an eighth of the <n> ms that laying out all of them took; in one paragraph of as many it took <n> ms
--- run: ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the capped final row held the exact suffix
--- run: ui_edit: four large fields finished their slices with a fifth visible and editable in scratch
+-- run: ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the view at the end had the exact last row
+-- run: ui_edit: 3000000 bytes opened in <us> us and settled in <n> frames, the slowest <us> us, as a full layout of <n> ms had them; its end came into view in <us> us; a letter took <n> us at the start and <n> us at the end, and one undo brought all of it back in <us> us; a paragraph of 200000 bytes had no short row, and no piece of one ended inside an emoji
+-- run: ui_edit: four large fields finished their slices with a fifth visible and editable
 -- run: ui_edit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset
 
 -- A line and its text, and another; a line whose array is eight
@@ -76,6 +77,7 @@ fn main = {
   manyrows ()
   costs ()
   slices ()
+  large ()
   crowded ()
   positions ()
 }
@@ -371,7 +373,7 @@ fn words = {
 -- anything else is false, and so is one longer than any field holds.
 -- What a paste gathered is erased.
 fn limits = {
-  use std.ui.edit
+  use std.ui.edit std.ui
   begin (ref short) tight "one xy"
   assert edit.ed.limit == 8
   assert edit.paste tight "abc" 0 && says tight "one xyab" && sel 8 8
@@ -385,7 +387,7 @@ fn limits = {
   assert went tight edit.KEY_LEFT SHIFT && sel 8 6
   let _ = typed tight "q" 0 0
   assert says tight "one xyq" && sel 7 7 && tight[7] == 0
-  assert edit.pasted[0] == 0 && edit.pasted[5] == 0 && edit.scratch[0] == 0
+  for i in edit.top..edit.undone.len { assert edit.undone[i] == 0 }
   edit.unbind (ref short)
   short.len = 100
   short.caret = 90
@@ -420,11 +422,14 @@ fn limits = {
   var feed = arr 1 byte
   feed[0] = 10
   assert !edit.holds feed
-  for i in 0..huge.len { huge[i] = 97 }
-  assert !edit.paste text huge 0 && edit.paste text huge[0..65536] 0 && edit.ed.len == 256 && sel 256 256 && edit.pasted[0] == 0 && edit.pasted[65535] == 0
+  for i in 0..huge.len { huge[i] = if i % 100 == 9 then 13 else 97 }
+  assert edit.paste text huge 0 && edit.ed.len == 256 && sel 256 256
+  for i in edit.top..edit.undone.len { assert edit.undone[i] == 0 }
   assert says text[0..7] "one xy\t" == false && text[6] == 9 && text[7] == 97 && text[255] == 97
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE 0 && text[0] == 0 && text[255] == 0
   edit.unbind (ref line)
+  let was = line.len
+  assert !ui.set (ref line) huge huge && line.len == was && ui.set (ref line) huge huge[0..65536] && ui.set (ref line) huge ""
   begin (ref note) page ""
   assert edit.holds feed && edit.paste page "a\r\nb" 0 && says page "a\nb" && !edit.holds sep
   assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0
@@ -436,7 +441,8 @@ fn limits = {
 fn clear = {
   use std.ui.edit
   while edit.steps > 0 { edit.forget edit.undo[0].key 0 false }
-  assert edit.top == 0 && edit.undone[0] == 0 && edit.undone[1] == 0
+  assert edit.top == 0
+  for b in edit.undone { assert b == 0 }
 }
 
 -- The undo steps of one field. What is typed is one step a word and
@@ -801,7 +807,7 @@ fn roomy f ref std.ui.Field, t view byte, room int = {
 
 -- Row r of the field of many lines worked on.
 fn row r int -> int, int = {
-  let it = std.ui.edit.rows[r]
+  let it = std.ui.edit.rowat r
   int it.start, int it.end
 }
 
@@ -970,21 +976,23 @@ fn gapped s str, sample str, a0 int, b0 int, a1 int, b1 int = {
 -- again. A room that became another lays a field's rows out anew.
 fn manyrows = {
   use std.ui.edit std.ui
-  for i in 0..5000 { page[i] = 10 }
-  note.len = 5000
-  note.caret = 0
-  note.anchor = 0
-  note.version = note.version + 1
-  edit.bind (ref note) page coord
+  var lots = buffer byte
+  for _ in 0..edit.ROWS + 999 { push lots 10 }
+  push lots 0
+  var f = ui.Field { flags = ui.FIELD_MULTI, len = lots.len - 1 }
+  roomy (ref f) lots 60
+  edit.bind (ref f) lots coord
   let last, end = row (edit.ROWS - 1)
-  assert edit.ed.rows == edit.ROWS && last == edit.ROWS - 1 && end == 5000
-  let _ = typed page "x" 0 0
+  assert edit.ed.rows == edit.ROWS && last == edit.ROWS - 1 && end == lots.len - 1
+  place (ref f) lots 0 0
+  assert edit.paste lots "x" 0
   let again, end1 = row (edit.ROWS - 1)
   let first, firstend = row 0
-  assert edit.ed.rows == edit.ROWS && again == edit.ROWS && end1 == 5001 && first == 0 && firstend == 1
-  assert went page edit.KEY_DOWN (META | SHIFT) && went page edit.KEY_BACKSPACE 0 && says page "x" && edit.ed.rows == 1 && page[1] == 0 && page[5000] == 0
-  assert went page edit.KEY_BACKSPACE 0
-  edit.unbind (ref note)
+  assert edit.ed.rows == edit.ROWS && again == edit.ROWS && end1 == lots.len && first == 0 && firstend == 1
+  assert went lots edit.KEY_A META && went lots edit.KEY_BACKSPACE 0 && edit.ed.rows == 1 && edit.ed.len == 0 && lots[1] == 0 && lots[5000] == 0
+  assert went lots edit.KEY_Z META && edit.ed.rows == edit.ROWS && edit.ed.len == lots.len && went lots edit.KEY_A META && went lots edit.KEY_BACKSPACE 0
+  edit.unbind (ref f)
+  clear ()
   for n in 0..4 {
     notes[n] = ui.Field { flags = ui.FIELD_MULTI }
     ui.describing = ui.describing + 1
@@ -1039,7 +1047,7 @@ fn manyrows = {
       }
     }
   }
-  print "ui_edit: 5000 line feeds were 4096 rows, the last with the rest, through an edit; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew\n"
+  print "ui_edit: 1049575 line feeds were 1048576 rows, the last with the rest, through an edit, and one undo brought all of them back; five fields of many lines were each laid out for their own text and, the fifth having taken the first's rows, for their own room, and a room that changed laid one out anew\n"
 }
 
 -- The nanoseconds a typed letter takes the engine in the field worked
@@ -1088,7 +1096,7 @@ fn costs = {
   let cache = ref edit.laid[edit.ed.slot]
   assert cache.pending > 0 && edit.ed.rows > 819 && edit.ed.rows < edit.ROWS
   var shown = arr 6 edit.Row
-  for i in 0..shown.len { shown[i] = edit.rows[i] }
+  for i in 0..shown.len { shown[i] = edit.rowat i }
   let initial = cache.measuredbytes
   var slices = 0
   while cache.pending > 0 {
@@ -1100,17 +1108,17 @@ fn costs = {
   }
   let exact = edit.ed.rows
   var tiled = arr 4096 edit.Row
-  for i in 0..exact { tiled[i] = edit.rows[i] }
+  for i in 0..exact { tiled[i] = edit.rowat i }
   t0 = cpuTicks ()
   edit.wraps huge[0..65536]
   let all = (cpuTicks () - t0) * 1000000000 / cpuHz ()
   assert edit.ed.rows == exact && first * 1000 < all
   for i in 0..shown.len {
-    let r = edit.rows[i]
+    let r = edit.rowat i
     assert !shown[i].pending && r.start == shown[i].start && r.end == shown[i].end
   }
   for i in 0..exact {
-    let r = edit.rows[i]
+    let r = edit.rowat i
     assert r.start == tiled[i].start && r.end == tiled[i].end && !tiled[i].pending
   }
   print "ui_edit: first view " first " us, " initial " paragraph bytes, " slices " deferred frames; " exact " rows agree with full layout in " (all / 1000) " us\n"
@@ -1131,7 +1139,7 @@ fn costs = {
 
 -- Scroll into pending work, then let the rows above it settle. The
 -- same source bytes stay at the same fractional row offset. With a
--- one-unit width, the last row of the capped layout holds the suffix.
+-- one-unit width, a view at the end finds the exact last row.
 fn slices = {
   use std.ui.edit
   let bytes = huge[0..65536]
@@ -1144,7 +1152,7 @@ fn slices = {
   edit.bind (ref tome) bytes coord
   let _ = edit.viewport bytes 0 80
   var offset = edit.viewport bytes (380 * edit.LINE + 7) 80
-  let anchor = edit.rows[offset / edit.LINE]
+  let anchor = edit.rowat (offset / edit.LINE)
   assert !anchor.pending && offset % edit.LINE == 7
   let cache = ref edit.laid[edit.ed.slot]
   assert cache.pending > 0
@@ -1153,24 +1161,169 @@ fn slices = {
     edit.frameid = edit.frameid + 1
     edit.framebudget = edit.SLICE
     offset = edit.viewport bytes offset 80
-    let top = edit.rows[offset / edit.LINE]
+    let top = edit.rowat (offset / edit.LINE)
     assert !top.pending && top.start == anchor.start && top.end == anchor.end && offset % edit.LINE == 7
   }
   assert cache.pending == 0
   edit.unbind (ref tome)
   assert edit.roomed tome.id 1 0
   edit.bind (ref tome) bytes coord
-  let end = edit.viewport bytes (edit.ed.rows * edit.LINE - 80) 80
-  let tail = edit.rows[edit.ROWS - 1]
-  assert cache.pending == 0 && edit.ed.rows == edit.ROWS && end == edit.ROWS * edit.LINE - 80
+  var end = 0
+  for _ in 0..64 {
+    if end > 0 && end == edit.ed.rows * edit.LINE - 80 then break
+    end = edit.viewport bytes (edit.ed.rows * edit.LINE - 80) 80
+  }
+  assert edit.ed.rows > 4096 && end == edit.ed.rows * edit.LINE - 80
+  let tail = edit.rowat (edit.ed.rows - 1)
+  assert !tail.pending && tail.end == u32 bytes.len
   edit.wraps bytes
-  assert tail.start == edit.rows[edit.ROWS - 1].start && tail.end == u32 bytes.len
+  assert tail.start == (edit.rowat (edit.ed.rows - 1)).start
   edit.unbind (ref tome)
-  print "ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the capped final row held the exact suffix\n"
+  print "ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the view at the end had the exact last row\n"
+}
+
+-- Frames until no row is an estimate, and the slowest of them in us.
+fn settled t view byte -> int, int = {
+  use std.ui.edit
+  let cache = ref edit.laid[edit.ed.slot]
+  var worst = 0
+  var frames = 0
+  while cache.pending > 0 {
+    edit.frameid = edit.frameid + 1
+    edit.framebudget = edit.SLICE
+    let t0 = cpuTicks ()
+    let _ = edit.viewport t 0 800
+    worst = edit.most worst ((cpuTicks () - t0) * 1000000 / cpuHz ())
+    frames = frames + 1
+    assert frames < 1000
+  }
+  frames, worst
+}
+
+-- Byte i of a text of uneven lines.
+fn sample i int -> byte = if i % 97 == 96 || i % 61 == 60 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7)
+
+-- A text of a few MiB, far past what a short one reserves. Its rows tile it and
+-- agree with a full layout, a second field's rows stay its own while the table
+-- moves, a letter at either end costs little, and one undo brings back all.
+-- A paragraph longer than a piece has no short row where two pieces meet.
+fn large = {
+  use std.ui.edit std.ui
+  var bytes = buffer byte
+  for i in 0..3000000 { push bytes (sample i) }
+  let size = bytes.len
+  for _ in 0..4096 { push bytes 0 }
+  var f = ui.Field { flags = ui.FIELD_MULTI, len = size }
+  ui.describing = ui.describing + 1
+  roomy (ref f) bytes 400
+  edit.bind (ref note) page coord
+  let _ = edit.key page edit.KEY_A META "" 0
+  assert edit.paste page "a\nb\nc" 0
+  edit.unbind (ref note)
+  var t0 = cpuTicks ()
+  edit.bind (ref f) bytes coord
+  let _ = edit.viewport bytes 0 800
+  let opened = (cpuTicks () - t0) * 1000000 / cpuHz ()
+  let cache = ref edit.laid[edit.ed.slot]
+  assert cache.pending > 0 && edit.ed.rows > 37500
+  let frames, worst = settled bytes
+  var made = buffer edit.Row
+  for i in 0..edit.ed.rows { push made (edit.rowat i) }
+  t0 = cpuTicks ()
+  edit.wraps bytes
+  let all = (cpuTicks () - t0) * 1000 / cpuHz ()
+  assert made.len == edit.ed.rows
+  for i in 0..made.len {
+    assert !made[i].pending && made[i].start == (edit.rowat i).start && made[i].end == (edit.rowat i).end
+  }
+  edit.unbind (ref f)
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  t0 = cpuTicks ()
+  let _ = edit.viewport bytes (edit.ed.rows * edit.LINE) 800
+  let low = edit.viewport bytes (edit.ed.rows * edit.LINE) 800
+  let ended = (cpuTicks () - t0) * 1000000 / cpuHz ()
+  let _, last = row (edit.ed.rows - 1)
+  assert cache.pending > 0 && last == size && low + 800 >= edit.ed.rows * edit.LINE
+  let _, _ = settled bytes
+  edit.unbind (ref f)
+  f.caret = 0
+  f.anchor = 0
+  edit.bind (ref f) bytes coord
+  let front = keytime bytes
+  edit.unbind (ref f)
+  f.caret = size
+  f.anchor = size
+  edit.bind (ref f) bytes coord
+  let back = keytime bytes
+  assert went bytes edit.KEY_A META && went bytes edit.KEY_BACKSPACE 0 && edit.ed.len == 0 && edit.ed.rows == 1 && bytes[size - 1] == 0
+  t0 = cpuTicks ()
+  assert went bytes edit.KEY_Z META && edit.ed.len == size && sel 0 size
+  let undid = (cpuTicks () - t0) * 1000000 / cpuHz ()
+  assert cache.pending > 0
+  let _, _ = settled bytes
+  assert edit.ed.rows == made.len
+  for i in 0..size { assert bytes[i] == sample i }
+  edit.unbind (ref f)
+  edit.bind (ref note) page coord
+  let c, d = row 2
+  assert edit.ed.rows == 3 && c == 4 && d == 5 && went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0
+  edit.unbind (ref note)
+  clear ()
+  for i in 0..200000 { bytes[i] = if i % 8 == 7 then 32 else 97 }
+  f.len = 200000
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  edit.wraps bytes
+  let _, across = row 0
+  for i in 0..edit.ed.rows - 1 {
+    let a, b = row i
+    let next, _ = row (i + 1)
+    assert a == i * (across + 1) && b == a + across && next == b + 1
+  }
+  let _, whole = row (edit.ed.rows - 1)
+  assert whole == 200000
+  edit.unbind (ref f)
+  for i in 0..200 { bytes[70000 + i] = if i % 4 == 0 then 10 else 97 }
+  for i in 0..70000 { bytes[i] = if i % 8 == 7 then 32 else 97 }
+  f.len = 70200
+  f.caret = 35000
+  f.anchor = 35000
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  let _, _ = settled bytes
+  edit.ed.scrolly = (edit.headrow () - 16) * edit.LINE
+  let scrolled = edit.ed.scrolly
+  for s in "a\n" {
+    assert (if s == 10 then edit.key bytes edit.KEY_ENTER 0 "" 0 else edit.key bytes edit.KEY_A 0 "a" 0) == edit.CHANGED
+    edit.headready bytes
+    assert edit.ed.scrolly == scrolled
+  }
+  edit.unbind (ref f)
+  let sign = "👍🏽"
+  let count = (edit.PIECE + 9000) / sign.len
+  roomy (ref f) bytes 150
+  for lead in 1..40 {
+    for i in 0..lead { bytes[i] = if i == lead - 1 then 32 else 97 }
+    for i in 0..count { for j in 0..sign.len { bytes[lead + i * sign.len + j] = sign[j] } }
+    f.len = lead + count * sign.len
+    f.version = f.version + 1
+    edit.bind (ref f) bytes coord
+    edit.wraps bytes
+    let fifth, sixth = row 5
+    for i in 5..edit.ed.rows - 1 {
+      let a, b = row i
+      let next, _ = row (i + 1)
+      assert (a - lead) % sign.len == 0 && next == b && b - a == sixth - fifth
+    }
+    edit.unbind (ref f)
+  }
+  assert made.len > 37500
+  print "ui_edit: 3000000 bytes opened in " opened " us and settled in " frames " frames, the slowest " worst " us, as a full layout of " all " ms had them; its end came into view in " ended " us; a letter took " (front / 1000) " us at the start and " (back / 1000) " us at the end, and one undo brought all of it back in " undid " us; a paragraph of 200000 bytes had no short row, and no piece of one ended inside an emoji\n"
 }
 
 -- Four visible fields keep their unfinished work. A fifth can still
--- be edited while it uses the paragraph scratch table for its rows.
+-- be edited while it uses the table that more fields share.
 fn crowded = {
   use std.ui
   var fields = arr 5 ui.Field
@@ -1197,14 +1350,14 @@ fn crowded = {
         assert edit.ed.slot == edit.KEPT && edit.laid[edit.KEPT].pending == 0
         if frame == 0 then {
           assert edit.splice bytes edit.ed.len edit.ed.len "z"
-          assert edit.rows[edit.ed.rows - 1].end == u32 bytes.len
+          assert (edit.rowat (edit.ed.rows - 1)).end == u32 bytes.len
         }
       }
       edit.unbind (ref fields[i])
     }
     if !edit.morelayout then {
       assert frame > 0
-      print "ui_edit: four large fields finished their slices with a fifth visible and editable in scratch\n"
+      print "ui_edit: four large fields finished their slices with a fifth visible and editable\n"
       return
     }
   }
@@ -1223,20 +1376,20 @@ fn positions = {
   edit.wraps bytes
   edit.laid[edit.ed.slot].pending = 0
   assert edit.ed.rows == 200
-  let dragbyte = int edit.rows[31].start
-  let visible = edit.rows[50].start
+  let dragbyte = int (edit.rowat 31).start
+  let visible = (edit.rowat 50).start
   edit.unbind (ref f)
   let _ = ui.set (ref f) bytes bytes[0..7999]
   let old = 50 * edit.LINE + 7
   edit.bindat (ref f) bytes coord old
   let off = edit.viewport bytes old 80
-  assert edit.rows[off / edit.LINE].start == visible && off % edit.LINE == 7
+  assert (edit.rowat (off / edit.LINE)).start == visible && off % edit.LINE == 7
   edit.ed.scrolly = off
   edit.ed.anchor = 0
   edit.ed.head = 1
   let cache = ref edit.laid[edit.ed.slot]
   let pending = cache.pending
-  assert pending > 0 && edit.rows[0].pending
+  assert pending > 0 && (edit.rowat 0).pending
   assert edit.key bytes edit.KEY_C edit.META "" 0 == edit.COPY
   assert edit.key bytes 999 0 "" 0 == edit.PASS
   assert cache.pending == pending && edit.ed.scrolly == off
@@ -1244,7 +1397,7 @@ fn positions = {
   f.version = f.version + 1
   edit.bind (ref f) bytes coord
   let _ = edit.viewport bytes 0 80
-  assert edit.rows[31].pending
+  assert (edit.rowat 31).pending
   edit.press bytes 0 0 1
   edit.drag bytes 0 (31 * edit.LINE)
   assert edit.ed.head == dragbyte
@@ -1277,7 +1430,7 @@ fn positions = {
   let tail = 98 * edit.LINE + 7
   edit.bindat (ref f) bytes coord tail
   let restored = edit.viewport bytes tail 80
-  assert edit.rows[restored / edit.LINE].start == 49 * 80 && restored % edit.LINE == 7
+  assert (edit.rowat (restored / edit.LINE)).start == 49 * 80 && restored % edit.LINE == 7
   edit.unbind (ref f)
   print "ui_edit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset\n"
 }
@@ -1294,7 +1447,7 @@ fn linebreak = {
   let width = ui.latin.across (std.text.caretx (ref run) 6)
   roomy (ref f) bytes width
   edit.bind (ref f) bytes coord
-  assert edit.ed.rows >= 2 && edit.rows[0].end == 5 && edit.rows[1].start == 5
+  assert edit.ed.rows >= 2 && (edit.rowat 0).end == 5 && (edit.rowat 1).start == 5
   edit.unbind (ref f)
 }
 
@@ -1310,15 +1463,15 @@ fn separators = {
   f.caret = 4
   edit.bind (ref f) bytes coord
   assert edit.ed.rows == 6 && edit.ed.head == 5
-  assert edit.rows[0].start == 0 && edit.rows[0].end == 1
-  assert edit.rows[1].start == 2 && edit.rows[1].end == 3
-  assert edit.rows[2].start == 5 && edit.rows[2].end == 8
-  assert edit.rows[3].start == 11 && edit.rows[3].end == 14
-  assert edit.rows[4].start == 16 && edit.rows[4].end == 17
-  assert edit.rows[5].start == 18 && edit.rows[5].end == 18
+  assert (edit.rowat 0).start == 0 && (edit.rowat 0).end == 1
+  assert (edit.rowat 1).start == 2 && (edit.rowat 1).end == 3
+  assert (edit.rowat 2).start == 5 && (edit.rowat 2).end == 8
+  assert (edit.rowat 3).start == 11 && (edit.rowat 3).end == 14
+  assert (edit.rowat 4).start == 16 && (edit.rowat 4).end == 17
+  assert (edit.rowat 5).start == 18 && (edit.rowat 5).end == 18
   for i in 0..5 {
-    let stop = int edit.rows[i].end
-    let next = int edit.rows[i + 1].start
+    let stop = int (edit.rowat i).end
+    let next = int (edit.rowat (i + 1)).start
     assert edit.nextat bytes stop == next && edit.prevat bytes next == stop
     edit.ed.anchor = stop
     edit.ed.head = next
@@ -1334,8 +1487,8 @@ fn separators = {
   assert ui.set (ref f) bytes "A\rX\nB"
   edit.bind (ref f) bytes coord
   assert edit.edit bytes 2 3 "" false 0
-  assert edit.ed.rows == 2 && edit.rows[0].end == 1 && edit.rows[1].start == 3
-  assert edit.undoes bytes false && edit.ed.rows == 3 && edit.rows[1].start == 2 && edit.rows[1].end == 3
+  assert edit.ed.rows == 2 && (edit.rowat 0).end == 1 && (edit.rowat 1).start == 3
+  assert edit.undoes bytes false && edit.ed.rows == 3 && (edit.rowat 1).start == 2 && (edit.rowat 1).end == 3
   assert edit.undoes bytes true && edit.ed.rows == 2
   edit.unbind (ref f)
 }
@@ -1367,11 +1520,11 @@ fn largeseparators = {
   }
   assert cache.pending == 0 && edit.ed.rows > 481
   var sliced = buffer edit.Row
-  for i in 0..edit.ed.rows { push sliced edit.rows[i] }
+  for i in 0..edit.ed.rows { push sliced (edit.rowat i) }
   edit.wraps bytes
   assert sliced.len == edit.ed.rows
   for i in 0..edit.ed.rows {
-    assert sliced[i].start == edit.rows[i].start && sliced[i].end == edit.rows[i].end
+    assert sliced[i].start == (edit.rowat i).start && sliced[i].end == (edit.rowat i).end
   }
   edit.unbind (ref f)
 }
