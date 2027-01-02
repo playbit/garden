@@ -15,7 +15,7 @@ type Start = rec
   built opt cap Memory
 
 -- status is of reading the files, stopped names the one that stopped it and
--- file is its ID. rejected says that Source could not build the files.
+-- file is its ID. rejected says that Source could not build a test that runs here.
 -- programs has the program that ran, or a full name a line when a person has
 -- to choose. said is why none ran. input names the files that Source was
 -- given. For a test base is what this version and Main share. Once it runs
@@ -77,13 +77,13 @@ fn run start ref Start -> Report = {
     sent = std.gateway.next sent files.len
     if sent == files.len then {
       r.ran = if start.away then answer == 0 else answer >= 0
-      r.rejected = answer == (if start.away then REFUSED else REJECTED)
+      r.rejected = !start.away && answer == REJECTED
       if start.test then unformatted (ref r) review.answer
       if start.away && r.ran && !deliver (ref r) start then return r
       if r.ran then {
         for b in program { push r.programs b }
         if start.test then expect (ref r) start files program
-      } else note (ref r) (if review.said.len > 0 then review.said else if start.test then untested answer else refused answer)
+      } else note (ref r) (if review.said.len > 0 then review.said else if start.away then "This could not be built." else if start.test then untested answer else refused answer)
       return r
     }
     if answer != std.gateway.SOURCE_CONTINUE then return Report { status = fs.Unavailable, input = digest }
@@ -113,9 +113,6 @@ fn unformatted r ref Report, answer str = {
 -- What the gateway answers when Source refused the build (INIT_E_BUILD),
 -- also when the compiler took too long. What it said tells them apart.
 const REJECTED int = -37
-
--- What Source itself answers then, where nothing was to start.
-const REFUSED int = 2
 
 -- The program's bytes come after what Source said of the layout.
 fn deliver r ref Report, start ref Start -> bool = {

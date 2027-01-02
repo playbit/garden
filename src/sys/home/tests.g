@@ -364,12 +364,12 @@ fn away run Result -> int = {
 fn store = commit results
 
 -- The oldest result makes room, but not one that a person was asked to
--- review, and none that runs elsewhere.
+-- review, and none that still runs, here or elsewhere.
 fn keep r Result = {
   if results.len < KEPT then push results r else {
     var oldest = -1
     for i in 0..KEPT {
-      if !asked (ref results[i]) && !(results[i].hosted && live (ref results[i])) && (oldest < 0 || results[i].number < results[oldest].number) then oldest = i
+      if !asked (ref results[i]) && !live (ref results[i]) && results[i].number != job.number && (oldest < 0 || results[i].number < results[oldest].number) then oldest = i
     }
     results[oldest] = r
   }

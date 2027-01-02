@@ -9,6 +9,7 @@ const WRONG str = "-- run: hello\nfn main = { print \"goodbye\\n\" }\n"
 const QUIET str = "fn main = { print \"done\\n\" }\n"
 const FAULT str = "fn main = {\n  let a = arr 4 int\n  var i = 3\n  i = i + a[0] + 1\n  print a[i] \"\\n\"\n}\n"
 const WORDY str = "fn main = { for i in 0..100 { print \"line \" i \"\\n\" } }\n"
+const ENDLESS str = "fn main = {\n  loop { select { until (monotime () + 1sec) => { } } }\n}\n"
 const PAIR str = "fn main = {\n  let child = spawn prog tests.quiet.main\n  if let c = child then drop c\n}\n"
 
 -- More than a result keeps, and less than a log does.
@@ -67,6 +68,7 @@ fn prepare p int -> int = {
   write p branch "tests/faulty.g" FAULT
   write p branch "tests/wordy.g" WORDY
   write p branch "tests/pair.g" PAIR
+  write p branch "tests/endless.g" ENDLESS
   write p branch "tests/long.g" (long ())
   let look = projects.next p
   while !projects.seen p look { std.time.sleep 50ms }
@@ -149,7 +151,7 @@ fn faults = {
   let t = prepare 0
   home.workers.shown = true
   tests.home_hosted.sign tests.home_hosted.ANNA 1
-  let row = here t "tests.greeting.main"
+  var row = here t "tests.greeting.main"
   let quiet = here t "tests.quiet.main"
   assert home.tests.results[row].passed && home.tests.results[row].checked && home.tests.results[quiet].passed
 
@@ -201,6 +203,35 @@ fn faults = {
   hosting.fault.refuse = 0
   says n home.tests.Refused "This account has all the workers it may have at once or in a day. Nothing was started."
   print "sending: a quota starts nothing\n"
+
+  -- A run here keeps its row, however many are sent meanwhile.
+  let local = home.tests.begin t "tests.endless.main" home.views.all[view t].revision
+  assert local > 0
+  while home.tests.results[home.tests.numbered local].state != home.tests.Running { std.time.sleep 20ms }
+  hosting.fault.refuse = sys.hosting.E_LIMIT
+  for _ in 0..home.tests.KEPT + 2 { assert home.tests.results[there row].state == home.tests.Refused }
+  hosting.fault.refuse = 0
+  assert home.tests.numbered local >= 0
+  home.tests.cancel ()
+  assert home.tests.results[ended local].state == home.tests.Stopped
+  row = here t "tests.greeting.main"
+  print "sending: a run here outlives many that are sent\n"
+
+  -- No room for one more of other accounts. Nothing is sent, and it says why.
+  for i in 0..home.tests.AWAY {
+    var other = home.tests.Result { number = home.tests.following (), filesystem = home.tests.results[row].filesystem, branch = home.tests.results[row].branch, state = home.tests.Running, hosted = true }
+    home.data.add128 (ref other.program) "tests.greeting.main"
+    home.tests.keep other
+    home.workers.jobs[i] = home.workers.Job { number = other.number, account = tests.home_hosted.id 9, ran = home.workers.Sent }
+  }
+  assert offer row && sending.send () == 0 && sending.offer.stage == sending.Unfit && (sending.why ()).len > 0
+  sending.withdraw ()
+  for i in 0..home.tests.AWAY {
+    home.workers.jobs[i].ran = home.workers.Lost
+    home.workers.jobs[i].have = home.workers.Over
+  }
+  std.time.sleep 1sec
+  print "sending: a full table refuses, and says so\n"
 
   -- What was offered to one account is not another's to send.
   let asked = hosting.asked[int sys.hosting.ACQUIRE]

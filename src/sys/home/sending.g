@@ -122,7 +122,16 @@ fn send -> int = {
   let made = ref offer.report
   let r = tests.Result { filesystem = offer.filesystem, branch = offer.branch, revision = offer.revision, input = made.input, base = made.base, program = offer.program, state = tests.Building, unformatted = made.unformatted, paths = made.paths, hosted = true, account = sign_in.name }
   let number = tests.away r
-  if number > 0 then workers.send number
+  if number == 0 then {
+    offer.stage = Unfit
+    offer.report.said = buffer std.gateway.TEST_OUTPUT_MAX byte
+    for b in "Tests of other accounts are not finished, and Home keeps no more of them. Each ends when its account signs in." {
+      push offer.report.said b
+    }
+    std.ui.again ()
+    return 0
+  }
+  workers.send number
   withdraw ()
   number
 }
@@ -142,7 +151,7 @@ fn settle = {
       r.state = tests.Refused
       tests.say r "It could not be sent. Nothing left this computer."
     } else if workers.finished (ref workers.jobs[k]) then ended r (ref workers.jobs[k]) else {
-      r.state = if workers.jobs[k].ran == workers.Sent then tests.Running else tests.Building
+      r.state = if workers.jobs[k].ran == workers.Unsent then tests.Building else tests.Running
       continue
     }
     over = true
