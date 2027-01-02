@@ -81,6 +81,41 @@ the runtime has one copy of `park` where it had several. Home lost 128 B and
 the filesystem service 352 B. The batch compiler, which runs a `select`
 itself, grew by 624 B to 2,512,492.
 
+## With records in tables that grow
+
+Main then put the records in [tables that grow](native-record-tables.md) and
+began to [release without recursion](iterative-drop.md). The same change was
+measured again on main at `ab9ec133f`.
+
+| Bytes | Before | After |
+|---|---:|---:|
+| `struct task` | 1,552 | 536 |
+| The records of 1,000 waiting tasks, from that size | 1,552,000 | 536,000 |
+| `coro.o`, zeroed data | 235,909 | 231,845 |
+| `coro.o`, code and constants | 56,871 | 56,587 |
+| Deepest chain of calls in the runtime, of 24,576 reserved | 20,944 | 20,992 |
+| Home's stacks, 14 spawned functions | 1,449,984 | 1,449,984 |
+| The filesystem service's stacks, 5 spawned functions | 663,552 | 663,552 |
+| The deepest chain of the compiler | 711,584 | 711,584 |
+| 360 test programs, together | | −88,720 |
+
+Every record after the first three is now memory that a program takes when
+its tasks are many, so the saving grows with them. The frames of Home and
+the filesystem grow by the same amounts as above.
+
+Twelve pairs, turn about, at a load of 96 to 139. Nanoseconds, medians.
+
+| | Before | After | Slower in |
+|---|---:|---:|---:|
+| Waits, plain receive | 57.7 (54.7–62.3) | 59.1 (54.0–63.5) | 6 of 12 |
+| Waits, `select` of 2 | 80.7 (72.8–84.8) | 79.3 (74.8–86.0) | 6 of 12 |
+| Waits, `select` of 32 | 310.2 (301.0–357.1) | 316.7 (287.9–377.2) | 7 of 12 |
+| Ready, plain receive | 19.4 (18.2–21.1) | 19.1 (17.0–20.7) | 4 of 12 |
+| Ready, `select` of 2 | 29.9 (28.5–33.3) | 29.9 (27.5–33.3) | 5 of 12 |
+| Ready, `select` of 32 | 225.3 (216.2–259.0) | 225.3 (207.0–255.2) | 6 of 12 |
+| `tests/hello`, synchronous | 1,269 (1,228–1,373) | 1,280.5 (1,229–1,423) | 6 of 12 |
+| `tests/hello`, batched | 7 (6–8) | 7 (6–8) | 2 of 12 |
+
 ## Setup and limits
 
 The [usual M5 Max](README.md#the-usual-machine) with macOS 27.3, EL0 cells. Other
