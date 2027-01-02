@@ -153,7 +153,8 @@ func threadTell(_ c: Connection, which: UInt32, thread: UInt32, text: String, wh
 // asks at each request whether the person lets agents edit it.
 let THREAD_FILE_MAX = 0x400000, THREAD_PATH_MAX = 512, THREAD_PIECE_MAX = 3072, FILES_ENTRIES = 1024
 let FILES_LIST: UInt32 = 1, FILES_READ: UInt32 = 2, FILES_SAVE: UInt32 = 3, FILES_REVISION: UInt32 = 4
-let FILES_BEGIN: UInt32 = 5, FILES_PACK: UInt32 = 6, FILES_PUBLISH: UInt32 = 7
+let FILES_BEGIN: UInt32 = 5, FILES_PACK: UInt32 = 6, FILES_PUBLISH: UInt32 = 7, FILES_STANDARD: UInt32 = 8
+let FILES_WORKING: Int64 = -313, FILES_UNREADABLE: Int64 = -314
 
 // AGENT_FILES_*, in words that say what an agent can do about it.
 let filesRefusals: [Int64: String] = [
@@ -275,6 +276,7 @@ func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], r
 // until it has ended.
 let TESTS_RESULTS: UInt32 = 1, TESTS_RUN: UInt32 = 2, TESTS_STOP: UInt32 = 3, TESTS_REVIEW: UInt32 = 4
 let TEST_NAME_MAX = 128, TEST_MESSAGE_MAX = 1024, TEST_MESSAGE_LINES = 12, TEST_SECONDS = 60, TEST_MIB = 256
+let TEST_PIECES = 32, TEST_PIECE = 256 // what Bedrock's log keeps of a cell: SYS_LOG_CHUNKS and sys_log_chunk
 let testStates = ["?", "building", "running", "exited", "faulted", "stopped", "rejected", "unknown", "refused", "review"] // AGENT_TEST_*
 
 // AGENT_TESTS_*, and what an AGENT_FILES_* means here.
@@ -287,7 +289,7 @@ let testsRefusals: [Int64: String] = [
     -322: "the branch is not at that revision any more, and nothing was run. garden_thread_tests says what it is at now",
     -323: "no runs are left. The person can allow more on the branch's page. Say so in the conversation and stop",
     -324: "another test is running, of this branch or of another. Try again when it has ended",
-    -325: "no test of that revision ended on this branch, so there is nothing to review. Test it first",
+    -325: "no test of that revision ended on this branch, or not the run you named, so nobody was asked. garden_thread_tests has the runs. Test the revision first if it has none",
     -326: "Main has that revision already, so there is nothing to review and nobody was asked",
 ]
 
@@ -322,7 +324,7 @@ struct TestRecord { // struct agent_thread_test and its texts
     var passed: Bool { flags & 1 != 0 }
     var verdict: String {
         switch state {
-        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 8 != 0 ? "failed, its source says that it prints something else" : "not a pass, it printed too much to check")
+        case "exited": return "ended with code \(code): " + (passed ? (flags & 8 != 0 ? "passed, it printed what its source says" : "its source does not say what it should print") : code != 0 ? "failed" : flags & 8 != 0 ? "failed, its source says that it prints something else" : "not a pass, what it printed could not be checked. Home can check at most \(TEST_PIECES) pieces of at most \(TEST_PIECE) bytes")
         case "faulted": return "crashed"
         case "stopped": return flags & 4 != 0 ? "stopped after \(TEST_SECONDS) seconds" : "stopped before it ended"
         case "rejected": return "did not build"
@@ -338,11 +340,16 @@ struct TestRecord { // struct agent_thread_test and its texts
                 + (paths.map(oneLine) + (unformatted > paths.count ? ["\(unformatted - paths.count) more"] : [])).joined(separator: ", ")] : [])
     }
     var json: [String: Any] {
-        ["run": run, "program": program, "state": state, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0, "hosted": flags & 16 != 0,
+        ["run": run, "program": program, "state": state, "verdict": verdict, "passed": passed, "checked": flags & 8 != 0, "cut": flags & 2 != 0, "late": flags & 4 != 0, "hosted": flags & 16 != 0,
          "revision": revision, "input": input, "base": base, "text": text]
             .merging(state == "exited" ? ["code": Int(code)] : [:]) { a, _ in a }
             .merging(unformatted > 0 ? ["unformatted": ["count": unformatted, "paths": paths] as [String: Any]] : [:]) { a, _ in a }
     }
+}
+
+func branchRevision(_ revision: String) throws -> [UInt8] {
+    guard let hex = bootSourceHash(revision) else { throw Failure("\(oneLine(revision)): not a revision that garden_thread_tests gave") }
+    return try parseHash(hex)
 }
 
 func threadTestsRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, run: Int = 0, revision: String? = nil, program: String = "",
@@ -352,11 +359,7 @@ func threadTestsRequest(_ c: Connection, _ thread: UInt32, _ op: UInt32, run: In
     if text.count > TEST_MESSAGE_MAX { throw Failure("the message is \(text.count) bytes: at most \(TEST_MESSAGE_MAX)") }
     if text.filter({ $0 == 10 }).count >= TEST_MESSAGE_LINES { throw Failure("the message has more than \(TEST_MESSAGE_LINES) lines") }
     guard run >= 0, let number = UInt32(exactly: run) else { throw Failure("run: a run's number") }
-    var id = [UInt8](repeating: 0, count: 32)
-    if let revision {
-        guard let hex = bootSourceHash(revision) else { throw Failure("\(oneLine(revision)): not a revision that garden_thread_tests gave") }
-        id = try parseHash(hex)
-    }
+    let id = try revision.map(branchRevision) ?? [UInt8](repeating: 0, count: 32)
     let r = try request(c, AGENT_THREAD_TESTS, le32(thread) + le32(op) + le32(number) + le32(UInt32(name.count)) + id + name + text, wholeMs: 10000)
     if r.result < 0 { throw Failure("thread \(thread): " + (testsRefusals[r.result] ?? filesRefusals[r.result] ?? "refused (\(r.result))")) }
     return (r.records.filter { $0.type == AGENT_THREAD_TEST }.compactMap { TestRecord($0.payload) }, r.result)
@@ -371,6 +374,81 @@ func threadTestEnded(_ c: Connection, thread: UInt32, run: Int) throws -> TestRe
         usleep(500_000)
     }
     throw Failure("run \(run) has not ended. garden_thread_tests says how it goes on. Do not start it again before it has a result")
+}
+
+// A G file of that branch as it is at a revision and in the standard layout,
+// which is what `lang fmt` writes. Home begins to work it out at the first
+// request and has it at a later one. Nothing is saved.
+func threadLayout(_ c: Connection, thread: UInt32, path: String, revision: String) throws -> (now: [UInt8], base: String, standard: [UInt8]) {
+    let id = try branchRevision(revision)
+    for _ in 0..<600 {
+        let r = try threadFilesResult(c, thread, FILES_STANDARD, path: path, digest: id)
+        let bytes = r.files.flatMap { $0[40...] }
+        if r.result >= 0 {
+            guard Int64(bytes.count) == r.result else { throw Failure("\(oneLine(path)): the standard layout did not arrive whole. Ask again") }
+            let (files, size) = try threadFilesRequest(c, thread, FILES_READ, path: path, digest: id)
+            let now = files.flatMap { $0[40...] }
+            guard let first = files.first, Int64(now.count) == size else { throw Failure("\(oneLine(path)): the file did not arrive whole. Ask again") }
+            return (now, revisionText(first), bytes)
+        }
+        if r.result == FILES_UNREADABLE { throw Failure("\(oneLine(path)): no standard layout, and nothing was saved. " + String(decoding: bytes, as: UTF8.self)) }
+        if r.result != FILES_WORKING {
+            // Saves made apart leave the branch without one revision, whatever this file has.
+            let why = r.result == -306 ? testsRefusals[-306] : filesRefusals[r.result] ?? testsRefusals[r.result]
+            throw Failure("thread \(thread), \(oneLine(path)): " + (why ?? "refused (\(r.result))"))
+        }
+        usleep(200_000)
+    }
+    throw Failure("\(oneLine(path)): the standard layout is not there after two minutes. Ask again")
+}
+
+// The edits that make want out of now, one after the other, where each old is
+// in the file once when its turn comes, as threadEdit has it. nil when saving
+// want whole is no more work.
+let EDIT_COST = 300 // Bytes that a call of its own is worth
+func layoutEdits(_ now: [UInt8], _ want: [UInt8]) -> [(old: [UInt8], new: [UInt8])]? {
+    func lines(_ b: [UInt8]) -> [ArraySlice<UInt8>] {
+        let starts = fileLines(b)
+        return starts.indices.map { b[starts[$0]..<($0 + 1 < starts.count ? starts[$0 + 1] : b.count)] }
+    }
+    let a = lines(now), b = lines(want)
+    // The search takes time by the square of the lines that differ.
+    var count: [ArraySlice<UInt8>: Int] = [:]
+    for line in a { count[line, default: 0] += 1 }
+    for line in b { count[line, default: 0] -= 1 }
+    if count.values.reduce(0, { $0 + abs($1) }) > 2000 { return nil }
+    var gone = Set<Int>(), come = Set<Int>()
+    for change in b.difference(from: a) {
+        switch change {
+        case .remove(let at, _, _): gone.insert(at)
+        case .insert(let at, _, _): come.insert(at)
+        }
+    }
+    var edits: [(old: [UInt8], new: [UInt8])] = []
+    var i = 0, j = 0, size = 0
+    while i < a.count || j < b.count {
+        if !gone.contains(i) && !come.contains(j) { i += 1; j += 1; continue }
+        let i0 = i, j0 = j
+        while gone.contains(i) { i += 1 }
+        while come.contains(j) { j += 1 }
+        // The file has want's lines before this place and now's after it.
+        let file = Data(b[..<j0].joined()) + Data(a[i0...].joined())
+        var before = 0, after = 0
+        while true { // Bound: the whole file is there once
+            let head = b[(j0 - before)..<j0].joined(), tail = a[i..<(i + after)].joined()
+            let old = Data(head) + Data(a[i0..<i].joined()) + Data(tail)
+            if let at = file.range(of: old), file.range(of: old, in: at.lowerBound + 1..<file.count) == nil {
+                edits.append((Array(old), Array(head) + Array(b[j0..<j].joined()) + Array(tail)))
+                size += EDIT_COST + old.count + edits.last!.new.count
+                break
+            }
+            if before == j0 && i + after == a.count { return nil } // An empty file
+            before = min(before + 1, j0)
+            after = min(after + 1, a.count - i)
+        }
+        if size >= want.count { return nil }
+    }
+    return edits
 }
 
 let threadUsage = "usage: garden thread [-n <name>] [--] list | read <thread> [<from>] | say [-a <author>] <thread> <text> | "

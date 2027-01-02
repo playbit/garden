@@ -3047,7 +3047,9 @@ version is not decided.
 which: the magic, the version, the state; both sizes at least 1 and
 within their regions; the line's length below 1,024 and its bytes,
 before it no NUL and after it all NUL; SHA-256 of each binary equal to
-its hash; the root's hash equal to the hash of the three. A slot that
+its hash; the root's hash equal to the hash of the three, and to
+[`packaged=`](system.md#approving-a-system-on-one-instance) when the
+kernel's line has that word. A slot that
 fails any is not a root, and nothing of it runs. Bedrock reads no other
 field of a slot, and of the line only whether a word begins `gpu=`: for
 such a root it opens the GPU port and makes the GPU ring, which it

@@ -64,18 +64,18 @@ private func digest(_ file: URL) throws -> Data {
 
 // Only a trusted profile disk has a persistent key. A development runner
 // may select its own profile explicitly. The guest share must exclude it.
-private func buildCacheKey() throws -> Data {
+private func buildCacheKey() throws -> (key: Data, lasting: Bool) {
     var random = [UInt8](repeating: 0, count: 32)
     guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else {
         throw CompilerBootError("cannot generate build-cache key")
     }
-    guard !incognito, let diskPath else { return Data(random) }
+    guard !incognito, let diskPath else { return (Data(random), false) }
     let profile = URL(fileURLWithPath: profileDirectory()).resolvingSymlinksInPath().standardizedFileURL
     let disk = URL(fileURLWithPath: diskPath).resolvingSymlinksInPath().standardizedFileURL
-    guard disk == profile.appendingPathComponent("disk.img") else { return Data(random) }
+    guard disk == profile.appendingPathComponent("disk.img") else { return (Data(random), false) }
     if let shareDir {
         let share = URL(fileURLWithPath: shareDir).resolvingSymlinksInPath().standardizedFileURL.path
-        guard share != "/", profile.path != share, !profile.path.hasPrefix(share + "/") else { return Data(random) }
+        guard share != "/", profile.path != share, !profile.path.hasPrefix(share + "/") else { return (Data(random), false) }
     }
     let path = profile.appendingPathComponent("build-cache.key").path
     let flags = O_NOFOLLOW | O_CLOEXEC
@@ -102,13 +102,14 @@ private func buildCacheKey() throws -> Data {
           st.st_mode & 0o077 == 0, st.st_size == 32, read(fd, &random, 32) == 32 else {
         throw CompilerBootError("invalid build-cache key")
     }
-    return Data(random)
+    return (Data(random), true)
 }
 
 // Port 8 gives Bedrock the installation key on each guest open. Nothing else
 // crosses this device. The compiler and its digest belong to the image.
 final class CompilerBoot {
     let root, kernel, initrd: URL
+    let lasting: Bool // the key is the profile's own, not one for this boot
     private let cacheKey: Data
     private let pipe = Pipe()
     private let stopLock = NSLock() // stop() is called on the VM queue and, by an exit, on others
@@ -158,7 +159,7 @@ final class CompilerBoot {
             guard manifest.count == 64, try digest(pair.1) == manifest.subdata(in: i*32..<i*32+32)
             else { throw CompilerBootError("image differs from runner manifest") }
         }
-        cacheKey = try buildCacheKey()
+        (cacheKey, lasting) = try buildCacheKey()
         keep = true
     }
 }

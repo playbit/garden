@@ -186,6 +186,28 @@ static void say_unformatted(struct unit* u) {
     wait_taken();
 }
 
+/* Say what `lang fmt` writes for one of the directory's files. */
+static int say_form(struct graph* g, const char* path) {
+    uint32_t external, names;
+    int status = graph_directory(g, directory_load, &dir, DIRECTORY_CHECKED, &external, &names);
+    if (status)
+        return status;
+    struct unit* u = &g->u;
+    for (uint32_t f = external; f < u->file_count; f++) {
+        if (strcmp(u->paths + u->files[f].path, path) != 0)
+            continue;
+        fmt_file(u, f, FMT_SHORT);
+        if (u->out_overflow) {
+            out_put3(g->err, "source: the standard layout of ", path, " is too long\n");
+            return 2;
+        }
+        answer_bytes(AGENT_SOURCE_OUT, u->out, u->out_len);
+        return 0;
+    }
+    out_put3(g->err, "source: no G file ", path, " among those that a build takes\n");
+    return 2;
+}
+
 static int derive(struct graph* g, const struct source_request* q, struct files f) {
     uint8_t root[32], digest[32];
     sha256(f.at, f.len, digest);
@@ -197,6 +219,8 @@ static int derive(struct graph* g, const struct source_request* q, struct files 
     kv_stat(g->s, &before);
     if (!graph_begin(g) || !directory_read(g, f, &dir))
         return graph_end(g, 2);
+    if (q->flags & SOURCE_FORMAT)
+        return graph_end(g, say_form(g, q->name));
     int      status = graph_derive(g, q->name, directory_load, &dir, root);
     uint32_t program = q->flags & (SOURCE_LINK | SOURCE_BINARY);
     if (!status && program) {

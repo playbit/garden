@@ -84,6 +84,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
     parser.add_argument("--service", type=Path, default=ROOT / "tests/firecracker/service.py")
+    parser.add_argument("--socket", help="a service that runs already, as on another machine, in place of --service")
     parser.add_argument("--project", action="store_true", help="run a project's tests here and on workers in place of Hello")
     parser.add_argument("--shot", type=Path, help="keep a picture of Home at the end")
     args = parser.parse_args()
@@ -108,9 +109,11 @@ def main():
             shutil.copy(ROOT / f"tests/fixtures/{own}.g", tree / "tests")
         subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", kept, "--inputs", BUILD / "native", "--tree",
                         tree, f"tests.{fixture}.{'placed' if args.project else 'main'}=home.bin"], cwd=ROOT, check=True)
-        host = subprocess.Popen([sys.executable, "-B", args.service, "--serve"], stdout=subprocess.PIPE, text=True)
+        host = None
+        if not args.socket:
+            host = subprocess.Popen([sys.executable, "-B", args.service, "--serve"], stdout=subprocess.PIPE, text=True)
         try:
-            path = next(m[1] for line in host.stdout if (m := re.search(r"socket is (\S+)", line)))
+            path = args.socket or next(m[1] for line in host.stdout if (m := re.search(r"socket is (\S+)", line)))
             source(name, tree)
             os.environ["GARDEN_TEST_SERVICES"] = path
             relay, port = ap.start_relay(private, args.host, "0", blob_dir=private / "objects")
@@ -139,8 +142,9 @@ def main():
                 relay.terminate()
                 relay.wait(timeout=10)
             ap.halt_guests(live)
-            host.terminate()
-            host.wait(60)
+            if host:
+                host.terminate()
+                host.wait(60)
         for left in BUILD.glob(name + ".*"):
             left.unlink()
         print("hosted-ap: ok")

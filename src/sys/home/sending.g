@@ -72,7 +72,7 @@ fn start -> bool = {
   let program = try memcreate workers.PROGRAM
   let lines = try memcreate versions.lines.MAX
   written = Written { Some (clone program), Some (clone lines) }
-  let made = spawn prog worker.main worker.Start { root, offer.revision, offer.program, true, Some lines, line, tx, true, Some program }
+  let made = spawn prog worker.main worker.Start { root, offer.revision, offer.program, buffer std.gateway.THREAD_PATH_MAX byte, true, Some lines, line, tx, true, Some program }
   if let running = made then {
     child = Some running
     return true

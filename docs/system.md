@@ -190,8 +190,8 @@ flowchart LR
   B -->|Pin directory revision| P[Load namespaces for selected roots]
   G[Owner] -->|Bounded execution grant| T[G supervisor]
   P -->|Prepared programs| T
-  T -->|Fresh resources per run| C[Test cells]
-  C -->|Output and exact completion| T
+  T -->|Fresh resources per test| C[Test group]
+  C -->|One completion and required evidence| T
   B -->|Base and proposed revision| R[Review]
   T -->|Results for that revision| R
   R -->|Person accepts exact result| M[Project Main]
@@ -208,7 +208,8 @@ its own branch and bound total CPU and memory across agents. Keep the
 installation, project and review history through shutdown. Prepared
 state is disposable. Run each compiler job and test in a fresh cell.
 Give a test private mutable resources, including any writable directory.
-Account for descendants and release temporary grants even on cancellation.
+Contain descendants in [one group per test](cells_plan.md#24-completing-a-test-group).
+Release temporary grants even on cancellation.
 Only a test explicitly exercising retained state gets it across runs.
 
 Start with a versioned foundation, working compiler, target inputs and
@@ -227,6 +228,42 @@ reason for leaving it. Once repeatable, change the default G workflow
 in [AGENTS.md](../AGENTS.md) and retire each superseded host driver
 with its last caller. Keep foundation build, Hello and integration
 qualification in CI and on their target machines.
+
+### Judging a test
+
+**D0 design.** I run [actors](../src/tests/actors.g) while another branch
+is testing Home in the same Garden. The workers return three correct answers,
+then one faults. The sum is still 60. I want a failure on my revision and
+the other branch to keep running.
+
+The program checks its work. Keep each required worker's Cell, finish
+sending jobs, then check its exit with `assert try await worker == 0`.
+Closing the results Channel proves only that no sender remains. A helper
+whose purpose is to wait can be stopped deliberately. Each worker applies
+the same rule to its own children. The [group](cells_plan.md#24-completing-a-test-group)
+also catches unexpected failures whose results the program discarded.
+
+The G supervisor judges one run at a pinned revision. Use the same rules
+in Home, on a local worker and [on a hosted worker](machines_plan.md#hosted-garden-for-development).
+
+| Outcome | Evidence |
+|---|---|
+| Passed | The group finished, the root succeeded, no unexpected failure occurred and all required comparisons matched. |
+| Failed | An assertion failed, the root faulted or exited unsuccessfully, a descendant failed unexpectedly, the test exceeded its deadline or a required comparison failed. |
+| Incomplete | A requested start was refused, the run was cancelled, completion is unknown or required evidence was lost. Keep the reason. |
+
+Keep each test's result. An incomplete batch takes precedence over a failed
+one. A clean VM shutdown proves nothing about a test. Recover an uncertain
+result by its original job and boot identity. Never repeat a start to find
+out what happened.
+
+Prefer assertions for behavior. If the test checks output, compare the
+declared bytes or patterns from the chosen producer. Wrong output with
+exit zero fails, including a known empty answer when text was required.
+Loss of required output makes the result incomplete. Other logs are
+diagnostics and may be truncated. Preserve [today's checks](home.md#agents-in-a-projects-branch)
+until each test has equivalent coverage. An arbitrary program that exits
+zero with no declared test still just ended with code zero.
 
 ## Booting a staged system offline
 
@@ -617,10 +654,30 @@ current's approval is damaged, that build runs without services until it is
 activated again with the key.
 
 **The approval guards source selections alone.** A packaged root
-(v2) is wired from its own role line, as before there were approvals.
-Someone who can write the disk can put one in current with a gateway of
-their own. That gateway can ask init to stage and activate, so it can
-obtain a chosen approval that the owner never gave.
+(v2) is wired from its own role line: its gateway can ask init to stage
+and activate, and its vault program gets the device secret. Garden.app
+ships one before the installation has a key, so no approval can cover it.
+The app names that root instead. Its runner puts `packaged=<root hash>`
+on the kernel's line, from the `disk.version` its signature covers, and
+Bedrock refuses any other packaged root in any slot. The root's hash
+covers Bedrock, init and every binary on the line. A boot whose current
+is refused runs good, and powers off if good is refused too.
+
+| Boot on a Mac | `packaged=` | Packaged roots that run |
+|---|---|---|
+| Garden.app by itself, with or without `buildport=0` | the root it ships | that one |
+| A development runner on a profile's own disk, with its lasting key | `none` | none |
+| Any other disk, or that profile with `buildport=0` | absent | any |
+
+The last row gets neither the installation's key nor the Keychain's
+device secret. Source roots are never refused by this word. In a boot
+without the key, after `buildport=0` or with a damaged `build-cache.key`,
+a source slot still runs its own Bedrock. So Garden.app offers the
+device secret only in a start with the key, when Bedrock is the app's
+own. The [vault stays locked](vault.md#unlocking) in any other. An installed
+Pi adds no such word, so a packaged root on its store still runs unchecked.
+`garden activate` of a refused root commits, and the restart then falls
+back to good.
 
 Without services the desktop and its files still open. Its gateway can
 still list cells and halt, but not inspect slots, stage or choose.

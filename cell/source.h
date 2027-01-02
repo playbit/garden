@@ -100,7 +100,11 @@ enum source_ap_op {
  * With BINARY it says the same, and then the program's bytes in place of the
  * hash, as BUILD without LINK does. Nothing is installed, and nothing starts.
  * A program with artwork, with other programs of its own or for one Bedrock is
- * refused, since its bytes alone do not run or do not say what they need. */
+ * refused, since its bytes alone do not run or do not say what they need.
+ *
+ * DERIVE with FORMAT builds and installs nothing either. Its name is the path of
+ * one of the G files, and OUT has what `lang fmt` writes for it. As there, all
+ * of them have to parse, and a name of nothing stays as it is written. */
 struct source_unformatted {
     uint32_t count; /* every such file, also those that size has no room for */
     uint32_t size;
@@ -137,10 +141,11 @@ struct source_unformatted {
 /* ON_DEMAND: first forget the versions of the same full name that are kept only
  * to run on demand. For a program of which Home uses just the last. */
 #define SOURCE_ONE_VERSION 0x20000
-#define SOURCE_TREE        0x4000 /* SHOW with NAMESPACE: read the exact tree in base */
-#define SOURCE_HEAD        0x8000 /* LOG: only the first commit hash, empty if none */
-#define SOURCE_REFS        0x2000 /* FIND: include places that refer to each match */
-#define SOURCE_RESUME      0x1000 /* OPEN: resume a draft, following its ref only if clean */
+#define SOURCE_FORMAT      0x40000 /* DERIVE: one file in the standard layout */
+#define SOURCE_TREE        0x4000  /* SHOW with NAMESPACE: read the exact tree in base */
+#define SOURCE_HEAD        0x8000  /* LOG: only the first commit hash, empty if none */
+#define SOURCE_REFS        0x2000  /* FIND: include places that refer to each match */
+#define SOURCE_RESUME      0x1000  /* OPEN: resume a draft, following its ref only if clean */
 /* SHOW, LIST, PUT, REPLACE_ALL, IMPORT, CHECK, HASH, DIFF, COMMIT, ABORT, BUILD with LINK: require
  * an ordinary draft on ref where with base = SHA-256(base commit || working tree), each 32 bytes,
  * zero for an unborn base. Reads use that session. A mismatch returns SOURCE_CHANGED. */
@@ -158,7 +163,7 @@ struct source_unformatted {
  * program may select a runtime digest in other. Empty uses the active SDK. */
 #define SOURCE_RUNTIME     0x400
 #define SOURCE_LINK        0x800
-#define SOURCE_BINARY      0x40000 /* DERIVE: the program's bytes, to run on another machine */
+#define SOURCE_BINARY      0x80000 /* DERIVE: the program's bytes, to run on another machine */
 #define SOURCE_EXPORT_TEXT 0x20    /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),

@@ -126,7 +126,7 @@ fn revisions bindings str = {
 -- come after what Source says of the layout, and nothing starts. One that
 -- needs artwork, another program or one Bedrock has no such bytes.
 fn binaries g ref std.gateway.Gateway, set str, large str = {
-  use sys.review std.gateway
+  use std.gateway sys.review
   var first = arr 32 byte
   for i in 0..2 {
     let files = if i == 0 then set else large
@@ -151,6 +151,8 @@ fn binaries g ref std.gateway.Gateway, set str, large str = {
   assert system.status == 2 && review.same review.said[0..review.said.len] "source: alone.system.main needs artwork, other programs or a Bedrock of its own\n"
   let both = gateway.piece gateway.SourceDerive (gateway.SOURCE_BINARY | gateway.SOURCE_LINK) "alone.main" set (sha256 set) 0
   assert (tell g (gateway.message gateway.MsgSource "" both)).status == REFUSED
+  let form = gateway.piece gateway.SourceDerive (gateway.SOURCE_BINARY | gateway.SOURCE_FORMAT) "alone.main" set (sha256 set) 0
+  assert (tell g (gateway.message gateway.MsgSource "" form)).status == REFUSED
   print "review: gave a program's bytes\n"
 }
 

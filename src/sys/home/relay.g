@@ -139,11 +139,11 @@ fn connect i int -> opt Line = {
 -- also names the programs that a set of files has. Run hands over the files
 -- that it read, in pieces, and starts one of them as any program with a
 -- window. A test's cell does the same without a window, and asks for no
--- comparison. Home looks at the grant again before it starts one. While Home
--- prepares a test for another machine (sending), Run's cell gets the bytes of
--- a program and starts none. On a
--- Garden whose Home manages applications the gateway would take every other
--- START too.
+-- comparison. Home looks at the grant again before it starts one. It can also
+-- ask for one of the files in the standard layout. While Home prepares a test
+-- for another machine (sending), Run's cell gets the bytes of a program and
+-- starts none. On a Garden whose Home manages applications the gateway would
+-- take every other START too.
 fn allowed i int, message str -> bool = {
   use std.gateway
   if message.len < 8 + 272 + 8 || message.len > ASKED || 8 + int (load u32 message 4) != message.len then return false
@@ -152,7 +152,7 @@ fn allowed i int, message str -> bool = {
   if i != TEST && kind == u32 gateway.MsgSource && source p gateway.SourceReview 0 then return true
   if i == REVIEW then return false
   if i == RUN && sending.busy then return kind == u32 gateway.MsgSource && source p gateway.SourceDerive gateway.SOURCE_BINARY
-  if kind == u32 gateway.MsgSource then return source p gateway.SourceDerive gateway.SOURCE_LINK
+  if kind == u32 gateway.MsgSource then return source p gateway.SourceDerive gateway.SOURCE_LINK || i == TEST && source p gateway.SourceDerive gateway.SOURCE_FORMAT
   let start = encode (gateway.previewed (i == TEST))
   (i != TEST || tests.admits ()) && kind == u32 gateway.MsgStart && std.ap.equal p[0..272] start[8..280] && source p[272..p.len] gateway.SourceDerive gateway.SOURCE_LINK
 }

@@ -1556,9 +1556,10 @@ static int request_fields(const struct source_request* q) {
     }
     uint16_t u = uses[q->kind];
     uint32_t flags =
-        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE ? SOURCE_AFTER
-        : q->kind == SOURCE_FIND                         ? SOURCE_REFS
-        : q->kind == SOURCE_LOG                          ? SOURCE_HEAD
+        q->kind == SOURCE_PUT || q->kind == SOURCE_PLACE       ? SOURCE_AFTER
+        : q->kind == SOURCE_FIND                               ? SOURCE_REFS
+        : q->kind == SOURCE_LOG                                ? SOURCE_HEAD
+        : q->kind == SOURCE_DERIVE && q->flags & SOURCE_FORMAT ? SOURCE_CHUNK | SOURCE_FORMAT
         : q->kind == SOURCE_DERIVE
             ? SOURCE_CHUNK | (q->flags & SOURCE_LINK ? SOURCE_LINK : SOURCE_BINARY)
         : q->kind == SOURCE_REVIEW                           ? SOURCE_CHUNK
@@ -2309,7 +2310,8 @@ static void serve(const struct source_request* q) {
     answer_send(SOURCE_DONE, status);
     if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
         || q->kind == SOURCE_DROP
-        || (q->kind == SOURCE_DERIVE && !(q->flags & (SOURCE_LINK | SOURCE_BINARY)) && !status))
+        || (q->kind == SOURCE_DERIVE && !(q->flags & (SOURCE_LINK | SOURCE_BINARY | SOURCE_FORMAT))
+            && !status))
         status_changed();
 }
 
