@@ -34,12 +34,28 @@ before its scheduler gave turns in a busy cell and 2,681 ns through C.
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
 
+M4 Pro, twelve alternating pairs built by the native compiler: 2,968.5 ns
+with records in fixed arrays and 2,882.5 ns in tables that grow.
+
+- [Jan 1, record tables](../native-record-tables.md#exchanges)
+
 Idle M4 Pro: 2,898 ns built by the native compiler and 2,911 ns before owned
 values were released without recursion, 12 alternating pairs.
 
 - [Jan 1, iterative drops](../iterative-drop.md#time)
 
-M4 Pro, twelve alternating pairs built by the native compiler: 2,968.5 ns
-with records in fixed arrays and 2,882.5 ns in tables that grow.
+M4 Pro at a load of about 5: 2,785 ns with waits, receive demand and
+deadlines in lists and a heap, and 2,775 ns before, 20 rounds in turn. No difference beyond the spread.
 
-- [Jan 1, record tables](../native-record-tables.md#exchanges)
+- [Jan 1, waits at their resources](../native-resource-waits.md)
+
+M4 Pro, sixteen alternating pairs on a busy Mac built by the native compiler:
+2,970 ns with a wait for room among the pending sends and 2,980 ns with it in
+the handle's slot.
+
+- [Jan 1, waits for room](../room-in-the-handle.md)
+
+M4 Pro at a load of 4 to 7, twelve alternating pairs: 3,124 ns without limits on
+tasks and Channels and on main before.
+
+- [Jan 1, no limits on tasks and Channels](../native-capacity.md)

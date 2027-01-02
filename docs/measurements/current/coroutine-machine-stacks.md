@@ -12,3 +12,9 @@ The filesystem service with a project open reserves 668 KiB, from 1,024 KiB.
 One deep coroutine with 100 small ones reserves 5,436 KiB, from 20,604 KiB.
 A switch takes 10.7 → 10.9 ns and a small spawn 50.8 → 51.7 ns, medians.
 [2026-12-27, a machine stack sized for each coroutine's function](../coroutine-machine-stacks.md)
+
+A `select` adds 48 bytes a case to the frame of its own function. No coroutine
+stack of Home or the filesystem service grew for it. A coroutine's record
+went from 1,552 to 536 bytes, and is [560 now](native-records.md). M5 Max.
+
+- [2027-01-01, room for a select's cases in its own frame](../select-storage.md)

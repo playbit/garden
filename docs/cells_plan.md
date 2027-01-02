@@ -90,7 +90,8 @@ address space, on a thread of its own, without any program changing.
 2. **Its own handles.** It holds what it was passed and what it makes.
    Nothing in G lets it name a handle of its spawner.
 3. **Its own coroutines, channels and data stacks,** each with the
-   [per-cell limits](lang.md#channels) (128 frames, 152 channels, 64 stacks).
+   [per-cell limits](lang.md#channels). In native G only the 64 data stacks
+   have a count.
 4. **Its own schedule.** It runs without waiting for its spawner and may
    run at the same time on another core. A program must be correct if it
    never does.
@@ -285,9 +286,8 @@ should cost the resources that project uses. A pair of coroutines passing
 an integer should do the same work with a thousand unrelated readers
 as with none, including after those readers go away.
 
-Today the [native scheduler](../lang/native/coro.c) holds its records to
-the [current limits](lang.md#channels). Neither limit affects the machine
-stack of a coroutine. Dropping the last reader can drop a queued reader,
+The [native scheduler](../lang/native/coro.c) has no limit on the number of
+coroutines or Channels, only the cell's memory. Dropping the last reader can drop a queued reader,
 which drops its own messages, and dropping a finished task can do the same
 through its result. That [takes no stack](../lang/native/coro.c) for each
 level, and the [stack check](../tools/native-stack.py) refuses such a
@@ -308,24 +308,19 @@ still need admission control.
    fields in order, all that one holds before the next, and the owner's own
    end last. Nothing is allocated until the list is empty, and a record there
    is not free: a task has yet to give back its record, and a Channel still
-   counts a queued message. A writer may still own the Channel. A canceled task that still owes a completion is
+   counts a queued message. A writer
+   may still own the Channel. A canceled task that still owes a completion is
    released when it ends.
-2. **Keep offers with the operation.** A plain send or receive needs one.
-   A `select` needs space for its own cases in a frame live through the
-   wait, retry and final transfer or discard. Remove the per-task array
-   sized by the maximum number of function parameters. Evaluate once,
-   skip disabled send values and register only enabled cases that wait.
-3. **Register waits at the resource.** Keep the runnable FIFO. Link pending
-   sends and receives in arrival order at their Channel, separately from
-   buffered values. Keep deadlines ordered among active timers and route
-   [external completions](lang_plan.md#completion-dispatch) to their waits.
-   Delete global matching and unlink searches. A diagnostic can still
-   enumerate live records.
-4. **Delete the native counts.** Task and Channel records are in
+2. **Offers lie with the operation.** Done for native G. A plain send or
+   receive keeps one in its runtime frame. A `select` has one for each of
+   its cases in the frame of the function that runs it, through the wait,
+   retries and the final transfer or discard. A task holds only a pointer
+   to them while the operation lasts. [Sizes](measurements/select-storage.md)
+3. **Waits are registered at their resource.** See
+   [waiting inside a cell](concurrency.md#waiting-inside-a-cell).
+4. **No native counts.** Done. Task and Channel records are in
    [tables that grow](../lang/native/table.h), with saved deliveries and
-   selected values in their owners. After 2 and 3, delete the native frame and
-   Channel count constants and the scratch arrays of their size. Keep the
-   proven bounds until then.
+   selected values in their owners. [Measurements](measurements/native-capacity.md)
 
 A cell keeps the pages of its records for reuse. Measure both live storage
 and retained peaks. Returning whole pages, replacing the two buffer arenas
@@ -355,13 +350,11 @@ a loser. Cancellation of an ordinary operation can withdraw it. Canceling
 a task leaves a pending `select` intact. Preserve closure, repeated cases
 on one endpoint, equal-deadline slot order and deterministic replay.
 
-Update external demand as waiters join and leave. Retire lost demand
-before assigning it to the oldest eligible waiter. Keep current alias,
+External demand changes as waiters join and leave. Lost demand is retired
+before new demand goes to the oldest waiters. Keep current alias,
 prefetch and reply rules until [independent readers](#independent-readers)
-land. Replace the per-turn reconstruction in `pulls` and its historical
-high-water scan with work on changed readers. Bound submission batches
-by available ring space, settle results before slot reuse and leave room
-for waiting and reading the clock. Never sleep with runnable work or
+land. A doorbell takes as many requests as the ring holds beside the wait
+and a reading of the clock. Never sleep with runnable work or
 report deadlock while an external completion can make progress.
 
 ### Acceptance

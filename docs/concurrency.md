@@ -66,12 +66,12 @@ placement.
 
 ### Waiting inside a cell
 
-**Design for native G.** A Channel or a suspended coroutine costs storage
-in its cell. Work to match a message depends on the operations waiting
-for that resource. An idle reader elsewhere in the cell, or a peak of
-readers since closed, should add no work to the match. One choice may
-wait at several resources but commits once. Remove every registration
-before resuming its owner. [Plan and acceptance](cells_plan.md#capacity-inside-one-cell)
+In native G a Channel or a suspended coroutine costs storage in its cell.
+Work to match a message depends on the operations waiting for that resource.
+An idle reader elsewhere in the cell, or a peak of readers since closed, adds
+[no work to the match](measurements/native-resource-waits.md). One choice may
+wait at several resources but commits once. Every registration is removed
+before its owner resumes. [Limits and acceptance](cells_plan.md#capacity-inside-one-cell)
 
 ### Receiving on a Channel
 
@@ -410,10 +410,10 @@ flowchart LR
   or a receiver becomes available, the sender can try again. A wake
   reserves nothing. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
   Byte-stream ports wake senders on drain or close. `sendraw` never
-  waits, clipboard and network devices report no room as `false`
-  ([decision 14](mailbox.md#13-decisions)), and a
-  cell with all 128 pending slots used cannot start another per-handle
-  wait. Blocking `select` sends then share one wake for a free slot.
+  waits, and clipboard and network devices report no room as `false`
+  ([decision 14](mailbox.md#13-decisions)). Bedrock holds at most 128
+  pending sends of a cell, past the buffers of their Channels. Any more
+  wait in the cell.
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When

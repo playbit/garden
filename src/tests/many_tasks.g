@@ -1,0 +1,76 @@
+-- run: many_tasks: alone: <n.nn> ns
+-- run: many_tasks: beside 1,000 waiting tasks: <n.nn> ns
+-- run: many_tasks: after the tasks: <n.nn> ns
+-- run: many_tasks: beside 1,000 idle channels: <n.nn> ns
+-- run: many_tasks: beside 10,000 idle channels: <n.nn> ns
+-- run: many_tasks: after the channels: <n.nn> ns
+-- run: many_tasks: 1000 tasks and 10000 channels at once: ok
+-- Native G has no limit on either (docs/lang.md, "Channels"). Each round trip
+-- between two coroutines should cost the same beside the others and after
+-- they are gone.
+
+const TASKS int = 1000
+const PEAK int = 10000
+
+fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1) } }
+
+fn hold gate rchan int, n int -> int = {
+  let _ = recv gate
+  n
+}
+
+-- The mean time of a round trip in hundredths of a nanosecond.
+fn exchange -> int = {
+  let atx, arx = channel int
+  let btx, brx = channel int
+  let p = spawn coro pong arx btx
+  let n = 100000
+  let start = cpuTicks ()
+  for i in 0..n {
+    try send atx i
+    assert try recv brx == i + 1
+  }
+  let ticks = cpuTicks () - start
+  drop atx
+  try await p
+  ticks * 1000 / (cpuHz () / 1000000) * 100 / n
+}
+
+fn report what str, hundredths int = {
+  print "many_tasks: " what ": " (hundredths / 100) "." (hundredths % 100 / 10) (hundredths % 10) " ns\n"
+}
+
+fn waiting = {
+  let gate, rx = channel int
+  var held = buffer task int
+  for i in 0..TASKS { push held (spawn coro hold (clone rx) i) }
+  yield ()
+  report "beside 1,000 waiting tasks" (exchange ())
+  drop rx
+  drop gate
+  var sum = 0
+  for i in 0..TASKS { sum = sum + try await held[i] }
+  assert sum == TASKS * (TASKS - 1) / 2
+}
+
+fn idle n int = {
+  var tx = buffer wchan int
+  var rx = buffer rchan int
+  for _ in 0..n {
+    let a, b = channel int
+    push tx a
+    push rx b
+  }
+  report (if n == PEAK then "beside 10,000 idle channels" else "beside 1,000 idle channels") (exchange ())
+}
+
+fn main = {
+  report "alone" (exchange ())
+  waiting ()
+  report "after the tasks" (exchange ())
+  idle 1000
+  idle PEAK
+  report "after the channels" (exchange ())
+  print "many_tasks: " TASKS " tasks and " PEAK " channels at once: ok\n"
+  exit 0
+}

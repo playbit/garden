@@ -1,12 +1,24 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
-Idle M4 Pro, [Jan 1, native G values released without recursion](../iterative-drop.md#testshello).
-Bedrock is unchanged. Three boots measured 1,019 ns synchronous and 5 ns
-batched, medians.
+M4 Pro, [Jan 1, native G without limits on tasks and Channels](../native-capacity.md#against-main).
+Twelve alternating pairs measured 1,237.5 → 1,247 ns synchronous
+and 6 → 6 ns batched, medians.
+
+M4 Pro, [Jan 1, a wait for room in the handle's slot](../room-in-the-handle.md).
+Sixteen alternating pairs on a busy Mac measured 1,206 → 1,204.5 ns synchronous
+and 6 → 6 ns batched, medians.
+
+M5 Max, [Jan 1, room for a select's cases in its own frame](../select-storage.md#with-records-in-tables-that-grow).
+Twelve alternating pairs on a busy Mac measured 1,269 → 1,280.5 ns synchronous,
+slower in 6 of them, and 7 → 7 ns batched, medians.
 
 M4 Pro, [Jan 1, native tasks and Channels in tables that grow](../native-record-tables.md#exchanges).
 Twelve alternating pairs measured 1,162 → 1,157.5 ns synchronous
 and 6 → 6 ns batched, medians.
+
+Idle M4 Pro, [Jan 1, native G values released without recursion](../iterative-drop.md#testshello).
+Bedrock is unchanged. Three boots measured 1,019 ns synchronous and 5 ns
+batched, medians.
 
 M5 Max, [Dec 31, the output of a program whose slot was reused](../kept-logs.md#testshello).
 Twelve alternating pairs on a busy Mac measured 1,215 → 1,210.5 ns

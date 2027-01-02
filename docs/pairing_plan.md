@@ -212,8 +212,8 @@ Each is a change of its own with its own review.
 5. **Away from home.** The AP as a second way. **Accept** two accounts behind two
    routers, a Pi with a Mac, and a move between the two ways during a save.
    A recording at the AP must show no name or content.
-6. **Several at once.** One project with two others connected. Count data stacks and
-   channel records first, with [all ten sessions](file_system_plan.md#sessions-and-data-stacks) in use.
+6. **Several at once.** One project with two others connected. Count data stacks
+   first, with [all ten sessions](file_system_plan.md#sessions-and-data-stacks) in use.
 
 Then remove this plan and keep what is true in [kvts.md](kvts.md), [vault.md](vault.md)
 and [home.md](home.md).

@@ -1836,8 +1836,9 @@ per declared slot. A short value cannot consume room from the next slot.
 Locally buffered arrays reserve space for the length and 4,000 payload
 bytes. A local-only variable-size queue retains its shared allowance
 of 1 KiB per slot. Its value must fit the available bytes and count.
-A cell has 128 coroutines at once (including entry), 152 Channel headers
-and 64 KiB for ordinary local buffers and stashed deliveries.
+A cell has as many coroutines and Channels at once as its memory holds, and
+64 KiB for ordinary local buffers. The C backend has room for 128 coroutines
+(including entry), 152 Channels and its stashed deliveries in those 64 KiB.
 The first direct buffered Channel for transferable variable-size
 messages reserves a separate 64 KiB from the cell’s RAM pool for
 whole slots.
@@ -1854,10 +1855,8 @@ next one of the same size. The C backend keeps
 a frame of the root's size for reuse by that root. RAM refused for a
 stack or frame ends the cell. Native task and Channel records lie in
 [tables that grow](../lang/native/table.h) and are kept for reuse, lowest
-free index first. The counts above still bound them. The
-[native runtime plan](cells_plan.md#capacity-inside-one-cell)
-removes those counts while preserving declared queue depths and the
-separate limits on data stacks.
+free index first. Declared queue depths and the 64 data stacks of a cell
+bound a program separately.
 
 ### Channels across cells
 
@@ -1950,10 +1949,12 @@ discards the queued values and releases their attachments too.
   and the cell’s parked senders send in the order they parked. A sender
   canceled while it waits for room has sent nothing. `send` gives `false`
   on closure, insufficient room to prepare a channel or its capability,
-  a disallowed handle transfer, an empty payload to a port, a full
-  clipboard or network device, or a send that needs a new pending slot when the cell has used
-  all 128. A full byte-stream port supports the same wait for room.
-  A pending `sendraw` counts even after it returns. A request for a
+  a disallowed handle transfer, an empty payload to a port, or a full
+  clipboard or network device. A full byte-stream port supports the same wait for room.
+  Bedrock holds at most 128 pending sends of a cell, past the buffers of
+  their Channels, a `sendraw` among them even after it returns. Beyond that
+  a `send` waits for room too, and goes when its own reader is ready or
+  another pending send ends. A request for a
   room notification can outlive a canceled coroutine. It holds no value.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send
@@ -1962,7 +1963,7 @@ discards the queued values and releases their attachments too.
 - **Select.** A send case succeeds when the Channel accepts its
   value immediately. A buffered Channel needs space within its depth.
   A rendezvous needs a receiving cell that can take the message now.
-  A free pending slot alone cannot satisfy either case. An inadmissible
+  An inadmissible
   offer on any transferable Channel wins with `false`. A blocking
   `select` keeps the value and its handles while it waits. A wake to
   retry a send runs the cases again in source order, with the original
@@ -1971,10 +1972,7 @@ discards the queued values and releases their attachments too.
   wins, even a late wake cannot send the losing value. As for a local
   `select`, canceling the task leaves the choice pending.
   A losing case can leave a wake request on a handle the cell keeps.
-  When all 128 pending slots are in use, blocking send cases that
-  need a new request share a wake for the next free slot. They retry
-  their choices then, even if another Channel freed the slot. Until
-  then the other cases and deadline still apply. Even with `default`, a send
+  Even with `default`, a send
   asks for ROOM to distinguish temporary pressure from a terminal
   refusal. A receive before another case or in a choice with `default`
   checks the completion queue and asks Bedrock once if it needs a message. An empty poll leaves earlier

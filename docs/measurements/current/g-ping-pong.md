@@ -34,12 +34,24 @@ in turn. The same exchange in a longer program, beside a task that sleeps:
 
 - [Dec 29, turns in a busy cell](../native-turns.md)
 
+M4 Pro, twelve alternating pairs built by the native compiler: 54.5 ns with
+records in fixed arrays and 56.5 ns in tables that grow.
+
+- [Jan 1, record tables](../native-record-tables.md#exchanges)
+
 Idle M4 Pro: 50.8 ns built by the native compiler and 50.7 ns before owned
 values were released without recursion, 12 alternating pairs.
 
 - [Jan 1, iterative drops](../iterative-drop.md#time)
 
-M4 Pro, twelve alternating pairs built by the native compiler: 54.5 ns with
-records in fixed arrays and 56.5 ns in tables that grow.
+M4 Pro at a load of about 5: 61.8 ns with waits, receive demand and deadlines
+in lists and a heap, and 55.0 ns before, 20 rounds in turn. Beside 80 parked
+receives it reads 63 lines of memory where it read 1,364.
 
-- [Jan 1, record tables](../native-record-tables.md#exchanges)
+- [Jan 1, waits at their resources](../native-resource-waits.md)
+
+M4 Pro at a load of 4 to 7, twelve alternating pairs: 71.6 ns without limits on
+tasks and Channels and 61.3 ns on main before. It stays at 66 to 67 ns in a
+program with 1,000 waiting tasks or 10,000 idle Channels beside it.
+
+- [Jan 1, no limits on tasks and Channels](../native-capacity.md)

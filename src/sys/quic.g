@@ -19,9 +19,9 @@ const ZERO MonoTime = 0
 
 type Stream = rec port Port, reply opt wchan arr byte, readdeadline MonoTime
 
--- Streams issued to callers across all connections. Each holds two Channels
--- and a reader coroutine here, and a cell has CO_CHANNELS_MAX (152) Channels.
--- The dispatcher's own, four connections and eight dials leave room for 32.
+-- Streams issued to callers across all connections. The reader coroutine of
+-- each holds a data stack, and running out of a cell's 64 ends it. The
+-- provider held 56 streams beside four connections (docs/quic.md).
 const ENDPOINTS int = 32
 
 -- A lost connection releases its packet engine immediately. An issued

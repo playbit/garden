@@ -1,8 +1,8 @@
--- Fill the filesystem service's channel records: every session waits for
--- the transfer worker, whose transfer is held with all its waiters, and then
--- a fault for each installed inbox and an attachment on both roots arrive
--- at once. The service must refuse the attachments and live. Running out of
--- records would end it. sys.fs.SESSIONS has the count.
+-- Bring a message to every receiver of the filesystem service at once: every
+-- session waits for the transfer worker, whose transfer is held with all its
+-- waiters, and then a fault for each installed inbox and an attachment on
+-- both roots arrive. The service must refuse the attachments and live.
+-- Running out of data stacks would end it (sys.fs.SESSIONS).
 const SESSIONS int = sys.fs.SESSIONS
 
 const INBOXES int = 8

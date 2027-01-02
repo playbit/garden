@@ -378,6 +378,8 @@ SCENARIOS = {
         ("slice_user", ("user 3: Alexandra Richardson de Oliveira, email alexandra@example.org, scores 6",)),
     ],
 }
+# More coroutines and Channels at once than the C backend has room for.
+NATIVE = {"src.tests.many_sends.main", "src.tests.many_tasks.main", "src.tests.waits.main"}
 MIGRATIONS = {f"src.tests.{name}.main": group for group, seq in SCENARIOS.items() for name, _ in seq}
 
 
@@ -428,7 +430,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:", "waits: begin", "many_sends:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -459,8 +461,8 @@ def output(log, expected, main_bounds=None, *, control=False):
             (2 if control else 6,),
         "channel_cancel: ok": (2, 2, 2, 6, 6, 8, 8, 8, 9, 11, 8, 12) if control else
                               (2, 2, 2, 21, 21, 14, 14, 14, 15, 17, 14, 18),
-        "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13) if control else
-                                 (9, 9, 4, 12, 15, 16, 19, 20),
+        "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13, 12) if control else
+                                 (9, 9, 4, 12, 15, 16, 19, 20, 19),
         "select receivers: 19 23": (2,),
         "selected ends: 19 23": (3,),
         "select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets":
@@ -508,6 +510,10 @@ def output(log, expected, main_bounds=None, *, control=False):
         starts = (2, 5, 6, 7, 8) if control else (16, 10, 8, 20, 21)
     if expected[0] == "live_lifetimes: exits":
         starts = (6,) * 3 if control else (23,) * 3
+    if expected[0] == "waits: begin":
+        starts = (2,)
+    if expected[0].startswith("many_sends:"):
+        starts = (4, 7, 7, 7)
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
     lend = expected[0] == "lend: ok"
@@ -723,7 +729,8 @@ def test(case, compile, row):
         row["control_first"] = boots(pair, case.output)
         row["native_first"] = boots(pair[::-1], case.output)
         return "ran"
-    row["control"] = observe(control(case), case.output)
+    if case.name not in NATIVE:
+        row["control"] = observe(control(case), case.output)
     row["native"] = observe(elf, case.output)
     return "ran"
 
