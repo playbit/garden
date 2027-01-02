@@ -211,7 +211,7 @@ def first(d, source, scratch):
     d("input", "move 540 500", "wheel 0 -2400")
     d.click("src")
     d.see('"prelude.g"')
-    d.outline("tests")
+    d.click("tests")
     d.see('"actors.g"[\\s\\S]*"answer.g"')
     d.shot("folder")
     # The tree does not build without the files that Git leaves out, and a
