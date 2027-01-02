@@ -1952,9 +1952,10 @@ discards the queued values and releases their attachments too.
   on closure, insufficient room to prepare a channel or its capability,
   a disallowed handle transfer, an empty payload to a port, or a full
   clipboard or network device. A full byte-stream port supports the same wait for room.
-  Bedrock holds at most 128 sends of a cell that no one has taken, a
-  `sendraw` among them even after it returns. Past that a `send` waits for
-  room too, and goes when its own reader is ready. A request for a
+  Bedrock holds at most 128 pending sends of a cell, past the buffers of
+  their Channels, a `sendraw` among them even after it returns. Beyond that
+  a `send` waits for room too, and goes when its own reader is ready or
+  another pending send ends. A request for a
   room notification can outlive a canceled coroutine. It holds no value.
   `try send` ends the sender with the reason. A sender that must
   not wait for its peer, as a service that tells a client, writes the send

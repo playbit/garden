@@ -38,3 +38,9 @@ M4 Pro, twelve alternating pairs built by the native compiler: 2,968.5 ns
 with records in fixed arrays and 2,882.5 ns in tables that grow.
 
 - [Jan 1, record tables](../native-record-tables.md#exchanges)
+
+M4 Pro, sixteen alternating pairs on a busy Mac built by the native compiler:
+2,970 ns with a wait for room among the pending sends and 2,980 ns with it in
+the handle's slot.
+
+- [Jan 1, waits for room](../room-in-the-handle.md)

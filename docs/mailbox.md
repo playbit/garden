@@ -101,7 +101,7 @@ two depth-eight Channels before reading either. Reserving all legal
 positions keeps both guarantees, at the cost of the same reservation for
 depth zero and depth 16. The existing per-cell limit of 128 pending
 operations still applies across all handles, including deferred device
-writes and room notifications.
+writes.
 
 ```mermaid
 flowchart LR
@@ -256,7 +256,7 @@ sequenceDiagram
   the list in order. A wake asks the sender to retry. A free queue slot
   can wake a NOW sender too early, another sender can win first, and
   retry after close gives `SYS_E_CLOSED`. Requests on one handle share
-  a wait. It can start another while an earlier note awaits CQ space.
+  a wait.
   To the `WAIT` that shares its doorbell `SYS_E_AGAIN` is a refusal like
   any other, and that `WAIT` does not park ("A send and the `WAIT`"
   below). The wait is the handle's: it goes with the handle when that

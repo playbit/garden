@@ -1719,10 +1719,6 @@ static int64_t op_wait(struct cell* c, const struct sys_slot* s, volatile struct
     if (s->b > (uint64_t)UINT32_MAX + 1 || (s->c | s->d | s->e | s->f) != 0) {
         return SYS_E_INVALID;
     }
-    /* A withdrawal earlier in this doorbell can have freed a pending send
-     * without a completion to trigger delivery (op_msg_withdraw). */
-    if (c->needs_send_slot && c->pending < SYS_SENDS_PENDING_MAX)
-        mailbox_deliver(c);
     uint32_t tail = c->ring->cq_tail;
     uint32_t unread = c->cq_head - tail;
     uint32_t before = s->b ? (uint32_t)(s->b - 1) : tail;
