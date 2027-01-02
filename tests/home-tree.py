@@ -224,7 +224,10 @@ def wide(d, scratch):
     d.click("Close Window")
     print("4,080 files were in one window's list, and another window had its own", flush=True)
     for _ in range(2):
-        d.outline("File Systems", "Wide", "Main", "many")
+        d.outline("File Systems", "Wide")
+        d.click("Main")
+        d.see('"Wide   /   Main"[\\s\\S]*"many"')
+        d.click("many")
         d.see('"m0000.txt"')
         page = lambda d: [name for *_, name in shown(d)]
         assert many <= scrolled(d, -600, 600, page)
