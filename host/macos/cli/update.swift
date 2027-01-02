@@ -43,6 +43,7 @@ private func ended() -> String? {
     let since = lines.drop { !($0.hasPrefix("init: cell ") && $0.contains(" is Home: ")) }
     let cell = since.first.map { "bedrock: cell \($0.split(separator: " ")[2]): " } ?? ""
     return since.contains { $0.hasPrefix(cell + "exit ") || $0.hasPrefix(cell + "fault: ") }
+        || lines.contains("init: recovering the desktop after compositor failure")
         || lines.contains { $0.hasPrefix("bedrock: ") && ($0.hasSuffix(" ended: restarting") || $0.hasSuffix(" ended: the run ends")) }
         ? "Home or another part of the system ended" : nil
 }
