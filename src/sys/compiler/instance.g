@@ -620,9 +620,17 @@ fn cycles graph view Vertex, t ref types.Table, tree ref types.Source, edges vie
                 let vertex = graph[int item.index]
                 if vertex.site == 0 then push cycles q.functions[int vertex.parent - 1].member
               }
+              let next = if i + 1 < depth then stack[i + 1].index else dest
+              var call = graph[int stack[i].index].last
+              loop {
+                let site = edges[int call - 1]
+                let head = tree.nodes[int site.node]
+                if u32 site.destination == next + 1 && !(head.kind == parse.Prefix && head.flags == 2) then break
+                call = site.before
+              }
               t.member = cycles[int first]
               t.statement = 1
-              types.detail t 17 "recursive call" first 0 (u32 cycles.len)
+              types.detail t 17 "recursive call" first tree.nodes[int edges[int call - 1].node].token (u32 cycles.len)
               if types.collect t then break
             }
             types.fail t "recursive call"
@@ -2471,10 +2479,11 @@ fn declare t ref types.Table, tree ref types.Source, scope slice Local, narrowed
 -- Scope exit points back to the declaration's outer statement.
 fn check_used t ref types.Table, local Local, message str = {
   if local.unused != 0 && t.error.len == 0 then {
+    let statement = t.statement
     t.subject = local.token
     t.statement = local.unused
     types.reject t 38 message
-    let _ = types.collect t
+    if types.collect t then t.statement = statement
   }
 }
 
@@ -7733,6 +7742,10 @@ fn constants q ref Queue, graph ref buffer Vertex, t ref types.Table, tree ref t
 -- and gets just those this program reaches, in the order it does.
 -- The synthetic edge for a block has no caller or predecessor.
 -- Preserve its suspension flag for the check report.
+-- The check of a tree's declarations also reads the signature of a function
+-- that was refused for having no body, and ranks each function by the
+-- definition in whose turn its body is checked: its own, or that of an
+-- earlier caller.
 fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindings, s ref snapshot.Snapshot, sites ref buffer Call, calls ref buffer u32, pins ref buffer arr 32 byte, executable slice u32, fields ref buffer u32, schemas ref buffer hash.Identity, functions ref buffer u16, messages ref buffer 256 u32, inferred opt view u32 = {
   var bodies = buffer Body
   var graph = buffer Vertex
@@ -7754,6 +7767,14 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     if decl.kind == parse.Global || decl.kind == parse.Persist then q.has_globals = true
     if decl.kind != parse.Function || decl.c != 0 then continue
     let name = tree.input.source[d.name..d.end]
+    if q.declarations && d.ns != 1 && !belongs name "std." then {
+      t.member = member
+      t.statement = 0
+      let _ = types.declared t tree decl
+      if t.error.len != 0 && !types.collect_type t then return
+      if let issues = t.issues then before_signatures = issues.len
+      continue
+    }
     let sig = types.declared t tree decl
     if t.error.len != 0 then return
     let explicit = resolve.typed_device name
@@ -7838,6 +7859,11 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     }
     q.active = f.vertex
     q.functions[i].first = sites.len
+    if q.declarations then {
+      let generic = f.arity != 0 || tree.definitions[int f.member].deferred
+      let current = if q.cursor == 0 then f.member else tree.program[q.cursor - 1]
+      q.functions[i].rank = if !generic && f.member < current then f.member else current
+    }
     let start_slot = q.used
     let first_vertex = s.definitions[int f.member].reverse
     let prior = if first_vertex == 0 then u32 0 else graph[int first_vertex - 1].last

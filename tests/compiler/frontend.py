@@ -13,6 +13,9 @@ import suite
 import test
 
 
+LIBRARY = "atomic", "display", "input", "instance", "mailbox", "clipboard/device"
+
+
 def files(directory):
     # Match dir.c's breadth-first, byte-ordered directory reads.
     dirs = [directory]
@@ -36,7 +39,7 @@ def request(case):
     if standalone:
         paths = [path, Path("src/prelude.g")]
         paths.extend(Path("src/std", name + ".g") for name in
-                     ("atomic", "display", "input", "instance", "mailbox", "clipboard/device"))
+                     LIBRARY)
     else:
         paths = files(path)
     for file in paths:
@@ -143,6 +146,39 @@ def regressions():
         ("twice_bad_main", "fn a = { }\nfn a = { }\nfn main -> int = 1", None, True),
         # A loop variable's printer is chosen again for each root.
         ("printed_loop", "fn main = { var b = buffer int; push b 1; f b }\nfn f x T = { for i in x { print i } }", "", False),
+        # A tree tells a body where the first that calls it is checked, and a signature,
+        # a type or a constant where it is first named.
+        ("turn_call", "fn a -> int = z 1\nfn b -> int = true\nfn z x int -> int = true\nfn main = { }", "", False),
+        ("turn_generic", "fn g x T -> int = { let y = x; true }\nfn a -> int = true\nfn b -> int = g 1\n"
+                         "fn c -> int = true\nfn main = { }", "", False),
+        ("turn_named", "fn a -> int = { let _ = d 1; print K; true }\nfn b -> int = true\nconst K int = nope\n"
+                       "fn d x Nope -> int = 1\nfn main = { }", "", False),
+        # An unresolved name in a body of one expression leaves the function to its own turn, not its caller's.
+        ("turn_own", "fn a -> int = nope\nfn b -> int = true\nfn c = print (a ())\nfn main = { }", "", False),
+        ("turn_global", "fn a = print nope\nglobal g int = a ()\nfn b -> int = true\nfn main = { }", "", False),
+        ("turn_unchecked", "fn a = nope (prog b)\nfn b = nope", "", False),
+        # What is wrong in a definition is told whatever is wrong with its name, but not what follows from it.
+        ("twice_body", "fn f = { }\nfn f -> int = true\nfn g -> int = true\nfn main = { }", "", False),
+        ("no_body_type", "fn f x Missing\nfn g x (B int int) -> int\ntype B A = rec x A\nfn h -> int = true\nfn main = { }", "", False),
+        ("twice_parts", "fn f a int, a int -> int = nope\nfn g -> int = f 1 2\ntype P T T = rec x T, x Nope\n"
+                        "type R = rec y int, y int\nfn h -> int = true\nfn main = { }", "", False),
+        ("twice_parts_file", "fn f a int, a int -> int = nope\nfn g -> int = f 1 2\ntype P T T = rec x T, x Nope\n"
+                             "type R = rec y int, y int\nfn h -> int = true\nfn main = { }", None, False),
+        ("twice_variant", "type E = enum A x int, x int | B\ntype J = rec a Nope\nfn g -> int = true\nfn main = { }", "", False),
+        ("twice_apart", "fn f x int, x int = { }\ntype P A A = rec x A\nfn main = { }", None, False),
+        ("constants_used", "const B int = nope\nconst C int = 5B\nconst G int = 5f\nconst S int = 5S\nglobal g9 arr B int\n"
+                           "fn f -> int = 5B\nfn g -> int = 5G + 5C\nfn h x int -> int = match x { B => 1; _ => 2 }\nfn main = { }", "", False),
+        ("constants", "const A int = 1 + B\nconst B int = 1 + C\nconst C int = nope\nfn main = { print A }", "", False),
+        # Roots say what storage and references do wrong, one at a time, also where a use follows from it.
+        ("roots", "fn maybe -> opt wchan int = None\nfn a = { let v = match maybe () { None => 0; _ => 2 }; print v }\n"
+                  "fn b = { let v = match maybe () { None => 0; _ => 2 }; print v }\nfn main = { }", "", False),
+        ("roots_main", "fn maybe -> opt wchan int = None\nfn a = { let v = match maybe () { None => 0; _ => 2 }; print v }\n"
+                       "fn grab m cap Memory = { let n = m; let k = m; drop n; drop k }\nfn main m cap Memory = grab m", "", False),
+        ("call_statement", "fn f = { let a = 1; print a; g () }\nfn g = f ()\nfn main = { }", "", False),
+        ("call_cell", "fn a w wchan int = { print 1; b w; let w2, r = channel int 1; let c = spawn cell b w2; print 1 }\n"
+                      "fn b w wchan int = a w\nfn main = { }", "", False),
+        ("unused_result", "fn f -> int = { let a = 1; true }\nfn main = { }", "", False),
+        ("builtin_unit", "fn f -> int = 5push\nfn g -> int = 5int\nfn h -> int = 5monotime\nfn main = { }", "", False),
         ("dotted", "", "", False),
         ("depth", "", "", False),
         ("wait", Path("lang/test/err_specialized_wait.g").read_text(), "main", False),
@@ -162,6 +198,34 @@ def regressions():
                              error=control.stderr, report=control.stdout)
 
 
+# Samples of the formatter and the parser. Most of their names are missing,
+# and the two checkers go on differently within a statement that failed.
+SAMPLES = {"conc", "expr", "fmt_boundaries", "fmt_loop_body", "prelude", "research", "stmt", "wrap"}
+
+
+def pairs(home):
+    """Trees of two language fixtures, each in a namespace of its own. C checks
+    every definition first, then one root at a time, and stops where one fails."""
+    paths = []
+    for path in sorted(Path("lang/test").glob("*.g")):
+        if path.stem in SAMPLES or b"\0" in path.read_bytes():
+            continue
+        plain = subprocess.run(["_build/lang", "check", path], capture_output=True, text=True)
+        if not plain.stderr.startswith(("E001", "E002")):
+            paths.append(path)
+    for i, path in enumerate(paths):
+        other = paths[(i + 57) % len(paths)]
+        tree = home / f"{path.stem}+{other.stem}"
+        for name in ("prelude", *LIBRARY):
+            file = tree / ("" if name == "prelude" else "std") / (name + ".g")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(Path("src", file.relative_to(tree)).read_bytes())
+        (tree / "one.g").write_bytes(path.read_bytes())
+        (tree / "two.g").write_bytes(other.read_bytes())
+        p = subprocess.run(["_build/lang", "check", tree], capture_output=True, text=True)
+        yield suite.Case("pair." + tree.name, (tree,), check_only=True, code=p.returncode, error=p.stderr)
+
+
 def cases(project):
     for case in suite.language():
         path = case.args[0]
@@ -174,6 +238,8 @@ def cases(project):
         yield case
     yield from (case for case in suite.layouts() if case.code)
     yield from regressions()
+    with tempfile.TemporaryDirectory() as home:
+        yield from pairs(Path(home))
     if project:
         for root in ("sys.home.main", "tests.compiler.frontend.main"):
             yield suite.Case("src." + root, (Path("src"), root), check_only=True)
@@ -215,6 +281,9 @@ def check(peer, inputs):
     for name, kind, data, expected in inputs:
         reply = test.exchange(peer, data, 1 << 20)
         got = reply[0], reply[1:].decode()
+        # C walks the calls of a root from the last, so these come in another order.
+        if "err_scrub" in name and name.startswith("pair."):
+            got, expected = [(code, sorted(text.splitlines())) for code, text in (got, expected)]
         if got != expected:
             counts["different"] += 1
             print(name, "got", got, "expected", expected, flush=True)

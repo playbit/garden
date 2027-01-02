@@ -327,6 +327,7 @@ fn named r ref resolve.Scope, p ref parse.Parser, input ref parse.Input, word st
 -- has been selected, a missing child cannot fall back to a sibling.
 -- A unit is named after a number. It hides nothing elsewhere.
 -- A capital ends a type's name, which C looks up whole.
+-- After a number, what the language itself names is no constant.
 fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, n parse.Node, op resolve.Op, field bool = {
   let d = s.definitions[int r.current - 1]
   if op == resolve.BindValue || op == resolve.Local then {
@@ -417,6 +418,11 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
       }
     }
     if sym.owner == 0 && space == 0 && !parse.primitive word && !parse.constructor word && (!resolve.builtin word || lex.same word "sourceof") then sym = passed
+    if measure && sym.owner != 0 then {
+      let prelude = s.definitions[int sym.owner - 1]
+      let entry = p.nodes[int prelude.node]
+      if prelude.ns == 1 && entry.kind == parse.Function && entry.c == 0 then sym = bind.Symbol { }
+    }
     let last = if field then input.tokens[parse.after input token].kind != lex.Dot else token == int n.token
     var limit = if field then token else int n.token
     if field then {
@@ -461,7 +467,7 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
         return
       }
       if names.preparing then return
-      if !absolute && first == token && last && !importing && resolve.intrinsic word then {
+      if !absolute && first == token && last && !importing && !measure && resolve.intrinsic word then {
         if n.kind == parse.NamedType && n.b != 0 && word.len == 1 && lex.upper word[0] then {
           let begin = names.messages.len
           site names.messages "E009" input d (statement input d token)
@@ -502,6 +508,13 @@ fn reference names ref Names, r ref resolve.Scope, b ref bind.Bindings, s ref sn
     push path 46
     token = parse.after input (parse.after input token)
   }
+}
+
+-- The full name of the definition that a name stands for, or declares.
+fn full_name out ref buffer byte, tree ref types.Source, token u32 = {
+  let target = tree.refs[int token]
+  let d = tree.definitions[types.member tree.definitions (if target == 0 || target >= 0x80000000 then token else target - 1)]
+  parse.put out tree.input.source[d.name..d.end]
 }
 
 fn type_name out ref buffer byte, t ref types.Table, tree ref types.Source, id u32 = {
@@ -751,7 +764,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
     parse.put out " is a unit, named after a number: 1"
     parse.put out name
   } else if lex.same message "expected a numeric unit" then {
-    parse.put out (parse.spelling tree.input (int t.subject))
+    full_name out tree t.subject
     parse.put out " is no unit: a unit is a constant of a number"
   } else if lex.same message "unit in channel depth" then parse.put out "a count from 1 to 65535 takes no unit: a literal or a constant" else if lex.same message "unit literal is not whole" || lex.same message "too many digits in unit literal" || lex.same message "quantity overflow" then {
     parse.put out (parse.spelling tree.input (int t.subject))
@@ -778,7 +791,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
     parse.put out (instance.local_name tree t.actual)
   } else if lex.same message "generic instance depth" then {
     parse.put out "the instances of "
-    parse.put out (parse.spelling tree.input (int t.subject))
+    full_name out tree t.subject
     parse.put out " nest deeper than 32"
   } else if lex.same message "unbound temporary handle" then {
     type_name out t tree t.actual
@@ -823,7 +836,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
   } else if lex.same message "unbound field variable" then {
     parse.put out (parse.spelling tree.input (int t.subject))
     parse.put out " of "
-    parse.put out (parse.spelling tree.input (int t.expected))
+    full_name out tree t.expected
     parse.put out " is not determined by "
     parse.put out (parse.spelling tree.input (int t.actual))
     parse.put out " or by what it is given to"
@@ -842,7 +855,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
     type_name out t tree t.actual
     parse.put out ": a point has no opposite"
   } else if lex.same message "a point is not a unit" then {
-    parse.put out (parse.spelling tree.input (int t.subject))
+    full_name out tree t.subject
     parse.put out " is no unit: it is a "
     type_name out t tree t.actual
     parse.put out ", a point, which has none"
@@ -881,7 +894,7 @@ fn application_diagnostic out ref buffer byte, t ref types.Table, tree ref types
     parse.put out (if t.expected == 1 then " is a type" else if t.expected == 2 then " is a constant" else if t.expected == 3 then " is a local" else " is a builtin")
   } else if t.subject != 0 && (lex.same message "a program needs a body, no result and at most one transferable argument" || lex.same message "a program with type variables or block parameters has no code hash") then {
     parse.put out "prog "
-    parse.put out (parse.spelling tree.input (int t.subject))
+    full_name out tree t.subject
     parse.put out (if t.code == 11 then ": a function with type variables or block parameters has no code hash" else ": expected a program entry")
   } else if lex.same message "incompatible point operands" then {
     type_name out t tree t.expected
@@ -1008,6 +1021,8 @@ fn application_error t ref types.Table, tree ref types.Source = {
   }
 }
 
+-- A cycle of calls is told by full names, one of constants by the names
+-- as written.
 fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table = {
   let message = t.error[0..t.error.len]
   if t.member == types.NO_MEMBER && t.code == 26 then {
@@ -1111,7 +1126,7 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
       parse.put out ": construct it by name"
     } else {
       let owner = s.definitions[types.member tree.definitions t.subject]
-      parse.put out tree.input.source[owner.name..owner.end]
+      parse.put out (types.spelling tree tree.nodes[int owner.node])
       push out 46
       parse.put out (parse.spelling tree.input (int t.subject))
       parse.put out " is read and never written"
@@ -1159,12 +1174,13 @@ fn diagnostic out ref buffer byte, cycles slice u32, s ref snapshot.Snapshot, tr
     if tree.nodes[int base].kind == parse.Name then parse.put out (types.spelling tree tree.nodes[int base]) else parse.put out "a value"
     if t.expected != 0 then parse.put out ", which is no var"
   } else if t.code == 17 then {
+    let short = tree.nodes[int d.node].kind == parse.Constant
     for member in cycles[int t.subject..int t.actual] {
       let def = s.definitions[int member]
-      parse.put out tree.input.source[def.name..def.end]
+      parse.put out (if short then parse.spelling tree.input def.token else tree.input.source[def.name..def.end])
       parse.put out " -> "
     }
-    parse.put out tree.input.source[d.name..d.end]
+    parse.put out (if short then parse.spelling tree.input d.token else tree.input.source[d.name..d.end])
   } else if lex.same message "parameterized block outside call" then parse.put out "a block with parameters is a function value, which is only an argument" else if lex.same message "a function is not a value" && t.subject != 0 then {
     parse.put out (instance.local_name tree t.subject)
     parse.put out " is a function, not a value"
@@ -1930,13 +1946,63 @@ fn outer_binding tree ref types.Source, issue types.Issue -> bool = {
 -- the globals after every function.
 fn rank q ref instance.Queue, item types.Issue -> u32 = if item.function != 0 then q.functions[int item.function - 1].rank else 0x100000 + item.member
 
+-- When a tree's check comes to a report: the definition whose turn it is,
+-- the function checked in that turn, and the statement.
+type Turn = rec definition u32, function u32, statement u32
+
+fn sooner a Turn, b Turn -> bool = {
+  if a.definition != b.definition then return a.definition < b.definition
+  if a.function != b.function then return a.function < b.function
+  a.statement < b.statement
+}
+
+-- The turn of a body, or of its definition where no function was checked.
+fn body_turn q ref instance.Queue, member u32, function u32, statement u32 -> Turn = {
+  var i = int function
+  while i == 0 || function == 0 && i <= q.functions.len && q.functions[i - 1].member != member {
+    i = i + 1
+  }
+  if i > q.functions.len then return Turn { member, 0, 0 }
+  Turn { q.functions[i - 1].rank, u32 i, 2 * statement + 1 }
+}
+
+-- C checks a body in the turn of the first that calls it. A signature, a
+-- type or a constant is checked where it is first named.
+fn turn q ref instance.Queue, tree ref types.Source, item types.Issue -> Turn = {
+  if item.member == types.NO_MEMBER then return Turn { item.member, 0, 0 }
+  let d = tree.definitions[int item.member]
+  let decl = tree.nodes[int d.node]
+  if item.function != 0 || decl.kind == parse.Function && item.statement != 0 then return body_turn q item.member item.function item.statement
+  var first = Turn { item.member, 0, 0 }
+  for i in 0..tree.input.tokens.len {
+    if tree.refs[i] != u32 d.token + 1 then continue
+    let member = types.member tree.definitions (u32 i)
+    if member == int item.member then continue
+    let user = tree.definitions[member]
+    let number = statement tree.input user i
+    var named = Turn { u32 member, 0, 0 }
+    if tree.nodes[int user.node].kind == parse.Function && number != 0 then {
+      named = body_turn q (u32 member) 0 (u32 number)
+      if named.function == 0 then continue
+      named.statement = named.statement - 1
+    }
+    if sooner named first then first = named
+  }
+  first
+}
+
 -- Limits from expanding concrete instances follow declaration checks.
-fn issue_after tree ref types.Source, q ref instance.Queue, prior types.Issue, item types.Issue -> bool = {
+-- The cycles of calls are looked for last of all.
+fn issue_after tree ref types.Source, q ref instance.Queue, prior types.Issue, item types.Issue, before Turn, now Turn -> bool = {
+  let cycle = lex.same item.message[0..item.message.len] "recursive call"
+  if lex.same prior.message[0..prior.message.len] "recursive call" != cycle then return !cycle
   if prior.code == 4 || item.code == 4 then return prior.code == 4 && item.code != 4
   if layout_issue tree prior != layout_issue tree item then {
     if prior.code == 8 || item.code == 8 then return prior.member > item.member
     return layout_issue tree item
   }
+  if q.declarations && (before.definition != now.definition || before.function != now.function || prior.member != item.member) then return sooner now before
+  if q.declarations && prior.function != 0 && item.function != 0 then return false
   let placed = types.stage prior == 3 && types.stage item == 3
   let a = if placed then rank q prior else prior.member
   let b = if placed then rank q item else item.member
@@ -1977,6 +2043,7 @@ fn place_type tree ref types.Source, item ref types.Issue = {
   }
   item.member = u32 member
   item.statement = 0
+  item.function = 0
 }
 
 -- Make item the report that diagnostic writes.
@@ -2013,6 +2080,59 @@ fn caused diagnostics slice types.Issue, item types.Issue -> bool = {
   false
 }
 
+const REFUSED byte = 1
+const TAINTED byte = 2
+
+-- Mark each refused constant, and each definition that names one. A report
+-- that a value there is no constant follows from that.
+fn follow_constants diagnostics slice types.Issue, tree ref types.Source, marks ref buffer byte = {
+  var any = false
+  for item in diagnostics { if item.code == 10 || item.code == 8 then any = true }
+  if !any then return
+  for _ in tree.definitions { push marks 0 }
+  for item in diagnostics {
+    if item.member == types.NO_MEMBER then continue
+    if tree.nodes[int tree.definitions[int item.member].node].kind == parse.Constant then marks[int item.member] = REFUSED
+  }
+  for i in 0..tree.input.tokens.len {
+    let target = tree.refs[i]
+    if target == 0 || target >= 0x80000000 then continue
+    let named = types.member tree.definitions (target - 1)
+    if marks[named] & REFUSED == 0 then continue
+    let user = types.member tree.definitions (u32 i)
+    if user != named then marks[user] = marks[user] | TAINTED
+  }
+}
+
+-- Whether the report repeats another: on a body whose signature was refused,
+-- on a use of what is defined twice, or on a use of a refused constant.
+fn echoes diagnostics slice types.Issue, tree ref types.Source, marks slice byte, item types.Issue -> bool = {
+  if item.member == types.NO_MEMBER then return false
+  let message = item.message[0..item.message.len]
+  let parameter = lex.same message "duplicate parameter"
+  if item.code != 0 && (parameter || lex.same message "duplicate field name") then {
+    for other in diagnostics {
+      if other.code == 0 && other.expected == 0 && other.statement == 0 && (parameter || other.member == item.member) then return true
+    }
+  }
+  let d = tree.definitions[int item.member]
+  let decl = tree.nodes[int d.node]
+  if decl.kind == parse.Function && item.statement != 0 then {
+    for other in diagnostics {
+      if other.member == item.member && other.statement == 0 && (other.code == 0 || other.code == 5) then return true
+    }
+  }
+  if item.code != 10 && item.code != 8 || marks.len == 0 then return false
+  if !lex.same message "expected a scalar constant" && !lex.same message "expected an integer constant" && !lex.same message "a unit must follow a number" && !lex.same message "expected a numeric unit" && !lex.same message "invalid count" then return false
+  if item.subject == 0 then return marks[int item.member] & TAINTED != 0
+  let target = tree.refs[int item.subject]
+  if target == 0 || target >= 0x80000000 then return false
+  let named = types.member tree.definitions (target - 1)
+  if named != int item.member then return marks[named] & REFUSED != 0
+  for other in diagnostics { if other.code == 17 && other.member == item.member then return true }
+  false
+}
+
 -- The body and placement passes run in dependency order. A
 -- standalone check presents errors in declaration order. The binding
 -- pass has named what an initializer, one statement, does not find.
@@ -2020,10 +2140,13 @@ fn caused diagnostics slice types.Issue, item types.Issue -> bool = {
 -- itself left out.
 -- The names were found before. This one's binding was refused.
 fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names, cycles slice u32, s ref snapshot.Snapshot, tree ref types.Source, t ref types.Table, q ref instance.Queue = {
-  var merge = false
+  var merge = q.declarations
   var last = 3
   for i in 0..diagnostics.len {
     place_type tree diagnostics[i]
+    if diagnostics[i].code == 17 && diagnostics[i].expected != 0 then {
+      diagnostics[i].statement = u32 (statement tree.input tree.definitions[int diagnostics[i].member] (int diagnostics[i].expected))
+    }
     if written_type diagnostics[i].message[0..diagnostics[i].message.len] then merge = true
   }
   let empty = out.len
@@ -2034,20 +2157,29 @@ fn emit out ref buffer byte, diagnostics ref buffer types.Issue, names ref Names
     if diagnostic.code == 0 || diagnostic.statement == 0 && diagnostic.code == 8 || stage == 3 then merge = true
   }
   if merge then {
+    var turns = buffer Turn
+    for item in diagnostics {
+      push turns (if q.declarations then turn q tree item else Turn { 0, 0, 0 })
+    }
     for i in 1..diagnostics.len {
       let issue_data = diagnostics[i]
+      let now = turns[i]
       var j = i
-      while j > 0 && issue_after tree q diagnostics[j - 1] issue_data {
+      while j > 0 && issue_after tree q diagnostics[j - 1] issue_data turns[j - 1] now {
         diagnostics[j] = diagnostics[j - 1]
+        turns[j] = turns[j - 1]
         j = j - 1
       }
       diagnostics[j] = issue_data
+      turns[j] = now
     }
   }
+  var marks = buffer byte
+  follow_constants diagnostics[0..diagnostics.len] tree marks
   var cycle = buffer byte
   for i in 0..diagnostics.len {
     let item = diagnostics[i]
-    if caused diagnostics[0..diagnostics.len] item then continue
+    if caused diagnostics[0..diagnostics.len] item || echoes diagnostics[0..diagnostics.len] tree marks[0..marks.len] item then continue
     if item.code == 0 then {
       parse.put out names.messages[int item.subject..int item.actual]
       continue
@@ -2128,10 +2260,26 @@ fn unused_arms tree ref types.Source, t ref types.Table, index int, d snapshot.D
   }
 }
 
+-- Whether the walk over the names itself refused one: a name with a path,
+-- or the path of a use. A tree's check ends there. A name of one word can
+-- still be a local or a type letter, which the body's check says.
+fn unfound names ref Names -> bool = {
+  for item in names.issues {
+    if (item.dotted || item.required) && item.start != item.end then return true
+  }
+  false
+}
+
 -- Tag uniqueness belongs to the declaration, even for an enum
 -- that is never constructed.
 -- With found, status 2 says that the file's names cannot be bound. A
 -- later root would go on with those bound so far.
+-- A tree's declarations are checked for names and types only, and covered
+-- then says which of them were. What suspends, and what storage and
+-- references do wrong, is left to the roots that follow, one at a time.
+-- A type parameter defined twice is told before all else, as C finds it
+-- while it gathers the names.
+-- A field defined twice is told after what is wrong with the fields' types.
 fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input, b ref bind.Bindings, scope ref resolve.Scope, names ref Names, args ref buffer bind.Argument, sites ref buffer bind.Call, mode Mode, covered view bool, programs view bool, found opt ref buffer constants.Constant, out ref buffer byte -> int = {
   var tree = types.Source { input = parse.Input { input.source, input.tokens }, nodes = p.nodes[0..p.nodes.len], refs = scope.refs[0..2 * input.tokens.len] }
   var uses = buffer instance.Use
@@ -2168,7 +2316,8 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     for i in 0..s.definitions.len {
       let d = s.definitions[i]
       let n = p.nodes[int d.node]
-      if d.ns == 1 && n.kind == parse.Function && n.c == 0 then continue
+      if n.kind == parse.Function && n.c == 0 && d.ns == 1 then continue
+      covered[i] = true
       s.definitions[i].roles = resolve.LIVE | s.definitions[i].roles & resolve.CALLED
       push order (u32 i)
       programs[i] = n.kind == parse.Function && lex.same (types.spelling tree n) "main"
@@ -2192,28 +2341,61 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
   tree.definitions = s.definitions[0..s.definitions.len]
   tree.program = order[0..order.len]
   let previous_errors = out.len
-  let standalone = mode == Whole || mode == Text
+  let standalone = mode == Whole || mode == Text || mode == Declarations
   var recover = true
   if !standalone then {
     for item in names.issues {
       if item.start != item.end && !item.bare && s.definitions[item.member].roles & resolve.LIVE != 0 then recover = false
     }
   }
-  if !s.standalone then prelude_signatures out names b s tree t (mode == Declarations)
-  if out.len == 0 && (mode == Named || mode == Text || mode == Whole || mode == Declarations) then {
-    validate.names out tree s.standalone
-    if out.len != 0 then return 1
+  if mode == Declarations && unfound names then {
+    for d in s.definitions {
+      let decl = p.nodes[int d.node]
+      if d.roles & resolve.LIVE != 0 && decl.kind == parse.Type then duplicate_parameters out tree d decl.b "parameter "
+    }
+    for i in 0..s.definitions.len {
+      for item in names.issues {
+        if item.member == i && (item.dotted || item.required) then parse.put out names.messages[item.start..item.end]
+      }
+    }
+    return 1
   }
+  if !s.standalone then prelude_signatures out names b s tree t (mode == Declarations)
+  if mode == Declarations || out.len == 0 && (mode == Named || mode == Text || mode == Whole) then {
+    let said = out.len
+    validate.names out tree (s.standalone || mode == Declarations)
+    if out.len != said then return 1
+  }
+  var fields_twice = buffer types.Issue
   for i in 0..s.definitions.len {
     let d = s.definitions[i]
     if d.roles & resolve.LIVE == 0 then continue
     let decl = p.nodes[int d.node]
-    let start = out.len
     if decl.kind == parse.Function || decl.kind == parse.Type then {
-      duplicate_parameters out tree d (if decl.kind == parse.Function then decl.a else decl.b) "parameter "
-      if decl.kind == parse.Type && p.nodes[int decl.a].kind == parse.Record then duplicate_parameters out tree d p.nodes[int decl.a].a "field "
+      let start = out.len
+      if decl.kind == parse.Type then duplicate_parameters out tree d decl.b "parameter "
+      if out.len > start && (mode == Whole || mode == Declarations) then covered[i] = false
+      var twice = buffer byte
+      let body = if decl.kind == parse.Type then p.nodes[int decl.a] else parse.Node { }
+      if decl.kind == parse.Function then duplicate_parameters twice tree d decl.a "parameter " else if body.kind == parse.Record then duplicate_parameters twice tree d body.a "field " else if body.kind == parse.Enumeration then {
+        var variant = body.a
+        while variant != 0 {
+          duplicate_parameters twice tree d p.nodes[int variant].a "field "
+          variant = p.nodes[int variant].next
+        }
+      }
+      if twice.len != 0 then {
+        if standalone && (mode == Declarations || previous_errors == 0) then {
+          let begin = names.messages.len
+          parse.put names.messages twice[0..twice.len]
+          let refusal = types.Issue { member = u32 i, subject = u32 begin, actual = u32 names.messages.len }
+          if decl.kind == parse.Function then {
+            covered[i] = false
+            push diagnostics refusal
+          } else push fields_twice refusal
+        } else parse.put out twice[0..twice.len]
+      }
     }
-    if mode == Whole && decl.kind == parse.Type && decl.b != 0 && out.len > start then covered[i] = false
     for item in names.issues {
       if item.member != i then continue
       let node = p.nodes[int d.node]
@@ -2221,19 +2403,19 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
       if d.roles & resolve.LIVE == 0 then continue
       if d.deferred && d.roles & resolve.CALLED == 0 && decl.kind == parse.Function && !item.dotted && !item.required && (item.bare || item.cause != 0 || statement input d item.token != 0) then continue
       if item.start == item.end && !item.dependent then continue
-      if mode == Whole && decl.kind == parse.Type && item.token != 0 && (input.tokens[item.token - 1].kind == lex.Lower && (lex.same (parse.spelling input (item.token - 1)) "arr" || lex.same (parse.spelling input (item.token - 1)) "buffer")) && input.tokens[parse.after input item.token].kind == lex.Lower then {
+      if (mode == Whole || mode == Declarations) && decl.kind == parse.Type && item.token != 0 && (input.tokens[item.token - 1].kind == lex.Lower && (lex.same (parse.spelling input (item.token - 1)) "arr" || lex.same (parse.spelling input (item.token - 1)) "buffer")) && input.tokens[parse.after input item.token].kind == lex.Lower then {
         let next = parse.spelling input (parse.after input item.token)
         if parse.primitive next || parse.constructor next then continue
       }
       let number = statement input d item.token
-      if recover && (standalone || number != 0 && decl.kind == parse.Function && p.nodes[int decl.c].kind == parse.Block) && (out.len == previous_errors || previous_errors == 0) then {
+      if recover && (standalone || number != 0 && decl.kind == parse.Function && p.nodes[int decl.c].kind == parse.Block) && (mode == Declarations || out.len == previous_errors || previous_errors == 0) then {
         if number == 0 || decl.kind != parse.Function || p.nodes[int decl.c].kind != parse.Block then {
           if item.cause == 0 then {
             if covered[i] then unused_arms tree t i d
             covered[i] = false
           }
         }
-        push diagnostics types.Issue { member = u32 i, statement = u32 number, subject = u32 item.start, expected = item.cause, actual = u32 item.end }
+        push diagnostics types.Issue { member = u32 i, statement = (if decl.kind == parse.Type then u32 0 else u32 number), subject = u32 item.start, expected = item.cause, actual = u32 item.end }
       } else parse.put out names.messages[item.start..item.end]
     }
   }
@@ -2242,7 +2424,7 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     for member in order { if covered[int member] then push valid member }
     tree.program = valid[0..valid.len]
   }
-  if out.len != previous_errors && (mode != Whole || previous_errors != 0) || !s.standalone && previous_errors != 0 then return 1
+  if out.len != previous_errors && mode != Declarations && (mode != Whole || previous_errors != 0) || !s.standalone && mode != Declarations && previous_errors != 0 then return 1
   for member in tree.program {
     let decl = tree.nodes[int tree.definitions[int member].node]
     if decl.kind != parse.Type then continue
@@ -2302,7 +2484,18 @@ fn check_root s ref snapshot.Snapshot, p ref parse.Parser, input ref parse.Input
     late.check out t tree s b q fields messages edges[0..edges.len] inferred[0..inferred.len] calls[0..calls.len]
     if out.len != 0 then return 1
   }
-  if diagnostics.len != 0 || t.code != 0 && types.recovering t then {
+  if fields_twice.len != 0 then {
+    let _ = types.collect_type t
+    for refused in fields_twice { push diagnostics refused }
+  }
+  var told = diagnostics.len != 0
+  if mode == Declarations then {
+    for i in 0..s.definitions.len { covered[i] = false }
+    let _ = types.collect_type t
+    told = false
+    for item in diagnostics { if types.stage item < 2 && !follows tree item then told = true }
+  }
+  if told || t.code != 0 && types.recovering t then {
     let _ = types.collect_type t
     emit out diagnostics names cycles[0..cycles.len] s tree t q
     return 1

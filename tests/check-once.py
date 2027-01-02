@@ -154,6 +154,8 @@ def edited(t):
 
 
 if __name__ == "__main__":
+    # A build in the background of a script starts with the interrupt ignored.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     for case in (reused, failed, together, stopped, ignored, edited):
         with tempfile.TemporaryDirectory() as tmp:
             case(Trees(Path(tmp)))
