@@ -24,7 +24,11 @@ type Running = rec
   past bool,
   live bool
 
-type Wanted = rec view int, look int, program buffer 128 byte
+type Wanted = rec
+  view int,
+  look int,
+  program buffer 128 byte,
+  path bool
 
 global job Job
 global reports opt rchan worker.Report
@@ -43,6 +47,13 @@ fn want v int, program str = {
   std.ui.again ()
 }
 
+-- The main of one G file needs only what it uses, so it can start although
+-- something else in a large project does not build.
+fn wantfile v int, path str = {
+  want v path
+  if let w = asked then asked = Some Wanted { w.view, w.look, w.program, true }
+}
+
 fn waits v int -> bool = if let w = asked then w.view == v else false
 
 -- Start what a page asked for while it was drawn.
@@ -59,7 +70,7 @@ fn advance = {
   let line = if let l = relay.connect relay.RUN then l else return
   let tx, rx = channel worker.Report 1
   reports = Some rx
-  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, buffer std.gateway.THREAD_PATH_MAX byte, false, None, line, tx }
+  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, next.path, buffer std.gateway.THREAD_PATH_MAX byte, false, None, line, tx }
   if let made = child then {
     job.child = Some made
     job.busy = true

@@ -716,6 +716,7 @@ fn file pane ref files.Browser, id int, w int = {
   let n = node id
   if !n.entry.desktop then apart.check pane n.view n.entry.id
   let several = apart.several pane n.view n.entry.id
+  if iscode n.entry.name then ui.box { w = ui.FILL, padx = 20 } { versions.runlist pane n.view }
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
     if several then {
       apart.view pane n.entry.id w
@@ -767,6 +768,10 @@ fn footer pane ref files.Browser = {
       if files.button 50 "Refresh" icons.Reload false then refresh id
     }
     if n.kind == State then versions.button n.view
+    if n.kind == File && versions.runs n.view && iscode n.entry.name && looked id && (seen.size > seen.shown || versions.worker.starts seen.text[0..seen.shown]) then {
+      let own = path (files.target n.entry)
+      if own.len > 0 && own.len <= 128 && files.button 60 "Try It" icons.Play false && !versions.job.busy then versions.wantfile n.view own
+    }
     if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
       if all[n.view].selector.branch == std.fs.MAIN && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
       if !exact n.view && review.wanted n.view && files.button 57 "Review Changes..." icons.Checkmark true then review.want 0 n.view pane.window

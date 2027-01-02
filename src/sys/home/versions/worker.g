@@ -2,11 +2,13 @@
 -- them, asks Source for the programs among them, and starts one. Nothing
 -- is saved, published or installed. A test is a named program that gets no
 -- window. With a file nothing is started. Source says what `lang fmt` writes
--- for that one, which goes to the memory.
+-- for that one, which goes to the memory. path says that program is the place
+-- of a G file in the project, whose main is meant.
 type Start = rec
   root std.fs.Root,
   revision std.fs.Digest,
   program buffer 128 byte,
+  path bool,
   file buffer std.gateway.THREAD_PATH_MAX byte,
   test bool,
   expected opt cap Memory,
@@ -69,6 +71,13 @@ fn run start ref Start -> Report = {
   }
   let digest = sha256 files
   var r = Report { input = digest }
+  if start.path then {
+    program = mainof files start.program
+    if program.len == 0 then {
+      note (ref r) "This file has no main, so there is nothing to start."
+      return r
+    }
+  }
   if start.test && !form then { r.base = shared (ref start.root) (ref s) }
   let above = project.above.len
   if form && (start.file.len <= above || !review.same start.file[0..above] project.above) then {
@@ -100,6 +109,28 @@ fn run start ref Start -> Report = {
 }
 
 const FULL int = -5
+
+-- The full name of a G file's main, or nothing when it has none. Source has
+-- its path below the folder with the G source.
+fn mainof files str, path str -> buffer 128 byte = {
+  var name = buffer 128 byte
+  let above = sys.review.project.above.len
+  if path.len <= above + 2 || path.len - above + 3 > 128 || !sys.review.same path[0..above] sys.review.project.above then return name
+  let f = if let found = sys.review.find files path[above..path.len] then found else return name
+  if !starts files[f.bytes.start..f.bytes.end] then return name
+  for b in path[above..path.len - 1] { push name (if b == 47 then byte 46 else b) }
+  for b in "main" { push name b }
+  name
+}
+
+-- Whether G source has a main of its own.
+fn starts text str -> bool = {
+  let mark = "fn main "
+  for i in 0..text.len - mark.len + 1 {
+    if (i == 0 || text[i - 1] == 10) && std.ap.equal text[i..i + mark.len] mark then return true
+  }
+  false
+}
 
 fn hold start ref Start, bytes str -> bool = {
   let held = start.expected
