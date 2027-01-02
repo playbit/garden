@@ -1561,6 +1561,8 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
   if lex.same name "std.instance.open_boot" then return input.INSTANCE_OPEN_BOOT
   if lex.same name "std.instance.start" || lex.same name "std.instance.start0" then return input.INSTANCE_START
   if lex.same name "std.instance.start_program" then return input.INSTANCE_START_PROGRAM
+  if lex.same name "std.instance.group0" then return input.INSTANCE_GROUP
+  if lex.same name "std.instance.finish" then return input.TAKE_GROUP
   if lex.same name "std.instance.stop" then return input.INSTANCE_STOP
   if lex.same name "std.instance.spaces" then return input.INSTANCE_SPACES
   if lex.same name "std.instance.changes" then return input.INSTANCE_CHANGES
@@ -1619,7 +1621,7 @@ fn intrinsic tree ref types.Source, head parse.Node -> int = {
 
 -- Discovery and emission visit the same expressions in the same
 -- order. The byte address is taken after the offset and values.
-fn admission_op op int -> bool = op == input.INSTANCE_START || op == input.INSTANCE_START_PROGRAM || op == input.INSTANCE_OPEN_BOOT
+fn admission_op op int -> bool = op == input.INSTANCE_GROUP || op == input.INSTANCE_START || op == input.INSTANCE_START_PROGRAM || op == input.INSTANCE_OPEN_BOOT
 
 fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 9 u32 = {
   var args = arr 9 u32
@@ -1630,7 +1632,7 @@ fn intrinsic_args tree ref types.Source, op int, first u32 -> arr 9 u32 = {
     args[0] = data
     return args
   }
-  if op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
+  if op == input.TAKE_GROUP || op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET || op >= input.RECORD_MOUNT && op <= input.RECORD_MAP || op == input.MEM_READ || op == input.MEM_WRITE || op >= input.BLIT && op <= input.GHASH || record.inventory_op op || input.mailbox_call op || op == input.POST_RECORD then {
     for i in 0..args.len {
       if data == 0 then break
       args[i] = data
@@ -1749,7 +1751,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     catalog.records = true
     if initializing then catalog.initial_records = true
   }
-  if op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
+  if op == input.TAKE_GROUP || op == input.MAIL_OFFER || op == input.CLIPBOARD_OPEN || op == input.CACHE_READ || op == input.CACHE_ASSETS || admission_op op || record.replica_op op || memory.management op || record.inventory_op op || op >= input.DISPLAY_INFO && op <= input.INPUT_CARET then catalog.builtin[op] = -1
   if op == input.WRITE_BYTES || op >= input.ATOMIC_STORE && op <= input.ATOMIC_CAS then {
     let bytes = types.intern t types.View (types.intern t types.Byte 0 0) 0
     if bytes == 0 then return "missing byte view"
@@ -1763,7 +1765,7 @@ fn discover_intrinsic catalog ref Catalog, tree ref types.Source, t ref types.Ta
     if child != 0 then {
       let arg = types.operand tree child
       let item = instance.outer t inferred[int child]
-      if admission_op op && (handle_role item != 0 || item.kind == types.Optional) then {
+      if op == input.TAKE_GROUP || admission_op op && (handle_role item != 0 || item.kind == types.Optional) then {
         if arg.kind != parse.Name && arg.kind != parse.Field then return "expected admission binding"
         push writes Write { child, BORROW_HANDLE }
       }
@@ -4312,6 +4314,19 @@ fn lower_call f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tre
       put s dst
       return ""
     }
+    if service_id == input.TAKE_GROUP then {
+      let result = instance.outer t inferred[int step.node]
+      let item = t.items[int (instance.outer t result.a).plain]
+      if result.kind != types.Optional || option_size t result != 24 || item.kind != types.Named || item.count != 2 then return "invalid group result"
+      for i in 0..2 {
+        if (instance.outer t imports.fields[int item.first + i]).kind != types.Int then return "invalid group field"
+      }
+      let dst = aggregate.slot f s 24
+      put s dst
+      if !invoke f s imports.builtin[service_id] 2 input.UNIT then return "group result capacity"
+      put s dst
+      return ""
+    }
     if admission_op service_id then return admission f s imports pool tree t inferred n service_id args
     if record.replica_op service_id then {
       let symbol = imports.builtin[service_id]
@@ -5061,7 +5076,7 @@ fn admission f ref Func, s ref Builder, imports ref Imports, pool ref Pool, tree
   let count = int (boot.count tree n.b)
   let prepared = op == input.INSTANCE_START_PROGRAM
   let opening = op == input.INSTANCE_OPEN_BOOT
-  if opening && count != 3 || prepared && count != 7 || op == input.INSTANCE_START && count != 8 && count != 9 then return "bad admission arity"
+  if op == input.INSTANCE_GROUP && count != 8 || opening && count != 3 || prepared && count != 7 || op == input.INSTANCE_START && count != 8 && count != 9 then return "bad admission arity"
   let base = s.count - count
   if base < 0 then return "missing admission arguments"
   for i in 0..count {

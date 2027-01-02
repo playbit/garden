@@ -433,7 +433,8 @@ int64_t bedrock_cell_stop(uint64_t index) {
 
 static bool slot_held(const struct cell* c) {
     const struct share* s = &c->share;
-    return s->cells != 0 || s->bytes != 0 || s->queues != 0 || s->objects > 1 || s->below != 0;
+    return s->group_pending != 0 || s->cells != 0 || s->bytes != 0 || s->queues != 0
+        || s->objects > 1 || s->below != 0;
 }
 
 /* The slot's thread, made at the first start into it (bedrock/main.c,
@@ -523,6 +524,7 @@ static int64_t spawn_root(struct cell* parent, const struct cell_spawn* d) {
     if (d->sync != NULL)
         cell_set_sync(c, cell_endpoint_enter(c, d->sync));
     c->client = (a->flags & SYS_CELL_CLIENT) != 0;
+    c->group = (a->flags & SYS_CELL_GROUP) != 0;
     c->one_writer = flags != 0;
     if ((a->flags & SYS_CELL_DISCARD) != 0)
         cell_set_discard(c);
@@ -2776,6 +2778,7 @@ static void world_end(void) {
         CHECK(c->state == CELL_FREE && !c->vm_made && m.ngrants[i] == 0);
         CHECK(!c->space_window_top);
         CHECK(s->bytes == 0 && s->objects == 0 && s->cells == 0 && s->ram == 0);
+        CHECK(!s->group_pending && !s->group_owner);
         CHECK(s->cap_bytes == 0 && s->stack_pages == 0 && s->below == 0 && s->parent == NULL);
         if (c->ram != NULL)
             CHECK(munmap(c->ram, CELL_RAM_OWN) == 0);
@@ -5805,6 +5808,9 @@ static void completion_trace(int64_t code, bool ready, bool full, bool move) {
         CHECK(moved > 0 && mail_op(0, take) == SYS_E_INVALID);
         take.a = (uint64_t)moved;
     }
+    take.b = SYS_CELL_GROUP;
+    CHECK(mail_op(holder, take) == SYS_E_INVALID);
+    take.b = 0;
     CHECK(mail_op(holder, take) == code - SYS_EXIT_FAULTED);
     CHECK(mail_op(holder, take) == SYS_E_CLOSED);
     if (full) {
@@ -5824,6 +5830,80 @@ static void completion_trace(int64_t code, bool ready, bool full, bool move) {
     CHECK(result.code == code && result.flags == (ready ? SYS_ENDED_READY : 0));
     CHECK(mail_op(holder, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = take.a }) == 0);
     CHECK(!child->stopping);
+}
+
+/* Hold both queues full while the root ends and its slot runs a
+ * different share's child. Move the result before the last release.
+ * Cross the overflow boundary with real exits after seeding near it. */
+static void group_trace(bool overflow, bool abandon) {
+    struct cell*          owner = bedrock_cell(0);
+    struct cell*          peer = bedrock_cell(1);
+    struct cell*          root = bedrock_cell(2);
+    struct cell*          leaf = bedrock_cell(3);
+    uint32_t              rights = SYS_RIGHT_READ | SYS_RIGHT_WRITE | SYS_RIGHT_DELEGATE;
+    struct sys_cell_spawn a = {
+        .instance = instance_of(owner),
+        .flags = SYS_CELL_GROUP,
+        .slot = 2,
+        .binary = (uint64_t)give(owner, m.binary, SYS_RIGHT_READ),
+        .size = m.binary_size,
+        .heap = (uint64_t)space_paid(owner, rights),
+        .store = (uint64_t)space_paid(owner, rights),
+        .name = "group"
+    };
+    struct sys_slot start = {
+        .op = SYS_OP_CELL_SPAWN, .a = put(owner, &a, sizeof a), .b = sizeof a
+    };
+    m.booting = true;
+    CHECK(!slot_thread(root) && !slot_thread(leaf));
+    m.booting = false;
+    int64_t h = mail_op(0, start);
+    CHECK(h > 0 && root->share.group_pending == 1);
+    for (uint32_t i = 1; i < root->caps.top; i++) {
+        struct cap* k = &root->caps.slots[i];
+        CHECK(!k->generation || object_at(k->object)->kind != SYS_OBJ_INSTANCE);
+    }
+    struct object* result = object_at(root->cell_object);
+    if (overflow)
+        result->abnormal = SYS_GROUP_OVERFLOW - 1;
+    struct sys_slot fork = { .op = SYS_OP_CELL_FORK, .a = 1 };
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(mail_op(2, fork) > 0);
+        CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_EXIT, .a = 7 }) == 0);
+    }
+    CHECK(mail_op(2, fork) > 0 && root->share.group_pending == 2);
+    /* A Memory gift to a live holder can outlast the group. */
+    int64_t mem = mail_op(3, (struct sys_slot){ .op = SYS_OP_MEM_CREATE, .a = SYS_PAGE_SIZE });
+    CHECK(mem > 0 && cell_cap_reserve(peer, 1) == 0);
+    struct cap* k = cap_lookup(&leaf->caps, (uint64_t)mem, SYS_OBJ_MEMORY);
+    object_at(k->object)->host[0] = 71;
+    int64_t gift = cell_cap_move(leaf, k, peer);
+    CHECK(gift > 0);
+    for (uint32_t i = 0; i < SYS_CQ_ENTRIES; ++i) {
+        cell_committed(owner, i + 1);
+        cell_committed(peer, i + 1);
+    }
+    CHECK(mail_op(2, (struct sys_slot){ .op = SYS_OP_EXIT, .a = 37 }) == 0);
+    struct sys_slot take = { .op = SYS_OP_CELL_TAKE, .a = (uint64_t)h, .b = SYS_CELL_GROUP };
+    CHECK(leaf->stopping && mail_op(0, take) == SYS_E_AGAIN);
+    CHECK(mail_op(1, fork) > 0 && root->charged == 1);
+    CHECK(cell_cap_reserve(peer, 1) == 0);
+    int64_t moved = cell_cap_move(owner, cap_lookup(&owner->caps, take.a, SYS_OBJ_CELL), peer);
+    CHECK(moved > 0 && mail_op(0, take) == SYS_E_INVALID);
+    take.a = (uint64_t)moved;
+    if (abandon)
+        CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = take.a }) == 0);
+    CHECK(!mail_step(3) && leaf->state == CELL_FREE && !root->stopping);
+    CHECK(!root->share.group_pending && !root->share.group_owner);
+    uint64_t va = map_memory(1, (uint64_t)gift, SYS_RIGHT_READ | SYS_RIGHT_WRITE);
+    CHECK(grant_at(1, va)->host[0] == 71);
+    if (abandon)
+        return;
+    CHECK(result->tell && result->ended);
+    int64_t count = overflow ? SYS_GROUP_OVERFLOW : 2;
+    CHECK(mail_op(1, take) == (count << 32) + 37 - SYS_EXIT_FAULTED);
+    take.b = 0;
+    CHECK(mail_op(1, take) == SYS_E_CLOSED);
 }
 
 /* Give B two views of the same Space. Its live READ handle sees writes,
@@ -8111,6 +8191,9 @@ static uint64_t run(const uint8_t* bytes, size_t size, uint32_t seed) {
         run_start(bytes, size, seed);
     }
 #endif
+    group_trace(seed & 1, seed & 2);
+    world_end();
+    run_start(bytes, size, seed);
     const int64_t codes[] = { 7, SYS_EXIT_FAULTED, SYS_EXIT_STOPPED, SYS_EXIT_FAULTED };
     completion_trace(codes[seed % 4], seed % 4 != 3, (seed & 4) != 0, (seed & 8) != 0);
     world_end();

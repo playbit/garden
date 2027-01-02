@@ -1045,6 +1045,8 @@ empty values `arr` and `buffer`, and the numeric conversions.
 | `std.instance.open_boot instance header target` | `int` | Open the selection with its retained assets into an empty `opt cap prog T`. Return zero or a negative error. |
 | `std.instance.start_program instance label program budget heap data argument` | `int, u64, opt cell` | [Start independently](#independent-starts) by borrowing a `cap prog T`. |
 | `std.instance.start0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Start a parameterless program with its own budget and Spaces. |
+| `std.instance.group0 instance label binary size assets budget heap data` | `int, u64, opt cell` | Native G. [Start a scoped parameterless program](#independent-starts) with the same grants as `start0`. |
+| `std.instance.finish owner` | `opt std.instance.Completion` | Native G. Borrow a scoped launch’s Cell and take its root code and abnormal descendant count together. |
 | `std.instance.start instance label binary size assets budget heap data argument` | `int, u64, opt cell` | With Instance WRITE, [start an independent program](#independent-starts). Returns the index, incarnation and owning Cell or a negative error, zero and `None`. |
 | `std.instance.stop instance index incarnation` | `int` | With Instance WRITE, request termination of that exact incarnation. Returns zero or a negative error. A zero or stale incarnation is refused. |
 | `std.instance.changes ()` | `rchan bool` | One coalesced wake for [armed inspection](m6.md#observing-the-live-cell-list). Also carries the raw replicator’s [Space changes](kvr.md#discover-committed-stores). |
@@ -2220,6 +2222,22 @@ the interface against the supplied image. Admission moves the Spaces
 and any argument, clearing the supplied optionals. A refusal leaves
 all of them available for retry, including messages on any readers.
 An independent argument cannot move a Space across memory shares.
+
+With `group0`, the root’s end stops the remaining cells on its share.
+Its Cell completes after [all members release their local resources](mailbox.md#6-cell_fork-and-the-cell-object).
+Use `var owner = try child` and `let result = try std.instance.finish owner`.
+`result.code` is the root’s exit. `result.abnormal` counts descendants
+that faulted or exited with a positive code, even if their owners took
+their results. Stops do not count. A count of −1 means overflow and
+makes the evidence incomplete.
+
+`finish` waits like `await`. It returns `None` for an ordinary Cell
+without taking it, or when the wait loses the handle, is cancelled
+while blocked or finds the result already taken. A successful `await`
+or selected await on the same Cell takes the result and returns only
+the root code. To stop on a deadline and keep both fields, keep the
+owner in a waiting coroutine while another requests `std.instance.stop`
+with the original index and incarnation.
 
 Success means admission. A receiver that fails to import a malformed
 native value has already taken ownership. Its exit releases the handles.

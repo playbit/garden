@@ -1197,6 +1197,10 @@ static void xbuiltin(struct emitter* em, uint32_t s, uint32_t n, char* out) {
             a[3]);
         return;
     }
+    if (!strcmp(bi->name, "std.instance.group0") || !strcmp(bi->name, "std.instance.finish")) {
+        check_error(em->ck, 8, "Type", "scoped launches require the native compiler");
+        return;
+    }
     bool prepared = !strcmp(bi->name, "std.instance.start_program");
     if (prepared || !strcmp(bi->name, "std.instance.start")
         || !strcmp(bi->name, "std.instance.start0") || !strcmp(bi->name, "std.instance.spaces")

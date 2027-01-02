@@ -79,6 +79,8 @@ fn device_symbols obj ref arm64.object.File, builtin view int = {
   if builtin[input.INSTANCE_OPEN_BOOT] != 0 then builtin[input.INSTANCE_OPEN_BOOT] = object.symbol obj "app_instance_open_boot"
   if builtin[input.INSTANCE_START] != 0 then builtin[input.INSTANCE_START] = object.symbol obj "app_instance_start"
   if builtin[input.INSTANCE_START_PROGRAM] != 0 then builtin[input.INSTANCE_START_PROGRAM] = object.symbol obj "app_instance_start"
+  if builtin[input.INSTANCE_GROUP] != 0 then builtin[input.INSTANCE_GROUP] = object.symbol obj "app_instance_group"
+  if builtin[input.TAKE_GROUP] != 0 then builtin[input.TAKE_GROUP] = object.symbol obj "app_take_group"
   if builtin[input.INSTANCE_STOP] != 0 then builtin[input.INSTANCE_STOP] = object.symbol obj "app_instance_stop"
   if builtin[input.INSTANCE_SPACES] != 0 then builtin[input.INSTANCE_SPACES] = object.symbol obj "app_instance_spaces"
   if builtin[input.INSTANCE_CHANGES] != 0 then builtin[input.INSTANCE_CHANGES] = object.symbol obj "app_instance_changes"
@@ -1142,7 +1144,7 @@ fn emit_entry obj ref arm64.object.File, pool ref ssa.Pool, t ref types.Table, t
     imports.start = object.symbol obj "app_child"
     imports.forkcell = object.symbol obj "app_cell_spawn"
   }
-  if children || catalog.launcher != 0 || imports.builtin[input.INSTANCE_START] != 0 || imports.builtin[input.INSTANCE_START_PROGRAM] != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
+  if children || catalog.launcher != 0 || imports.builtin[input.INSTANCE_GROUP] != 0 || imports.builtin[input.INSTANCE_START] != 0 || imports.builtin[input.INSTANCE_START_PROGRAM] != 0 then imports.builtin[input.WAIT_CELL] = object.symbol obj "app_wait_cell"
   if tasks || children then {
     push plans source.TaskPlan { }
     for i in 0..order.len {
