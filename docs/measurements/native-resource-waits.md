@@ -101,11 +101,6 @@ between cells beside everything above, and 100 in a select of 16. One boot.
 ## Repeat
 
 ```sh
-<<<<<<< HEAD
-git show 134cb6b39:lang/native/coro.c > _build/before.c
-python3 -B tests/waits.py --rounds 5 before=_build/before.c now=lang/native/coro.c
-=======
 git show ab9ec133f:lang/native/coro.c > _build/before.c
-python3 -B tests/waits.py --rounds 5 before=_build/before.c waits=lang/native/coro.c
->>>>>>> claude/native-waits-lists
+python3 -B tests/waits.py --rounds 5 before=_build/before.c now=lang/native/coro.c
 ```
