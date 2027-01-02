@@ -106,7 +106,10 @@ fn main boot rchan std.gateway.Boot = {
 }
 
 -- The long conversation goes on right after its answer, then again in a
--- conversation that says all of it.
+-- conversation that says all of it. The two read the same tokens in other
+-- chunks, so a close choice later in the answer can differ
+-- (docs/llm_plan.md, A kept state). The start, past the fence and into the
+-- code, must not.
 fn resumes models wchan std.llm.Open, long str = {
   use std.llm
   let more = "Add its opposite, which counts the empty lines, in the same way."
@@ -123,8 +126,13 @@ fn resumes models wchan std.llm.Open, long str = {
   try llm.say (ref whole) llm.User more
   try llm.answer (ref whole) 256
   let again = answered 7 (ref whole) llm.Stop
-  assert again.prompttokens == after.prompttokens && again.tokens == after.tokens
-  assert sys.llm.tok.same again.text[0..again.text.len] after.text[0..after.text.len]
+  assert again.prompttokens == after.prompttokens
+  var same = 0
+  while same < again.text.len && same < after.text.len && again.text[same] == after.text[same] {
+    same = same + 1
+  }
+  print "llm_ask: the first " same " of " after.text.len " bytes are those of the whole read, of " again.text.len "\n"
+  assert same >= 32
 }
 
 -- Four conversations fill the cell in each round. The first is dropped

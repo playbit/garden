@@ -342,7 +342,7 @@ fn tokens k int -> int = {
 -- token, Limit at maxtokens or the context's end, Failed past the
 -- deadline. A step is started before the one before it is read back. An
 -- answer no longer wanted, or whose program takes no Piece, ends without
--- more.
+-- more. After an error of the device the next answer reads everything.
 fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
   use std.llm
   var j = job
@@ -381,7 +381,7 @@ fn run g ref std.wgpu.Gpu, job Job, p ref Pipe = {
     if !piece (ref j) (tok.piece (i32 x)) then return
     if monotime () > deadline then return finish (ref j) llm.Failed "the reply took past 15 minutes" n made
   }
-  let _ = engine.quiet g
+  if !engine.quiet g then engine.held = 0
   finish (ref j) (if tok.eog (i32 x) then llm.Stop else llm.Limit) "" n made
 }
 

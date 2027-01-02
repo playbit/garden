@@ -4547,8 +4547,9 @@ Then it has three at once, which the cell answers in turn: a short one of
 Home's kind, one of 2,724 tokens whose message spans three Says, and the
 short one with 8 tokens at most. The first goes on with a second message.
 The long one is asked again and goes on at once, so the engine reads only
-what is new, and a conversation that replays that transcript must get the
-same answer.
+what is new. A conversation that replays that transcript must begin its
+answer in the same way, and the test prints for how many bytes. On the v6
+weights the whole answer is the same.
 Next come one token from a conversation longer than 8,192 tokens, a
 context filled with one token per digit and an 8 MiB word, both refused.
 Last it drops conversations while they queue, while the engine reads them
