@@ -21,8 +21,8 @@ type Person = rec
   heard rchan sys.home.link.News,
   news sys.home.link.News,
   child cell,
-  wire opt task int,
-  vault opt task int
+  wire task int,
+  vault task int
 
 const ANNA int = 0
 const BEN int = 1
@@ -69,6 +69,7 @@ global lists int
 -- Anna's vault has a new secret and has not said yet that it cannot keep it.
 global deciding bool
 
+global refused int
 global readable int
 
 fn main = {
@@ -110,6 +111,9 @@ fn main = {
   hurries (ref anna)
   print "home_link: a stranger cannot hurry a meeting\n"
   assert readable > 0
+  finish anna
+  finish ben
+  assert refused == 5
   print "home_link: ok\n"
   exit 0
 }
@@ -180,14 +184,22 @@ fn begin who int -> Person = {
   let line = spawn coro wire who sent
   let safe = spawn coro keeper who asked answer
   let child = try spawn cell garden link.Start { std.gateway.Peer { out, inbox }, Some ask, Some answered, rx, said }
-  Person { who, orders, heard, link.News { }, child, Some line, Some safe }
+  Person { who, orders, heard, link.News { }, child, line, safe }
 }
 
 fn garden start sys.home.link.Start = sys.home.link.run start
 
--- The old cell ends with its record.
+-- Closing the last sender ends link.run. Check its result before replacing it.
+fn finish p Person = {
+  sides[p.who].tx = None
+  assert try await p.child == 0
+  assert try await p.wire == 0
+  assert try await p.vault == 0
+}
+
 fn again p Person -> Person = {
   let who = p.who
+  finish p
   begin who
 }
 
@@ -384,8 +396,8 @@ fn busy a ref Person, b ref Person = {
 fn fills a ref Person, b ref Person = {
   let songs = offer 30 "Songs"
   slow = true
-  let _ = spawn coro project ANNA (carry a songs a.news.friends[0].id)
-  let _ = spawn coro project BEN (carry b songs b.news.friends[0].id)
+  let one = spawn coro project ANNA (carry a songs a.news.friends[0].id)
+  let two = spawn coro project BEN (carry b songs b.news.friends[0].id)
   let late = monotime () + 30sec
   while stores[ANNA].got < SAVES || stores[BEN].got < SAVES {
     std.time.sleep 10ms
@@ -404,7 +416,11 @@ fn fills a ref Person, b ref Person = {
   assert stores[ANNA].ends == 0 && stores[BEN].ends == 0
   leave a songs 0
   leave b songs 0
-  while stores[ANNA].ends == 0 || stores[BEN].ends == 0 { std.time.sleep 10ms }
+  assert await one
+  assert await two
+  for i in ANNA..BEN + 1 {
+    assert stores[i].starts == 1 && stores[i].ends == 1 && stores[i].got == SAVES
+  }
 }
 
 const SAVES int = 41
@@ -417,7 +433,8 @@ type Store = rec
   slot int,
   size int,
   taken int,
-  got int
+  got int,
+  received arr SAVES bool
 
 global stores arr PEOPLE Store
 
@@ -463,7 +480,8 @@ fn reply who int, me ref Store, q sys.fs.peer.Frame -> sys.fs.peer.Frame = {
       me.slot = q.index - 1
       me.size = q.size
       me.taken = 0
-      assert q.digest[0] != byte who && q.size == savesize me.slot
+      assert q.digest[0] == byte (1 - who) && q.digest[1] == byte me.slot
+      assert q.size == savesize me.slot
     }
     4 => {
       assert q.offset == me.taken
@@ -471,7 +489,8 @@ fn reply who int, me ref Store, q sys.fs.peer.Frame -> sys.fs.peer.Frame = {
       me.taken = me.taken + q.size
     }
     5 => {
-      assert me.taken == me.size
+      assert me.taken == me.size && !me.received[me.slot]
+      me.received[me.slot] = true
       r.index = SAVES + me.got
       me.got = me.got + 1
     }
@@ -511,6 +530,7 @@ fn stranger a ref Person = {
   assert carol.news.live == 0 && !is (ref carol.news) Offered && chunks > before + 4
   latest a
   assert a.news.live == 0
+  finish carol
 }
 
 fn latest p ref Person = {
@@ -977,6 +997,7 @@ fn keeper who int, asked rchan arr byte, answer wchan arr byte -> int = {
     var reply = vault.Reply { serial = r.serial }
     if moods[who] == Locked then reply.status = vault.Locked else if r.op == vault.Put then {
       if moods[who] == Full then {
+        refused = refused + 1
         deciding = true
         std.time.sleep 300ms
         deciding = false

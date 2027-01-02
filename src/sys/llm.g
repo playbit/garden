@@ -56,6 +56,7 @@ type Job = rec
   place int,
   id u64,
   order u64,
+  patience Duration,
   out wchan std.llm.Event
 
 global places arr PLACES Place
@@ -215,7 +216,7 @@ fn nextjob -> opt Job = {
   if let events = p.events then {
     let out = clone events
     p.events = Some events
-    return Some Job { k, p.id, p.order, out }
+    return Some Job { k, p.id, p.order, PATIENCE, out }
   }
   None
 }
@@ -398,8 +399,8 @@ fn deliver j ref Job, event std.llm.Event -> bool = {
 }
 
 -- An event handed to the job's program: false when it dropped its Chat, or
--- took nothing for PATIENCE.
+-- took nothing before the deadline.
 fn hand j ref Job, event std.llm.Event -> bool = select {
   send j.out event ok => ok
-  until (monotime () + PATIENCE) => false
+  until (monotime () + j.patience) => false
 }

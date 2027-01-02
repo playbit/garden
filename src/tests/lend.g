@@ -19,7 +19,7 @@ fn paint rx rchan Job, gate rchan int = {
 fn pixels = {
   let tx, rx = channel Job
   let goahead, gate = channel int
-  let _ = try spawn cell paint rx gate
+  let child = try spawn cell paint rx gate
   let reply, result = channel int 1
   let m = try memcreate 4096
   let reader = clone m
@@ -37,6 +37,7 @@ fn pixels = {
   let p = try map u32 m
   assert p[7] == 0 && p[8] == 0xABEDCBA9 && p[9] == 0x00FFFFFF && p[10] == 0
   assert live[8] == p[8]
+  assert try await child == 0
 }
 
 -- Both notices can arrive before either await. The READ clone stays READ.
@@ -190,19 +191,21 @@ fn forward rx rchan cap Memory, out wchan cap Memory = {
 fn nondelegable = {
   let m = try memcreate 4096
   let tx, rx = channel cap Memory
-  let _ = try spawn cell quit rx
+  let writer = try spawn cell quit rx
   try send tx (lend m)
   await m
   assert (try map u32 m)[0] == 41
+  assert try await writer == 0
   let other, input = channel cap Memory
   let out, back = channel cap Memory
-  let _ = try spawn cell forward input out
+  let borrower = try spawn cell forward input out
   try send other (lend m)
   await m
   try send other (lend m)
   if let _ = recv back then panic "borrower forwarded Memory"
   await m
   assert (try map u32 m)[0] == 41
+  assert try await borrower == 0
 }
 
 -- Refusal happens at the original send even with free slots. A second
@@ -282,7 +285,7 @@ fn ordered rx rchan cap Memory, held rchan int = {
 fn simultaneous = {
   let tx, rx = channel cap Memory 2
   let signal, held = channel int
-  let _ = try spawn cell ordered rx held
+  let child = try spawn cell ordered rx held
   let a = try memcreate 4096
   let b = try memcreate 4096
   try send tx (lend a)
@@ -292,6 +295,7 @@ fn simultaneous = {
   try send signal 1
   await a
   assert (try map u32 a)[0] == 1
+  assert try await child == 0
 }
 
 -- Withdrawal returns the loan without a borrower. A canceled await
@@ -342,10 +346,11 @@ fn duplicate rx rchan cap Memory = {
 fn clone_denied = {
   let tx, rx = channel cap Memory
   let m = try memcreate 4096
-  let _ = try spawn cell duplicate rx
+  let child = try spawn cell duplicate rx
   try send tx (lend m)
   await m
   assert (try map u32 m)[0] == 7
+  assert try await child == std.cell.FAULTED
 }
 
 fn send_second tx wchan int = { try send tx 2 }
@@ -360,11 +365,12 @@ fn nested_reader = {
   yield ()
   let outer, readers = channel rchan int 1
   try send outer rx
-  let _ = try spawn cell release_reader_sender outer
+  let child = try spawn cell release_reader_sender outer
   let reader = try recv readers
   assert try recv reader == 1
   assert try recv reader == 2
   try await pending
+  assert try await child == 0
 }
 
 fn main = {

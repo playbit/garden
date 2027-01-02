@@ -426,7 +426,7 @@ def observe(elf, expected):
 
 # The child's last send or drop is what main waits for, so main can exit
 # and stop it before its own exit.
-LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "actors: 3 results", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:"
+LAST_SEND = "pong: the pattern checks out", "ride_cases: ok", "ride_share: ok", "ride_two: ok", "mail_prefetch:", "mail_batch:", "pair_middle:", "home_link:"
 
 
 def output(log, expected, main_bounds=None, *, control=False):
@@ -507,19 +507,16 @@ def output(log, expected, main_bounds=None, *, control=False):
         starts = (6,) * 3 if control else (23,) * 3
     if expected[0] == "queued_wait: ok":
         starts = (3, 5) if control else (3, 6)
-    lend = expected[0] == "lend: ok"
-    if lend:
+    if expected[0] == "lend: ok":
         starts = (2, 4, 8, 9, 11, 14) if control else (15, 17, 21, 22, 24, 27)
         child_ends = ("0", "0", "0", "0", "0", "fault")
         expected = ["duplicate:4 clone failed", *expected]
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
     if expected[0] == "home_link: met, and known again":
-        link, transport = (5, 14) if control else (27, 187)
+        link, transport = (5, 14) if control else (28, 188)
         starts = (link,) * 8
         nested = {transport: link}
-    if expected[0] == "llm_talk: a conversation grew":
-        child_ends = (None,)
     if expected[0].startswith("kit 8192"):
         child_ends = ("0", "0", "0", None, "0")
     if expected[0] == "home_workers: ok":
@@ -569,8 +566,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         # and log its exit afterwards. Check the same ID and status
         # in either order. Keep the parent's output boundary intact.
         late = (line for line in rest.splitlines(keepends=True)
-                if re.match(r"bedrock: cell [1-9]\d*: exit ", line)
-                or (lend and re.fullmatch(r"bedrock: cell [1-9]\d*: stopped\n", line)))
+                if re.match(r"bedrock: cell [1-9]\d*: exit ", line))
         for line in chain(text.splitlines(keepends=True), late):
             child = re.fullmatch(r"bedrock: cell (\d+): /garden/.*(?:#(\d+)|\.([a-z_0-9]+)), \d+ bytes at "
                                  r"0x[0-9a-f]+, \d+ shared, spawned by cell (\d+)\n", line)
@@ -591,12 +587,7 @@ def output(log, expected, main_bounds=None, *, control=False):
             elif end:
                 assert end[1] in live, line
                 i = live.pop(end[1])
-                if lend and i in (0, 1, 3, 4):
-                    # paint, ordered and forward return their loans before exit.
-                    # release_reader_sender only drops its writer. The parent can
-                    # finish its pixel or FIFO checks and release these children first.
-                    assert end[2] in ("0", None), text
-                elif expected[0].startswith("spawn_bench:") and i < 20:
+                if expected[0].startswith("spawn_bench:") and i < 20:
                     # idle returns normally. Its last writer drops before exit,
                     # so the parent can verify the reply and release the Cell
                     # first. Both named readers call exit with the writer live.
