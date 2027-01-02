@@ -74,7 +74,7 @@ fn run start ref Start -> Report = {
   if start.path then {
     program = mainof files start.program
     if program.len == 0 then {
-      note (ref r) "This file has no main, so there is nothing to start."
+      note (ref r) "This file has no main that opens a window, so nothing started."
       return r
     }
   }
@@ -123,11 +123,16 @@ fn mainof files str, path str -> buffer 128 byte = {
   name
 }
 
--- Whether G source has a main of its own.
+-- Whether G source has a main that takes what a window's program is given.
 fn starts text str -> bool = {
   let mark = "fn main "
+  let grants = " std.start.Grants "
   for i in 0..text.len - mark.len + 1 {
-    if (i == 0 || text[i - 1] == 10) && std.ap.equal text[i..i + mark.len] mark then return true
+    if i > 0 && text[i - 1] != 10 || !std.ap.equal text[i..i + mark.len] mark then continue
+    for j in i..text.len - grants.len + 1 {
+      if text[j] == 10 then return false
+      if std.ap.equal text[j..j + grants.len] grants then return true
+    }
   }
   false
 }

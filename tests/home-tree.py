@@ -216,9 +216,10 @@ def first(d, source, scratch):
     # program that does not use them starts all the same.
     d.outline("std.g")
     d.click("Try It")
-    d.see('"This file has no main, so there is nothing to start."', 60)
+    d.see('"This file has no main that opens a window, so nothing started."', 60)
     d.outline("balloons.g")
     timed("Tried a program", lambda: (d.click("Try It"), d.see('"balloons.main"[\\s\\S]*"Running"', 60)))
+    assert "nothing started" not in d("tree")
     d.shot("tried")
     return re.search(r"revision (\w+)", said)[1]
 

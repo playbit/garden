@@ -2365,7 +2365,9 @@ earlier one did not build. A program that crashes, or ends with another code tha
 0, says so on the same pages until the next **Try It** there.
 **Try It** on a G file's page starts that file's `main`, which needs only the
 files it uses. In a large project it can start although something else there
-does not build.
+does not build. A file with several versions, or one that is not on this
+computer yet, still stops it. The page says how it went, and the branch's page
+has all that runs.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was

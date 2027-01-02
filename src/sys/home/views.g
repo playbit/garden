@@ -617,7 +617,7 @@ fn view pane ref files.Browser, w int = {
   if n.kind == Talk then {
     ui.box { w = ui.FILL, padx = 20 } {
       review.progress pane n.view
-      versions.runlist pane n.view
+      versions.runlist pane n.view ""
     }
     return work.conversation pane w (thread n.view)
   }
@@ -627,7 +627,7 @@ fn view pane ref files.Browser, w int = {
     if n.kind == State then {
       launch.refusal pane.window
       review.standing pane n.view
-      versions.runlist pane n.view
+      versions.runlist pane n.view ""
     }
   }
   if n.kind == State then {
@@ -753,7 +753,7 @@ fn file pane ref files.Browser, id int, w int = {
   if !n.entry.desktop then apart.check pane n.view n.entry.id
   let several = apart.several pane n.view n.entry.id
   if iscode n.entry.name then ui.box { w = ui.FILL, padx = 20, pady = 8 } {
-    versions.runlist pane n.view
+    versions.runlist pane n.view (path (files.target n.entry))
   }
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
     if several then {
