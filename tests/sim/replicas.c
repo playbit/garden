@@ -3829,11 +3829,12 @@ static void check_late(void) {
             for (int i = 0; i < DEVICES; i++) {
                 if (!ask(&replica[i], c))
                     fail("fault: a look met a planned cut");
-                if (status_of(&replica[i]) == 4 && replica[i].room == shared_most)
+                const struct device* d = replica[i].d;
+                if ((status_of(&replica[i]) == 4 && replica[i].room == shared_most)
+                    || rows_of(d->answer, d->answer_size) > files_most)
                     fail(
                         "late work too large: device %d offers late saves of branch %lld that no "
-                        "view "
-                        "has room for",
+                        "branch has room for",
                         i,
                         (long long)id);
             }

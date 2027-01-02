@@ -64,8 +64,10 @@ type Free = rec
 
 global free Free
 
--- The files and bindings that this view can still get. The catalogue of a
--- project has its own part, and all open branches share the rest.
+-- The files and bindings that the tables still have room for. The catalogue of a
+-- project has its own part, and all open branches share the rest. A branch can
+-- have less room left of its own, which a save finds out in settle, since a
+-- deleted file keeps its place here while the branch is open.
 fn spare view int -> int, int = {
   let catalogue = if collection.active then used 0 else 0
   let most = if collection.active then POOL else FILES
