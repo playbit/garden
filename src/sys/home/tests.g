@@ -327,7 +327,7 @@ fn start filesystem arr 16 byte, revision std.fs.Digest, program buffer std.gate
   reports = Some rx
   let lines = try memcreate (if file.len > 0 then relay.ANSWERED else versions.lines.MAX)
   said.memory = Some (clone lines)
-  let made = spawn prog worker.main worker.Start { root, revision, program, file, true, Some lines, line, tx }
+  let made = spawn prog worker.main worker.Start { root, revision, program, false, file, true, Some lines, line, tx }
   if let running = made then {
     child = Some running
     return true

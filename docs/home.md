@@ -2363,6 +2363,11 @@ nothing and changes nothing. Its page and its conversation say so, with what the
 compiler said, until the next **Try It**. After a newer save they say only that an
 earlier one did not build. A program that crashes, or ends with another code than
 0, says so on the same pages until the next **Try It** there.
+**Try It** on a G file's page starts that file's `main`, which needs only the
+files it uses. In a large project it can start although something else there
+does not build. A file with several versions, or one that is not on this
+computer yet, still stops it. The page says how it went, and the branch's page
+has all that runs.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was
@@ -2786,7 +2791,8 @@ says that it could not be read.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
 file. **Try It** without a program's name checks every program, and the first one
-needs it. Each review of this tree says so too, and the person keeps the
+needs it. On the page of one file, such as `src/sys/ui_gallery.g`, it starts that
+program, which does not. Each review of this tree says so too, and the person keeps the
 result with that error. Until Source can check the rest of such a tree, an
 error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.

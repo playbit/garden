@@ -2,8 +2,11 @@
 -- had when the person asked, so two versions run side by side and a later
 -- save changes neither. A cell of its own reads the files and finds the
 -- programs (worker). Source builds the one that is asked for.
+-- file is the place of the one file that was tried, or empty for the whole
+-- version. What is wrong is shown where it was tried.
 type Job = rec
   view int,
+  file buffer 128 byte,
   busy bool,
   child opt cell,
   report worker.Report
@@ -17,6 +20,7 @@ type Running = rec
   view int,
   revision std.fs.Digest,
   program buffer 128 byte,
+  file buffer 128 byte,
   cell int,
   incarnation u64,
   missed int,
@@ -24,7 +28,11 @@ type Running = rec
   past bool,
   live bool
 
-type Wanted = rec view int, look int, program buffer 128 byte
+type Wanted = rec
+  view int,
+  look int,
+  program buffer 128 byte,
+  path bool
 
 global job Job
 global reports opt rchan worker.Report
@@ -43,23 +51,30 @@ fn want v int, program str = {
   std.ui.again ()
 }
 
-fn waits v int -> bool = if let w = asked then w.view == v else false
+-- The main of one G file needs only what it uses, so it can start although
+-- something else in a large project does not build.
+fn wantfile v int, path str = {
+  want v path
+  if let w = asked then asked = Some Wanted { w.view, w.look, w.program, true }
+}
+
+fn waits v int, file str -> bool = if let w = asked then w.view == v && std.ap.equal (if w.path then w.program else buffer 128 byte) file else false
 
 -- Start what a page asked for while it was drawn.
 fn advance = {
   let next = if let w = asked then w else return
   if job.busy || relay.slots[relay.RUN].busy || !projects.seen (projects.find (views.filesystem next.view)) next.look then return
   asked = None
-  job = Job { view = next.view, report = worker.Report { status = std.fs.Unavailable } }
+  job = Job { view = next.view, file = (if next.path then next.program else buffer 128 byte), report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()
-  forget next.view
+  forget next.view job.file
   let i = projects.find (views.filesystem next.view)
   if i < 0 || !runs next.view then return
   let root = if let r = projects.lend i then r else return
   let line = if let l = relay.connect relay.RUN then l else return
   let tx, rx = channel worker.Report 1
   reports = Some rx
-  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, buffer std.gateway.THREAD_PATH_MAX byte, false, None, line, tx }
+  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, next.path, buffer std.gateway.THREAD_PATH_MAX byte, false, None, line, tx }
   if let made = child then {
     job.child = Some made
     job.busy = true
@@ -82,6 +97,7 @@ fn take event opt worker.Report = {
   if running.len == 16 then drop ()
   var started = Running { view = job.view, revision = begun, cell = s.cell, incarnation = s.incarnation }
   data.add128 (ref started.program) r.programs
+  started.file = job.file
   push running started
   data.runcell = s.cell
   data.runinc = s.incarnation
@@ -169,13 +185,13 @@ fn logged id int, inc u64, result int, s str = {
   std.ui.again ()
 }
 
--- A new try of a version takes the place of those that failed there, also of
--- one whose log did not come yet.
-fn forget v int = {
+-- A new try takes the place of those that failed there, also of one whose log
+-- did not come yet. That of one file leaves what was tried elsewhere.
+fn forget v int, file str = {
   var rest = buffer 16 Running
   for i in 0..running.len {
     let r = ref running[i]
-    let here = shows v r
+    let here = shows v r && (file.len == 0 || std.ap.equal r.file file)
     if here && r.missed > 0 then r.past = true
     if r.code == 0 || !here then push rest running[i]
   }
@@ -192,20 +208,22 @@ fn button v int = {
   if files.button 60 "Try It" std.ui.icons.Play false && !job.busy then want v ""
 }
 
-fn runlist pane ref files.Browser, v int = {
-  use std.ui
-  if waits v then ui.para "Building..." look.colors.quiet
-  if job.view == v then {
-    if job.busy then ui.para "Building..." look.colors.quiet else if !waits v && !job.report.ran then trouble pane v
+-- On a file's page it is what was tried there, and on the version's and its
+-- conversation's all that runs.
+fn runlist pane ref files.Browser, v int, file str = {
+  use std.ui std.ap
+  if waits v file then ui.para "Building..." look.colors.quiet
+  if job.view == v && ap.equal job.file file then {
+    if job.busy then ui.para "Building..." look.colors.quiet else if !waits v file && !job.report.ran then trouble pane v
   }
   for i in 0..running.len {
     let r = ref running[i]
-    if !shows v r then continue
+    if !shows v r || file.len > 0 && !ap.equal r.file file then continue
     ui.key i
     ui.box { row = true, w = ui.FILL, h = 30, gap = 6, across = ui.Center } {
       look.icon (if r.code == 0 then ui.icons.Play else ui.icons.Circle) look.colors.text
       ui.cuttitle r.program look.colors.text ui.Start
-      ui.label (standing r (!std.ap.equal r.revision (revision v))) look.colors.quiet 11 false
+      ui.label (standing r (!ap.equal r.revision (revision v))) look.colors.quiet 11 false
       if r.code == 0 && files.button 1 "Show" ui.icons.Window false then {
         data.showcell = r.cell
         data.showinc = r.incarnation

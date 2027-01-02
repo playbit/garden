@@ -214,6 +214,15 @@ def first(d, source, scratch):
     d.click("tests")
     d.see('"actors.g"[\\s\\S]*"answer.g"')
     d.shot("folder")
+    # The tree does not build without the files that Git leaves out, and a
+    # program that does not use them starts all the same.
+    d.outline("std.g")
+    d.click("Try It")
+    d.see('"This file has no main that opens a window, so nothing started."', 60)
+    d.outline("balloons.g")
+    timed("Tried a program", lambda: (d.click("Try It"), d.see('"balloons.main"[\\s\\S]*"Running"', 60)))
+    assert "nothing started" not in d("tree")
+    d.shot("tried")
     return re.search(r"revision (\w+)", said)[1]
 
 

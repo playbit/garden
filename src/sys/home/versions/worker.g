@@ -2,11 +2,13 @@
 -- them, asks Source for the programs among them, and starts one. Nothing
 -- is saved, published or installed. A test is a named program that gets no
 -- window. With a file nothing is started. Source says what `lang fmt` writes
--- for that one, which goes to the memory.
+-- for that one, which goes to the memory. path says that program is the place
+-- of a G file in the project, whose main is meant.
 type Start = rec
   root std.fs.Root,
   revision std.fs.Digest,
   program buffer 128 byte,
+  path bool,
   file buffer std.gateway.THREAD_PATH_MAX byte,
   test bool,
   expected opt cap Memory,
@@ -46,7 +48,7 @@ fn main start Start = {
 }
 
 fn run start ref Start -> Report = {
-  use sys.review sys.review.project std.fs
+  use sys.review.project sys.review std.fs
   let status, grant = fs.exact (ref start.root) start.revision
   if status != fs.Ok then return Report { status = status }
   var s = try grant
@@ -69,6 +71,14 @@ fn run start ref Start -> Report = {
   }
   let digest = sha256 files
   var r = Report { input = digest }
+  if start.path then {
+    program = mainof files start.program
+    if program.len == 0 then {
+      let below = review.same start.program[0..look.min start.program.len project.above.len] project.above
+      note (ref r) (if below then "This file has no main that opens a window, so nothing started." else "This file is not below the folder with the project's G source, so nothing started.")
+      return r
+    }
+  }
   if start.test && !form then { r.base = shared (ref start.root) (ref s) }
   let above = project.above.len
   if form && (start.file.len <= above || !review.same start.file[0..above] project.above) then {
@@ -100,6 +110,49 @@ fn run start ref Start -> Report = {
 }
 
 const FULL int = -5
+
+-- The full name of a G file's main, or nothing when it has none. Source has
+-- its path below the folder with the G source.
+fn mainof files str, path str -> buffer 128 byte = {
+  var name = buffer 128 byte
+  let above = sys.review.project.above.len
+  if path.len <= above + 2 || path.len - above + 3 > 128 || !sys.review.same path[0..above] sys.review.project.above then return name
+  let f = if let found = sys.review.find files path[above..path.len] then found else return name
+  if !starts files[f.bytes.start..f.bytes.end] then return name
+  for b in path[above..path.len - 1] { push name (if b == 47 then byte 46 else b) }
+  for b in "main" { push name b }
+  name
+}
+
+-- Whether G source has a main that takes what a window's program is given.
+fn starts text str -> bool = {
+  for i in 0..text.len {
+    if i > 0 && text[i - 1] != 10 then continue
+    let named = word text i "fn"
+    let given = if named < 0 then -1 else word text named "main"
+    if given < 0 then continue
+    var end = blank text given
+    while end < text.len && letter text[end] { end = end + 1 }
+    return word text end "std.start.Grants" >= 0
+  }
+  false
+}
+
+fn letter c byte -> bool = c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95
+
+fn blank text str, start int -> int = {
+  var i = start
+  while i < text.len && (text[i] == 32 || text[i] == 9) { i = i + 1 }
+  i
+}
+
+-- Where the word want ends when it comes next, or -1.
+fn word text str, start int, want str -> int = {
+  let i = blank text start
+  let end = i + want.len
+  if end > text.len || !std.ap.equal text[i..end] want || end < text.len && letter text[end] then return -1
+  end
+}
 
 fn hold start ref Start, bytes str -> bool = {
   let held = start.expected
