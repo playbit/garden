@@ -31,15 +31,14 @@ const LONG int = 3000000
 fn letter i int -> byte = if i % 80 == 79 then 10 else byte (97 + i % 7)
 
 fn fill s ref std.fs.Session, file std.fs.Token, size int = {
-  use std.fs
   let memory = try memcreate 1048576
   let bytes = try map memory
   var offset = 0
   while offset < size {
     let n = std.ui.min (size - offset) bytes.len
     for i in 0..n { bytes[i] = letter (offset + i) }
-    let status, count = fs.writememory s file offset (clone memory) n
-    assert status == fs.Ok && count == n
+    let status, count = std.fs.writememory s file offset (clone memory) n
+    assert status == std.fs.Ok && count == n
     offset = offset + n
   }
 }
@@ -53,7 +52,7 @@ fn finish running Client = {
 
 -- An edit after comparison must win even if the editor keeps its draft.
 fn main tx wchan std.fs.Attach = {
-  use std.fs std.ap
+  use std.fs sys.text_editor.document std.ap
   var root = fs.Root { tx }
   var s = fs_client.connected (ref root)
   let clock = fs_client.save (ref s) CLOCK INITIAL 1
@@ -70,8 +69,8 @@ fn main tx wchan std.fs.Attach = {
   fs_client.save (ref s) ICON "bad\r\n" 10
   step (ref art) guest.InvalidText
   let large = fs_client.opened (ref s) ICON fs.WRITE (fs.any ())
-  fill (ref s) large sys.text_editor.document.LIMIT
-  fs_client.put (ref s) large sys.text_editor.document.LIMIT "!"
+  fill (ref s) large document.LIMIT
+  fs_client.put (ref s) large document.LIMIT "!"
   fs_client.closeok (ref s) large fs.SYNC 11
   step (ref art) guest.TooBig
   finish art
@@ -88,7 +87,9 @@ fn main tx wchan std.fs.Attach = {
     var near = arr 4 byte
     let _, count = fs.read s whole.file start near
     assert count >= 4 || part == 2
-    for i in 0..count { assert near[i] == (if start + i == LONG / 2 then 120 else letter (start + i - (if start + i > LONG / 2 then 1 else 0))) }
+    for i in 0..count {
+      assert near[i] == (if start + i == LONG / 2 then 120 else letter (start + i - (if start + i > LONG / 2 then 1 else 0)))
+    }
   }
   fs_namespace.release (ref s) whole.file
   finish writer

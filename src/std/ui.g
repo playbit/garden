@@ -1562,7 +1562,7 @@ fn hinted k int, f ref Field, t view byte, b Box, color u64, hint str, hintcolor
 -- not text a field holds (std.ui.edit.holds). In the block of a field's
 -- own call it is that field's alone, a clipboard that answers at once;
 -- anywhere else the window is described again (again), the field
--- having been described with the text as it was.
+-- having been described with the text as it was. s is no part of t.
 fn paste f ref Field, t view byte, s str -> bool = {
   if edit.bound then {
     if edit.ed.key != f.id then panic "ui: FAILED: a paste into another field from a field's own block\n"
@@ -1578,12 +1578,12 @@ fn paste f ref Field, t view byte, s str -> bool = {
 -- Field f's text, t, is s from now on, the program's doing: the bytes,
 -- the length, the caret at the text's end with nothing selected, and
 -- another version, by which the kit knows (Field). False, and nothing
--- changed, when s is longer than t or than a field's text may be
--- (std.ui.edit.TEXT). The window is described again (again). Not in
+-- changed, when s is longer than t or than such a field's text may be
+-- (std.ui.edit.longest). The window is described again (again). Not in
 -- the block of a field's own call, where a field is being worked on.
 fn set f ref Field, t view byte, s str -> bool = {
   if edit.bound then panic "ui: FAILED: a field set from a field's own block\n"
-  if s.len > t.len || s.len > edit.TEXT then return false
+  if s.len > t.len || s.len > edit.longest f.flags then return false
   for i in 0..s.len { t[i] = s[i] }
   if f.len > s.len then erasebytes t[s.len..min f.len t.len]
   f.len = s.len

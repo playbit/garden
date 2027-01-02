@@ -125,7 +125,6 @@ global used int = 1
 global table int
 
 fn rowat r int -> Row = tables[table + r]
-
 fn fresh i int -> Row = tables[used + i]
 
 -- The background layout budget in bytes for one frame. A single larger
@@ -282,7 +281,7 @@ fn wrapped s str -> int = {
     let b, after = std.text.line_break.paragraph s a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == ROWS then return -1
-      lay count (Row { u32 a, u32 b, false })
+      lay count Row { u32 a, u32 b, false }
       count = count + 1
     } else {
       var base = a
@@ -297,7 +296,7 @@ fn wrapped s str -> int = {
           start = base + r.glyphs[first].cluster
           if next >= r.glyphs.len && to < b && first > 0 then break
           if count == ROWS then return -1
-          lay count (Row { u32 start, u32 (if end >= r.glyphs.len then to else base + r.glyphs[end].cluster), false })
+          lay count Row { u32 start, u32 (if end >= r.glyphs.len then to else base + r.glyphs[end].cluster), false }
           count = count + 1
           start = to
           first = next
@@ -355,7 +354,9 @@ fn gather = {
   var to = 1
   for _ in 0..KEPT + 1 {
     var next = -1
-    for k in 0..KEPT + 1 { if laid[k].space > 0 && laid[k].off >= to && (next < 0 || laid[k].off < laid[next].off) then next = k }
+    for k in 0..KEPT + 1 {
+      if laid[k].space > 0 && laid[k].off >= to && (next < 0 || laid[k].off < laid[next].off) then next = k
+    }
     if next < 0 then break
     let base = laid[next].off
     if base > to then { for i in 0..laid[next].rows { tables[to + i] = tables[base + i] } }
@@ -1490,7 +1491,10 @@ fn bind f ref Field, t view byte, coord int = bindat f t coord 0
 
 -- Bind at the current scroll offset. Before replacing row breaks, keep
 -- the source byte at the top of the view for the new layout.
-fn bindat f ref Field, t view byte, coord int, off int = bindroom f t coord off (wanted f.id).room (least t.len (if f.flags & MULTI != 0 then TEXT else LINETEXT))
+fn bindat f ref Field, t view byte, coord int, off int = bindroom f t coord off (wanted f.id).room (least t.len (longest f.flags))
+
+-- The longest text of a field with these flags.
+fn longest flags u32 -> int = if flags & MULTI != 0 then TEXT else LINETEXT
 
 -- The marked display may exceed a full source field by the size of one mark.
 fn bindroom f ref Field, t view byte, coord int, off int, want int, limit int = {

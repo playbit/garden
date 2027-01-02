@@ -43,16 +43,17 @@ fn main supplied Start = {
   let us = (monotime () - begin) / 1us
   print "text editor: first refresh " document.field.len " bytes " us " us\n"
   for action in start.input {
+    use std.scene std.ui
     match action {
       Paint => {
         check ORANGE false
-        std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 }
-        std.scene.store.make 0
+        ui.start { kind = scene.MsgInfo, w = 400, h = 300 }
+        scene.store.make 0
         ui_fields.present { text_editor.screen () }
         document.field.anchor = 61
         document.field.caret = 64
         ui_fields.typed "08f"
-        ui_fields.key (u32 "s"[0]) std.scene.MOD_META
+        ui_fields.key (u32 "s"[0]) scene.MOD_META
         ui_fields.present { text_editor.screen () }
         check BLUE true
         assert text_editor.write
@@ -62,27 +63,27 @@ fn main supplied Start = {
         document.changed = true
         text_editor.closing = true
         ui_fields.present { text_editor.screen () }
-        assert std.ui.lost == 0 && text_editor.edge (document.LIMIT / text_editor.PAGE) == document.LIMIT
+        assert ui.lost == 0 && text_editor.edge (document.LIMIT / text_editor.PAGE) == document.LIMIT
         document.changed = false
         save s BLUE
       }
       Large => {
         let size = document.field.len
-        std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 }
-        std.scene.store.make 0
+        ui.start { kind = scene.MsgInfo, w = 400, h = 300 }
+        scene.store.make 0
         ui_fields.present { text_editor.screen () }
         document.field.anchor = size / 2
         document.field.caret = size / 2
         ui_fields.typed "x"
-        ui_fields.key (u32 "s"[0]) std.scene.MOD_META
+        ui_fields.key (u32 "s"[0]) scene.MOD_META
         ui_fields.present { text_editor.screen () }
-        assert text_editor.write && document.dirty () && document.field.len == size + 1 && std.ui.lost == 0
-        ui_fields.key (u32 "a"[0]) std.scene.MOD_META
-        ui_fields.key (u32 "c"[0]) std.scene.MOD_META
+        assert text_editor.write && document.dirty () && document.field.len == size + 1 && ui.lost == 0
+        ui_fields.key (u32 "a"[0]) scene.MOD_META
+        ui_fields.key (u32 "c"[0]) scene.MOD_META
         ui_fields.present { text_editor.screen () }
         assert text_editor.clipboard.len == size + 1
-        ui_fields.key (u32 "x"[0]) std.scene.MOD_META
-        ui_fields.key (u32 "v"[0]) std.scene.MOD_META
+        ui_fields.key (u32 "x"[0]) scene.MOD_META
+        ui_fields.key (u32 "v"[0]) scene.MOD_META
         ui_fields.present { text_editor.screen () }
         assert document.field.len == size + 1 && document.dirty ()
         let begun = monotime ()

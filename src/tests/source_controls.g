@@ -410,7 +410,7 @@ fn swapped text str, old str, new str -> buffer LIMIT byte = {
 fn fixed -> buffer LIMIT byte = swapped (swapped PROGRAM "gardn" "garden") "= 14 " "= 16 "
 
 fn main startup rchan std.gateway.Boot = {
-  use sys.text_editor.controls sys.text_editor.document std.ui std.fs
+  use sys.text_editor.document sys.text_editor.controls std.ui std.fs
   let opened = std.gateway.open startup
   var home = try opened
   let link = home.gateway

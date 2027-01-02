@@ -428,6 +428,8 @@ fn limits = {
   assert says text[0..7] "one xy\t" == false && text[6] == 9 && text[7] == 97 && text[255] == 97
   assert went text edit.KEY_A META && went text edit.KEY_BACKSPACE 0 && text[0] == 0 && text[255] == 0
   edit.unbind (ref line)
+  let was = line.len
+  assert !std.ui.set (ref line) huge huge && line.len == was && std.ui.set (ref line) huge huge[0..65536] && std.ui.set (ref line) huge ""
   begin (ref note) page ""
   assert edit.holds feed && edit.paste page "a\r\nb" 0 && says page "a\nb" && !edit.holds sep
   assert went page edit.KEY_A META && went page edit.KEY_BACKSPACE 0
@@ -1094,7 +1096,7 @@ fn costs = {
   let cache = ref edit.laid[edit.ed.slot]
   assert cache.pending > 0 && edit.ed.rows > 819 && edit.ed.rows < edit.ROWS
   var shown = arr 6 edit.Row
-  for i in 0..shown.len { shown[i] = (edit.rowat i) }
+  for i in 0..shown.len { shown[i] = edit.rowat i }
   let initial = cache.measuredbytes
   var slices = 0
   while cache.pending > 0 {
@@ -1106,7 +1108,7 @@ fn costs = {
   }
   let exact = edit.ed.rows
   var tiled = arr 4096 edit.Row
-  for i in 0..exact { tiled[i] = (edit.rowat i) }
+  for i in 0..exact { tiled[i] = edit.rowat i }
   t0 = cpuTicks ()
   edit.wraps huge[0..65536]
   let all = (cpuTicks () - t0) * 1000000000 / cpuHz ()
@@ -1187,7 +1189,9 @@ fn slices = {
 fn large = {
   use std.ui.edit std.ui
   var bytes = buffer byte
-  for i in 0..3000000 { push bytes (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7)) }
+  for i in 0..3000000 {
+    push bytes (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7))
+  }
   let size = bytes.len
   for _ in 0..4096 { push bytes 0 }
   var f = ui.Field { flags = ui.FIELD_MULTI, len = size }
@@ -1220,7 +1224,9 @@ fn large = {
   edit.wraps bytes
   let all = (cpuTicks () - t0) * 1000 / cpuHz ()
   assert made.len == edit.ed.rows
-  for i in 0..made.len { assert !made[i].pending && made[i].start == (edit.rowat i).start && made[i].end == (edit.rowat i).end }
+  for i in 0..made.len {
+    assert !made[i].pending && made[i].start == (edit.rowat i).start && made[i].end == (edit.rowat i).end
+  }
   edit.unbind (ref f)
   f.caret = 0
   f.anchor = 0
@@ -1233,7 +1239,9 @@ fn large = {
   let back = keytime bytes
   assert went bytes edit.KEY_A META && went bytes edit.KEY_BACKSPACE 0 && edit.ed.len == 0 && edit.ed.rows == 1 && bytes[size - 1] == 0
   assert went bytes edit.KEY_Z META && edit.ed.len == size && edit.ed.rows == made.len && sel 0 size
-  for i in 0..size { assert bytes[i] == (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7)) }
+  for i in 0..size {
+    assert bytes[i] == (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7))
+  }
   edit.unbind (ref f)
   edit.bind (ref note) page coord
   let c, d = row 2

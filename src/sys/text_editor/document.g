@@ -4,6 +4,7 @@
 const LIMIT int = std.ui.edit.TEXT
 
 global target std.fs.FileRef
+
 -- The field's text, with room after it for what is typed next (room).
 global text buffer byte
 
@@ -212,13 +213,13 @@ fn accept = {
 
 -- The text as the body of the file that is being written.
 fn body s ref std.fs.Session, file std.fs.Token -> std.fs.Status = {
-  use std.fs
+  use std.fs std.ui
   if field.len == 0 then return fs.Ok
-  let made = memcreate ((std.ui.min field.len PIECE + 4095) / 4096 * 4096)
+  let made = memcreate ((ui.min field.len PIECE + 4095) / 4096 * 4096)
   let memory = if let m = made then m else return fs.Unavailable
   var offset = 0
   while offset < field.len {
-    let n = std.ui.min (field.len - offset) PIECE
+    let n = ui.min (field.len - offset) PIECE
     if !memwrite memory 0 text[offset..offset + n] then return fs.Unavailable
     let status, count = fs.writememory s file offset (clone memory) n
     if status != fs.Ok then return status
