@@ -1557,12 +1557,14 @@ sequenceDiagram
   that was given back. After the close it returns the same.
 - **Sessions on the same view share it.** Exact views take no `wait` or
   `recover`. A branch holds up to 16,384 files and folders with its root, and
-  all open views together the same number. The table of names, the largest by far, grows with what the open views hold. The catalogue has room of its own for 1,024 entries
+  all open views together 65,536. Nine views, as many as there are sessions beside
+  one on the catalogue, have room for 7,281 each. A file or folder takes
+  [about 1.5 KB](measurements/fs-open-versions.md) in each view that shows it. When
+  a view closes, the service keeps that memory for the next one. The catalogue has room of its own for 1,024 entries
   besides Main, closed ones included. Opening a view returns `Full` when its
   files do not fit beside the others. A save that adds files can also return
   `Full` while somebody else's view is open, and its handle is then gone. So
-  can a new branch, once merges have moved some thousand files in open views. Two different views of a
-  project with more than about 8,000 files cannot be open together.
+  can a new branch, once merges have moved some thousand files in open views.
 - **Devices that filled a branch apart keep their own files.** Where the files
   of both do not fit into one branch, each device takes only those of the
   other's saves that fit. The rest are sent again later, and are taken once

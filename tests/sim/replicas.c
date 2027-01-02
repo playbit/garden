@@ -361,9 +361,10 @@ struct replica {
 };
 static struct replica replica[DEVICES + 1];
 
-/* What the devices say that a journal holds, and that all open views of one
- * hold together, each with its root (sys.fs.GENERATIONS, sys.fs.tree.FILES). */
-static int journal_most, files_most;
+/* What the devices say that a journal holds, one branch, and all open views of a
+ * project together, each with its root (sys.fs.GENERATIONS, sys.fs.tree.FILES and
+ * POOL). */
+static int journal_most, files_most, shared_most;
 
 static struct revision registers[REGISTERS];
 static struct set      contained[REGISTERS]; /* every save in each */
@@ -551,7 +552,8 @@ static bool boot(struct replica* r) {
         return false;
     int records;
     if (status_of(r) != 0
-        || sscanf(r->d->answer, "0 %d %d %d", &records, &journal_most, &files_most) != 3)
+        || sscanf(r->d->answer, "0 %d %d %d %d", &records, &journal_most, &files_most, &shared_most)
+               != 4)
         fail("mount: device %d: status %d", n, status_of(r));
     return true;
 }
@@ -1046,7 +1048,7 @@ static bool show(struct replica* r) {
         fail("no room: device %d has room for %lld files and %lld changes", n, room, left);
     /* Without branches the files are always open, and a deleted one keeps its place. */
     if (plain ? room != files_most - 1 - births(&r->have, -1)
-              : !held[n][0] && !held[n][1] && room != files_most)
+              : !held[n][0] && !held[n][1] && room != shared_most)
         fail("leaked: device %d has no open session and room for %lld files", n, room);
     if (status == 7)
         fail(
@@ -1193,7 +1195,7 @@ static bool look_at(struct replica* r, int save) {
 static bool opens(struct replica* r, int save) {
     const int64_t room = r->room;
     bool          can = look_at(r, save);
-    if (status_of(r) == 4 && room < files_most) {
+    if (status_of(r) == 4 && room < shared_most) {
         if (!close_sessions(r) || !show(r))
             fail("fault: a look met a planned cut");
         can = look_at(r, save);
@@ -1421,8 +1423,8 @@ static int64_t births(const struct set* s, int i) {
     return n;
 }
 
-/* Has the device room for that record? No branch may show more files than all
- * open views can have, and those that are open take their part of it. The
+/* Has the device room for that record? A branch shows so many files at most, and
+ * those that are open have to fit beside each other too. The
  * device has just shown what it has. */
 static bool fits(const struct replica* r, const struct replica* from, int i) {
     /* Without branches a file that comes back still has its place. */
@@ -2804,7 +2806,7 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
                 more += o->kind == PIN || (into && !entry_of(s, n, e.id, &unused));
         }
         const bool open = o->kind == PIN || (o->kind == PUBLISH && in_session(d, into));
-        return more <= (open ? r->room : files_most) ? may : may | FULL;
+        return more <= files_most && (!open || more <= r->room) ? may : may | FULL;
     }
     bool    in_slot = o->kind == WRITE || o->kind == FINISH || o->kind == ARRIVE;
     int     from = a[o->kind == HOLD];
@@ -2827,8 +2829,10 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
     size_t      n = 0;
     const char* s = in_slot ? held[d][a[0]] : section(r->shown, into, &n);
     n = in_slot ? strlen(s) : n;
-    int64_t more = 0, changed = 1; /* new files, and others that it changes */
-    bool    known = true;
+    const int64_t now = rows_of(s, n), all = births(&r->have, -1);
+    int64_t       more = 0, changed = 1; /* new files, and others that it changes */
+    bool          over = false;          /* a copy takes the place of a file */
+    bool          known = true;
     if (o->kind == SAVE || o->kind == WRITE) {
         char way[32];
         for (const char* at = paths[a[1]]; at; at = strchr(at + 1, '/')) {
@@ -2848,9 +2852,11 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
         const char*  f = section(elsewhere, MAIN, &n);
         struct entry e;
         file = file_at(f, n, paths[arrivals[d][a[0]].path]);
+        over = file_at(s, strlen(s), paths[arrivals[d][a[0]].path]) != 0;
         for (const char* at = f; entry_next(&at, f + n, &e);)
             more += under(f, n, e.id, file);
     } else if (o->kind == COPY || o->kind == BRING) {
+        over = s && file_at(s, n, paths[o->kind == COPY ? a[2] : a[1]]);
         const char* f = section(r->shown, views[0], &n);
         file = f ? file_at(f, n, paths[a[1]]) : 0;
         struct entry e;
@@ -2871,8 +2877,9 @@ static uint32_t limited(const struct replica* r, const struct op* o, uint32_t ma
     }
     if (r->left <= more + changed)
         may |= FULL;
-    known |= need + births(&r->have, -1) < r->room; /* all files that there are would fit */
-    if (need + more > r->room)
+    /* All files that there are would fit. */
+    known |= need + all < r->room && all + more < files_most;
+    if (need + more > r->room || now + more - over > files_most)
         return (may & ~(uint32_t)(known ? OK : 0)) | FULL;
     return known ? may : may | FULL;
 }
@@ -3822,11 +3829,12 @@ static void check_late(void) {
             for (int i = 0; i < DEVICES; i++) {
                 if (!ask(&replica[i], c))
                     fail("fault: a look met a planned cut");
-                if (status_of(&replica[i]) == 4 && replica[i].room == files_most)
+                const struct device* d = replica[i].d;
+                if ((status_of(&replica[i]) == 4 && replica[i].room == shared_most)
+                    || rows_of(d->answer, d->answer_size) > files_most)
                     fail(
                         "late work too large: device %d offers late saves of branch %lld that no "
-                        "view "
-                        "has room for",
+                        "branch has room for",
                         i,
                         (long long)id);
             }

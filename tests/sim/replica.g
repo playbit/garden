@@ -666,7 +666,7 @@ fn main = {
   let mounted = fs.restore m std.fs.Ok
   root = std.fs.Root { tx }
   let worker = spawn coro service m mounted
-  print (int (u32 mounted)) " " fs.history.len " " fs.GENERATIONS " " fs.tree.FILES "\n"
+  print (int (u32 mounted)) " " fs.history.len " " fs.GENERATIONS " " fs.tree.FILES " " fs.tree.POOL "\n"
   var taking = fs.peer.Stage { }
   loop {
     var c = next ()

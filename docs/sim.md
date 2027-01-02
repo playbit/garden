@@ -316,8 +316,8 @@ scenarios. CI runs all of it. In one of five scenarios that the explorer makes, 
 share a filesystem without branches in place of a project. Home keeps a person's files in one.
 
 `_build/replicas-small` is the same explorer over the same filesystem, compiled
-with room for 9 files, 48 saves and 28 changes of files in place of 16,384, 1,024
-and 35,844. So one scenario in four ends with a device that has no room for what
+with room for 9 files in a branch and 12 in all that are open, 48 saves and 28
+changes of files, in place of 16,384, 65,536, 1,024 and 35,844. So one scenario in four ends with a device that has no room for what
 the others made, because of a [limit of a project](file_system.md#branches-of-a-project).
 Without branches nothing refuses the change after the 28th. The device ends, and the
 explorer calls it a fault. With 35,844 no device comes to that.
