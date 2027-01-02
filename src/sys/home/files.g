@@ -1,7 +1,7 @@
 -- The launcher supplies this page only when it has a filesystem and
 -- can attach views. At most one operation is outstanding. The two
 -- coroutines exchange ownership of the request and list at each turn.
-type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20 | NewBranch#21 | RenameBranch#22 | CloseBranch#23 | NewProject#24 | KeepVersion#25 | ShareProject#26 | RenameGarden#27 | ForgetGarden#28
+type Action = enum#u32 Browse#0 | Open#1 | Create#2 | Rename#3 | Alias#4 | Duplicate#5 | Close#6 | Retry#7 | Review#8 | Keep#9 | ChooseTrial#10 | StartTrial#11 | KeepTrial#12 | DiscardTrial#13 | CheckUpdate#14 | Update#15 | CheckDrawings#16 | UpdateDrawings#17 | Thumbnails#18 | ReadFolder#19 | OpenLink#20 | NewBranch#21 | RenameBranch#22 | CloseBranch#23 | NewProject#24 | KeepVersion#25 | ShareProject#26 | RenameGarden#27 | ForgetGarden#28 | NewTalk#29
 
 type Entry = rec
   view int,
@@ -256,7 +256,7 @@ fn measure = {
   }
 }
 
-fn branching action Action -> bool = action == NewBranch || action == RenameBranch || action == CloseBranch || action == KeepVersion || action == ShareProject
+fn branching action Action -> bool = action == NewBranch || action == NewTalk || action == RenameBranch || action == CloseBranch || action == KeepVersion || action == ShareProject
 
 fn ask pane ref Browser, action Action = {
   if busy || opening && action != Browse then return
@@ -478,6 +478,17 @@ fn edit pane ref Browser, action Action, name str = {
   std.ui.again ()
 }
 
+-- A paste into the prompt goes in whole or not at all. The field drops line
+-- ends, so they take no room.
+fn pasted pane ref Browser, text str, large bool = {
+  let f = ref pane.field
+  var n = f.len - (look.max f.anchor f.caret - look.min f.anchor f.caret)
+  for b in text { if b != 10 && b != 13 then n = n + 1 }
+  trim pane.note
+  if large || n > pane.input.len - 1 then data.add128 (ref pane.note) (if pane.editing == NewTalk then "That is too long for the first message. Start with less, and add the rest in the conversation." else "That is too long to paste here.") else if !std.ui.paste f pane.input text then data.add128 (ref pane.note) "This text has characters that cannot be pasted here."
+  std.ui.again ()
+}
+
 fn error pane ref Browser -> str = {
   use std.fs
   if unsaved pane && status == fs.Busy then return "Finish the stroke before saving."
@@ -521,7 +532,7 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 152 + data.nmachines * 5 else if pane.place.id == HOSTED then 180 else if views.dynamic pane.place.id && views.long pane.place.id then 2 * most + 112 + (n / 2 + ui.OVERSCAN + 1) * 7 else 2 * most + 112
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if views.long pane.place.id then (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 152 + data.nmachines * 5 else if pane.place.id == HOSTED then 180 else 2 * most + 112
   look.min (rows.len + BUILTINS + sources.nodes.len + views.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
 }
 
@@ -672,6 +683,7 @@ fn editor pane ref Browser = {
     OpenLink => "Open a link to a file"
     NewProject => "New project on this computer"
     NewBranch => "New branch from what is saved here"
+    NewTalk => "New conversation"
     RenameBranch => "Rename this branch for everyone"
     CloseBranch => "Close this branch for everyone?"
     KeepVersion => "Keep the marked version?"
@@ -682,6 +694,7 @@ fn editor pane ref Browser = {
   }
   ui.box { row = true, w = ui.FILL, padx = 10, pady = 8, gap = 10, across = ui.Center, color = look.colors.window } {
     ui.title prompt look.colors.text
+    if pane.editing == NewTalk then ui.cut (views.location (views.top (views.node pane.place.id).view)) look.colors.quiet ui.End
     if pane.editing == Create && programs.custom () then {
       ui.cut (programs.title programs.preferred) look.colors.quiet ui.End
       ui.label (look.short (std.base58.encode programs.preferred.hash)) look.colors.quiet 11 false
@@ -711,7 +724,7 @@ fn editor pane ref Browser = {
     let submit = if pane.editing == CloseBranch || pane.editing == KeepVersion || pane.editing == ShareProject || pane.editing == ForgetGarden then {
       ui.rect { w = ui.FILL }
       false
-    } else ui.latin.field 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = 2 } look.colors.text (if pane.editing == OpenLink then "Paste a link (Command-V)" else "Name") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
+    } else ui.latin.field 8 (ref pane.field) pane.input { w = ui.FILL, pad = 7, color = look.colors.window, border = 0.5, bordercolor = look.colors.outline, radius = 2 } look.colors.text (if pane.editing == OpenLink then "Paste a link (Command-V)" else if pane.editing == NewTalk then "What do you want to change?" else "Name") look.colors.quiet (ui.latin.medium ()) { what gesture text =>
       if what == ui.edit.PASTE then clip.requestpaste gesture
       what != ui.edit.PASTE && clip.publish text
     }
@@ -723,7 +736,7 @@ fn editor pane ref Browser = {
     } else if pane.editing == ShareProject then {
       let p = pushed 10 "Share" ui.icons.Checkmark true
       if p.clicked && !locked () then if p.written then print "home: only a person can press Share\n" else ask pane ShareProject
-    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == CloseBranch then "Close Branch" else if pane.editing == KeepVersion then "Keep Version" else if pane.editing == ForgetGarden then "Forget" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
+    } else if button 10 (if pane.editing == Create then "Create" else if pane.editing == Duplicate then "Duplicate" else if pane.editing == Alias then "Make Alias" else if pane.editing == OpenLink then "Open" else if pane.editing == NewBranch || pane.editing == NewProject then "Create" else if pane.editing == NewTalk then "Start" else if pane.editing == CloseBranch then "Close Branch" else if pane.editing == KeepVersion then "Keep Version" else if pane.editing == ForgetGarden then "Forget" else "Rename") ui.icons.Checkmark true || submit then ask pane pane.editing
   }
 }
 
@@ -1291,13 +1304,14 @@ fn info id int -> str = {
 fn gallery pane ref Browser, w int = {
   use std.ui
   let n = split ()
+  let works = recent.work pane > 0
   ui.box { w = ui.FILL, padx = 20, pady = 20, gap = 18 } {
     ui.box { row = true, w = ui.FILL, across = ui.Center } {
       heading "Drawings"
       ui.rect { w = ui.FILL }
       ui.label "Personal  /  Drawings" look.colors.quiet 11 false
     }
-    if n == 0 && ready () then ui.box { w = ui.FILL, pady = 24, across = ui.Center, gap = 10 } {
+    if n == 0 && ready () then if works then newdrawing pane else ui.box { w = ui.FILL, pady = 24, across = ui.Center, gap = 10 } {
       largeicon ui.icons.PencilLine
       heading "Your first drawing"
       ui.para "Sketch saves your work in this folder as you draw." look.colors.quiet

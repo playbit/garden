@@ -268,6 +268,16 @@ fn progress pane ref files.Browser, v int = {
   if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble pane views.all[main].name views.all[v].name
 }
 
+fn pending i int, v int -> bool = {
+  let r = ref views.all[i]
+  r.source == v && !r.merged && !r.closed && !views.exact i && views.granted i
+}
+
+fn begun v int -> bool = {
+  for i in views.PERSONAL + 1..views.all.len { if pending i v then return true }
+  false
+}
+
 -- The reviews of this branch that Main has not taken. Nothing says which of
 -- several began last, so then the row leads to the branch's page, which
 -- lists them.
@@ -275,8 +285,7 @@ fn unfinished pane ref files.Browser, v int = {
   var one = -1
   var n = 0
   for i in views.PERSONAL + 1..views.all.len {
-    let r = ref views.all[i]
-    if r.source != v || r.merged || r.closed || views.exact i || !views.granted i then continue
+    if !pending i v then continue
     one = i
     n = n + 1
   }
@@ -435,7 +444,7 @@ fn status v int, into str, branch str = {
       data.addtext (ref text) (look.num2 r.open " questions are open.")
     } else {
       data.addtext (ref text) (if asks () then "Every question is answered." else "Nothing here needs an answer.")
-      data.addtext (ref text) " Run the result to try it, then finish to put it into "
+      data.addtext (ref text) " Try the result, then apply it to "
       data.addtext (ref text) into
       data.addtext (ref text) "."
     }
@@ -583,7 +592,7 @@ fn footer pane ref files.Browser, v int = {
   let ok = job.report.status == std.fs.Ok
   if ok && stale v && files.button 58 "Compare Again" icons.Reload true then { let _ = tell { } }
   if !ok && files.button 58 "Try Again" icons.Reload false then want v views.all[v].source pane.window
-  if ok && job.report.ready && !stale v && files.button 59 "Finish Review" icons.Checkmark true then {
+  if ok && job.report.ready && !stale v && files.button 59 "Apply Changes" icons.Checkmark true then {
     let _ = tell { step = worker.Publish }
   }
 }

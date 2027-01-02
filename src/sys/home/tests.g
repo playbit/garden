@@ -327,7 +327,7 @@ fn start filesystem arr 16 byte, revision std.fs.Digest, program buffer std.gate
   reports = Some rx
   let lines = try memcreate (if file.len > 0 then relay.ANSWERED else versions.lines.MAX)
   said.memory = Some (clone lines)
-  let made = spawn prog worker.main worker.Start { root, revision, program, file, true, Some lines, line, tx }
+  let made = spawn prog worker.main worker.Start { root, revision, program, false, file, true, Some lines, line, tx }
   if let running = made then {
     child = Some running
     return true
@@ -639,6 +639,13 @@ fn wanted w ref Review -> bool = {
   v >= 0 && !over v w.revision
 }
 
+fn asks v int -> bool = {
+  for i in 0..reviews.len {
+    if of v reviews[i].filesystem reviews[i].branch reviews[i].revision && wanted (ref reviews[i]) then return true
+  }
+  false
+}
+
 -- The branch is closed, or Main has all of it, or the review of this
 -- revision was finished or found nothing. Main can also get a revision with
 -- a later one, while the branch has saves after both. Only a review finds
@@ -852,7 +859,7 @@ fn asking pane ref files.Browser, v int, w ref Review = {
     ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
       ui.para w.message look.colors.text
     }
-    if review.wanted v && files.button 1 "Review This..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
+    if review.wanted v && files.button 1 "Review These Changes..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
   }
 }
 

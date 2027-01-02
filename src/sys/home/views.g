@@ -203,6 +203,9 @@ type Node = rec
 -- this is four projects that are full.
 const NODES int = 65536
 
+-- Folders leave this many rows for the branches and reviews of later.
+const SPARE int = 64
+
 global nodes buffer Node
 global firstproject int
 
@@ -264,6 +267,11 @@ fn place t Target -> int = {
 
 -- The row of a version itself, which is its first folder.
 fn top v int -> int = place Target { v, 1 }
+
+fn conversation v int -> int = {
+  for i in 0..nodes.len { if nodes[i].kind == Talk && nodes[i].view == v then return key i }
+  0
+}
 
 -- The row for a file, made when nothing has listed it. Until its folder
 -- is read it has the name it was opened by. The version's own row stands
@@ -365,7 +373,7 @@ fn listed ok bool, staged ref buffer files.Entry = {
   if !ok then return
   var fresh = 0
   for i in 0..staged.len { if place Target { view, staged[i].id } == 0 then fresh = fresh + 1 }
-  if nodes.len + fresh > NODES then {
+  if fresh > 0 && nodes.len + fresh > NODES - SPARE then {
     n.state = data.Refused
     return
   }
@@ -410,11 +418,11 @@ fn enter v int -> std.fs.Status, opt std.fs.Root, opt std.fs.Session = {
 -- The file worker's entries become rows at once, and their memory goes.
 fn readfolder = {
   var staged = buffer files.Entry
-  let ok = entries (ref staged) == std.fs.Ok
+  let ok = collect (ref staged) == std.fs.Ok
   listed ok (ref staged)
 }
 
-fn entries staged ref buffer files.Entry -> std.fs.Status = {
+fn collect staged ref buffer files.Entry -> std.fs.Status = {
   use std.fs
   let folder = (node reading).entry.id
   let view = (node reading).view
@@ -665,7 +673,7 @@ fn view pane ref files.Browser, w int = {
   if n.kind == Talk then {
     ui.box { w = ui.FILL, padx = 20 } {
       review.progress pane n.view
-      versions.runlist pane n.view
+      versions.runlist pane n.view ""
     }
     return work.conversation pane w (thread n.view)
   }
@@ -673,8 +681,9 @@ fn view pane ref files.Browser, w int = {
   if n.kind == State || !granted n.view then ui.box { w = ui.FILL, padx = 20, pady = 12, gap = 6 } {
     ui.para (state n.view) look.colors.quiet
     if n.kind == State then {
+      launch.refusal pane.window
       review.standing pane n.view
-      versions.runlist pane n.view
+      versions.runlist pane n.view ""
     }
   }
   if n.kind == State then {
@@ -682,65 +691,65 @@ fn view pane ref files.Browser, w int = {
     tests.view n.view
   }
   if n.state == data.Unasked then want id
+  if long id then return contents pane id
   let closed = n.kind != Project && all[n.view].closed
-  var count = 0
-  var found = 0
-  var row = child id
-  while row != 0 {
-    count = count + 1
-    if n.kind == Project || inside row then found = found + 1
-    row = after row
-  }
-  let many = count >= LONG
-  ui.box (if many then ui.Box { w = ui.FILL, maxh = pane.height / 2, padx = 12, scroll = true } else ui.Box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true }) {
+  ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
     if n.kind == State then ui.box { w = ui.FILL, padx = 8, gap = 6 } {
       tests.requests pane n.view
       tests.list pane n.view
     }
     if n.kind == Project then {
+      launch.refusal pane.window
       projects.standing pane n.view
       projects.lates pane n.view
     }
     if n.kind == State && granted n.view then apart.standing pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
+    var found = 0
+    var row = child id
+    while row != 0 {
+      if n.kind == Project || inside row then found = found + 1
+      row = after row
+    }
     if found > 0 && n.state == data.Refused && !closed then ui.box { pad = 8 } {
       ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
     row = child id
-    while row != 0 && !many {
+    var shown = 0
+    while row != 0 && shown < FEW {
       files.link pane row (note row) ""
+      if inside row then shown = shown + 1
       row = after row
+    }
+    if row != 0 then ui.box { pad = 8 } {
+      ui.para "There is more here. The list on the left of a wide window has all of it." look.colors.quiet
     }
     if found == 0 && !closed then ui.box { pad = 8 } {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
   }
-  if many then {
-    row = child id
-    var reached = 0
-    ui.list 33 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } count (2 * files.rowheight pane.height) { i =>
-      while reached < i {
-        row = after row
-        reached = reached + 1
-      }
-      files.link pane row (note row) ""
-    }
-  }
 }
 
--- A folder's page with this many rows describes those in view alone.
--- What is above them has a place of its own then, and the two scroll
--- apart.
-const LONG int = 64
+-- A page with more than its files is drawn whole, so it has this many of them.
+const FEW int = 128
 
-fn long id int -> bool = {
+fn long id int -> bool = dynamic id && (node id).kind == Folder && child id != 0
+
+-- A folder can hold many files, and only those in view are drawn.
+fn contents pane ref files.Browser, id int = {
+  use std.ui
+  var entries = buffer int
   var row = child id
-  var count = 0
-  while row != 0 && count < LONG {
+  while row != 0 {
+    push entries row
     row = after row
-    count = count + 1
   }
-  count == LONG
+  if (node id).state == data.Refused then ui.box { padx = 20, pady = 8 } {
+    ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
+  }
+  ui.list 31 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } entries.len (2 * files.rowheight pane.height) { i =>
+    files.link pane entries[i] (note entries[i]) ""
+  }
 }
 
 -- What a person does with the work that a conversation is about.
@@ -748,9 +757,9 @@ fn tools pane ref files.Browser, v int = {
   use std.ui
   if pane.editing != files.Browse || !granted v then return
   ui.box { row = true, gap = 6 } {
-    if versions.runs v && files.button 60 "Run" ui.icons.Play false && !versions.job.busy then versions.want v ""
+    if versions.runs v && files.button 60 "Try It" ui.icons.Play false && !versions.job.busy then versions.want v ""
     if files.button 61 "Files" ui.icons.Folder false then files.reveal pane (top v)
-    if review.wanted v && files.button 62 "Review..." ui.icons.Checkmark false then review.want 0 v pane.window
+    if review.wanted v && files.button 62 "Review Changes..." ui.icons.Checkmark false then review.want 0 v pane.window
   }
 }
 
@@ -797,6 +806,10 @@ fn file pane ref files.Browser, id int, w int = {
   let n = node id
   if !n.entry.desktop then apart.check pane n.view n.entry.id
   let several = apart.several pane n.view n.entry.id
+  let own = path (files.target n.entry)
+  if iscode n.entry.name && own.len > 0 then ui.box { w = ui.FILL, padx = 20, pady = 8 } {
+    versions.runlist pane n.view own
+  }
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
     if several then {
       apart.view pane n.entry.id w
@@ -848,15 +861,21 @@ fn footer pane ref files.Browser = {
       if files.button 50 "Refresh" icons.Reload false then refresh id
     }
     if n.kind == State then versions.button n.view
+    if n.kind == File && versions.runs n.view && iscode n.entry.name then {
+      let own = path (files.target n.entry)
+      if own.len > 0 && own.len <= 125 && files.button 60 "Try It" icons.Play false && !versions.job.busy then versions.wantfile n.view own
+    }
     if n.kind == State && all[n.view].source != PERSONAL then review.footer pane n.view else if n.kind == State && granted n.view && !projects.busy n.view then {
+      if all[n.view].selector.branch == std.fs.MAIN && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
+      if !exact n.view && review.wanted n.view && files.button 57 "Review Changes..." icons.Checkmark true then review.want 0 n.view pane.window
       if files.button 53 "New Branch..." icons.Branch false then files.edit pane files.NewBranch ""
       if !exact n.view then {
-        if files.button 54 "Rename..." icons.Rename false then files.edit pane files.RenameBranch all[n.view].name
-        if all[n.view].selector.branch != std.fs.MAIN && files.button 55 "Close..." icons.Cross false then files.edit pane files.CloseBranch ""
-        if review.wanted n.view && files.button 57 "Review..." icons.Checkmark true then review.want 0 n.view pane.window
+        if look.button 54 "Rename..." false then files.edit pane files.RenameBranch all[n.view].name
+        if all[n.view].selector.branch != std.fs.MAIN && look.button 55 "Close..." false then files.edit pane files.CloseBranch ""
       }
     }
     if n.kind == Project then {
+      if granted n.view && !projects.busy n.view && files.button 58 "New Conversation..." icons.Talk true then files.edit pane files.NewTalk ""
       if files.button 51 "Open Link..." icons.Globe false then files.edit pane files.OpenLink ""
     }
     ui.rect { w = ui.FILL }

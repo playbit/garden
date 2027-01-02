@@ -449,12 +449,16 @@ def stops(d, agent, thread):
 
 
 def review(d):
-    page(d, "Evening")
-    d.click("Conversation")
+    """The next morning Home opens with the request, before the other branch."""
+    d.halt()
+    d.boot()
+    d.see('"Work"[\\s\\S]*"Weather   /   Evening"[\\s\\S]*"Asks you to review its changes"[\\s\\S]*"Weather   /   Morning"')
+    d.shot("work")
+    d.click("Asks you to review its changes")
     # The newest run is of a later save than the one the request is for.
-    d.see('"An agent asks[^"]*"[\\s\\S]*"Review This..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
+    d.see('"An agent asks[^"]*"[\\s\\S]*"Review These Changes..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
     d.shot("conversation")
-    d.click("Review This...")
+    d.click("Review These Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, in Evening"', 60)
     d.see('"Nothing here needs an answer[^"]*"', 60)
     # Main did not move, so the result is what was tested.
@@ -495,7 +499,7 @@ def chosen(d, agent, thread):
 
 def moved(d, agent, thread):
     """Main takes one branch, so the review of another has a result that nobody tested."""
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     # Its request is over, and the branch's later saves do not bring it back.
     page(d, "Evening")
@@ -516,7 +520,7 @@ def moved(d, agent, thread):
     chosen(d, agent, thread)
     agent.end()
     page(d, "Morning")
-    d.click("Review This...")
+    d.click("Review These Changes...")
     d.see('"These tests ran in Morning[\\s\\S]*was not tested."[\\s\\S]*"other.main"[\\s\\S]*"[^"]*, in Morning"', 60)
     d.shot("moved")
     # Main gets the revision that was asked for with a later one, while the
@@ -527,13 +531,13 @@ def moved(d, agent, thread):
     agent("thread_review", thread=thread, revision=r["revision"], message="The second.")
     save(agent, thread, "other.g", QUIET + "\n\n")
     page(d, "Morning")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Nothing here needs an answer', 60)
     save(agent, thread, "other.g", QUIET + "\n\n\n")
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result', 60)
     page(d, "Morning")
-    d.click("Review This...")
+    d.click("Review These Changes...")
     d.see("There is nothing to review", 30)
     wait(lambda: "An agent asks" not in d("tree"), "the end of the request")
     agent.refused("Main has that revision", "thread_review", thread=thread, revision=r["revision"], message="again")
@@ -624,8 +628,9 @@ def ends(d, agent, thread):
 
 def tested(d, agent, thread):
     moves(d, agent, thread)
+    agent.end()
     review(d)
-    moved(d, agent, thread)
+    moved(d, Agent(d), thread)
 
 
 def one(part, profile, shots, thread):

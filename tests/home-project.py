@@ -76,7 +76,7 @@ class Desktop:
             self.boot_package()
         else:
             self("boot", *OPTIONS, MEMORY, *extra)
-        self.see('"Your first drawing"')
+        self.see('"New Drawing[.]{3}"')
 
     def boot_package(self):
         """Only the runner that ships a packaged root boots it on a disk with a lasting key."""
@@ -205,7 +205,7 @@ class Desktop:
         """Run a version and wait for its window to say text."""
         self.outline(version)
         self.see('"Weather   /   ' + version + '"')
-        self.click("Run")
+        self.click("Try It")
         self.see('visible \\S+ [^\\n]*"' + text + '"', 60)
 
 
@@ -238,7 +238,7 @@ def begin(d):
     d.shot("both")
     print("Main and Evening ran side by side, beside an earlier save of Evening", flush=True)
     d.outline("Evening")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"One question is open."', 60)
     d.shot("question")
 
@@ -255,7 +255,7 @@ def finish(d):
     d.run("Review of Evening", "Good evening")
     d.shot("result")
     d.outline("Review of Evening")
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     d.shot("finished")
     d.click("Open Main")
@@ -286,6 +286,31 @@ def finish(d):
     time.sleep(.5)
     assert "could not check" not in d("tree"), d("tree")
     d.shot("text")
+    d.click("Close")
+    # A person says what to change, and a second change in the same words gets
+    # a branch of its own. Nobody names or opens either.
+    def start(name):
+        d.click("New Conversation...")
+        d.see('"What do you want to change')
+        d.keys("draw a cloud\n")
+        d.see(f'"Weather   /   {name}"[\\s\\S]*"You"[\\s\\S]*"draw a cloud"[\\s\\S]*"Let Agents Edit"')
+
+    for name in ("Draw a cloud", "Draw a cloud 2"):
+        d.outline("Weather")
+        start(name)
+    d.shot("conversations")
+    d.halt()
+    d.boot()
+    waits = '"Your message waits. Agents cannot open this branch"'
+    d.see(f'"Work"[\\s\\S]*"Weather   /   Draw a cloud 2"[\\s\\S]*{waits}[\\s\\S]*"Weather   /   Draw a cloud"[\\s\\S]*{waits}')
+    d.shot("work")
+    d.click("Weather   /   Draw a cloud")
+    d.see('"Conversation"[\\s\\S]*"Weather   /   Draw a cloud"[\\s\\S]*"draw a cloud"')
+    # The window has the same name as its first row.
+    d("input", "move 111 91", "down left", "up left")
+    d.see('"Work"')
+    start("Draw a cloud 3")
+    print("Two conversations made their own branches, and a restart offered both", flush=True)
 
 
 def exercise(profile, shots, package):

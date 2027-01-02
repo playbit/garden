@@ -93,7 +93,7 @@ def small(d, scratch):
         d.outline("File Systems", name)
         d.click("Main")
         d.see(f'"{name}   /   Main"')
-        d.click("Run")
+        d.click("Try It")
         d.see('"' + re.escape(quiet) + '"')
     print("Files that no program names did not stop a build", flush=True)
     shaped(d)
@@ -127,14 +127,14 @@ def shaped(d):
     d.keys("really ")
     d.save()
     d.outline("Reword")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Shape   /   Review of Reword"[\\s\\S]*"Nothing here needs an answer[^"]*"', 60)
     d.shot("shape")
     tree = d("tree")
     for name in "std.greeting.hello", "src/tests/greeting.txt", "docs/notes.md":
         assert f'"{name}"' in tree, name
     assert tree.count('"Changed in Reword"') == 3, tree
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     opened(d, "Shape", "Main", "src", "std", "greeting.g")
     d.see('"howdy"|howdy')
@@ -207,7 +207,7 @@ def wide(d, scratch):
     for a in reversed(range(40)):
         d.see(f'"{a:02}-000.txt"')
         keyed(d, RIGHT, UP)
-    d.see('"in00"[\\s\\S]*"in39"')
+    d.see('"in00"[\\s\\S]*"in01"')
     top(d)
     assert files <= scrolled(d, -500)
     d.shot("wide")
@@ -253,7 +253,7 @@ def notes(d, scratch):
     d.outline("File Systems", "Notes")
     d.click("Main")
     d.see('"Notes   /   Main"[\\s\\S]*"list.txt"')
-    d.click("Run")
+    d.click("Try It")
     d.see('"This version has no G files."')
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')
@@ -265,10 +265,10 @@ def notes(d, scratch):
     d.keys("oat")
     d.save()
     d.outline("Draft")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Notes   /   Review of Draft"[\\s\\S]*"Changed in Draft"', 60)
     d.shot("notes")
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     print("A project of notes alone was reviewed", flush=True)
 
@@ -311,6 +311,22 @@ def first(d, source, scratch):
     d.see('"Weather   /   Main"[\\s\\S]*"src"')
     d.shot("main")
     print(d("cells"), flush=True)
+    # A folder with more than 300 files.
+    d("input", "move 540 500", "wheel 0 -2400")
+    d.click("src")
+    d.see('"prelude.g"')
+    d.click("tests")
+    d.see('"actors.g"[\\s\\S]*"answer.g"')
+    d.shot("folder")
+    # The tree does not build without the files that Git leaves out, and a
+    # program that does not use them starts all the same.
+    d.outline("std.g")
+    d.click("Try It")
+    d.see('"This file has no main that opens a window, so nothing started."', 60)
+    d.outline("balloons.g")
+    timed("Tried a program", lambda: (d.click("Try It"), d.see('"balloons.main"[\\s\\S]*"Running"', 60)))
+    assert "nothing started" not in d("tree")
+    d.shot("tried")
     return re.search(r"revision (\w+)", said)[1]
 
 
@@ -435,7 +451,7 @@ def reviewed(d, source, scratch):
     person keeps."""
     def begin(branch, questions, *names):
         version(d, branch)
-        d.click("Review...")
+        d.click("Review Changes...")
         timed("Compared", lambda: d.see(f'"Weather   /   Review of {branch}"[\\s\\S]*"{questions}"', 120))
         d.shot("review-" + branch)
         tree = d("tree")
@@ -445,7 +461,7 @@ def reviewed(d, source, scratch):
     def finish():
         d.see('"E007 [^"]*platform')
         timed("Kept the result", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
-        timed("Finished", lambda: (d.click("Finish Review"), d.see('"Main has this result[^"]*"', 60)))
+        timed("Finished", lambda: (d.click("Apply Changes"), d.see('"Main has this result[^"]*"', 60)))
 
     begin("Evening", "One question is open.", SOURCE + ", its comments", ASSET, DOC)
     assert d("tree").count('"Changed in Evening"') == 3

@@ -2298,7 +2298,7 @@ flowchart LR
 ```
 
 Anna's page says whether Main has everything that was saved there.
-**Review...** looks once more, then compares exactly those saves with Main
+**Review Changes...** looks once more, then compares exactly those saves with Main
 and opens a row under Anna, the review. The review is stored in the project
 ([sys.review](source.md)), so it is there after a restart and on every
 computer that has the project. Home keeps only what is on screen.
@@ -2317,7 +2317,7 @@ computer that has the project. Home keeps only what is on screen.
   any other version. A save there is judged again by itself.
 - **Compare Again** takes in what somebody saved in Main meanwhile. The
   earlier answers stay.
-- **Finish Review** makes Main show the result that was judged. It needs
+- **Apply Changes** makes Main show the result that was judged. It needs
   every question answered and a Main that has not moved. A save in the
   result that has not been judged yet is judged first, and the person
   finishes again. Programs that run, and the installed system, stay as
@@ -2337,7 +2337,7 @@ sequenceDiagram
   W-->>B: 2 questions
   Note over P: Anna saves A4. The review still names A3
   B->>W: Use Anna for one, Keep Result for the other
-  B->>W: Finish Review
+  B->>W: Apply Changes
   W->>P: Main shows the result, if Main is still what was compared
   B->>B: Anna's page: Main does not have the latest saves from here
 ```
@@ -2356,9 +2356,18 @@ cannot be discarded yet. After Anna's branch was closed its unfinished
 reviews stay under its row. A Home that never saw the branch open calls it
 **Closed branch 12**, by the number that it has on every computer.
 
-**Run** on a version's page looks once more, so that a save from a moment
+**Try It** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in
-them. With several programs it asks which.
+them. With several programs it asks which. A version that does not build starts
+nothing and changes nothing. Its page and its conversation say so, with what the
+compiler said, until the next **Try It**. After a newer save they say only that an
+earlier one did not build. A program that crashes, or ends with another code than
+0, says so on the same pages until the next **Try It** there.
+**Try It** on a G file's page starts that file's `main`, which needs only the
+files it uses. In a large project it can start although something else there
+does not build. A file with several versions, or one that is not on this
+computer yet, still stops it. The page says how it went, and the branch's page
+has all that runs.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was
@@ -2368,10 +2377,10 @@ needs later.
 
 ```mermaid
 flowchart LR
-  A["Anna, revision A3"] -->|Run| P["Running program"]
+  A["Anna, revision A3"] -->|Try It| P["Running program"]
   P -->|Its Files| R["Revision A3, read-only"]
   R -->|New Branch| M["My copy"]
-  M -->|Run| Q["Tried beside the first"]
+  M -->|Try It| Q["Tried beside the first"]
   M -->|Review| T["Main"]
 ```
 
@@ -2385,7 +2394,7 @@ Home knows what it started until it starts again.
 Ann and Ben change `notes.txt` on one branch while they cannot reach each
 other. Once they meet again the project has both saves and the file has no
 text of its own. The branch's page lists every such file, also one in a
-folder. A review stops at any of them, and **Run** at one that is G source or
+folder. A review stops at any of them, and **Try It** at one that is G source or
 that a constant names. The file's page shows each version with its time and
 size, in the same room and with the same buttons. Home does not say which is
 newer or better. Their order comes from their bytes, so it is the same for
@@ -2435,6 +2444,45 @@ since it started, or if the branch has a conversation, and otherwise gives
 only its number. It shows eight such branches of a project
 at a time.
 
+##### Work in progress
+
+My Garden begins with **Work**: up to five branches of the projects on this
+computer, each with one line that says how it stands. A press opens its
+conversation. Home stores nothing for this. It reads the conversations, the
+requests and the reviews that it keeps anyway, so a restart changes nothing.
+
+| The line says | When |
+|---|---|
+| Asks you to review its changes | An agent asked, and Main does not have that version |
+| Your review is not finished | A review of the branch was begun |
+| Your message waits. Agents cannot open this branch | Nobody let agents edit it |
+| What the agent does now | Agents may edit it and one says what it does |
+| Waiting for an agent | Agents may edit it and a message has no answer |
+| The last message, or "No messages yet" | Otherwise |
+
+They stand in this order, and within one line the branch that was written in
+last comes first. Main has a row only while it has a conversation, or when its
+project has no other branch.
+
+**New Conversation...** asks what to change. Home starts a branch from what Main
+has saved, names it after the first words, and puts the message into its
+conversation. A number tells two branches with the same words apart, and
+**Rename...** on the branch's page gives another name. Everyone who has a
+shared project sees the name, and the prompt says so. The message stays on this
+computer. If the prompt is canceled while the project makes the branch, the
+message waits unsent in its conversation. It lets no agent in. The
+button is in **Work**, where it means the project of the first row and says
+which, on a project's page and on Main's.
+
+```mermaid
+flowchart LR
+  B["Ben: draw a cloud"] --> N["New Conversation... in Weather"]
+  N -->|"Main at M7, name: Draw a cloud"| P["the project's cell"]
+  P -->|branch 4| H["Home"]
+  H -->|"draw a cloud"| T["the conversation of branch 4"]
+  T --> W["Work: Weather / Draw a cloud"]
+```
+
 ##### Agents in a project's branch
 
 **Let Agents Edit** lets agents list, read and save the files of one branch.
@@ -2482,8 +2530,8 @@ survives a rename and a restart. It ends when Home sees that the branch
 was closed, and a new branch with the same name does not have it. Home
 keeps 64.
 
-The conversation has the rest of the work within reach. **Run**, **Files** and
-**Review...** are above it. After the last message come what an agent asked
+The conversation has the rest of the work within reach. **Try It**, **Files** and
+**Review Changes...** are above it. After the last message come what an agent asked
 a person to review, the newest test result, and the branch's reviews that
 are not finished. All of it is the state that the branch's page shows, and
 survives a restart. An agent names itself, so that name has a line
@@ -2666,7 +2714,7 @@ says how many other runs at that revision did not pass and names the last of
 them, among the results that Home still has. Say `tests.edit.main` passed as
 run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
 page shows that one and **Another run at that version did not pass:
-tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
+tests.panel.main, Crashed**. **Review These Changes...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds
@@ -2709,7 +2757,7 @@ no revision of its own until the next save there, and an export waits for it.
 
 **A project keeps more than a build needs.** Its G files are in the folder
 that has its `bindings`, which is `src` in a project laid out as Garden is
-and otherwise the whole project. **Run** gives Source those files and each
+and otherwise the whole project. **Try It** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
@@ -2741,10 +2789,16 @@ that anybody has. File modes and the commit are not kept. Whoever made the
 directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
+A folder opens with any number of files, and the page of a branch shows the
+first 128 entries of its top folder. Home keeps the names of 65,000 files and
+folders that were opened since it started, in all projects together, so four
+projects with all that one has room for. A folder that does not fit says that
+it could not be read.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
-file. **Run** without a program's name checks every program, and the first one
-needs it. Each review of this tree says so too, and the person keeps the
+file. **Try It** without a program's name checks every program, and the first one
+needs it. On the page of one file, such as `src/sys/ui_gallery.g`, it starts that
+program, which does not. Each review of this tree says so too, and the person keeps the
 result with that error. Until Source can check the rest of such a tree, an
 error that the review did not name can go along. The Text Editor holds
 4,096 bytes, so a person cannot change most of these files in Garden yet.
@@ -2763,7 +2817,7 @@ project's Main. It starts with `app.g`, a window that says hello, and
 size of its text is a constant, `SIZE`. A G file in a folder that Home has
 read opens with a
 [control for each such number](source.md#changing-constants-with-controls)
-above the text. Changing one changes the file, and **Run** shows it. The
+above the text. Changing one changes the file, and **Try It** shows it. The
 library stays as it was when the project was made, so an update of Garden
 changes nothing in the project. Home keeps the list of its projects in
 its own store and starts one filesystem cell for each. Every cell has a

@@ -249,16 +249,55 @@ def first(d):
     page(d, "Evening")
     d.see('"notes"')
     d.shot("saved")
-    d.click("Run")
+    d.click("Try It")
     d.see('"Good night"')
     d.shot("ran")
     page(d, "Evening")
     d.click("Conversation")
     d.see('"It says Good night now.')
     d.shot("answered")
+    # One sentence and each error once. The next save ends it, and the window
+    # that runs an earlier save is still there.
+    now = agent("thread_save", thread=thread, path="broken.g", text="fn broken = {\n")
+    d.click("Try It")
+    d.see('"This version did not build, so nothing started and nothing else changed[.]"[\\s\\S]*"[^"]*E001 broken')
+    tree = d("tree")
+    assert tree.count("E001") == 1 and "source: the" not in tree and '"Good night"' in tree, tree
+    d.shot("broken")
+    agent("thread_save", thread=thread, path="broken.g", text="fn whole -> int = 1\n", revision=now["revision"])
+    d.see('"An earlier save did not build[^"]*"')
+    # One that builds and crashes leaves its row, and the next try takes it away.
+    crash = now = agent("thread_file", thread=thread, path="app.g")
+    bad = now["text"].replace("  var grants = start\n", "  var grants = start\n  let few = arr 4 byte\n  var far = 0\n  for i in 0..9 { far = far + i }\n  if few[far] == 0 then return\n")
+    assert bad != now["text"]
+    now = agent("thread_save", thread=thread, path="app.g", text=bad, revision=now["revision"])
+    d.click("Try It")
+    d.see('"Crashed"[\\s\\S]*"Its Files"', 20)
+    d.shot("crashed")
+    agent("thread_save", thread=thread, path="app.g", text=crash["text"], revision=now["revision"])
+    d.see('"Crashed, an earlier save"')
+    # Its window closes meanwhile, which can bring another one into view.
+    page(d, "Evening")
+    # What is tried on another file's page leaves it.
+    d.outline("broken.g")
+    d.see('"Copy Branch Link"')
+    d.click("Try It")
+    d.see('"This file has no main that opens a window, so nothing started."', 20)
+    assert "Crashed" not in d("tree")
+    page(d, "Evening")
+    d.see('"Crashed, an earlier save"')
+    assert "nothing started" not in d("tree")
+    d.click("Try It")
+    d.see('"Running"', 20)
+    assert "Crashed" not in d("tree")
+    # This Home may not stop programs, so it does not offer that.
+    page(d, "Evening")
+    assert '"Its Files"' in d("tree") and '"Stop"' not in d("tree")
+    assert "E001" not in d("tree")
+    print("A version that did not build and one that crashed said so until the next try", flush=True)
     # A review reads the G by definition, whatever else the branch keeps.
     page(d, "Evening")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"app.greeting"', 60)
     d.shot("review")
     page(d, "Main")
@@ -322,6 +361,7 @@ def second(d, thread):
     d.boot()
     agent = Agent(d)
     wait(lambda: "app.g" in str(quiet(agent, thread)), "the grant after a restart")
+    d.see('"Work"[\\s\\S]*"Weather   /   Night"[\\s\\S]*"Your review is not finished"')
     d.outline("File Systems", "Weather")
     page(d, "Night")
     d.see('"Stop Agents"')
@@ -367,7 +407,8 @@ def exercise(profile, shots):
     try:
         d.install(None)
         thread = first(d)
-        assert ": fault" not in d.log(), d.log()[-3000:]
+        # The one that was made to crash, which wrote this just before.
+        assert d.log().count(": fault") == 1 == d.log().count("index out of bounds"), d.log()[-3000:]
         d.halt()
         second(d, thread)
         assert ": fault" not in d.log(), d.log()[-3000:]
