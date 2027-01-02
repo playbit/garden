@@ -1210,6 +1210,8 @@ If a criterion fails, keep the working compiler selected and isolate
 the responsible pass or dependency.
 
 **The execution budget is not met** for [Garden's own programs](measurements/native-optimizer.md).
-Protecting packets takes 1.3 times the instructions it takes through C and
-opening a project with 500 saves 1.4 times. Put small functions in their
-callers and keep small records in registers next.
+Protecting packets takes 1.6 times as long as through C, a signature 1.5
+times and opening a project with 500 saves 1.2 times. Put small functions in
+their callers and keep small records in registers next. Packets and
+signatures take longer than their instruction counts explain, so find out
+what the CPU waits for there.
