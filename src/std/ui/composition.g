@@ -9,9 +9,8 @@ global hi int
 global marked int
 global preview Field
 
-const DISPLAY_MAX int = edit.TEXT + scene.MARK_TEXT_MAX
-
-global bytes arr DISPLAY_MAX byte = arr DISPLAY_MAX byte
+-- The text with the mark in it, which grows with the text.
+global bytes buffer byte
 
 -- The last field reported to the compositor, and the caret found while
 -- describing this frame. The generation also changes after local cancellation.
@@ -101,6 +100,7 @@ fn apply f ref Field, t view byte, m scene.Composition = {
   owner = f.id
   sourceversion = f.version
   let n = edit.ed.len - (hi - lo) + s.len
+  while bytes.len < n { push bytes 0 }
   for i in 0..lo { bytes[i] = t[i] }
   for i in 0..s.len { bytes[lo + i] = s[i] }
   for i in hi..edit.ed.len { bytes[lo + s.len + i - hi] = t[i] }

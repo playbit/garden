@@ -23,14 +23,22 @@
 -- The keys, the selection's shape and the timings are those of
 -- Archipelago's text editor, worked out there.
 
--- A field's bytes at most, the rows of a field of many lines, and how
--- many such fields have their rows kept: those in view, a composer and
--- an editor beside it. A fifth visible field uses the scratch table for its rows.
--- A field that has left the description can give its table to another. WANTS is of how many fields the room is known (roomed):
--- those the layout can be asked about in one description.
-const TEXT int = 65536
+-- A field's bytes at most. Its text is the program's memory and its rows
+-- and undo steps grow with it here, so a short text costs little. 4 MiB is
+-- the largest file that a project import takes. A field of one line is
+-- shaped whole at each change and holds no more than LINETEXT.
+const TEXT int = 4194304
 
-const ROWS int = 4096
+const LINETEXT int = 65536
+
+-- The rows of a field of many lines at most: as many as a list of them
+-- can be high (LONGEST). How many such fields have their rows kept: those
+-- in view, a composer and an editor beside it. Any more that are in view
+-- share one table. A field that has left the description can give its
+-- table to another. WANTS is of how many fields the room is known (roomed):
+-- those the layout can be asked about in one description.
+const ROWS int = 1048576
+
 const KEPT int = 4
 const WANTS int = 8
 
@@ -103,16 +111,22 @@ type Editing = rec
 global ed Editing = Editing { }
 global bound bool = false
 
--- The rows of the KEPT fields of many lines, ROWS each, and after them
--- the one row a single line is. scratch is a paragraph being laid out,
--- and fresh its rows.
-global tables arr 16385 Row = arr 16385 Row
+-- All row tables are in one buffer, since a program has few data stacks.
+-- Each kept field has a range of it (Laid), made longer by moving it to the
+-- end (hold). The ranges fill the first used rows with gaps between them,
+-- which bind closes (gather). Paragraphs being laid out have their rows
+-- from there on (fresh) until the next layout.
+global tables buffer Row
 
--- The bound field's rows. An overflow field uses fresh until unbind.
-global rows view Row
+global used int = 1
 
-global scratch arr composition.DISPLAY_MAX byte = arr composition.DISPLAY_MAX byte
-global fresh arr 4096 Row = arr 4096 Row
+-- Where the bound field's rows begin. The one row of a single line is the
+-- first of the buffer and belongs to whichever line is bound.
+global table int
+
+fn rowat r int -> Row = tables[table + r]
+
+fn fresh i int -> Row = tables[used + i]
 
 -- The background layout budget in bytes for one frame. A single larger
 -- paragraph can use a frame of its own.
@@ -143,9 +157,11 @@ type Laid = rec
   measuredrows int,
   started int,
   shiftframe int,
-  shift int
+  shift int,
+  off int,
+  space int
 
--- Four retained tables and the metadata for the field using fresh.
+-- Four kept tables and the one that other fields in view share.
 global laid arr 5 Laid = arr 5 Laid
 
 -- The room the layout last gave a field, in units, by the field's id,
@@ -253,37 +269,104 @@ fn wordat t view byte, i int -> int, int = {
 }
 
 -- ---- Rows ----
--- The rows of the n bytes of scratch, paragraphs of the field's text, into
--- fresh, their places from scratch's start: how many, -1 when they are
--- more than fresh holds.
-fn wrapped n int -> int = {
+-- Paragraphs are shaped PIECE bytes at a time, since a shaped byte takes 64
+-- bytes of memory. The last row of a piece is laid out again with the next.
+const PIECE int = 65536
+
+-- The rows of s, paragraphs of the field's text, into fresh, their places
+-- from the start of s: how many, -1 when a field has room for no more.
+fn wrapped s str -> int = {
   var count = 0
   var a = 0
   while true {
-    let b, after = std.text.line_break.paragraph scratch[0..n] a
+    let b, after = std.text.line_break.paragraph s a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
-      if count == fresh.len then return -1
-      fresh[count] = Row { u32 a, u32 b, false }
+      if count == ROWS then return -1
+      lay count (Row { u32 a, u32 b, false })
       count = count + 1
     } else {
-      var r = shaped scratch[a..b]
-      let marks = latin.breakmap r.source
-      var first = 0
-      while first < r.glyphs.len {
-        let end, next = latin.wrap r marks first (ed.room / 64)
-        if count == fresh.len then return -1
-        let begin = a + r.glyphs[first].cluster
-        let to = if end >= r.glyphs.len then b else a + r.glyphs[end].cluster
-        fresh[count] = Row { u32 begin, u32 to, false }
-        count = count + 1
-        first = next
+      var base = a
+      while base < b {
+        let to = piece s base b
+        var r = shaped s[base..to]
+        let marks = latin.breakmap r.source
+        var first = 0
+        var start = base
+        while first < r.glyphs.len {
+          let end, next = latin.wrap r marks first (ed.room / 64)
+          start = base + r.glyphs[first].cluster
+          if next >= r.glyphs.len && to < b && first > 0 then break
+          if count == ROWS then return -1
+          lay count (Row { u32 start, u32 (if end >= r.glyphs.len then to else base + r.glyphs[end].cluster), false })
+          count = count + 1
+          start = to
+          first = next
+        }
+        base = start
       }
     }
-    if b >= n then break
+    if b >= s.len then break
     a = after
   }
   count
 }
+
+-- Where the piece of a paragraph that starts at from ends: at the
+-- paragraph's end b, or between two graphemes unless one fills the piece.
+fn piece s str, base int, b int -> int = {
+  if b - base <= PIECE then return b
+  let to, _ = std.text.prevstop s[base..base + PIECE] PIECE
+  base + (if to > 0 then to else PIECE)
+}
+
+-- ---- The row tables ----
+
+fn lay i int, row Row = {
+  let place = used + i
+  if place < tables.len then tables[place] = row else push tables row
+}
+
+-- Room for n rows in the bound field's table, twice what it had at the
+-- least, so that a growing text moves it seldom. The work rows after used
+-- stay where they are and the new range is after them. Returns where they are.
+fn hold n int, work int -> int = {
+  let cache = ref laid[ed.slot]
+  let base = used
+  if n <= cache.space then return base
+  let space = least ROWS (most (most 256 n) (2 * cache.space))
+  let place = used + work
+  let end = place + space
+  while tables.len < end { push tables Row { } }
+  for i in 0..ed.rows { tables[place + i] = rowat i }
+  cache.off = place
+  cache.space = space
+  used = end
+  table = place
+  base
+}
+
+-- Close the gaps once they are more than half of the buffer, and with them
+-- what a field that became shorter no longer needs. No field is bound and no
+-- work is in progress.
+fn gather = {
+  var kept = 0
+  for k in 0..KEPT + 1 { kept = kept + needed k }
+  if used - kept <= most 4096 kept then return
+  var to = 1
+  for _ in 0..KEPT + 1 {
+    var next = -1
+    for k in 0..KEPT + 1 { if laid[k].space > 0 && laid[k].off >= to && (next < 0 || laid[k].off < laid[next].off) then next = k }
+    if next < 0 then break
+    let base = laid[next].off
+    if base > to then { for i in 0..laid[next].rows { tables[to + i] = tables[base + i] } }
+    laid[next].space = needed next
+    laid[next].off = to
+    to = to + laid[next].space
+  }
+  used = to
+}
+
+fn needed k int -> int = least laid[k].space (2 * laid[k].rows)
 
 -- The row of the field that position i is on: the last that starts at or
 -- before it, and the one before that when i is where a row was wrapped
@@ -293,9 +376,9 @@ fn rowof i int, before bool -> int = {
   var hi = ed.rows - 1
   while lo < hi {
     let mid = (lo + hi + 1) / 2
-    if int rows[mid].start <= i then lo = mid else hi = mid - 1
+    if int (rowat mid).start <= i then lo = mid else hi = mid - 1
   }
-  if before && lo > 0 && int rows[lo].start == i && int rows[lo - 1].end == i then return lo - 1
+  if before && lo > 0 && int (rowat lo).start == i && int (rowat (lo - 1)).end == i then return lo - 1
   lo
 }
 
@@ -305,14 +388,13 @@ fn rowof i int, before bool -> int = {
 -- row shows of it.
 fn wraps t view byte = {
   let f = ref ed
-  for i in 0..f.len { scratch[i] = t[i] }
-  var n = wrapped f.len
-  if n < 0 then {
-    n = fresh.len
-    fresh[n - 1].end = u32 f.len
-  }
-  erasebytes scratch[0..f.len]
-  if ed.slot < KEPT then { for i in 0..n { rows[i] = fresh[i] } }
+  var n = wrapped t[0..f.len]
+  let whole = n >= 0
+  if !whole then n = ROWS
+  f.rows = 0
+  let base = hold n n
+  for i in 0..n { tables[table + i] = tables[base + i] }
+  if !whole then tables[table + n - 1].end = u32 f.len
   f.rows = n
 }
 
@@ -369,7 +451,8 @@ fn startrows t view byte = {
     }
     let end, next = std.text.line_break.paragraph t[0..ed.len] start
     let pending = end > start
-    rows[ed.rows] = Row { u32 start, u32 end, pending }
+    let _ = hold (ed.rows + 1) 0
+    tables[table + ed.rows] = Row { u32 start, u32 end, pending }
     if pending then cache.pending = cache.pending + 1
     ed.rows = ed.rows + 1
     if end == ed.len then break
@@ -378,10 +461,10 @@ fn startrows t view byte = {
 }
 
 fn placeof r int -> RowPlace = {
-  let row = rows[r]
+  let row = rowat r
   var first = r
   if row.pending then {
-    while first > 0 && rows[first - 1].start == row.start { first = first - 1 }
+    while first > 0 && (rowat (first - 1)).start == row.start { first = first - 1 }
   }
   RowPlace { int row.start, r - first }
 }
@@ -400,16 +483,14 @@ fn placed t view byte, p RowPlace -> int = {
 -- The last legal row takes the entire suffix. Only a layout from
 -- the start can place that boundary when the estimates reach it.
 fn measure t view byte, r int, anchor int -> int = {
-  let row = rows[r]
+  let row = rowat r
   assert row.pending
   var first = r
-  while first > 0 && rows[first - 1].start == row.start { first = first - 1 }
+  while first > 0 && (rowat (first - 1)).start == row.start { first = first - 1 }
   var last = r + 1
-  while last < ed.rows && rows[last].start == row.start { last = last + 1 }
+  while last < ed.rows && (rowat last).start == row.start { last = last + 1 }
   let n = int (row.end - row.start)
-  for i in 0..n { scratch[i] = t[int row.start + i] }
-  let count = wrapped n
-  erasebytes scratch[0..n]
+  let count = wrapped t[int row.start..int row.end]
   let change = count - (last - first)
   let cache = ref laid[ed.slot]
   if count < 0 || ed.rows + change >= ROWS then {
@@ -418,17 +499,19 @@ fn measure t view byte, r int, anchor int -> int = {
     wraps t
     return placed t place - anchor
   }
+  let base = hold (ed.rows + change) count
   if change > 0 then {
     var j = ed.rows
     while j > last {
       j = j - 1
-      rows[j + change] = rows[j]
+      tables[table + j + change] = rowat j
     }
   } else if change < 0 then {
-    for j in last..ed.rows { rows[j + change] = rows[j] }
+    for j in last..ed.rows { tables[table + j + change] = rowat j }
   }
   for j in 0..count {
-    rows[first + j] = Row { row.start + fresh[j].start, row.start + fresh[j].end, false }
+    let made = tables[base + j]
+    tables[table + first + j] = Row { row.start + made.start, row.start + made.end, false }
   }
   ed.rows = ed.rows + change
   cache.pending = cache.pending - 1
@@ -448,11 +531,11 @@ fn estimates t view byte, anchor int -> int = {
   var out = 0
   var top = anchor
   while i < ed.rows {
-    let row = rows[i]
+    let row = rowat i
     var end = i + 1
     var count = 1
     if row.pending then {
-      while end < ed.rows && rows[end].start == row.start { end = end + 1 }
+      while end < ed.rows && (rowat end).start == row.start { end = end + 1 }
       count = most 1 ((int (row.end - row.start) * cache.measuredrows + cache.measuredbytes - 1) / cache.measuredbytes)
     }
     if out + count >= ROWS then {
@@ -462,11 +545,12 @@ fn estimates t view byte, anchor int -> int = {
       return placed t place
     }
     if i <= anchor && anchor < end then top = out + least (count - 1) (anchor - i)
-    for j in 0..count { fresh[out + j] = row }
+    for j in 0..count { lay (out + j) row }
     out = out + count
     i = end
   }
-  for j in 0..out { rows[j] = fresh[j] }
+  let base = hold out out
+  for j in 0..out { tables[table + j] = tables[base + j] }
   ed.rows = out
   top
 }
@@ -485,7 +569,7 @@ fn viewport t view byte, off int, high int -> int = {
   ed.restore = false
   if restored then {
     let r = rowof (least ed.len ed.top.pos) false
-    if rows[r].pending then { let _ = measure t r r }
+    if (rowat r).pending then { let _ = measure t r r }
     requested = placed t ed.top * LINE + off % LINE
   }
   let bottom = most 0 (ed.rows * LINE - high)
@@ -498,10 +582,10 @@ fn viewport t view byte, off int, high int -> int = {
     var upper = 0
     var i = 0
     while i < ed.rows {
-      let row = rows[i]
+      let row = rowat i
       upper = upper + (if row.pending then int (row.end - row.start) else 1)
       i = i + 1
-      if row.pending then { while i < ed.rows && rows[i].start == row.start { i = i + 1 } }
+      if row.pending then { while i < ed.rows && (rowat i).start == row.start { i = i + 1 } }
     }
     if upper >= ROWS then {
       let place = if restored then ed.top else placeof top
@@ -515,7 +599,7 @@ fn viewport t view byte, off int, high int -> int = {
   loop {
     var i = most 0 (top - OVERSCAN)
     while i < least ed.rows (top + visible + OVERSCAN) {
-      if rows[i].pending then {
+      if (rowat i).pending then {
         top = top + measure t i top
         i = most 0 (top - OVERSCAN)
       } else i = i + 1
@@ -529,12 +613,12 @@ fn viewport t view byte, off int, high int -> int = {
     var left = top - OVERSCAN - 1
     var right = top + visible + OVERSCAN
     while framebudget > 0 && cache.pending > 0 {
-      while left >= 0 && !rows[left].pending { left = left - 1 }
-      while right < ed.rows && !rows[right].pending { right = right + 1 }
+      while left >= 0 && !(rowat left).pending { left = left - 1 }
+      while right < ed.rows && !(rowat right).pending { right = right + 1 }
       if left < 0 && right >= ed.rows then break
       let atleft = left >= 0 && (right >= ed.rows || top - left <= right - top - visible)
       let r = if atleft then left else right
-      let row = rows[r]
+      let row = rowat r
       let bytes = int (row.end - row.start) + 1
       if bytes > framebudget && framebudget < SLICE then break
       framebudget = framebudget - bytes
@@ -555,7 +639,7 @@ fn viewport t view byte, off int, high int -> int = {
 -- source row at the top. Return the actual row corresponding to the
 -- requested row within the estimated paragraph.
 fn resolve t view byte, r int -> int = {
-  if !rows[r].pending then return r
+  if !(rowat r).pending then return r
   let place = placeof r
   let anchor = least (ed.rows - 1) (most 0 (ed.scrolly / LINE))
   let delta = measure t r anchor
@@ -573,8 +657,7 @@ fn headready t view byte = { let _ = resolve t (headrow ()) }
 -- anew, and all of the text when its rows are as many as a field has,
 -- or would be: the last row then holds the rest (wraps). A field of one
 -- line has one row, all of its text, a line feed its program wrote
--- into it too. What a shorter text leaves after its end is erased, and
--- the paragraphs where they were laid out.
+-- into it too. What a shorter text leaves after its end is erased.
 -- An edit can join an existing CR to an LF brought beside it. Include
 -- both sides of that join when replacing the affected paragraph rows.
 fn splice t view byte, lo int, hi int, s str -> bool = {
@@ -591,15 +674,11 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   let oldend, _ = std.text.line_break.paragraph t[0..f.len] (if joins then hi + 1 else hi)
   let delta = s.len - (hi - lo)
   let n = oldend + delta - p0
-  for i in p0..lo { scratch[i - p0] = t[i] }
-  for i in 0..s.len { scratch[lo - p0 + i] = s[i] }
-  for i in hi..oldend { scratch[lo - p0 + s.len + i - hi] = t[i] }
-  let count = if f.slot == KEPT then -1 else wrapped n
   var r0 = rowof p0 false
-  while r0 > 0 && rows[r0 - 1].start == u32 p0 { r0 = r0 - 1 }
+  while r0 > 0 && (rowat (r0 - 1)).start == u32 p0 { r0 = r0 - 1 }
   let r1 = rowof oldend true
   let kept = f.rows - (r1 + 1)
-  let whole = f.rows == ROWS || count < 0 || r0 + count + kept >= ROWS
+  let full = f.rows == ROWS
   if delta > 0 then {
     var j = f.len
     while j > hi {
@@ -611,22 +690,23 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   }
   for j in 0..s.len { t[lo + j] = s[j] }
   if delta < 0 then erasebytes t[length..f.len]
-  erasebytes scratch[0..n]
   f.len = length
   if f.flags & MULTI == 0 then {
-    rows[0] = Row { 0, u32 length, false }
+    tables[table] = Row { 0, u32 length, false }
     return true
   }
   let cache = ref laid[f.slot]
-  if whole then {
+  let count = if full then -1 else wrapped t[p0..p0 + n]
+  if count < 0 || r0 + count + kept >= ROWS then {
     cache.pending = 0
     wraps t
     return true
   }
+  let base = hold (r0 + count + kept) count
   if cache.pending > 0 then {
     for j in r0..r1 + 1 {
-      let row = rows[j]
-      if row.pending && (j == r0 || row.start != rows[j - 1].start) then cache.pending = cache.pending - 1
+      let row = rowat j
+      if row.pending && (j == r0 || row.start != (rowat (j - 1)).start) then cache.pending = cache.pending - 1
     }
   }
   let shift = r0 + count - (r1 + 1)
@@ -634,15 +714,16 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
     var j = f.rows
     while j > r1 + 1 {
       j = j - 1
-      rows[j + shift] = Row { u32 (int rows[j].start + delta), u32 (int rows[j].end + delta), rows[j].pending }
+      tables[table + j + shift] = Row { u32 (int (rowat j).start + delta), u32 (int (rowat j).end + delta), (rowat j).pending }
     }
   } else {
     for j in r1 + 1..f.rows {
-      rows[j + shift] = Row { u32 (int rows[j].start + delta), u32 (int rows[j].end + delta), rows[j].pending }
+      tables[table + j + shift] = Row { u32 (int (rowat j).start + delta), u32 (int (rowat j).end + delta), (rowat j).pending }
     }
   }
   for j in 0..count {
-    rows[r0 + j] = Row { u32 (int fresh[j].start + p0), u32 (int fresh[j].end + p0), false }
+    let made = tables[base + j]
+    tables[table + r0 + j] = Row { u32 (int made.start + p0), u32 (int made.end + p0), false }
   }
   f.rows = r0 + count + kept
   true
@@ -699,10 +780,10 @@ type Step = rec
   undone bool
 
 const STEPS int = 64
-const UNDO int = 131072
+const UNDO int = 2 * TEXT
 
 global undo arr 64 Step = arr 64 Step
-global undone arr 131072 byte = arr 131072 byte
+global undone buffer byte
 global steps int = 0
 global top int = 0
 
@@ -735,6 +816,9 @@ fn pack = {
   steps = n
   top = free
 }
+
+-- Room for n bytes in undone.
+fn make n int = { while undone.len < n { push undone 0 } }
 
 -- The steps of field key are no more: all of them, or, when only stale
 -- is asked, the undone ones and those of another version than version.
@@ -795,6 +879,7 @@ fn edit t view byte, lo int, hi int, s str, typed bool, time u64 -> bool = {
     }
     keep = top + need <= UNDO
   }
+  if keep then make (top + need)
   if keep && !join then { for b in 0..out { undone[top + b] = t[lo + b] } }
   let went = splice t lo hi s
   assert went
@@ -882,7 +967,7 @@ fn graphemes t view byte, a int, b int -> int = {
 -- The x of position i on row r of the field, in font units from where the
 -- row's text starts.
 fn xat t view byte, r int, i int -> int = {
-  let row = rows[r]
+  let row = rowat r
   if ed.flags & SECRET != 0 then return tofont (DOT * graphemes t (int row.start) i)
   var run = shaped t[int row.start..int row.end]
   std.text.caretx run (i - int row.start)
@@ -891,7 +976,7 @@ fn xat t view byte, r int, i int -> int = {
 -- The position on row r of the field whose edge is nearest x, and the
 -- position of the grapheme x is on, -1 for past the row's text.
 fn hit t view byte, r int, x int -> int, int = {
-  let row = rows[r]
+  let row = rowat r
   let a = int row.start
   let b = int row.end
   if ed.flags & SECRET != 0 then {
@@ -920,7 +1005,7 @@ fn headrow -> int = rowof ed.head ed.upstream
 
 -- Where the head's row ends, or the head itself when it is past that,
 -- among the spaces that hang off the row's edge.
-fn headend -> int = most ed.head (int rows[headrow ()].end)
+fn headend -> int = most ed.head (int (rowat (headrow ())).end)
 
 -- The field scrolled the least that shows its head: a single line left
 -- and right, the rows of a multi-line field up and down.
@@ -930,7 +1015,7 @@ fn reveal t view byte = {
   if f.flags & MULTI != 0 || f.room <= 0 then return
   let r = headrow ()
   let x = to64 (xat t r f.head)
-  let wide = to64 (xat t r (int rows[r].end)) + 64
+  let wide = to64 (xat t r (int (rowat r).end)) + 64
   if x < f.scrollx then f.scrollx = x
   if x + 64 > f.scrollx + f.room then f.scrollx = x + 64 - f.room
   f.scrollx = most 0 (least f.scrollx (wide - f.room))
@@ -968,7 +1053,7 @@ fn vertical t view byte, down bool, extend bool = {
     let to = if down then r + 1 else r - 1
     let q, _ = hit t to goal
     p = q
-    up = to + 1 < f.rows && int rows[to].end == p && int rows[to + 1].start == p
+    up = to + 1 < f.rows && int (rowat to).end == p && int (rowat (to + 1)).start == p
   }
   f.head = p
   if !extend then f.anchor = p
@@ -984,9 +1069,9 @@ fn rowedge t view byte, end bool, extend bool = {
   headready t
   let f = ref ed
   let r = headrow ()
-  let p = if end then headend () else int rows[r].start
+  let p = if end then headend () else int (rowat r).start
   move t p extend
-  f.upstream = end && r + 1 < f.rows && int rows[r + 1].start == p
+  f.upstream = end && r + 1 < f.rows && int (rowat (r + 1)).start == p
   reveal t
 }
 
@@ -1139,7 +1224,7 @@ fn key t view byte, logical u32, mods u32, text str, time u64 -> int = {
     if chord == ALT && !extend then return delete t (if back then wordstart t f.head else wordend t f.head) time
     if chord == META && back && !extend then {
       headready t
-      return delete t (int rows[headrow ()].start) time
+      return delete t (int (rowat (headrow ())).start) time
     }
     return PASS
   }
@@ -1193,40 +1278,47 @@ fn key t view byte, logical u32, mods u32, text str, time u64 -> int = {
 -- does nothing either, and the characters typed in one turn come as
 -- one text. It is a step of its own. False, and nothing changed, when
 -- s is not text the field holds, whatever of it the field has room
--- for. The bytes are erased from where they were gathered.
+-- for. Bytes that were gathered without their line ends are erased there.
 fn paste t view byte, s str, time u64 -> bool = pasteat t s time (least ed.anchor ed.head) (most ed.anchor ed.head)
 
 -- A decision can replace graphemes before the caret. Keep the source selection
 -- in the undo record even when it differs from the replacement range.
+-- The bytes without the line ends are put together in undone, past all
+-- that the edit itself can write there.
 fn pasteat t view byte, s str, time u64, lo int, hi int -> bool = {
-  let f = ref ed
   if s.len > TEXT then return false
   var n = 0
-  for i in 0..s.len {
-    if s[i] == 13 || s[i] == 10 && f.flags & MULTI == 0 then continue
-    pasted[n] = s[i]
-    n = n + 1
+  for b in s { if !dropped b then n = n + 1 }
+  if n == s.len then return pasted t s time lo hi
+  let place = top + hi - lo + n
+  make (place + n)
+  var to = place
+  for b in s {
+    if !dropped b then {
+      undone[to] = b
+      to = to + 1
+    }
   }
-  if !holds pasted[0..n] then {
-    erasebytes pasted[0..n]
-    return false
-  }
-  var fits = least n (most 0 (f.limit - (f.len - (hi - lo))))
-  while fits > 0 && fits < n && pasted[fits] & 0xC0 == 0x80 { fits = fits - 1 }
-  if fits == 0 && (lo == hi || n > 0) then {
-    erasebytes pasted[0..n]
-    return true
-  }
+  let went = pasted t undone[place..to] time lo hi
+  if undone.len >= to then erasebytes undone[place..to]
+  went
+}
+
+fn dropped b byte -> bool = b == 13 || b == 10 && ed.flags & MULTI == 0
+
+fn pasted t view byte, s str, time u64, lo int, hi int -> bool = {
+  let f = ref ed
+  if !holds s then return false
+  var fits = least s.len (most 0 (f.limit - (f.len - (hi - lo))))
+  while fits > 0 && fits < s.len && s[fits] & 0xC0 == 0x80 { fits = fits - 1 }
+  if fits == 0 && (lo == hi || s.len > 0) then return true
   settle ()
-  let went = edit t lo hi pasted[0..fits] false time
+  let went = edit t lo hi s[0..fits] false time
   settle ()
-  erasebytes pasted[0..n]
   if !went then return false
   reveal t
   true
 }
-
-global pasted arr 65536 byte = arr 65536 byte
 
 -- ---- The pointer ----
 
@@ -1267,8 +1359,8 @@ fn wordunder t view byte, r int, p int, under int -> int, int = {
     let a, b = wordat t under
     return a, b
   }
-  let start = int rows[r].start
-  if rows[r].start == rows[r].end then return p, p
+  let start = int (rowat r).start
+  if (rowat r).start == (rowat r).end then return p, p
   if p == start then {
     let a, b = wordat t p
     return a, b
@@ -1283,7 +1375,7 @@ fn wordunder t view byte, r int, p int, under int -> int, int = {
 -- A soft row belongs to its source paragraph even at its right edge.
 fn paragraphunder t view byte, r int, p int, under int -> int, int = {
   if ed.flags & MULTI == 0 then return 0, ed.len
-  let bytepos = if under >= 0 then under else if p == ed.len then p else int rows[r].start
+  let bytepos = if under >= 0 then under else if p == ed.len then p else int (rowat r).start
   let a, b = std.text.paragraphspan t[0..ed.len] bytepos
   a, b
 }
@@ -1308,7 +1400,7 @@ fn press t view byte, x int, y int, clicks int = {
   } else {
     f.head = p
     f.anchor = p
-    f.upstream = r + 1 < f.rows && int rows[r].end == p && int rows[r + 1].start == p
+    f.upstream = r + 1 < f.rows && int (rowat r).end == p && int (rowat (r + 1)).start == p
   }
   dragging = least 3 (most 1 clicks)
   dragof = ed.key
@@ -1375,7 +1467,7 @@ fn rowsel t view byte, r int -> int, int, bool = rowrange t r (least ed.anchor e
 -- Clip a selected or marked range to this row, including its separator.
 fn rowrange t view byte, r int, lo int, hi int -> int, int, bool = {
   let f = ref ed
-  let row = rows[r]
+  let row = rowat r
   if lo == hi || hi <= int row.start || lo > int row.end then return 0, 0, false
   let past = hi > int row.end && int row.end < f.len && separator t[0..f.len] (int row.end) != 0
   most lo (int row.start), least hi (int row.end), past
@@ -1392,13 +1484,13 @@ fn rowrange t view byte, r int, lo int, hi int -> int, int, bool = {
 -- layout gave it and the weight are what they were laid out for, and
 -- are laid out anew otherwise. A new field takes a free table or the
 -- least recently used table outside this description. When all four
--- are in use it wraps in scratch. Nothing here reads the text to see
+-- are in use it is wrapped whole in the table for the others. Nothing here reads the text to see
 -- whether it changed: a program that writes it says so by the version.
 fn bind f ref Field, t view byte, coord int = bindat f t coord 0
 
 -- Bind at the current scroll offset. Before replacing row breaks, keep
 -- the source byte at the top of the view for the new layout.
-fn bindat f ref Field, t view byte, coord int, off int = bindroom f t coord off (wanted f.id).room (least t.len TEXT)
+fn bindat f ref Field, t view byte, coord int, off int = bindroom f t coord off (wanted f.id).room (least t.len (if f.flags & MULTI != 0 then TEXT else LINETEXT))
 
 -- The marked display may exceed a full source field by the size of one mark.
 fn bindroom f ref Field, t view byte, coord int, off int, want int, limit int = {
@@ -1409,10 +1501,11 @@ fn bindroom f ref Field, t view byte, coord int, off int, want int, limit int = 
   let n = most 0 (least f.len limit)
   ed = Editing { key = f.id, flags = f.flags, version = f.version, len = n, limit = limit, anchor = most 0 (least f.anchor n), head = most 0 (least f.caret n), upstream = f.upstream, goal = f.goal - 1, scrollx = f.scrollx, coord = coord }
   ed.room = want * 64
+  if tables.len == 0 then push tables Row { }
   if ed.flags & MULTI == 0 then {
-    rows = tables[KEPT * ROWS..KEPT * ROWS + 1]
+    table = 0
     ed.rows = 1
-    rows[0] = Row { 0, u32 n, false }
+    tables[table] = Row { 0, u32 n, false }
   } else {
     if ed.flags & SECRET != 0 then panic "ui: FAILED: a field of many lines that is a secret: a secret is one line\n"
     ed.scrollx = 0
@@ -1422,10 +1515,11 @@ fn bindroom f ref Field, t view byte, coord int, off int, want int, limit int = 
       s = 0
       for k in 1..KEPT { if laid[k].id == 0 || laid[k].stamp < laid[s].stamp then s = k }
       if laid[s].id != 0 && laid[s].stamp == describing then s = KEPT
-      laid[s] = Laid { id = ed.key }
+      laid[s] = Laid { id = ed.key, off = laid[s].off, space = laid[s].space }
     }
     ed.slot = s
-    rows = if s == KEPT then fresh[0..ROWS] else tables[s * ROWS..(s + 1) * ROWS]
+    gather ()
+    table = laid[s].off
     if laid[s].rows == 0 || laid[s].version != ed.version || laid[s].len != n || laid[s].room != want || laid[s].coord != coord then {
       let offset = off + (if laid[s].shiftframe == frameid then laid[s].shift else 0)
       if offset > 0 && laid[s].rows > 0 && laid[s].room > 0 then {

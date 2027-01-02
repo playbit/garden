@@ -1148,13 +1148,13 @@ fn mounted = {
   assert cache.id == f.id && cache.pending > 0 && cache.measuredbytes > 0 && cache.measuredbytes <= 790
   assert ui.nlists == 1 && ui.lists[0].last == 14
   let group = scrollof (clipof (boxof 987)).id
-  let first = edit.rows[0]
+  let first = edit.rowat 0
   assert hears group.id 0 text[int first.start..int first.end] INK
   var growing = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
   for i in 0..4500 { text[i] = if i % 900 == 899 then 10 else 97 }
   present { let _ = ui.field 988 (ref growing) text { w = 240, maxh = 480, color = 988 } INK }
   let tall = scrollof (clipof (boxof 988)).id
-  let bottom = edit.rows[29]
+  let bottom = edit.rowat 29
   assert tall.h == 480 && hears tall.id 29 text[int bottom.start..int bottom.end] INK
   present { }
   present { let _ = ui.field 988 (ref growing) text { w = 240, h = 80, color = 988 } INK }
@@ -1166,18 +1166,18 @@ fn mounted = {
   ui.winh = 1440
   present { let _ = ui.field 990 (ref mixed) text { w = 240, maxh = 1440, color = 990 } INK }
   let mixedbox = scrollof (clipof (boxof 990)).id
-  let mixedrow = edit.rows[89]
+  let mixedrow = edit.rowat 89
   assert mixedbox.h == 1440 && !mixedrow.pending && hears mixedbox.id 89 text[int mixedrow.start..int mixedrow.end] INK
   present {
     let _ = ui.field 990 (ref mixed) text { w = 240, minh = 480, maxh = 80, color = 990 } INK
   }
   let minimum = scrollof (clipof (boxof 990)).id
-  let lowrow = edit.rows[29]
+  let lowrow = edit.rowat 29
   assert minimum.h == 480 && hears minimum.id 29 text[int lowrow.start..int lowrow.end] INK
   var hugging = ui.Field { flags = ui.FIELD_MULTI, len = 4500 }
   present { let _ = ui.field 989 (ref hugging) text { maxw = 240, h = 80, color = 989 } INK }
   let hug = boxof 989
-  let one = edit.rows[0]
+  let one = edit.rowat 0
   assert hug.w > 0 && hug.w <= 240 && hears (scrollof (clipof hug).id).id 0 text[int one.start..int one.end] INK
   print "ui_fields: a newly mounted five-row field drew its viewport and overscan before measuring its long offscreen paragraph\n"
 }
