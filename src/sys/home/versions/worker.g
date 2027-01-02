@@ -126,16 +126,32 @@ fn mainof files str, path str -> buffer 128 byte = {
 
 -- Whether G source has a main that takes what a window's program is given.
 fn starts text str -> bool = {
-  let mark = "fn main "
-  let grants = " std.start.Grants "
-  for i in 0..text.len - mark.len + 1 {
-    if i > 0 && text[i - 1] != 10 || !std.ap.equal text[i..i + mark.len] mark then continue
-    for j in i..text.len - grants.len + 1 {
-      if text[j] == 10 then return false
-      if std.ap.equal text[j..j + grants.len] grants then return true
-    }
+  for i in 0..text.len {
+    if i > 0 && text[i - 1] != 10 then continue
+    let named = word text i "fn"
+    let given = if named < 0 then -1 else word text named "main"
+    if given < 0 then continue
+    var end = blank text given
+    while end < text.len && letter text[end] { end = end + 1 }
+    return word text end "std.start.Grants" >= 0
   }
   false
+}
+
+fn letter c byte -> bool = c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95
+
+fn blank text str, start int -> int = {
+  var i = start
+  while i < text.len && (text[i] == 32 || text[i] == 9) { i = i + 1 }
+  i
+}
+
+-- Where the word want ends when it comes next, or -1.
+fn word text str, start int, want str -> int = {
+  let i = blank text start
+  let end = i + want.len
+  if end > text.len || !std.ap.equal text[i..end] want || end < text.len && letter text[end] then return -1
+  end
 }
 
 fn hold start ref Start, bytes str -> bool = {
