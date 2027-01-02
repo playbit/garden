@@ -610,10 +610,11 @@ Use the same G supervisor on another owned machine or a hosted worker.
 Keep placement, account and payment decisions outside it. Obtain a worker,
 build the misses from
 [checked inputs](native_compiler_plan.md#shortening-the-development-cycle)
-and run tests. Return diagnostics, required output and the
-[exact cell completion](m6.md#targeted-completion-and-live-inspection).
-A lost result is incomplete. A clean VM exit alone proves nothing
-about an individual test. Build where the tests run, so that only
+and run tests. The supervisor [judges each test](system.md#judging-a-test)
+from one private group completion and its required evidence. The
+[watched start](m6.md#targeted-completion-and-live-inspection) gives
+the client the supervisor's exit. Keep individual outcomes with the job.
+No descendant exit traffic crosses the AP. Build where the tests run, so that only
 inputs, diagnostics and requested results cross the link. That
 [gave a result sooner](measurements/combined-test-batch.md) after an edit
 than building here and uploading the programs. Preserve a local offline path.

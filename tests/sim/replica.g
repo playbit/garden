@@ -99,8 +99,14 @@ fn entry s ref std.fs.Session, which int -> std.fs.Result = {
   l
 }
 
+-- A filesystem without branches has one tree, at its root. It is Main here.
 fn view which int -> std.fs.Status, opt std.fs.Session = {
   use std.fs
+  if !sys.fs.collection.active then {
+    if which != 0 then return fs.Missing, None
+    let mounted, whole = catalogue ()
+    return mounted, whole
+  }
   let status, port = catalogue ()
   if status != fs.Ok then return status, None
   var s = try port
@@ -495,8 +501,24 @@ fn covers bytes str = {
   print "\n"
 }
 
+-- Which saves these files come from. Nobody can ask a filesystem without
+-- branches, so there this names them as a branch with all of them would.
+fn selected s ref std.fs.Session -> std.fs.Status, buffer byte = {
+  use sys.fs
+  var bytes = buffer byte
+  if fs.collection.active then {
+    let status, given = std.fs.revision s
+    for b in given { push bytes b }
+    return status, bytes
+  }
+  var ready = fs.views.mounted fs.publication.groups.len
+  let status, tips = fs.revision.reduce (fs.compact.parents (fs.collection.contextof ready))
+  if status == std.fs.Ok then for b in fs.revision.encode tips { push bytes b }
+  return status, bytes
+}
+
 fn contents s ref std.fs.Session = {
-  let status, bytes = std.fs.revision s
+  let status, bytes = selected s
   print "revision " (int (u32 status)) " "
   revision bytes
   print "\n"
@@ -522,6 +544,10 @@ fn show = {
   if status != std.fs.Ok then return failed status
   var s = try port
   print "@catalogue\n"
+  if !fs.collection.active then {
+    print " 1/Main#" std.fs.MAIN " 0.0.0\n@" std.fs.MAIN "\n"
+    return contents (ref s)
+  }
   walk (ref s)
   var last = 1
   loop {
@@ -626,7 +652,8 @@ fn next -> Command = {
   try decode Command bytes
 }
 
--- The first command is the boot: device, start and the first File ID.
+-- The first command is the boot: device, start, the first File ID and what is
+-- mounted, a project or a filesystem without branches.
 fn main = {
   use sys.fs
   let boot = next ()

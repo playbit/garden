@@ -1,0 +1,44 @@
+diff --git a/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.h b/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.h
+index b4d8cf5b74b6b5d40730c697af9b5a0abb328ccf..8f619c30b6c6c1cb3711f19bd06fbf8337782fdb 100644
+--- a/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.h
++++ b/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.h
+@@ -12,0 +13 @@
++#include <linux/workqueue.h>
+@@ -59,0 +61 @@ struct rp1_dsi {
++	struct work_struct enable_fb;
+diff --git a/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.c b/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.c
+index 99bdfff9c63548852310e4f35baa38e08f6602bb..3bdb164e3a3f3c6a0b4e194cf28284b01d730713 100644
+--- a/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.c
++++ b/drivers/gpu/drm/rp1/rp1-dsi/rp1_dsi.c
+@@ -23,0 +24 @@
++#include <drm/drm_client_event.h>
+@@ -273,0 +275,11 @@ static struct drm_driver rp1dsi_driver = {
++/* No fbcon. Start the fbdev modeset while the SD card is probing.
++ * The normal client restore takes the master lock and respects a
++ * userspace owner. Bedrock still validates and pans fb0 on open.
++ */
++static void rp1dsi_enable_fb(struct work_struct *work)
++{
++	struct rp1_dsi *dsi = container_of(work, struct rp1_dsi, enable_fb);
++
++	drm_client_dev_restore(dsi->drm, false);
++}
++
+@@ -323 +335 @@ static int rp1dsi_bind(struct rp1_dsi *dsi)
+-	if (ret == 0)
++	if (ret == 0) {
+@@ -324,0 +337,2 @@ static int rp1dsi_bind(struct rp1_dsi *dsi)
++		queue_work(system_dfl_wq, &dsi->enable_fb);
++	}
+@@ -338,0 +353 @@ static void rp1dsi_unbind(struct rp1_dsi *dsi)
++	cancel_work_sync(&dsi->enable_fb);
+@@ -439,0 +455 @@ static int rp1dsi_platform_probe(struct platform_device *pdev)
++	INIT_WORK(&dsi->enable_fb, rp1dsi_enable_fb);
+@@ -521,0 +538,3 @@ static void rp1dsi_platform_shutdown(struct platform_device *pdev)
++	struct rp1_dsi *dsi = drm->dev_private;
++
++	cancel_work_sync(&dsi->enable_fb);
+@@ -528,0 +548,3 @@ static int rp1dsi_platform_suspend(struct device *dev)
++	struct rp1_dsi *dsi = drm->dev_private;
++
++	cancel_work_sync(&dsi->enable_fb);
