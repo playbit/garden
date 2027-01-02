@@ -108,28 +108,34 @@ class Incomplete(Exception):
 
 def worker_source(copy):
     """The source of a worker's two programs, without their toolchain's name."""
-    programs.freeze(ROOT / "src", copy)
+    return add_worker(programs.freeze(ROOT / "src", copy))
+
+
+def add_worker(tree):
     for name in ("batch.g", "test_batch.g"):
-        shutil.copyfile(ROOT / "tools/compiler" / name, copy / name)
-    (copy / "toolchain.g").write_text(NAMED.format(""))
-    return copy
+        shutil.copyfile(ROOT / "tools/compiler" / name, tree / name)
+    (tree / "toolchain.g").write_text(NAMED.format(""))
+    return tree
 
 
-def toolchain(tree=None):
+def toolchain(tree=None, deps=None):
     """All but the tests' own source that decides what a batch says: the
     compiler, what it links, the system below and the supervisor. The worker's
     programs are compiled from this checkout's source, which may be newer than
-    the compiler that does it. So their code hashes are in the name."""
+    the compiler that does it. So their code hashes are in the name. deps is
+    what lang said of them in tree, if it was asked."""
     with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
         try:
             digest = hashlib.sha256(programs.toolchain(ROOT / "_build/native"))
             for path in (ROOT / "_build/bedrock", ROOT / "_build/cell-launcher", *kernel_inputs()):
                 digest.update(hashlib.sha256(path.read_bytes()).digest())
-            deps = check(tree or worker_source(Path(tmp) / "source"), Path(tmp), WORKER_ROOTS)
+            tree = tree or worker_source(Path(tmp) / "source")
+            deps = deps or check(tree, Path(tmp), WORKER_ROOTS)
+            if None in deps:
+                said = programs.check([argparse.Namespace(root=root) for root in WORKER_ROOTS], tree, Path(tmp))
+                raise Incomplete("no toolchain, as lang refuses this checkout's source:\n" + "\n".join(said))
         except (programs.Failure, OSError) as error:
             raise Incomplete(f"no toolchain: {error}. Run gmake") from None
-    if None in deps:
-        raise Incomplete("no toolchain: lang refuses the worker's own programs, test_batch.root and test_batch.supervise")
     digest.update(" ".join(said.split()[0] for said in deps).encode())
     return digest.hexdigest()
 
@@ -629,18 +635,27 @@ def names(words):
 
 def run(args, connect=Link):
     began, cpu = time.monotonic(), used()
-    chain = toolchain()
-    place = args.host, chain
+    # With the tests of this checkout, lang reads its source once for both.
+    own = args.tree.resolve() == ROOT / "src"
+    chain = None if own else toolchain()
     roots = names(args.test)
     meter = dict.fromkeys(("sent", "received", "round trips", "connections", "queued"), 0)
-    report = {"host": args.host, "toolchain": chain, "tests": [], "excluded": {}, "lost": None, "said": "", "link": meter, "batch": None}
+    report = {"host": args.host, "tests": [], "excluded": {}, "lost": None, "said": "", "link": meter, "batch": None}
     with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
         tree = snapshot(args.tree.resolve(), Path(tmp) / "source")
         if args.all:
             roots = candidates(tree)
         if not roots or len(set(roots)) < len(roots):
             raise Incomplete("name each test once, or give --all")
-        rows = list(zip(roots, check(tree, Path(tmp), roots)))
+        if own:
+            add_worker(tree)
+        said = check(tree, Path(tmp), [*roots, *WORKER_ROOTS] if own else roots)
+        if own:
+            chain = toolchain(tree, said[len(roots):])
+            for name in ("batch.g", "test_batch.g", "toolchain.g"):
+                (tree / name).unlink()
+        place, report["toolchain"] = (args.host, chain), chain
+        rows = list(zip(roots, said))
         report["excluded"] = excluded(tree, rows)
         for root, deps in rows:
             if not deps and not named(tree, root):
@@ -696,7 +711,7 @@ def show(report):
     for test in report["tests"]:
         others, apart = test.get("others"), test["apart"]
         print(f"{test['state']:8} {test['root']}" + (f", judged by its own cell alone. It started about {others} more" if others else "")
-              + (f", without the {apart} lines that Bedrock should say of it" if apart else ""))
+              + (", without what Bedrock should say of it" if apart else ""))
     if report["status"] and report["said"]:
         print("\n".join("  | " + line for line in report["said"].split("batch: source ")[0].splitlines()))
     counts, link = {}, report["link"]
@@ -789,7 +804,7 @@ if [ -e {where}.part ]; then rm -r {where}.part || exit 1; [ -e {where} ] || lef
 [ -e {where} ] || {{ echo 'no workers there'; exit 0; }}
 cd {where} || exit 1
 runs() {{ ./worker instances | grep -q "^$1: running"; }}
-end() {{
+halt() {{
   # A worker that ran a failing test ends with a complaint about it.
   if runs $1; then ./worker halt $1 >/dev/null 2>&1; fi
   if runs $1; then ./worker halt $1 cut=1; fi
@@ -798,10 +813,10 @@ if [ -x worker ]; then
   touch closed || exit 1
   for i in i/*; do
     n=${{i#i/}}
-    end $n
+    halt $n
     # A client may have been about to boot it. None can from here on.
     ./worker lease wait $n || {{ echo "$n is still in use" >&2; exit 1; }}
-    end $n
+    halt $n
     if runs $n; then echo "$n does not end" >&2; exit 1; fi
   done
 fi

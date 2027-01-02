@@ -13,7 +13,7 @@ against 4.88 s with a VM a build and 3.74 s with the supervisor here, eight roun
 As [a command](../../test-batch.md) with workers that checkouts share, nine tests took 7.7 s
 on a worker just booted on an M4 Pro over ssh, 5.1 s unchanged and 6.2 s after an edit, with
 0.6 to 0.7 s of CPU on this Mac. All 62 eligible tests took 43 s and 2.5 s of CPU. Four rounds, load 88 to
-96 here.
+96 here. With an exact name for the worker's compiler nine tests take 0.8 to 1.0 s of CPU.
 
 - [Jan 1, one command for a batch elsewhere](../test-batch-command.md)
 - [Dec 30, tests built and run by one Garden](../combined-test-batch.md)
