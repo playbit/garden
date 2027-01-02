@@ -210,12 +210,10 @@ without a limit, and [a parked neighbour](../tests/compiler/nested_drop.g)
 shows that a long chain of drops stays within the
 [24 KiB reserve](measurements/iterative-drop.md).
 
-Charge each `select` for its own offers. Keep them in the suspended
-caller's frame through the last use by the winning arm and cleanup of
-losers. A helper returning before suspension cannot own them. Include
-the storage in frame sizing and check the largest call path, including
-the compiler itself. Compare a coroutine without a choice, one with a
-single operation and one with the largest supported choice. Keep the
+A `select` has [room for its own offers](measurements/select-storage.md)
+in the frame of the function that runs it, `OFFER` bytes a case
+([tasks.g](../src/sys/compiler/input/tasks.g)). The room counts in the
+frame, so a function that runs no `select` pays nothing. Keep the
 remaining C backend as a control until retirement.
 
 ### Retiring the remaining C backend

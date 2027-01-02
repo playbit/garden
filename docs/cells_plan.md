@@ -310,11 +310,11 @@ still need admission control.
    is not free: a task has yet to give back its record, and a Channel still
    counts a queued message. A writer may still own the Channel. A canceled task that still owes a completion is
    released when it ends.
-2. **Keep offers with the operation.** A plain send or receive needs one.
-   A `select` needs space for its own cases in a frame live through the
-   wait, retry and final transfer or discard. Remove the per-task array
-   sized by the maximum number of function parameters. Evaluate once,
-   skip disabled send values and register only enabled cases that wait.
+2. **Offers lie with the operation.** Done for native G. A plain send or
+   receive keeps one in its runtime frame. A `select` has one for each of
+   its cases in the frame of the function that runs it, through the wait,
+   retries and the final transfer or discard. A task holds only a pointer
+   to them while the operation lasts. [Sizes](measurements/select-storage.md)
 3. **Register waits at the resource.** Keep the runnable FIFO. Link pending
    sends and receives in arrival order at their Channel, separately from
    buffered values. Keep deadlines ordered among active timers and route

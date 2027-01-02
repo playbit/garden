@@ -1,5 +1,11 @@
--- The scheduler reserves FN_PARAMS_MAX offers per task.
+-- FN_PARAMS_MAX in lang/check.h, the most cases of a select.
 const SELECT_LIMIT int = 32
+
+-- Bytes of the caller's frame for each case of a select, where the runtime
+-- keeps the case until SELECT_WAIT ends. At least sizeof(struct offer) in
+-- lang/native/coro.c. The retained seed compiles batch.main against this
+-- checkout's runtime, so advance the pin before the runtime needs more.
+const OFFER int = 48
 
 -- A task's stored tuple result has one complete register per field.
 -- The scheduler must know which words point to private stack storage

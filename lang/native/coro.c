@@ -43,6 +43,10 @@ struct source {
     bool     local; /* a handle within the cell */
     bool     replica, duplex;
 };
+/* One case of a select, or a send or receive that waits. It lies in the
+ * frame of the operation, never in the task: the compiler reserves the
+ * cases of a select in the frame that runs it. Another task can read and
+ * answer them while their own is parked, since a stack never moves. */
 struct offer {
     int64_t  h;
     uint64_t word;
@@ -53,6 +57,7 @@ struct offer {
     };
     uint32_t stride;
 };
+_Static_assert(sizeof(struct offer) <= 48, "OFFER in src/sys/compiler/input/tasks.g");
 /* An array stride is always a positive width at most SYS_MSG_MAX. */
 enum { RECORD_OFFER = UINT32_MAX, MESSAGE_OFFER = UINT32_MAX - 1 };
 enum { DISABLED = 0, UNTIL = 1 }; /* local handles are negative */
@@ -83,8 +88,8 @@ struct task {
     bool                 retry;
     struct sys_event*    packet;
     int64_t              selected;
-    struct source        from; /* of selected */
-    struct offer         offers[FN_PARAMS_MAX];
+    struct source        from;   /* of selected */
+    struct offer*        offers; /* the count cases of the operation, until it ends */
     uint32_t             count, filled, chosen, timer;
     bool                 fallback;
     int64_t              deadline;
@@ -1905,8 +1910,16 @@ static int try_recv(int64_t rx, uint64_t* word) {
     return ch->writers ? -1 : 0;
 }
 
-static bool park(int64_t h, enum state state, uint64_t word) {
+/* The operation has its answer, and its frame can go. */
+static void operation_over(struct task* me) {
+    me->offers = NULL;
+    me->count = 0;
+}
+
+/* Out of line, so that an operation which need not wait makes no room. */
+__attribute__((noinline)) static bool park(int64_t h, enum state state, uint64_t word) {
     struct task* me = current;
+    struct offer only = { .h = h, .word = word };
     if (me->canceled && state != SELECT)
         return false;
     me->waiting = index_of(h);
@@ -1914,9 +1927,10 @@ static bool park(int64_t h, enum state state, uint64_t word) {
     me->deadline = 0;
     me->state = state;
     me->count = 1;
-    me->offers[0] = (struct offer){ .h = h, .word = word };
+    me->offers = &only;
     push(&waiting, current);
     dispatch();
+    operation_over(me);
     return me->accepted;
 }
 
@@ -1992,10 +2006,12 @@ int64_t app_recv(int64_t rx, uint64_t* word) {
 }
 
 /* Evaluate all operands before registration. The result is 1-based in
- * source order among non-default arms. Zero chooses the default. */
-void app_select_start(int64_t count, int64_t fallback) {
+ * source order among non-default arms. Zero chooses the default. The
+ * caller's frame has room for count offers until app_select_wait ends. */
+void app_select_start(int64_t count, int64_t fallback, struct offer* offers) {
     struct task* me = current;
-    cell_assert((uint64_t)count <= FN_PARAMS_MAX);
+    cell_assert((uint64_t)count <= FN_PARAMS_MAX && !me->offers);
+    me->offers = offers;
     me->count = (uint32_t)count;
     me->filled = 0;
     me->fallback = fallback != 0;
@@ -2327,6 +2343,7 @@ int64_t app_select_wait(void) {
         else if (a.stride != MESSAGE_OFFER && a.gift && a.gift != REFUSED)
             cell_assert(app_cap_drop(a.gift));
     }
+    operation_over(me);
     return chosen;
 }
 
@@ -2338,7 +2355,8 @@ int64_t app_select_result(uint64_t* word) {
 }
 
 void app_wait_until(int64_t deadline) {
-    app_select_start(1, 0);
+    struct offer only;
+    app_select_start(1, 0, &only);
     app_select_until(1, deadline);
     (void)app_select_wait();
 }
