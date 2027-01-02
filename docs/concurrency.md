@@ -177,7 +177,7 @@ sequenceDiagram
 | Question | Where the answer lives |
 |---|---|
 | How did this child end? | [Await its Cell](lang.md#cells). Moving the handle carries the unconsumed result. |
-| Has all the work in a scoped test ended? | [Proposed group completion](cells_plan.md#24-completing-a-test-group) follows the last member's local teardown. Ordinary Cell completion stays local to one cell. |
+| Has all the work in a scoped test ended? | [D0 target](cells_plan.md#24-completing-a-test-group) — take the root code and abnormal descendant count together after the last local teardown. Ordinary Cell completion stays local to one cell. |
 | Can the session deliver more messages? | Receive until its Channel closes and drains. Endpoints may outlive their creator. |
 | Can I reuse a lent object? | Await that object's return. A Cell completion and a loan return can arrive in either order. |
 | What is running now? | Inspect the instance. Address a particular occupant by slot and full incarnation. |

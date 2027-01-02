@@ -2589,8 +2589,11 @@ asks for a review, since a reviewed version stays exactly what was tested.
 
 **D0 target.** Show [the supervisor's verdict](system.md#judging-a-test)
 for this revision in the conversation and review. Keep the reason for an
-incomplete run visible. Truncating diagnostics alone should leave the
-verdict unchanged. The rules above still apply to today's runs.
+incomplete run visible. A worker can fault after sending the right answer.
+Show the failure even if the root exited zero. Treat a missing required
+comparison as incomplete and allow incidental logs to truncate. Keep
+today's root-only evidence labelled as such until the supervisor can
+certify the group.
 
 `garden_thread_layout` tells the agent what that layout is. It takes the
 file and the branch's revision, and answers with edits, each a piece of text

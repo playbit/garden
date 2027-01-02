@@ -54,17 +54,24 @@ Collect one [group completion](cells_plan.md#24-completing-a-test-group)
 per test. Apply the [same verdict rules](system.md#judging-a-test) to a
 fresh build and a cache hit. Keep the existing comparisons during migration.
 
-**Experiment C. Assertions in G.** Start with [actors](../src/tests/actors.g)
-checking both worker exits and [home_link](../src/tests/home_link.g)
-checking the effect of a refused vault write directly. A diagnostic from
-a helper can interleave with unrelated work. Try a shorter wait in
-[llm_talk](../src/tests/llm_talk.g) through the same conversation code
-while preserving the [production timeout](llm_plan.md#the-queue).
-Keep output comparisons where printing is the behavior under test.
-Inject a worker fault after its last send, a wrong answer at exit zero
-and lost output, both required and incidental. Compare eligible tests,
-verified passes, output requirements removed and elapsed time on the
-same corpus. Keep boot and integration tests on their required targets.
+**Migrate tests by behavior.** Use the [assertion study](measurements/test-groups.md)
+as the control. Teach discovery and the supervisor the same opt-in and
+expected count. An unmarked program stays unqualified. Keep current
+comparisons until every consumer has an equivalent check.
+
+- In [actors](../src/tests/actors.g), check both workers after the last
+  send. In [home_link](../src/tests/home_link.g), check five refusals
+  at the vault, both links and all 41 saves each way. Measure the long
+  wait separately before changing any timeout.
+- In [llm_talk](../src/tests/llm_talk.g), exercise the real queue and
+  expiry path with the shorter [mock deadline](llm_plan.md#the-queue).
+  Check the waiting conversation advances and the mock exits.
+- Pair the two exceptional counts with [exact owner assertions](system.md#judging-a-test).
+  Inject an extra fault, a swapped fault and a worker exit after its last
+  reply. Preserve output tests with wrong, missing and noisy controls.
+
+Report eligible cases, verified passes, comparisons removed and elapsed
+time on the same corpus. Keep boot and integration tests on their targets.
 
 Compare a warm test Garden, keeping the compiler VM across batches
 and combined execution. [The batch reader](../tools/compiler/batch.g)

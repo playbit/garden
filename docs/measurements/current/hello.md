@@ -1,5 +1,10 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Jan 1, scoped test prototypes](../test-groups.md#hello-controls).
+Separate teardown accounting measured 2,047 → 1,918 ns synchronous
+and 11 → 11 ns batched. Independent outcome counters measured
+1,538 → 1,553 ns and 9 → 8 ns. Medians of three, experimental only.
+
 M4 Pro, [Jan 1, native tasks and Channels in tables that grow](../native-record-tables.md#exchanges).
 Twelve alternating pairs measured 1,162 → 1,157.5 ns synchronous
 and 6 → 6 ns batched, medians.
