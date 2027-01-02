@@ -3481,7 +3481,7 @@ static void close_send(uint32_t d, uint32_t from) {
     b->send[from] = 0;
     room_forgotten(d, from);
     struct event_log* log = &mail.cq[from];
-    uint32_t kept = posted(log);
+    uint32_t          kept = posted(log);
     for (uint32_t i = kept; i < log->count; i++) { /* its ROOM goes with it */
         struct expected_event e = log->events[i];
         if (e.handle == handle && e.kind == SYS_EVENT_ROOM)
@@ -4654,12 +4654,16 @@ static void room_owes(struct cell* t) {
     CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .b = 1 }) == 1);
     CHECK(!q->room_slot && !q->room_last_slot && c->owed_first && c->pending == had + 1);
     now.a = (uint64_t)h[1];
-    CHECK(mail_op(3, (struct sys_slot){
-                         .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL }) == 0);
+    CHECK(
+        mail_op(
+            3,
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL })
+        == 0);
     CHECK(mail_op(0, now) == SYS_E_AGAIN && !q->room_slot);
     uint32_t gone[] = { 0, WAITERS / 2, WAITERS - 1 };
     for (uint32_t i = 0; i < 3; i++) {
-        CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[gone[i]] }) == 0);
+        CHECK(
+            mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[gone[i]] }) == 0);
         h[gone[i]] = 0;
     }
     head = c->cq_head;

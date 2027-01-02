@@ -368,14 +368,14 @@ struct cap {
         uint32_t room_at;   /* ROOM_OWED: when it came among the cell's notes */
                             /* (struct cell, notes_made) */
     };
-    struct loan_claim claim;     /* borrower: where its handle returns on close */
-    bool              dormant;   /* lender: reserved until return or abandonment */
-    bool              charged;   /* Space: one object of the holder's share pays for it */
-                                 /* (cap_charge); Bedrock's own installs pay nothing */
-    uint8_t room;                /* Channel with SEND: an enum room_state, until the ROOM is on */
-                                 /* the CQ or the slot leaves the table */
-    uint32_t receiver; /* an endpoint held with RECV: 1 + the index of the cell's record */
-                       /* of it in the table's records; 0 for every other slot */
+    struct loan_claim claim;   /* borrower: where its handle returns on close */
+    bool              dormant; /* lender: reserved until return or abandonment */
+    bool              charged; /* Space: one object of the holder's share pays for it */
+                               /* (cap_charge); Bedrock's own installs pay nothing */
+    uint8_t room;              /* Channel with SEND: an enum room_state, until the ROOM is on */
+                               /* the CQ or the slot leaves the table */
+    uint32_t receiver;         /* an endpoint held with RECV: 1 + the index of the cell's record */
+                               /* of it in the table's records; 0 for every other slot */
 };
 _Static_assert(sizeof(struct cap) == 64, "a slot and its return claim fit a cache line");
 
