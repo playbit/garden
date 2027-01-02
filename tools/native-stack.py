@@ -38,20 +38,12 @@ POINTERS = {
 MOVES = {"_start", "app_private_scrub", "app_switch", "cell_scrub_call"}
 
 
-def limits():
-    """How often a recursive function can be on one stack."""
-    text = Path("lang/co.h").read_text()
-    channels, frames = (int(re.search(rf"#define {name}\s+(\d+)u", text)[1])
-                        for name in ("CO_CHANNELS_MAX", "CO_FRAMES_MAX"))
-    return {
-        # Dropping a channel's last reader drops the endpoints and tasks
-        # queued in it, and dropping a finished task those in its result.
-        # Each is live until then, so a chain visits it once.
-        "retire_ends": channels,
-        "app_local_drop": channels + frames,
-        # A buffer without room falls back to a channel without a buffer.
-        "app_fixed_channel": 2,
-    }
+# How often a recursive function can be on one stack. Any other recursion is
+# refused. Releasing what an owner holds must take no stack for each level.
+LIMITS = {
+    # A buffer without room falls back to a channel without a buffer.
+    "app_fixed_channel": 2,
+}
 
 
 class Function:
@@ -99,7 +91,6 @@ def deepest(objects):
     for functions in objects:
         for f in functions.values():
             known.setdefault(f.name, []).append(f)
-    names = limits()
 
     def find(home, name):
         """An object's own function comes before another object's."""
@@ -111,8 +102,8 @@ def deepest(objects):
     @functools.cache
     def depth(f, left):
         """The stack that a call of f needs, and its deepest chain."""
-        if f.name in names:
-            i = list(names).index(f.name)
+        if f.name in LIMITS:
+            i = list(LIMITS).index(f.name)
             if not left[i]:
                 return 0, ()
             left = left[:i] + (left[i] - 1,) + left[i + 1:]
@@ -133,7 +124,7 @@ def deepest(objects):
                     best = max(best, (frame + size, chain))
         return best[0], (f"{f.name} {f.frame}", *best[1])
 
-    full = tuple(names.values())
+    full = tuple(LIMITS.values())
     return max(depth(f, full) for found in known.values() for f in found)
 
 
