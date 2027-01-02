@@ -662,11 +662,11 @@ fn view pane ref files.Browser, w int = {
     var shown = 0
     while row != 0 && shown < FEW {
       files.link pane row (note row) ""
+      if inside row then shown = shown + 1
       row = child id (index row + 1)
-      shown = shown + 1
     }
     if row != 0 then ui.box { pad = 8 } {
-      ui.para "There is more here. The list on the left has all of it." look.colors.quiet
+      ui.para "There is more here. The list on the left of a wide window has all of it." look.colors.quiet
     }
     if found == 0 && !closed then ui.box { pad = 8 } {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
