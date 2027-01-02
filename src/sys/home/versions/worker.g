@@ -48,7 +48,7 @@ fn main start Start = {
 }
 
 fn run start ref Start -> Report = {
-  use sys.review sys.review.project std.fs
+  use sys.review.project sys.review std.fs
   let status, grant = fs.exact (ref start.root) start.revision
   if status != fs.Ok then return Report { status = status }
   var s = try grant
@@ -74,7 +74,8 @@ fn run start ref Start -> Report = {
   if start.path then {
     program = mainof files start.program
     if program.len == 0 then {
-      note (ref r) "This file has no main that opens a window, so nothing started."
+      let below = review.same start.program[0..look.min start.program.len project.above.len] project.above
+      note (ref r) (if below then "This file has no main that opens a window, so nothing started." else "This file is not below the folder with the project's G source, so nothing started.")
       return r
     }
   }

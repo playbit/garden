@@ -67,7 +67,7 @@ fn advance = {
   asked = None
   job = Job { view = next.view, file = (if next.path then next.program else buffer 128 byte), report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()
-  forget next.view
+  forget next.view job.file
   let i = projects.find (views.filesystem next.view)
   if i < 0 || !runs next.view then return
   let root = if let r = projects.lend i then r else return
@@ -185,13 +185,13 @@ fn logged id int, inc u64, result int, s str = {
   std.ui.again ()
 }
 
--- A new try of a version takes the place of those that failed there, also of
--- one whose log did not come yet.
-fn forget v int = {
+-- A new try takes the place of those that failed there, also of one whose log
+-- did not come yet. That of one file leaves what was tried elsewhere.
+fn forget v int, file str = {
   var rest = buffer 16 Running
   for i in 0..running.len {
     let r = ref running[i]
-    let here = shows v r
+    let here = shows v r && (file.len == 0 || std.ap.equal r.file file)
     if here && r.missed > 0 then r.past = true
     if r.code == 0 || !here then push rest running[i]
   }

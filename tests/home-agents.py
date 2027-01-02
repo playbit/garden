@@ -278,6 +278,15 @@ def first(d):
     d.see('"Crashed, an earlier save"')
     # Its window closes meanwhile, which can bring another one into view.
     page(d, "Evening")
+    # What is tried on another file's page leaves it.
+    d.outline("broken.g")
+    d.see('"Copy Branch Link"')
+    d.click("Try It")
+    d.see('"This file has no main that opens a window, so nothing started."', 20)
+    assert "Crashed" not in d("tree")
+    page(d, "Evening")
+    d.see('"Crashed, an earlier save"')
+    assert "nothing started" not in d("tree")
     d.click("Try It")
     d.see('"Running"', 20)
     assert "Crashed" not in d("tree")
