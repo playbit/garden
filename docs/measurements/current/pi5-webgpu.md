@@ -1,5 +1,10 @@
 # Pi 5 Dawn replay, time to visible Home at 1280 × 720
 
+On two warm boots the experimental early panel kernel showed Home
+at 9.257–9.284 s and the shortcut response at 9.446–9.501 s. The
+control responses took 9.642–9.733 s on the same firmware clock.
+[Jan 1, early panel](../pi5-early-panel.md)
+
 The independent loader with kernel compression presented Home at
 9.320 s and the first shortcut response at 9.537 s on one cold boot.
 Home and Skyview pixels matched the uncompressed controls.

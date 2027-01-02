@@ -1,6 +1,6 @@
 -- run: nested drop: ok
--- Dropping a reader drops the readers queued in its channel, one level
--- of the runtime's stack for each. The local array leaves the runtime
+-- Dropping a reader drops the readers queued in its channel. The runtime's
+-- stack must not grow with such a chain. The local array leaves the runtime
 -- little more than what the compiler reserves for it. Below that lies
 -- the stack of the parked coroutine, which must keep its values.
 type Link = rec next opt rchan Link
