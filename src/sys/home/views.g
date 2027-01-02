@@ -192,7 +192,7 @@ type Node = rec
 
 const NODES int = 4096
 
--- Files leave this many rows for the branches and reviews of later.
+-- Folders leave this many rows for the branches and reviews of later.
 const SPARE int = 64
 
 -- The most that a folder of a project can hold here, as in an import.
@@ -329,7 +329,7 @@ fn listed ok bool = {
   if !ok then return
   var fresh = 0
   for item in staged { if place Target { view, item.id } == 0 then fresh = fresh + 1 }
-  if nodes.len + fresh > NODES - SPARE then {
+  if fresh > 0 && nodes.len + fresh > NODES - SPARE then {
     n.state = data.Refused
     return
   }
