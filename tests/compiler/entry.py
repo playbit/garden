@@ -2583,6 +2583,8 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
         ("build_init_values", Path("lang/test/build_init_values.g").read_text()),
         ("build_slice_elements", Path("lang/test/build_slice_elements.g").read_text()),
         ("build_task_message", Path("lang/test/build_task_message.g").read_text()),
+        ("mixed_drop", Path("tests/compiler/mixed_drop.g").read_text()),
+        ("release_order", Path("tests/compiler/release_order.g").read_text()),
         ("match_records", Path("tests/compiler/match_records.g").read_text()),
         ("held_arrays", Path("tests/compiler/held_arrays.g").read_text()),
         ("packet_channel", Path("tests/compiler/packet_channel.g").read_text()),
@@ -2953,6 +2955,9 @@ fn deep n int -> opt opt Held = if n == 0 then None else Some (held (n - 1))
                               line + "\n" for line in suite.markers(Path(f"lang/test/{name}.g"), "run")).encode()
                              for name in ("build_early_results", "build_init_values", "build_slice_elements",
                                           "build_task_message")},
+                          **{name: "".join(
+                              line + "\n" for line in suite.markers(Path(f"tests/compiler/{name}.g"), "run")).encode()
+                             for name in ("mixed_drop", "release_order")},
                           "lend": b"lend: ok\n",
                           "channel_cancel": b"channel_cancel: ok\n",
                           "ride_cases": b"ride_cases: ok\n",
