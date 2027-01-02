@@ -3561,15 +3561,7 @@ static bool next_queued(struct channel* ch, int64_t* value) {
     return false;
 }
 
-/* Release what a message holds that was refused before it was queued. */
-static void retire_ends(const struct channel* ch, const uint8_t* src) {
-    uint16_t fields[MESSAGE_FIELDS];
-    int      n = queued_fields(ch, fields, src);
-    for (int i = 0; i < n; ++i)
-        if (!app_cap_drop(queued_handle(src, fields[i])))
-            fail("drop: invalid owned handle\n");
-}
-
+/* Release what a message holds that was refused. */
 static void release_fields(const uint8_t* src, const uint16_t* fields, int count) {
     for (int i = 0; i < count; ++i) {
         int64_t value;
@@ -3617,13 +3609,14 @@ static int64_t send_record(
         uint64_t     packed[1 + SYS_MSG_MAX / 8];
         struct sized msg;
         cell_assert(size <= SYS_MSG_MAX || (!table && size == ch->size));
+        int count = 0;
         if (lo) {
             cell_assert(!table && size == ch->size);
             cell_assert(!ch->endpoints || (ch->lo == lo && ch->hi == hi));
             ch->endpoints = true;
             ch->lo = lo;
             ch->hi = hi;
-            int count = record_fields(fields, lo, hi, src, size, false);
+            count = record_fields(fields, lo, hi, src, size, false);
             cell_assert(count >= 0);
             for (int i = 0; i < count; ++i) {
                 int64_t end;
@@ -3634,13 +3627,13 @@ static int64_t send_record(
                     if (end > 0)
                         continue;
                     if (!select)
-                        retire_ends(ch, src);
+                        release_fields(src, fields, count);
                     return 0;
                 }
                 cell_assert(end < 0);
                 if (end == handle(RX, index_of(h), ch->row.generation)) {
                     if (!select)
-                        retire_ends(ch, src);
+                        release_fields(src, fields, count);
                     return 0;
                 }
             }
@@ -3662,8 +3655,10 @@ static int64_t send_record(
                 result = result == 1;
         } else
             result = app_fixed_send(h, src, size);
-        if (lo && !select && result <= 0)
-            retire_ends(ch, src);
+        /* Another task can have closed the channel during the send, and its
+         * record can be another channel's. */
+        if (!select && result <= 0)
+            release_fields(src, fields, count);
         return result;
     }
     cell_assert(ch && ch->tx);

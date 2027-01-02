@@ -1,9 +1,10 @@
 # 2027-01-01, native G without limits on tasks and Channels, exchange time and memory
 
 A cell built by the native compiler had room for 128 tasks and 152 Channels.
-It now has as many as its memory holds. This is the whole of the [four
-changes](../cells_plan.md#four-changes) and of [waits for room that take no
-pending send](room-in-the-handle.md), measured together.
+It now has as many as its memory holds. This measures the [last three of four
+changes](../cells_plan.md#four-changes) and [waits for room that take no
+pending send](room-in-the-handle.md) together. Main already had [tables that
+grow](native-record-tables.md), which added 2 ns to an exchange in one cell.
 
 Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB Mac
 pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
@@ -25,7 +26,7 @@ were discarded.
 | `tests.ping_pong`, two tasks in one cell | 61.3 (55.2–77.6) | 71.6 (65.1–73.1) |
 
 An exchange in one cell with nothing beside it takes about 10 ns more. [Lists of
-waits](native-resource-waits.md#time) measured 7 ns of that alone. One boot
+waits](native-resource-waits.md#time) alone added 7 to 8 ns. One boot
 of `tests.ping` took 22.6 µs an exchange, as one did in the
 [entry before](room-in-the-handle.md). I did not find out why.
 
@@ -64,10 +65,11 @@ Two rows still depend on the population.
 - While any task has a deadline the scheduler reads the clock every 64 turns.
   That is the 40 ns. It does not grow from 500 tasks to 1,000.
 - Between cells an exchange takes 38.6 µs beside 500 Channels with a parked
-  reader and 55.2 µs beside 1,000. The scheduler's own work is
-  [the same](native-resource-waits.md#what-the-scheduler-reads-for-one-round-trip).
-  Bedrock walks the cell's outstanding receives to find what it can deliver
-  (`oldest_takeable` in [mailbox.c](../../bedrock/mailbox.c)).
+  reader and 55.2 µs beside 1,000. The scheduler's own work
+  [did not change beside 80](native-resource-waits.md#what-the-scheduler-reads-for-one-round-trip).
+  The likely cause is Bedrock, which walks the cell's outstanding receives to
+  find what it can deliver (`oldest_takeable` in [mailbox.c](../../bedrock/mailbox.c)).
+  I did not measure that walk by itself.
 
 ## Live and retained memory
 
@@ -84,8 +86,8 @@ cell keeps in blocks for reuse, and touched the part that ever held a record.
 | 10,000 idle Channels | 2,344 KiB | 3,828 KiB | 2,340 KiB |
 | after they closed | 0 | 3,828 KiB | 2,340 KiB |
 
-Live includes the 4 tasks and 32 Channels that are part of the program.
-Retained and touched do not. The 1,000 tasks have a machine stack of 28 KiB
+The program itself has room for 3 tasks and 31 Channels. Retained and touched
+leave those out, live does not. The 1,000 tasks have a machine stack of 28 KiB
 each, 27 MiB in all, which the cell keeps for the next ones. So a task costs
 its stack, and its record is 2% of that.
 
@@ -97,8 +99,8 @@ Channels therefore holds 3.7 MiB.
 | Workload | Result |
 |---|---|
 | 1,000 tasks, then 10,000 Channels | Passes, as above |
-| 1,000 tasks that send to another cell | Passes with one Channel or 1,000, in any order of the reader. Bedrock holds 128 of the sends, the others wait in the cell |
-| Home with saved settings, six drawings and eight projects | Passes. Main ended at the fourth project |
+| 1,000 tasks that send to another cell | Passes with one Channel or 1,000, whether the reader takes them in order, in reverse or only polls. Bedrock holds 128 of the sends, the others wait in the cell |
+| Home with saved settings, six drawings and eight projects | Passes. |
 | The filesystem service with more sessions than it serves | Answers `Full` and keeps running |
 | QUIC streams beyond the guard of 32 | See below |
 
