@@ -371,6 +371,7 @@ final class AgentService {
     let codex: Codex? // none for no codex on this Mac
     var codexWhy: String // why it cannot answer, empty when it can
     var question: Codex.Question? = nil // whether it can, asked for a turn of its
+    var asked: UInt64 = 0 // when that was
     let shellPath: String?
     var runs: [UInt32: Run] = [:] // by thread, so a conversation has one turn at a time
     var firstSeen: [UInt32: UInt64] = [:] // when a thread was first seen waiting, for oldest first
@@ -379,14 +380,15 @@ final class AgentService {
     var activityRefusedSaid = false // the same for a thread's activity
     var unsaid: [UInt32: UInt32] = [:] // a thread's messages when the home took nothing said for a run: not given again while so
 
-    init(instance: Instance, connection: Connection, harness: Harness, codex: Codex?, codexWhy: String, shellPath: String?, state: String) {
+    init(instance: Instance, connection: Connection, harness: Harness, codex: Codex?, shellPath: String?, state: String) {
         self.codex = codex
-        self.codexWhy = codexWhy
+        codexWhy = codex == nil ? "Codex is not installed on this Mac" : ""
         self.instance = instance
         self.c = connection
         self.harness = harness
         self.shellPath = shellPath
         self.state = state
+        ask()
     }
 
     // A thread's files are named by its number and its first message: a
@@ -424,6 +426,21 @@ final class AgentService {
         try? "\(messages)\n".write(toFile: file(n) + ".tried", atomically: true, encoding: .utf8)
     }
 
+    func cannot(_ provider: UInt32) -> Bool { provider == PROVIDER_CODEX ? !codexWhy.isEmpty : harness.path == nil }
+
+    // A note said that the provider cannot answer the message that waits. It
+    // gets the message once it can, and so does another one that the person chooses.
+    func unable(_ t: ThreadInfo) -> Bool { (try? String(contentsOfFile: file(t.number) + ".unable", encoding: .utf8)) == "\(t.messages) \(t.provider)\n" }
+
+    func setUnable(_ t: ThreadInfo) { // the note is one more message
+        try? "\(t.messages + 1) \(t.provider)\n".write(toFile: file(t.number) + ".unable", atomically: true, encoding: .utf8)
+    }
+
+    func ask() {
+        question = codex.map { Codex.Question($0) }
+        asked = DispatchTime.now().uptimeNanoseconds
+    }
+
     // The person wrote while the last turn ran, and its agent answered without
     // having read that. Home takes any answer for one to all before it, so
     // this is kept here until a turn has read it.
@@ -456,27 +473,40 @@ final class AgentService {
             let now = DispatchTime.now().uptimeNanoseconds
             var waiting: [ThreadInfo] = []
             for t in list where t.state == 2 && runs[t.number] == nil && left[t.number] == nil && (t.waiting > 0 || !(t.ref.isEmpty && t.origin.isEmpty) && unread(t.number))
-                && named(t.number) && tried(t.number) != t.messages {
+                && named(t.number) && tried(t.number) != t.messages && !(unable(t) && cannot(t.provider)) {
                 if firstSeen[t.number] == nil { firstSeen[t.number] = now }
                 waiting.append(t)
             }
             for k in firstSeen.keys where !waiting.contains(where: { $0.number == k }) { firstSeen[k] = nil }
             waiting.sort { (firstSeen[$0.number]!, $0.number) < (firstSeen[$1.number]!, $1.number) }
             // An answer is for a turn that starts now. Codex can be updated before a later one.
-            if runs.count == turnsMax || !waiting.contains(where: { $0.provider == PROVIDER_CODEX }) { question = nil }
+            if runs.count == turnsMax || !waiting.contains(where: { $0.provider == PROVIDER_CODEX }) {
+                if let a = question?.answer {
+                    codexWhy = a.why
+                    question = nil
+                } else if !codexWhy.isEmpty && question == nil && now > asked + 30_000_000_000 && list.contains(where: { $0.provider == PROVIDER_CODEX }) {
+                    ask() // Home says that it cannot answer, which the person may have put right
+                }
+            }
+            var held = 0 // places kept for a turn whose question has no answer yet
             for t in waiting {
                 if t.provider == PROVIDER_CODEX {
                     if runs.count == turnsMax { break }
                     // Asked anew for every turn: the person may have signed in, or Codex was updated.
-                    if question == nil, let codex { question = Codex.Question(codex) }
-                    guard let now = codex == nil ? (model: nil, why: codexWhy) : question!.answer else { continue } // at a later pass
+                    if question == nil { ask() }
+                    guard let now = codex == nil ? (model: nil, why: codexWhy) : question!.answer else { // at a later pass
+                        held = 1
+                        continue
+                    }
                     question = nil
                     if now.why != codexWhy { try? threadProvider(c, PROVIDER_CODEX, why: now.why.isEmpty ? nil : now.why) }
                     codexWhy = now.why
                     guard let model = now.model else {
+                        if unable(t) { continue }
                         _ = try threadSay(c, thread: t.number, text: "Codex cannot answer: \(now.why). Nothing was sent to it, and no other agent was asked. "
-                            + "Write here again once it can, or press Use Claude Code.", author: "Garden", note: true)
-                        setTried(t.number, t.messages + 1)
+                            + (codex == nil ? "Install it, then quit Garden and open it again" : "It gets this message once it can")
+                            + ", or press Use Claude Code.", author: "Garden", note: true)
+                        setUnable(t)
                         agentSay("thread \(t.number): a message waits for Codex, which cannot answer: \(now.why)")
                         continue
                     }
@@ -486,11 +516,11 @@ final class AgentService {
                 if harness.path == nil {
                     _ = try threadSay(c, thread: t.number, text: "No agent answers here: Claude Code is not installed on this Mac (\(harness.why)). "
                         + "Install it from \(getClaude), then quit Garden and open it again.", author: "Garden", note: true)
-                    setTried(t.number, t.messages + 1)
+                    setUnable(t)
                     agentSay("thread \(t.number): a message waits and no harness was found; a note says so")
                     continue
                 }
-                if runs.count == turnsMax { break }
+                if runs.count + held >= turnsMax { break }
                 // Two agents of Garden's own source would share the screen, the
                 // pointer and the keys.
                 if !t.ref.isEmpty && runs.values.contains(where: { !$0.project }) { continue }
@@ -918,8 +948,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     agentSay(harness.path.map { "the harness is \($0)" } ?? "no harness: \(harness.why)")
     let found = findHarness(path, "codex", codexVariable)
     let codex = found.path.map { Codex(path: $0, state: state) }
-    let codexWhy = codex.map { $0.signedIn ? "" : Codex.signedOut } ?? "Codex is not installed on this Mac"
-    agentSay(codex.map { "Codex is \($0.path)" + (codexWhy.isEmpty ? "" : ": \(codexWhy)") } ?? "no Codex: \(found.why)")
+    agentSay(codex.map { "Codex is \($0.path)" } ?? "no Codex: \(found.why)")
     // A harness that outlived an earlier service does nothing more from here on.
     for name in (try? FileManager.default.contentsOfDirectory(atPath: state)) ?? [] where name.hasSuffix(".turn") {
         Turn.open(state + "/" + name)?.end()
@@ -932,7 +961,7 @@ func agentCommand(_ instance: Instance, throwaway: Bool) -> Never {
     }
     var c = first
     agentSay("serving \(instance.name)")
-    let service = AgentService(instance: instance, connection: c, harness: harness, codex: codex, codexWhy: codexWhy, shellPath: path, state: state)
+    let service = AgentService(instance: instance, connection: c, harness: harness, codex: codex, shellPath: path, state: state)
     var lastPass: UInt64 = 0
     while agentEnding == 0 { // Bound: the instance's life
         do {

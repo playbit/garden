@@ -100,10 +100,14 @@ def codex(where, argv):
     elif argv[:2] == ["debug", "prompt-input"]:
         catalog = json.loads(next(a for a in argv if a.startswith("model_catalog_json=")).partition("=")[2])
         model, = json.loads(Path(catalog).read_text())["models"]
-        assert model["slug"] == "best" and not model["apply_patch_tool_type"] and not model["experimental_supported_tools"], model
+        assert model["slug"] == "best" and not model["apply_patch_tool_type"] and not model["experimental_supported_tools"] and model["supports_search_tool"] is False, model
+        assert ("--enable", "deferred_tool_world_state") in zip(argv, argv[1:]), argv
         tools = ["read_mcp_resource"] + ["exec_command"] * (where / "updated").exists()
+        held = ["message_user: Ask the user questions."] + ["mcp__extra"] * (where / "updated").exists()
         print(json.dumps([{"type": "additional_tools", "tools": [{"type": "namespace", "name": "functions", "tools": [
-            {"type": "custom", "name": "exec", "description": "Runs.\n" + "".join(f"\n### `{t}`\nIt does.\n" for t in tools)}]}]}]))
+            {"type": "custom", "name": "exec", "description": "Runs.\n" + "".join(f"\n### `{t}`\nIt does.\n" for t in tools)}]}]},
+            {"type": "message", "role": "developer", "content": [{"type": "input_text", "text":
+                "<tools>\nDeferred tool namespaces:\n" + "".join(f"- {h}\n" for h in held) + "</tools>"}]}]))
     else:
         stand_in(where, argv)
 
@@ -113,7 +117,7 @@ class Turn:
 
     def __init__(self, where, thread, n):
         self.thread = thread
-        wait(lambda: (where / f"{thread}-{n}.json").exists(), f"turn {n} of thread {thread}", 40)
+        wait(lambda: (where / f"{thread}-{n}.json").exists(), f"turn {n} of thread {thread}", 60)
         about = json.loads((where / f"{thread}-{n}.json").read_text())
         self.argv, self.pid, self.server = about["argv"], about["pid"], about["server"]
         self.file = Path(next(a for a in self.server["args"] if a.startswith("turn=")).removeprefix("turn="))
@@ -606,6 +610,10 @@ def ends(d, t):
 def mixed(d, t):
     """Claude Code and Codex at once, each where the person chose it."""
     use = '"Codex can open and save the files of Morning'
+    t.write("Morning", "hello")
+    morning = t.next("Morning")
+    morning.say("Hello.")
+    morning.end()
     t.write("Morning", "say good morning")
     morning = t.next("Morning")
     assert morning.argv[0] == "-p"
@@ -666,17 +674,19 @@ def mixed(d, t):
         said(2)
         d.shot(trouble)
         t.none("Morning")
+        if trouble == "signed-out":
+            (d.where / "updated").touch()
         (d.where / trouble).unlink()
+    assert "may have: exec_command, mcp__extra" in (BUILD / f"{d.name}.agent.log").read_text()
+    wait(lambda: d("tree").count(f'"Codex cannot answer: {why}.') == 1, "the end of the trouble at the foot", 60)
     assert evening.alive()
     evening.say("Done.")
     evening.end()
     assert "agent Claude: Done" in t.read("Evening"), t.read("Evening")
     print("Codex that was signed out, or had a tool that Garden does not know, was not used, and nobody stepped in", flush=True)
 
-    t.write("Morning", "now then")
-    morning = t.next("Morning")
+    morning = t.next("Morning")  # which gets the message once it can
     assert morning.argv[:2] == ["exec", "resume"] and morning.argv[-2] == "01a2-of-codex", morning.argv
-    said(1)
     morning.event(type="item.started", item={"type": "command_execution", "command": "ls"})
     morning.gone()
     t.noted("Morning", "Codex used something that no conversation about a project has: command_execution")
@@ -703,6 +713,25 @@ def mixed(d, t):
             agent.refused("the person asked another agent to answer here", "thread_file", thread=morning.thread, path="app.g")
         agent.end()
     print("A tool of the provider that the person left is refused, also once the branch is open again", flush=True)
+
+    # The other one gets the message that waits, once the person allows it.
+    (d.where / "signed-out").touch()
+    before = t.read("Morning").count("it is not signed in on this Mac")
+    t.write("Morning", "one more")
+    wait(lambda: t.read("Morning").count("it is not signed in on this Mac") == before + 1, "the note about Codex")
+    d.halt()
+    boot(d)
+    allow(d, "Use Claude Code", ["Morning"], lambda: t.none("Morning"), tab="Conversation")
+    boot(d)
+    def answered():
+        again = t.next("Morning")
+        assert again.argv[0] == "-p" and "--resume" in again.argv, again.argv
+        assert "one more" in json.dumps(again("thread_read"))
+        again.say("Here it is.")
+        again.end()
+        assert "agent Claude: Here it is." in t.read("Morning"), t.read("Morning")
+    allow(d, EDIT, ["Morning"], answered)
+    print("Claude Code answered the message that Codex could not, after the person's two presses", flush=True)
 
 
 PARTS = (pair, stops, ends, mixed)

@@ -631,7 +631,7 @@ def tested(d, agent, thread):
     moves(d, agent, thread)
     agent.end()
     review(d)
-    moved(d, Agent(d), thread)
+    moved(d, Agent(d, thread), thread)
 
 
 def one(part, profile, shots, thread):

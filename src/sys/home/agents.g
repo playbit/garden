@@ -42,7 +42,8 @@ fn maker p std.gateway.Provider -> str = match p {
 }
 
 -- What the person allowed was for the other provider, so both permissions
--- end. They allow this one anew, with its name in the question.
+-- end, and first, as Garden can end between the two. They allow this one
+-- anew, with its name in the question.
 fn choose v int, p std.gateway.Provider = {
   let s = views.all[v].selector
   var left = buffer LIMIT Choice
@@ -53,9 +54,9 @@ fn choose v int, p std.gateway.Provider = {
     if left.len == LIMIT then return
     push left Choice { s.filesystem, s.branch, p }
   }
+  stop v
   chosen = left
   commit chosen
-  stop v
 }
 
 fn find filesystem arr 16 byte, branch int -> int = {
@@ -95,8 +96,8 @@ fn keep out Grant, closed bool = {
   }
   if left.len == granted.len then return
   granted = left
-  commit granted
   tests.prune ()
+  commit granted
 }
 
 fn forget filesystem arr 16 byte = {
@@ -241,7 +242,7 @@ fn offer v int = {
 -- An agent that connects without the service chose its name itself, so
 -- that has a line of its own.
 fn permits v int = {
-  use std.ui
+  use std.ui std.gateway
   if !offered v then return
   let held = allowed v
   let t = views.thread v
@@ -277,6 +278,8 @@ fn permits v int = {
     data.addtext (ref line) "."
     ui.para line look.colors.quiet
   }
+  let full = p == gateway.Claude && chosen.len == LIMIT
+  if state.told && full then ui.para "Codex already answers on 64 branches, which is as many as Home keeps. Choose Claude Code on another one first." look.colors.quiet
   ui.box { row = true, w = ui.FILL, gap = 8 } {
     if held then {
       if look.button 57 "Stop Agents" false then {
@@ -285,8 +288,8 @@ fn permits v int = {
       }
       tests.buttons v
     } else offer v
-    let other = if p == std.gateway.Claude then std.gateway.Codex else std.gateway.Claude
-    if state.told && tests.person 64 (if other == std.gateway.Codex then "Use Codex" else "Use Claude Code") then {
+    let other = if p == gateway.Claude then gateway.Codex else gateway.Claude
+    if state.told && !full && tests.person 64 (if other == gateway.Codex then "Use Codex" else "Use Claude Code") then {
       choose v other
       ui.again ()
     }
