@@ -2,14 +2,19 @@
 -- A task waits to send a record with a handle when another task closes the
 -- Channel and opens a new one, which takes the same place in the runtime. The
 -- message that was refused must still give up its own handle and no other.
+
 type Link = rec n int, next rchan int
 type Ends = rec tx wchan Link, rx rchan Link
+
 fn make -> Ends = {
   let tx, rx = channel Link
   Ends { tx, rx }
 }
+
 global ends Ends = make ()
+
 fn sender r rchan int -> bool = send ends.tx Link { n = 12345, next = r }
+
 fn main = {
   let tx, rx = channel int 1
   let sent = spawn coro sender rx
