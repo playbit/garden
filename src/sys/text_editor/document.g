@@ -91,7 +91,7 @@ fn take version ref Version -> std.fs.Status = {
   fs.Ok
 }
 
--- The most bytes thpos one memread or memwrite copies.
+-- The most bytes that one memread or memwrite copies.
 const PIECE int = 65536
 
 fn copied memory cap Memory, data view byte -> bool = {

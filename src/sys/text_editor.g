@@ -176,13 +176,28 @@ fn clip op int, bytes str, f ref std.ui.Field, t view byte -> bool = {
 -- for every key that a frame can have, each of them a paste.
 const TYPING int = 65536
 
+-- Whether this frame both copies and pastes, so that what it pastes is not
+-- known yet.
+fn recopied -> bool = {
+  var copies = false
+  var pastes = false
+  for i in 0..std.ui.keyn {
+    let key = std.ui.keyevents[i]
+    if key.modifiers == std.scene.MOD_META then {
+      if key.logical == std.ui.edit.KEY_C || key.logical == std.ui.edit.KEY_X then copies = true
+      if key.logical == std.ui.edit.KEY_V then pastes = true
+    }
+  }
+  copies && pastes
+}
+
 fn edit = {
   use std.ui
   if focus then {
     ui.grab ()
     focus = false
   }
-  document.room (document.field.len + TYPING + ui.KEYS * clipboard.len)
+  document.room (if recopied () then document.LIMIT else document.field.len + TYPING + ui.KEYS * clipboard.len)
   let _ = ui.latin.field 1 (ref document.field) document.text { w = ui.FILL, h = ui.FILL, pad = 14, color = PAPER, radius = 6 } INK "Empty file" DIM (ui.latin.medium ()) { op _ bytes =>
     clip op bytes (ref document.field) document.text
   }
@@ -249,7 +264,12 @@ fn edge n int -> int = {
 }
 
 -- The page where the text on offer first differs from the draft.
-fn changed -> int = std.ui.max 0 (std.ui.min (document.apart ()) (document.incoming.len - 1)) / PAGE
+fn changed -> int = {
+  let first = document.apart ()
+  var page = std.ui.max 0 (std.ui.min first (document.incoming.len - 1)) / PAGE
+  if edge (page + 1) <= first && edge (page + 1) < document.incoming.len then page = page + 1
+  page
+}
 
 -- A click queued during Check belongs to the version on screen.
 fn compare = {

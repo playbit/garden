@@ -78,6 +78,17 @@ fn main supplied Start = {
         ui_fields.key (u32 "s"[0]) scene.MOD_META
         ui_fields.present { text_editor.screen () }
         assert text_editor.write && document.dirty () && document.field.len == size + 1 && ui.lost == 0
+        let tail = 200000
+        document.field.anchor = size + 1 - tail
+        document.field.caret = size + 1
+        ui_fields.key (u32 "c"[0]) scene.MOD_META
+        ui_fields.key ui.edit.KEY_RIGHT 0
+        ui_fields.key (u32 "v"[0]) scene.MOD_META
+        ui_fields.present { text_editor.screen () }
+        assert text_editor.clipboard.len == tail && document.field.len == size + 1 + tail
+        ui_fields.key (u32 "z"[0]) scene.MOD_META
+        ui_fields.present { text_editor.screen () }
+        assert document.field.len == size + 1
         ui_fields.key (u32 "a"[0]) scene.MOD_META
         ui_fields.key (u32 "c"[0]) scene.MOD_META
         ui_fields.present { text_editor.screen () }
@@ -90,6 +101,12 @@ fn main supplied Start = {
         assert document.save s == fs.Ok && !document.dirty ()
         let spent = (monotime () - begun) / 1ms
         print "text editor: save through SYNC " document.field.len " bytes " spent " ms\n"
+        var page = document.zeros 600
+        for i in 0..page.len { page[i] = document.text[i] }
+        page[511] = 0xC3
+        page[512] = 0xA9
+        document.put (ref document.incoming) page
+        assert text_editor.edge 1 == 511 && text_editor.changed () == 1
       }
       InvalidText => {
         assert document.refresh s == fs.Invalid
