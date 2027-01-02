@@ -276,6 +276,8 @@ def first(d):
     d.shot("crashed")
     agent("thread_save", thread=thread, path="app.g", text=crash["text"], revision=now["revision"])
     d.see('"Crashed, an earlier save"')
+    # Its window closes meanwhile, which can bring another one into view.
+    page(d, "Evening")
     d.click("Try It")
     d.see('"Running"', 20)
     assert "Crashed" not in d("tree")
