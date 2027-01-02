@@ -73,11 +73,12 @@ fn idle n int = {
 -- Each reader's only holder is a message in the next, and the last reader goes
 -- at the end of this function.
 fn nested = {
-  var inside opt rchan Link = None
+  let tx, rx = channel Link 1
+  try send tx Link { }
   for _ in 0..DEEP {
-    let tx, rx = channel Link 1
-    try send tx Link { next = inside }
-    inside = Some rx
+    let outer, next = channel Link 1
+    try send outer (try recv rx)
+    try send tx Link { next = Some next }
   }
 }
 

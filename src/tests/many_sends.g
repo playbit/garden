@@ -9,11 +9,8 @@
 -- end of another send can wake those.
 
 const SENDERS int = 1000
-
 const FORWARD int = 0
-
 const REVERSE int = 1
-
 const POLL int = 2
 
 fn shared gate rchan int, done wchan int, all rchan int = {
