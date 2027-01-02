@@ -1,10 +1,11 @@
 # 2027-01-01, native G without limits on tasks and Channels, exchange time and memory
 
 A cell built by the native compiler had room for 128 tasks and 152 Channels.
-It now has as many as its memory holds. This measures the [last three of four
+It now has as many as its memory holds. This measures the [four
 changes](../cells_plan.md#four-changes) and [waits for room that take no
-pending send](room-in-the-handle.md) together. Main already had [tables that
-grow](native-record-tables.md), which added 2 ns to an exchange in one cell.
+pending send](room-in-the-handle.md) together, except for the [tables that
+grow](native-record-tables.md). Main already had those, and they added 2 ns to
+an exchange in one cell.
 
 Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB Mac
 pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
