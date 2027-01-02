@@ -44,7 +44,7 @@ static bool     quiet, verbose;
  * woke a send whose closed channel's slot was in use again, and closing a
  * channel ended a send that Bedrock still held. Change this with what programs
  * see. */
-static const uint64_t EXPECTED = 0x313f51aaf183a674;
+static const uint64_t EXPECTED = 0xf11ad64518005bb9;
 static uint64_t*      together; /* the digests so far, shared with the children */
 static uint64_t       digest = 1469598103934665603u;
 static uint32_t       lines;
@@ -174,17 +174,22 @@ static void owe(uint32_t kind, uint64_t endpoint, uint64_t word) {
     owed[owed_last++] = (struct owed){ kind, endpoint, word };
 }
 
-/* The pending slots in use. */
+/* The pending slots in use. A wait for room takes none. */
 static uint32_t slots(void) {
     uint32_t n = 0;
     for (uint32_t i = 1; i <= pipe_count; ++i)
         for (uint32_t k = 0; k < pipes[i].count; ++k)
             n += pipes[i].queue[k].seq != 0;
-    for (uint32_t i = 1; i <= handle_high; ++i)
-        n += handles[i].used && handles[i].room;
     for (uint32_t i = owed_first; i < owed_last; ++i)
-        n += owed[i].word != UINT64_MAX;
+        n += owed[i].kind == SYS_EVENT_TAKEN || owed[i].kind == SYS_EVENT_CLOSED;
     return n;
+}
+
+static bool room_owed(uint64_t h) {
+    for (uint32_t i = owed_first; i < owed_last; ++i)
+        if (owed[i].kind == SYS_EVENT_ROOM && owed[i].endpoint == h)
+            return true;
+    return false;
 }
 
 static void tell_room(uint32_t pipe) {
@@ -261,19 +266,18 @@ static void post_message(struct pipe* p, uint64_t endpoint) {
 static uint32_t run_delivery(struct pipe* polled, uint64_t handle, uint32_t polls) {
     uint32_t got = 0;
     while (cq_head - cq_tail < SYS_CQ_ENTRIES) {
+        if (owed_first == owed_last && cell_wide && slots() < pending_limit) {
+            cell_wide = false;
+            owe(SYS_EVENT_ROOM, 0, 0);
+        }
         if (owed_first < owed_last) {
             struct owed       o = owed[owed_first++];
             struct sys_event* e = post(o.kind, o.endpoint);
-            uint64_t          word = o.word == UINT64_MAX ? 0 : o.word;
             e->size = o.kind == SYS_EVENT_ENDED ? sizeof(struct sys_ended)
                     : o.kind == SYS_EVENT_RETURNED
                         ? 0
                         : 8;
-            memcpy(e->payload, &word, sizeof word);
-            if (cell_wide && slots() < pending_limit) {
-                cell_wide = false;
-                owe(SYS_EVENT_ROOM, 0, UINT64_MAX);
-            }
+            memcpy(e->payload, &o.word, sizeof o.word);
             continue;
         }
         struct pipe* from = NULL;
@@ -311,21 +315,16 @@ static int64_t op_send(
     if (!p->receivers)
         return SYS_E_CLOSED;
     bool room = p->count < p->depth || (!p->count && (p->credit || p->ready));
-    if (!room && (flags & SYS_MSG_NOW || p->count == QUEUE)) {
+    bool full = p->count == QUEUE, limit = slots() >= pending_limit;
+    if (!room && (flags & SYS_MSG_NOW || full || limit)) {
         if (!(flags & SYS_MSG_ROOM))
             return SYS_E_FULL;
-        if (!handles[i].room) {
-            if (slots() < pending_limit)
-                handles[i].room = true;
-            else if (!(flags & SYS_MSG_NOW))
-                return SYS_E_FULL;
-            else
-                cell_wide = true;
-        }
+        if (!(flags & SYS_MSG_NOW) && !full)
+            cell_wide = true;
+        if (!room_owed(h))
+            handles[i].room = true;
         return SYS_E_AGAIN;
     }
-    if (!room && slots() >= pending_limit)
-        return SYS_E_FULL;
     struct message m = { .word = word, .size = size, .tx = tx, .rx = rx };
     if (!room) {
         m.seq = ++sequence;
@@ -421,7 +420,7 @@ static bool step(void) {
         for (uint32_t k = 1; k <= handle_high; ++k)
             if (handles[k].used && handles[k].cell && !handles[k].ended) {
                 handles[k].ended = true;
-                owe(SYS_EVENT_ENDED, SYS_HANDLE(handles[k].generation, k), UINT64_MAX);
+                owe(SYS_EVENT_ENDED, SYS_HANDLE(handles[k].generation, k), 0);
                 break;
             }
     } else if (what == 39) {
@@ -438,7 +437,7 @@ static bool step(void) {
                 back[n++] = loans.item[k];
         }
         if (n)
-            owe(SYS_EVENT_RETURNED, back[below(&outside, n)], UINT64_MAX);
+            owe(SYS_EVENT_RETURNED, back[below(&outside, n)], 0);
     }
     run_delivery(NULL, 0, 0);
     return true;
@@ -452,7 +451,7 @@ static void check_pending(void) {
         for (uint32_t k = 0; k < pipes[i].count; ++k)
             n += pipes[i].queue[k].seq != 0;
     for (uint32_t i = owed_first; i < owed_last; ++i)
-        n += owed[i].kind != SYS_EVENT_ROOM && owed[i].word && owed[i].word != UINT64_MAX;
+        n += owed[i].kind != SYS_EVENT_ROOM && owed[i].word;
     for (uint32_t i = cq_tail; i != cq_head; ++i) {
         const struct sys_event* e = &cq[i % SYS_CQ_ENTRIES];
         uint64_t                word = 0;
@@ -632,9 +631,17 @@ int64_t cell_cap_drop(int64_t h) {
     say("  drop %llx", (unsigned long long)h);
     handles[i].used = false;
     freed[freed_count++] = i;
-    for (uint32_t k = owed_first; k < owed_last; ++k)
-        if (owed[k].kind != SYS_EVENT_ENDED && owed[k].endpoint == (uint64_t)h)
-            owed[k].endpoint = 0;
+    uint32_t kept = owed_first;
+    for (uint32_t k = owed_first; k < owed_last; ++k) { /* its ROOM goes with it */
+        struct owed o = owed[k];
+        if (o.kind != SYS_EVENT_ENDED && o.endpoint == (uint64_t)h) {
+            if (o.kind == SYS_EVENT_ROOM)
+                continue;
+            o.endpoint = 0;
+        }
+        owed[kept++] = o;
+    }
+    owed_last = kept;
     for (uint32_t k = 1; k <= pipe_count; ++k)
         if (pipes[k].pull == (uint64_t)h)
             pipes[k].credit = 0;
