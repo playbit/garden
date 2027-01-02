@@ -154,6 +154,9 @@ python3 run.py --dir r2 --store scratch --memory 2048 --timeout 0 Image compiler
 python3 tools/native-build.py --connect peer.sock --jobs 1 --tree src --out DIR tests.hello.main
 ```
 
+Tests that are compiled and run there, by several checkouts at once, have
+[a command of their own](test-batch.md).
+
 ## One disposable parent
 
 [`parent.py`](../host/firecracker/parent.py) launches a single Graviton EC2

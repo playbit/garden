@@ -599,6 +599,9 @@ own private key outside images, shared blobs and CLI records. A clone
 needs its own approval. Detecting stale volumes requires independent
 trusted state.
 
+One command [compiles and runs a batch of tests](test-batch.md) on workers
+that checkouts with the same toolchain share, on another Mac or a parent.
+
 **Next.** Start with [one change in a local Garden](system.md#d0-one-change-through-garden-alone).
 Share a compatible development instance across branches with a bounded
 budget. Keep project state across idle shutdown. A quiet editor or open

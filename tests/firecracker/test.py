@@ -55,7 +55,7 @@ def build_standin():
     source = Path(__file__).with_name("standin.swift")
     if not out.exists() or out.stat().st_mtime < source.stat().st_mtime:
         out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", source, "-o", out], check=True)
+        subprocess.run(["xcrun", "swiftc", "-O", "-target", "arm64-apple-macosx27.0", "-swift-version", "5", source, "-o", out], check=True)
         subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements",
                         ROOT / "host/macos/Garden.entitlements", out], check=True, stderr=subprocess.DEVNULL)
     return out
