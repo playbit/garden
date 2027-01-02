@@ -55,7 +55,8 @@ compiler in them. An edit of `src/sys/compiler` counts at once, one of Bedrock o
 checkout whose toolchain differs finds no workers there and has to run `up`.
 The worker compares it again. So what is built of those layers is never tested with
 an older one by mistake. Checkouts share workers if they differ only in source that the worker's programs do not
-use, such as tests or `std.scene`.
+use, such as tests or `std.scene`. A syntax error outside `src/tests` leaves the
+toolchain without a name, so nothing runs and `lang` says where it is.
 
 A worker boots when a batch needs it and ends after an hour without one. `down`
 ends the workers, deletes what `up` put there and fails if anything is left. It
