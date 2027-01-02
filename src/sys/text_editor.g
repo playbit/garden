@@ -179,13 +179,14 @@ const TYPING int = 65536
 -- Whether this frame both copies and pastes, so that what it pastes is not
 -- known yet.
 fn recopied -> bool = {
+  use std.ui
   var copies = false
   var pastes = false
-  for i in 0..std.ui.keyn {
-    let key = std.ui.keyevents[i]
+  for i in 0..ui.keyn {
+    let key = ui.keyevents[i]
     if key.modifiers == std.scene.MOD_META then {
-      if key.logical == std.ui.edit.KEY_C || key.logical == std.ui.edit.KEY_X then copies = true
-      if key.logical == std.ui.edit.KEY_V then pastes = true
+      if key.logical == ui.edit.KEY_C || key.logical == ui.edit.KEY_X then copies = true
+      if key.logical == ui.edit.KEY_V then pastes = true
     }
   }
   copies && pastes
