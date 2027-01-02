@@ -3,8 +3,8 @@
 -- start.S) and sections from the G encoder, in link order. Section and
 -- symbol IDs are positive. A failed link publishes no byte count.
 -- l.n names the last occupied slot. ELF section zero uses no slot.
--- The pinned native SDK plus support with loans occupies 1,531
--- section headers and 2,553 ELF symbols before G code and globals. A
+-- The pinned native SDK plus support with loans occupies about
+-- 1,530 section headers and 2,550 ELF symbols before G code and globals. A
 -- function of the runtime takes two to four headers.
 -- The seed's linker links the compiler against a checkout's runtime, so
 -- advance its pin before the runtime needs more.

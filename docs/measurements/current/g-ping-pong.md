@@ -49,3 +49,9 @@ in lists and a heap, and 55.0 ns before, 20 rounds in turn. Beside 80 parked
 receives it reads 63 lines of memory where it read 1,364.
 
 - [Jan 1, waits at their resources](../native-resource-waits.md)
+
+M4 Pro at a load of 4 to 7, twelve alternating pairs: 71.6 ns without limits on
+tasks and Channels and 61.3 ns on main before. It stays at 66 to 67 ns in a
+program with 1,000 waiting tasks or 10,000 idle Channels beside it.
+
+- [Jan 1, no limits on tasks and Channels](../native-capacity.md)

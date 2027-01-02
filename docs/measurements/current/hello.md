@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M4 Pro, [Jan 1, native G without limits on tasks and Channels](../native-capacity.md#against-main).
+Twelve alternating pairs measured 1,237.5 → 1,247 ns synchronous
+and 6 → 6 ns batched, medians.
+
 M4 Pro, [Jan 1, a wait for room in the handle's slot](../room-in-the-handle.md).
 Sixteen alternating pairs on a busy Mac measured 1,206 → 1,204.5 ns synchronous
 and 6 → 6 ns batched, medians.

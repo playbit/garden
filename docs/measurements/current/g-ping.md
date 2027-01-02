@@ -54,3 +54,8 @@ M4 Pro, sixteen alternating pairs on a busy Mac built by the native compiler:
 the handle's slot.
 
 - [Jan 1, waits for room](../room-in-the-handle.md)
+
+M4 Pro at a load of 4 to 7, twelve alternating pairs: 3,124 ns without limits on
+tasks and Channels and on main before.
+
+- [Jan 1, no limits on tasks and Channels](../native-capacity.md)
