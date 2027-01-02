@@ -293,9 +293,10 @@ def apart(d, source, scratch, base):
 PROGRAM = "src/tests/await_numbers.g"
 
 
-def layout(d):
+def layout(d, source):
     """A test of the tree as Git has it names no file. One that is saved in
-    another layout is named where the project has it, until the next save."""
+    another layout is named where the project has it, until an agent asks for
+    the standard one and saves that. The longest file goes the same way."""
     thread = branch(d, "Layout")
     tests.person(d, "Layout", tests.TEST)
     agent = agents.Agent(d)
@@ -308,10 +309,20 @@ def layout(d):
     written = agent("thread_file", thread=thread, path=PROGRAM)["text"]
     agent("thread_edit", thread=thread, path=PROGRAM, old="fn main = {\n", new="fn main = {\n\n")
     assert run() == {"count": 1, "paths": [PROGRAM]}
-    tests.save(agent, thread, PROGRAM, written)
+    assert "edits" in timed("Laid out", lambda: tests.standard(agent, thread, PROGRAM, written))
+    longest = max((source / "src").rglob("*.g"), key=lambda p: p.stat().st_size)
+    path, text = str(longest.relative_to(source)), longest.read_text()
+    assert tests.formatted(source / "src", longest.relative_to(source / "src")) == text
+    odd = re.sub(r"(?m)^(fn .* = \{)$", r"\1\n", text, count=20)
+    assert odd != text
+    tests.save(agent, thread, path, odd)
+    at = agent("thread_tests", thread=thread)["revision"]
+    timed(f"Laid out the {len(text.encode())} bytes of {path}", lambda: agent("thread_layout", thread=thread, path=path, revision=at))
+    assert len(tests.standard(agent, thread, path, text)["edits"]) == 20
+    agent.refused("not below the folder", "thread_layout", thread=thread, path=DOC, revision=agent("thread_tests", thread=thread)["revision"])
     assert run() is None
     agent.end()
-    print("A test named the one file that was not in the standard layout", flush=True)
+    print("A test named the one file that was not in the standard layout, and the agent put it there", flush=True)
 
 
 def reviewed(d, source, scratch):
@@ -359,7 +370,7 @@ def main():
             timed("Installed", lambda: d.install(None))
             base = first(d, source, t)
             apart(d, source, t, base)
-            layout(d)
+            layout(d, source)
             reviewed(d, source, t)
             small(d, t)
             notes(d, t)

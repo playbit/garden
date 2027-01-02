@@ -1,11 +1,12 @@
 -- run: nested drop: ok
--- Dropping a reader drops the readers queued in its channel, one level
--- of the runtime's stack for each. The local array leaves the runtime
+-- Dropping a reader drops the readers queued in its channel. The runtime's
+-- stack must not grow with such a chain. The local array leaves the runtime
 -- little more than what the compiler reserves for it. Below that lies
 -- the stack of the parked coroutine, which must keep its values.
 type Link = rec next opt rchan Link
 
-const DEPTH int = 90
+-- Close to CO_CHANNELS_MAX (lang/co.h), which is what bounds the chain.
+const DEPTH int = 145
 
 fn parked gate rchan int -> int = {
   var xs = arr 512 int

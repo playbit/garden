@@ -1990,7 +1990,8 @@ fn binding_arms tree ref types.Source, t ref types.Table, inferred slice u32, ta
 
 -- A type application can itself look like a call. Only the last
 -- operand of map and decode is evaluated. A block lends the header of
--- the buffer it ends in, unless a field or element is read from it.
+-- the buffer it ends in, unless a field or element is read from it. Await
+-- uses its operand in place, so the option that a try looks into keeps it.
 fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, targets view u32, fields slice u32, writes ref buffer Write, stack ref buffer int, depth ref int, id int, n parse.Node, op int, projected bool, next_arm int, statement_end int -> u32, str = {
   var arg = if n.kind == parse.Construct || n.kind == parse.Multi || n.kind == parse.Await then n.a else n.b
   if n.kind == parse.Call && tree.refs[int tree.nodes[int n.a].token] == 0 && (op == input.MEM_MAP || lex.same (types.spelling tree tree.nodes[int n.a]) "decode") then {
@@ -2013,7 +2014,10 @@ fn discover_args tree ref types.Source, t ref types.Table, inferred slice u32, t
     } else if n.kind == parse.Multi && instance.stack_sequence (instance.outer t inferred[int arg]).kind then {
       if !sequence_source tree t inferred targets writes arg then return 0, "unsupported tuple sequence"
     } else if (op == input.PRINT || op == input.OUT || op == input.SEND_RAW || n.kind == parse.Multi) && (types.operand tree arg).kind == parse.Name && counted (instance.through t inferred[int arg]).kind then push writes Write { arg, SEQUENCE_DATA }
-    if n.kind == parse.Await then push writes Write { arg, BORROW_HANDLE }
+    if n.kind == parse.Await then {
+      push writes Write { arg, BORROW_HANDLE }
+      if tree.nodes[int arg].kind == parse.Prefix && instance.named_part tree arg then push writes Write { tree.nodes[int arg].a, BORROW_HANDLE }
+    }
     if n.kind == parse.Construct && instance.stack_sequence (instance.outer t inferred[int child]).kind then {
       if tree.nodes[int child].kind == parse.Name then push writes Write { child, SEQUENCE_DATA }
       if tree.nodes[int child].kind == parse.Block then {

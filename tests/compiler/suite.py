@@ -27,10 +27,12 @@ EXPORT = hello.BUILD / "export"
 # returns a buffer, as in await_bench and await_results, or any number but an
 # int, as in await_numbers. build_early_results has such a coroutine too.
 # It also refuses the buffers of build_init_values and build_slice_elements
-# and the channels of build_task_message. entry.py runs all but await_bench.
+# and the tasks that build_task_message, mixed_drop and release_order send.
+# entry.py runs all but await_bench.
 SOURCE_ONLY = {"lang.build_early_results", "lang.build_init_values", "lang.build_slice_elements",
                "lang.build_task_message", "src.tests.keep_slices.main", "src.tests.await_bench.main",
-               "src.tests.await_numbers.main", "src.tests.await_results.main"}
+               "src.tests.await_numbers.main", "src.tests.await_results.main",
+               "tasks.mixed_drop", "tasks.release_order"}
 FAULT = "(a fault record)"
 PANIC = "bedrock: cell 0: fault: BRK instruction, with elr inside main"
 WRITE_FAULT = "bedrock: cell 0: fault ..."
@@ -133,7 +135,7 @@ def tasks():
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     # What the compiler reserves for a coroutine's machine stack.
-    for name in ("nested_drop", "stack_sizes"):
+    for name in ("mixed_drop", "nested_drop", "release_order", "stack_sizes"):
         path = Path(f"tests/compiler/{name}.g")
         yield Case("tasks." + name, (path,), markers(path, "run"))
     path = Path("tests/compiler/choices.g")
@@ -471,6 +473,7 @@ def output(log, expected, main_bounds=None, *, control=False):
         "linked argument: ok": (2,),
         "arguments: 42": (2,),
         "peer 1 2": (2, 3),
+        "peer closed true": (6,),
         "begun": (9 if control else 12,),
         "kept: true true 42": (2 if control else 11,),
         "typed_memory: ok": (2,),
@@ -515,7 +518,7 @@ def output(log, expected, main_bounds=None, *, control=False):
     if expected[0] == "selected ends: 19 23":
         child_ends = ("23",)
     if expected[0] == "home_link: met, and known again":
-        link, transport = (5, 13) if control else (26, 182)
+        link, transport = (5, 14) if control else (27, 187)
         starts = (link,) * 8
         nested = {transport: link}
     if expected[0] == "llm_talk: a conversation grew":

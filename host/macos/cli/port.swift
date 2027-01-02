@@ -104,16 +104,25 @@ let repo = URL(fileURLWithPath: bundle).deletingLastPathComponent().deletingLast
 // A Garden.app that host/macos/package.sh made runs by itself (docs/vzrun.md
 // 9): it holds a disk, and there is no repository. Its one instance,
 // garden, is the one a double click starts, and its files are in the
-// profile, where vzrun puts them (host/macos/standalone.swift): ~/.garden,
-// or the directory GARDEN_PROFILE names, which garden boot passes on.
+// profile, where vzrun puts them (host/macos/standalone.swift): the directory
+// GARDEN_PROFILE names, which garden boot passes on, else the one the signed
+// bundle names (host/macos/sign.sh), or ~/.garden.
 let standalone = FileManager.default.fileExists(atPath: bundle + "/Contents/Resources/disk.tar.xz")
 let profile: String? = {
     guard let named = ProcessInfo.processInfo.environment["GARDEN_PROFILE"], !named.isEmpty else { return nil }
     return URL(fileURLWithPath: named).standardizedFileURL.path
 }()
 
+// The profile of this Garden.app when nothing names another. bundle and not
+// Bundle.main, which is not the app when garden was started through a link.
+let ownProfile: String = {
+    let info = NSDictionary(contentsOfFile: bundle + "/Contents/Info.plist")
+    return URL(fileURLWithPath: info?["GardenProfile"] as? String ?? ".garden",
+               relativeTo: URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)).standardizedFileURL.path
+}()
+
 // Where the instances' files are: the repository's _build, or the profile.
-let home = standalone ? URL(fileURLWithPath: profile ?? NSHomeDirectory() + "/.garden").resolvingSymlinksInPath().path : repo + "/_build"
+let home = standalone ? URL(fileURLWithPath: profile ?? ownProfile).resolvingSymlinksInPath().path : repo + "/_build"
 
 // A path as the share sees it, relative to the repository: an absolute path
 // inside the repository loses the prefix, one outside is refused, since the

@@ -61,6 +61,18 @@ fn tested text str, digest arr 32 byte = {
   home.agents.allow v
   assert !tests.allowed v && !asks relay.TEST test
   tests.job = tests.Job { }
+  laid text digest
+}
+
+-- It may also ask for a file in the standard layout, which starts nothing.
+fn laid text str, digest arr 32 byte = {
+  use sys.home.relay std.gateway
+  var form = gateway.format "weather.g" text digest 0
+  assert asks relay.TEST form && !asks relay.RUN form && !asks relay.REVIEW form
+  store form 12 (gateway.SOURCE_FORMAT | gateway.SOURCE_CHUNK)
+  assert asks relay.TEST form && !asks relay.RUN form
+  store form 12 (gateway.SOURCE_FORMAT | gateway.SOURCE_LINK)
+  assert !asks relay.TEST form
 }
 
 -- Source gathers one set of files at a time, so a cell that has sent a

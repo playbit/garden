@@ -25,12 +25,17 @@
  * across its slots (lang.md 4).
  *
  * Two programs need the most channels. The file service's worst case is 78
- * (sys.fs.SESSIONS). Home needs 7 for each of its 6 drawings and its own.
- * With the Appearance page open those are 33 in an offscreen boot and 36
- * with a model. By reading the source the vault and the account make 40,
- * and a model turn with replies in flight up to 45. */
+ * (sys.fs.SESSIONS). Home needs 7 for each of its 6 drawings, 3 for each of
+ * its 8 projects and 48 of its own with the vault, a model, the peer port and
+ * its settings saved, 114 in one boot. A review adds 4 and a run 3, which makes
+ * 121 (docs/measurements/home-channels.md). A test on a hosted worker adds 11, a
+ * model turn 3 and the page of a saved theme 2. By reading the source the
+ * account adds 2, an agents' test 3, a program that starts 2, a check of
+ * closed drawings 3, a trial's preparation 2 and Keep Offline 3. All of it
+ * makes 152, and 146 in a boot that init can make, which has either the account
+ * or the peer port. */
 #define CO_FRAMES_MAX        128u   /* coroutines live at once, main included */
-#define CO_CHANNELS_MAX      96u    /* channels live at once, up to about 87 in Home */
+#define CO_CHANNELS_MAX      152u   /* channels live at once, about 146 in Home */
 #define CO_CHANNEL_BYTES_MAX 65536u /* per arena, ordinary and variable slots */
 #define CO_CHANNEL_VBYTES    1024u  /* bytes per local-only variable-size value */
 
