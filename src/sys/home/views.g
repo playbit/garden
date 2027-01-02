@@ -200,7 +200,7 @@ type Node = rec
 
 -- Rows take memory as they are made and never give it back. The versions
 -- that a project shows at once have room for 16,384 files and folders, so
--- this is four projects that are full.
+-- three projects that are full fit, with one version open of each.
 const NODES int = 65536
 
 -- Folders leave this many rows for the branches and reviews of later.
@@ -215,7 +215,7 @@ const HEADS int = 4096
 
 global heads arr HEADS int
 
-fn headof t Target -> int = (int (u32 t.file % u32 HEADS) + 97 * t.view) % HEADS
+fn headof t Target -> int = (t.file % HEADS + 97 * t.view) % HEADS
 
 fn put n Node -> int = {
   let id = key nodes.len

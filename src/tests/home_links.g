@@ -48,7 +48,8 @@ fn moved v int = {
 }
 
 -- A long folder has its files in the order it gives them, without the one
--- that left it and with the one that came.
+-- that left it and with the two that came. A Garden that joined the project
+-- numbers the files it makes from far up.
 fn changed v int = {
   use sys.home.views sys.home sys.home.files
   let whole = views.top v
@@ -58,6 +59,8 @@ fn changed v int = {
   views.listed true (ref staged)
   staged = buffer files.Entry
   for id in 1001..6001 { push staged files.Entry { view = v, id = id } }
+  let far = int (u64 1 << 40) + 1001
+  push staged files.Entry { view = v, id = far }
   views.reading = whole
   views.listed true (ref staged)
   var row = views.child whole
@@ -66,6 +69,8 @@ fn changed v int = {
     assert (views.node row).entry.id == id && views.place views.Target { v, id } == row
     row = views.after row
   }
+  while !views.inside row { row = views.after row }
+  assert (views.node row).entry.id == far && views.place views.Target { v, far } == row
   assert (views.node (views.place views.Target { v, 1000 })).listing == views.Gone
 }
 

@@ -2791,8 +2791,9 @@ directory from Git keeps those.
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
 A folder opens with any number of files, and the page of a branch shows the
 first 128 entries of its top folder. Home keeps the names of 65,000 files and
-folders that were opened since it started, in all projects together, so four
-projects with all that one has room for. A folder that does not fit says that
+folders that were opened since it started, in all projects together. A file counts
+once for each version that it was seen in, so three projects with all that one has
+room for fit with one version open of each. A folder that does not fit says that
 it could not be read.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
