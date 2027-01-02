@@ -3723,6 +3723,9 @@ static int64_t send_record(
         (void)park(h, SENDING, 0);
         if (!me->retry || me->canceled)
             break;
+        ch = channel_of(h, TX); /* another task can have dropped it since */
+        if (!ch)
+            break;
     }
     if (!select)
         release_fields(src, fields, count);
