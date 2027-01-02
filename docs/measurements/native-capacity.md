@@ -11,7 +11,7 @@ Mac mini with an Apple M4 Pro, 14 logical CPUs, macOS 27.0.1 and 16 KiB Mac
 pages. Otherwise the [usual Garden VM](README.md#november-2026-mac-setups),
 EL0 without nesting, one VM at a time with a disposable store. The change is
 `63f79c6b1` and main is `a4fd196e3`. Commits since then touch the scheduler
-only where a record's send [waits a second time](../../lang/native/coro.c).
+only where a record's send [is refused or waits again](../../lang/native/coro.c).
 
 ## Against main
 
