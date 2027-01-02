@@ -166,12 +166,12 @@ fn listed id int, result int, text str = {
   n.state = data.Filled
 }
 
-fn tree pane ref files.Browser, root int, selected int -> int = {
+fn tree pane ref files.Browser, rows ref buffer int, root int, selected int -> int = {
   var cursor = root
   var sel = selected
   loop {
-    if cursor == pane.place.id then sel = files.outline.len
-    push files.outline cursor
+    if cursor == pane.place.id then sel = rows.len
+    push rows cursor
     if files.expanded pane cursor then {
       read cursor
       if (node cursor).count > 0 then {
@@ -213,17 +213,17 @@ fn sessions = {
   }
 }
 
-fn drafts pane ref files.Browser, selected int -> int = {
+fn drafts pane ref files.Browser, rows ref buffer int, selected int -> int = {
   programs.load ()
   var sel = selected
   for id in branches {
-    if id == pane.place.id then sel = files.outline.len
-    push files.outline id
+    if id == pane.place.id then sel = rows.len
+    push rows id
   }
   sel
 }
 
-fn outline pane ref files.Browser, selected int -> int = {
+fn outline pane ref files.Browser, rows ref buffer int, selected int -> int = {
   heads ()
   var sel = selected
   var old = 0
@@ -231,9 +231,9 @@ fn outline pane ref files.Browser, selected int -> int = {
   for tip in tips {
     if tip.id == 0 then continue
     if tip.id == old then old = 0
-    sel = tree pane tip.id sel
+    sel = tree pane rows tip.id sel
   }
-  if old != 0 && (node old).parent == files.REFS then sel = tree pane old sel
+  if old != 0 && (node old).parent == files.REFS then sel = tree pane rows old sel
   sel
 }
 
@@ -523,8 +523,7 @@ fn returnto space int = {
     data.add128 (ref revision.warning) "Close a browser window to return to this branch."
     return
   }
-  let id = frame.FILES - slot
-  files.windows[slot] = files.Browser { window = id }
+  let id = files.begin slot
   files.showplace (files.bywindow id) { root = root, id = space }
   frame.open id
 }

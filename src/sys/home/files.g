@@ -330,6 +330,7 @@ fn ask pane ref Browser, action Action = {
 -- An exit can arrive during an unrelated request. Keep it on the
 -- original file until a successful Open, without completing that request.
 fn answer result opt Answer = {
+  use std.ui
   let pane = bywindow frame.FILES
   let reply = if let r = result then r else return done None
   if reply.thumbnails then {
@@ -337,14 +338,14 @@ fn answer result opt Answer = {
     if !reply.loaded then return
     pictures.sending = true
     replaceimage = true
-    return std.ui.again ()
+    return ui.again ()
   }
-  if reply.folder then return views.listed (reply.status == std.fs.Ok)
+  if reply.folder then return ui.again ()
   if reply.interrupted.file == 0 then return done (Some reply.status)
   if reply.interrupted.view != views.PERSONAL then {
     let row = views.place reply.interrupted
     if row != 0 then (views.node row).entry.interrupted = true
-    return std.ui.again ()
+    return ui.again ()
   }
   if reply.interrupted.file == trial.file then trial.interrupted ()
   let i = findfile reply.interrupted.file
@@ -356,7 +357,7 @@ fn answer result opt Answer = {
       frame.open frame.FILES
     }
   }
-  std.ui.again ()
+  ui.again ()
 }
 
 -- Show the failure first, but let the person return to the live
@@ -770,7 +771,7 @@ const DATE_TIME int = -25
 const APPEARANCE int = -26
 const ACCOUNT int = -27
 const BUILTINS int = -ACCOUNT
-const TOGGLES int = BUILTINS + sources.LIMIT + views.NODES + 1
+const TOGGLES int = BUILTINS + sources.LIMIT + 1
 
 type Place = rec root int, id int, target running.Target
 
@@ -816,6 +817,15 @@ fn freewindow -> int = {
   -1
 }
 
+-- Gives the window of a free slot. All folders in it are as they are at
+-- first.
+fn begin slot int -> int = {
+  let window = frame.FILES - slot
+  windows[slot] = Browser { window = window }
+  for i in 0..views.nodes.len { views.nodes[i].toggled[slot] = false }
+  window
+}
+
 fn separate pane ref Browser = {
   let i = freewindow ()
   pane.full = i < 0
@@ -825,8 +835,7 @@ fn separate pane ref Browser = {
   }
   let id = pane.place.id
   let root = if folder id then id else parent id
-  let window = frame.FILES - i
-  windows[i] = Browser { window = window }
+  let window = begin i
   appearance.page.forms[i] = appearance.page.Form { }
   let other = ref windows[i]
   showplace other Place { root, id, pane.place.target }
@@ -841,10 +850,6 @@ fn home id int = {
   if primary.editing == Browse then visit primary GARDEN id
   frame.open frame.FILES
 }
-
-const NODES int = LIMIT + BUILTINS + sources.LIMIT + views.NODES + 64
-
-global outline buffer NODES int
 
 fn itemkey id int -> int = if id < -BUILTINS then 5000 - id else if id < 0 then -id else 100 + findfile id
 
@@ -961,8 +966,15 @@ fn folder id int -> bool = {
   id == GARDEN || id == SYSTEMS || id == PERSONAL || id == DRAWINGS || id == DESKTOP || id == DEVICES || id == INSTANCES || id == LOCAL || id == CELLS || id == PROGRAMS || id == SETTINGS
 }
 
-fn expanded pane ref Browser, id int -> bool = folder id && pane.toggled[-id] != (id >= DRAWINGS)
-fn expand pane ref Browser, id int = { if folder id then pane.toggled[-id] = id < DRAWINGS }
+-- The files of a project are so many that each has its flags in its row.
+fn toggled pane ref Browser, id int -> bool = if views.dynamic id then (views.node id).toggled[frame.FILES - pane.window] else pane.toggled[-id]
+
+fn toggle pane ref Browser, id int, on bool = {
+  if views.dynamic id then (views.node id).toggled[frame.FILES - pane.window] = on else pane.toggled[-id] = on
+}
+
+fn expanded pane ref Browser, id int -> bool = folder id && toggled pane id != (id >= DRAWINGS)
+fn expand pane ref Browser, id int = { if folder id then toggle pane id (id < DRAWINGS) }
 
 fn depth id int, root int -> int = {
   var n = id
@@ -1072,18 +1084,19 @@ fn disclose pane ref Browser, id int = {
   if branch.active pane then return
   if !folder id || locked () || pane.editing != Browse then return
   if expanded pane id && depth pane.place.id id > 0 then reveal pane id
-  pane.toggled[-id] = !pane.toggled[-id]
+  toggle pane id (!toggled pane id)
   std.ui.again ()
 }
 
-fn makeoutline pane ref Browser -> int = {
-  trim outline
-  if sources.dynamic pane.place.root then return sources.tree pane pane.place.root 0
-  if views.dynamic pane.place.root then return views.tree pane pane.place.root 0
+-- Puts the rows of a window's outline in an empty buffer. Gives the number
+-- of the chosen one.
+fn makeoutline pane ref Browser, outline ref buffer int -> int = {
+  if sources.dynamic pane.place.root then return sources.tree pane outline pane.place.root 0
+  if views.dynamic pane.place.root then return views.tree pane outline pane.place.root 0
   var selected = 0
   for n in 1..BUILTINS + 1 {
     let id = -n
-    if id == DEVICES then selected = views.outline pane selected
+    if id == DEVICES then selected = views.outline pane outline selected
     if depth id pane.place.root < 0 then continue
     var p = id
     while p != pane.place.root && expanded pane (parent p) { p = parent p }
@@ -1098,9 +1111,9 @@ fn makeoutline pane ref Browser -> int = {
         push outline key
       }
     }
-    if id == REFS && expanded pane id then selected = sources.outline pane selected
-    if id == NEW_CHAT && pane.place.root != NEW_CHAT then selected = work.outline pane selected
-    if id == DRAFTS && expanded pane id then selected = sources.drafts pane selected
+    if id == REFS && expanded pane id then selected = sources.outline pane outline selected
+    if id == NEW_CHAT && pane.place.root != NEW_CHAT then selected = work.outline pane outline selected
+    if id == DRAFTS && expanded pane id then selected = sources.drafts pane outline selected
     if (id == DRAWINGS || id == DESKTOP) && expanded pane id then for r in rows {
       if r.desktop != (id == DESKTOP) then continue
       if r.id == pane.place.id then selected = outline.len
@@ -1115,7 +1128,8 @@ fn keyboard pane ref Browser = {
   let n = ui.keys ()
   for k in 0..n {
     let key = ui.keyevents[k]
-    let i = makeoutline pane
+    var outline = buffer int
+    let i = makeoutline pane (ref outline)
     let id = pane.place.id
     if key.modifiers == std.scene.MOD_META then {
       if key.logical == 119 then frame.close pane.window
@@ -1178,7 +1192,8 @@ fn sidebar pane ref Browser, width int = {
   use std.ui
   ui.box { w = width, h = ui.FILL } {
     navigation pane
-    let selected = makeoutline pane
+    var outline = buffer int
+    let selected = makeoutline pane (ref outline)
     if pane.scrollto then {
       ui.rowto selected
       pane.scrollto = false
@@ -1465,8 +1480,10 @@ fn category pane ref Browser, id int, w int = {
   ui.box { w = ui.FILL, padx = 12, pady = 12 } {
     if id == SYSTEMS then {
       link pane PERSONAL (devices.summary ()) "Local"
-      for i in 0..views.nodes.len {
-        if views.nodes[i].kind == views.Project then link pane (views.key i) "Project" (if projects.late views.nodes[i].view then "Late saves" else "")
+      var p = views.firstproject
+      while p != 0 {
+        link pane p "Project" (if projects.late (views.node p).view then "Late saves" else "")
+        p = (views.node p).next
       }
       projects.waiting ()
       projects.offered pane

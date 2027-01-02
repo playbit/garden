@@ -4,9 +4,9 @@
 type Target = rec id int, inc u64, label buffer 64 byte
 
 global manage bool
-global next int = -files.TOGGLES
+global next int = views.key views.NODES
 
-fn item id int -> bool = id <= -files.TOGGLES
+fn item id int -> bool = id <= views.key views.NODES
 
 -- A truncated list can temporarily omit an inspected cell.
 fn key id int, inc u64 -> int = {
@@ -104,8 +104,7 @@ fn inspect id int = {
     std.ui.again ()
     return
   }
-  let w = frame.FILES - slot
-  files.windows[slot] = files.Browser { window = w }
+  let w = files.begin slot
   files.showplace (files.bywindow w) { root = files.CELLS, id = key }
   frame.open w
 }

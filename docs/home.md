@@ -2635,6 +2635,11 @@ so a commit made from that version would change with the first `gmake`. The
 agent saves the file in the standard layout and tests that version before it
 asks for a review, since a reviewed version stays exactly what was tested.
 
+**D0 target.** Show [the supervisor's verdict](system.md#judging-a-test)
+for this revision in the conversation and review. Keep the reason for an
+incomplete run visible. Truncating diagnostics alone should leave the
+verdict unchanged. The rules above still apply to today's runs.
+
 `garden_thread_layout` tells the agent what that layout is. It takes the
 file and the branch's revision, and answers with edits, each a piece of text
 to replace and what to put there. For `src/tests/a.g` that is one edit,
@@ -2784,10 +2789,12 @@ that anybody has. File modes and the commit are not kept. Whoever made the
 directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
-A folder opens with up to 1,024 files, as many as an import takes, and the page
-of a branch shows the first 128 entries of its top folder. Home keeps the names
-of about 4,000 files and folders that were opened since it started. A folder that does not fit
-says that it could not be read.
+A folder opens with any number of files, and the page of a branch shows the
+first 128 entries of its top folder. Home keeps the names of 65,000 files and
+folders that were opened since it started, in all projects together. A file counts
+once for each version that it was seen in, so three projects with all that one has
+room for fit with one version open of each. A folder that does not fit says that
+it could not be read.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
 file. **Try It** without a program's name checks every program, and the first one

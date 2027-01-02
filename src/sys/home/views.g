@@ -61,9 +61,9 @@ fn admit s Selector, project str, name str, root std.fs.Root -> int = supply s p
 fn supply s Selector, project str, name str, root std.fs.Root, source int -> int = {
   let v = show s project name source
   if v < 0 then return -1
-  let p = node (home v)
-  trim p.entry.name
-  for b in project { push p.entry.name b }
+  var label = buffer 255 byte
+  for b in project { push label b }
+  (node (home v)).entry.name = label
   roots[v] = Some root
   all[v].closed = false
   if data.live then recall ()
@@ -107,20 +107,21 @@ fn add s Selector, project str, name str, source int -> int = {
     v = all.len
     push all View { selector = s, source = source }
     var parent = if source != PERSONAL then top source else 0
-    if parent == 0 then for i in 0..nodes.len {
-      if nodes[i].kind == Project && std.ap.equal (filesystem nodes[i].view) s.filesystem then parent = key i
+    var p = firstproject
+    while parent == 0 && p != 0 {
+      if std.ap.equal (filesystem (node p).view) s.filesystem then parent = p
+      p = (node p).next
     }
     if parent == 0 then {
-      parent = key nodes.len
-      push nodes Node { parent = files.SYSTEMS, kind = Project, view = v, state = data.Filled, listing = Listed }
+      parent = put { parent = files.SYSTEMS, kind = Project, view = v, state = data.Filled, listing = Listed }
       for b in project { push (node parent).entry.name b }
     }
-    push nodes Node { parent = parent, kind = State, view = v, listing = Listed }
-    nodes[nodes.len - 1].entry.id = 1
+    let whole = put { parent = parent, kind = State, view = v, listing = Listed, entry = files.Entry { id = 1 } }
     if !exact v && source == PERSONAL then {
-      push nodes Node { parent = key (nodes.len - 1), kind = Talk, view = v, state = data.Filled, listing = Listed }
-      for b in "Conversation" { push nodes[nodes.len - 1].entry.name b }
+      let t = put { parent = whole, kind = Talk, view = v, state = data.Filled, listing = Listed }
+      for b in "Conversation" { push (node t).entry.name b }
     }
+    relink ()
   }
   trim all[v].name
   data.add (ref all[v].name) name
@@ -181,45 +182,91 @@ type Kind = enum#u32 Project#0 | State#1 | Folder#2 | File#3 | Talk#4
 -- its folder keeps its row for Back. Only listed rows are shown.
 type Listing = enum#u32 Unlisted#0 | Listed#1 | Gone#2
 
+-- child is the first listed row in a folder and next the one after a row in
+-- the same folder (relink). chain is the next row with the same place in
+-- heads. toggled has a flag for each browser window.
 type Node = rec
   parent int,
+  child int,
+  next int,
+  chain int,
   kind Kind,
   view int,
   state data.LoadState,
   listing Listing,
   late bool,
+  toggled arr files.BROWSERS bool,
   entry files.Entry
 
-const NODES int = 4096
+-- Rows take memory as they are made and never give it back. The versions
+-- that a project shows at once have room for 16,384 files and folders, so
+-- three projects that are full fit, with one version open of each.
+const NODES int = 65536
 
 -- Folders leave this many rows for the branches and reviews of later.
 const SPARE int = 64
 
--- The most that a folder of a project can hold here, as in an import.
-const ENTRIES int = 1024
+global nodes buffer Node
+global firstproject int
 
-global nodes buffer NODES Node
+-- The newest row of those whose view and file give the same place. A full
+-- table has 16 rows to a place.
+const HEADS int = 4096
+
+global heads arr HEADS int
+
+fn headof t Target -> int = (t.file % HEADS + 97 * t.view) % HEADS
+
+fn put n Node -> int = {
+  let id = key nodes.len
+  let row = push nodes n
+  if n.kind != Project && n.kind != Talk then {
+    let head = ref heads[headof Target { n.view, n.entry.id }]
+    row.chain = copy head
+    head = id
+  }
+  id
+}
+
+-- Rows are in their folder in the order they were made.
+fn relink = {
+  for i in 0..nodes.len {
+    nodes[i].child = 0
+    nodes[i].next = 0
+  }
+  firstproject = 0
+  for k in 0..nodes.len {
+    let id = key (nodes.len - 1 - k)
+    let n = node id
+    if n.listing != Listed then continue
+    if n.kind == Project then {
+      n.next = firstproject
+      firstproject = id
+    } else {
+      let folder = node n.parent
+      n.next = folder.child
+      folder.child = id
+    }
+  }
+}
 
 -- These rows continue the negative IDs below the Source nodes.
-fn dynamic id int -> bool = id <= key 0 && id > -files.TOGGLES
+fn dynamic id int -> bool = id <= key 0 && id > key NODES
 
 fn index id int -> int = -id - files.BUILTINS - sources.LIMIT - 1
 fn key i int -> int = -files.BUILTINS - sources.LIMIT - 1 - i
 fn node id int -> ref Node = ref nodes[index id]
 
 fn place t Target -> int = {
-  for i in 0..nodes.len {
-    let n = ref nodes[i]
-    if n.kind != Project && n.kind != Talk && n.view == t.view && n.entry.id == t.file then return key i
+  var id = heads[headof t]
+  while id != 0 && ((node id).view != t.view || (node id).entry.id != t.file) {
+    id = (node id).chain
   }
-  0
+  id
 }
 
--- The row of a version itself.
-fn top v int -> int = {
-  for i in 0..nodes.len { if nodes[i].kind == State && nodes[i].view == v then return key i }
-  0
-}
+-- The row of a version itself, which is its first folder.
+fn top v int -> int = place Target { v, 1 }
 
 fn conversation v int -> int = {
   for i in 0..nodes.len { if nodes[i].kind == Talk && nodes[i].view == v then return key i }
@@ -236,8 +283,7 @@ fn visit t Target, name str -> int = {
   var entry = files.Entry { view = t.view, id = t.file }
   for b in name { push entry.name b }
   if name.len == 0 then { for b in look.num "File " t.file { push entry.name b } }
-  push nodes Node { parent = top t.view, kind = File, view = t.view, entry = entry }
-  key (nodes.len - 1)
+  put { parent = top t.view, kind = File, view = t.view, entry = entry }
 }
 
 fn title id int -> str = {
@@ -291,8 +337,6 @@ fn symbol id int, open bool -> std.ui.icons.Icon = {
 -- stays on screen until the next one has every entry.
 global reading int
 
-global staged buffer ENTRIES files.Entry
-
 fn want id int = {
   let n = node id
   if reading != 0 || n.state != data.Unasked || !granted n.view then return
@@ -318,7 +362,7 @@ fn refresh id int = {
 -- This folder's place is unknown then, until the version is read.
 -- A listing too long for the table changes nothing, so the last complete
 -- one stays.
-fn listed ok bool = {
+fn listed ok bool, staged ref buffer files.Entry = {
   let id = reading
   let n = node id
   let view = n.view
@@ -328,20 +372,20 @@ fn listed ok bool = {
   std.ui.again ()
   if !ok then return
   var fresh = 0
-  for item in staged { if place Target { view, item.id } == 0 then fresh = fresh + 1 }
+  for i in 0..staged.len { if place Target { view, staged[i].id } == 0 then fresh = fresh + 1 }
   if fresh > 0 && nodes.len + fresh > NODES - SPARE then {
     n.state = data.Refused
     return
   }
-  for i in 0..nodes.len {
-    if nodes[i].parent == id && inside (key i) && nodes[i].listing == Listed then nodes[i].listing = Gone
+  var old = n.child
+  while old != 0 {
+    if inside old then (node old).listing = Gone
+    old = (node old).next
   }
-  for item in staged {
+  for i in 0..staged.len {
+    let item = staged[i]
     var where = place Target { view, item.id }
-    if where == 0 then {
-      where = key nodes.len
-      push nodes Node { view = view, kind = (if item.folder then Folder else File) }
-    }
+    if where == 0 then where = put { view = view, kind = (if item.folder then Folder else File), entry = item }
     let row = node where
     var up = id
     while up != 0 && up != where { up = if dynamic up then (node up).parent else 0 }
@@ -357,6 +401,7 @@ fn listed ok bool = {
     row.entry = item
     row.entry.interrupted = interrupted
   }
+  relink ()
 }
 
 -- Every request takes its own session, so ending a view's grant leaves
@@ -370,12 +415,17 @@ fn enter v int -> std.fs.Status, opt std.fs.Root, opt std.fs.Session = {
   std.fs.Missing, None, None
 }
 
-fn readfolder -> std.fs.Status = {
+-- The file worker's entries become rows at once, and their memory goes.
+fn readfolder = {
+  var staged = buffer files.Entry
+  let ok = collect (ref staged) == std.fs.Ok
+  listed ok (ref staged)
+}
+
+fn collect staged ref buffer files.Entry -> std.fs.Status = {
   use std.fs
-  let n = node reading
-  let folder = n.entry.id
-  let view = n.view
-  trim staged
+  let folder = (node reading).entry.id
+  let view = (node reading).view
   let status, _, access = enter view
   if status != fs.Ok then return status
   var s = try access
@@ -387,7 +437,7 @@ fn readfolder -> std.fs.Status = {
     var row = fs.next (ref s) it.file
     if row.status == fs.End then return fs.Ok
     if row.status != fs.Ok then return row.status
-    if staged.len == ENTRIES then return fs.Full
+    if staged.len == NODES then return fs.Full
     let checked, e = drawings.describe (ref s) (ref row) view (if row.info.alias then true else false)
     if checked != fs.Ok then return checked
     push staged e
@@ -484,44 +534,49 @@ fn opens id int -> bool = {
 
 -- ---- The outline ----
 
+fn child id int -> int = shown (node id).child
+fn after id int -> int = shown (node id).next
+
 -- Nobody can begin a conversation on a closed branch.
-fn child id int, first int -> int = {
-  for i in first..nodes.len {
-    let v = nodes[i].view
-    if nodes[i].kind == Talk && all[v].closed && spoken v == 0 then continue
-    if nodes[i].parent == id && nodes[i].listing == Listed then return key i
+fn shown id int -> int = {
+  var row = id
+  while row != 0 && (node row).kind == Talk && all[(node row).view].closed && spoken (node row).view == 0 {
+    row = (node row).next
   }
-  0
+  row
 }
 
 -- Depth-first without recursion: descend, else go to the next sibling of
 -- the closest row that has one.
-fn tree pane ref files.Browser, start int, selected int -> int = {
+fn tree pane ref files.Browser, rows ref buffer int, start int, selected int -> int = {
   var chosen = selected
   var id = start
   loop {
-    if files.outline.len == files.NODES then return chosen
-    if id == pane.place.id then chosen = files.outline.len
-    push files.outline id
+    if id == pane.place.id then chosen = rows.len
+    push rows id
     var next = 0
     if files.expanded pane id then {
       if (node id).state == data.Unasked then want id
-      next = child id 0
+      next = child id
     }
     while next == 0 {
       if id == start then return chosen
-      next = child (node id).parent (index id + 1)
+      next = after id
       if next == 0 then id = (node id).parent
     }
     id = next
   }
 }
 
-fn outline pane ref files.Browser, selected int -> int = {
+fn outline pane ref files.Browser, rows ref buffer int, selected int -> int = {
   var chosen = selected
   if files.depth files.SYSTEMS pane.place.root < 0 || !files.expanded pane files.SYSTEMS then return chosen
   if pane.place.root == files.GARDEN && !files.expanded pane files.GARDEN then return chosen
-  for i in 0..nodes.len { if nodes[i].kind == Project then chosen = tree pane (key i) chosen }
+  var id = firstproject
+  while id != 0 {
+    chosen = tree pane rows id chosen
+    id = (node id).next
+  }
   chosen
 }
 
@@ -570,7 +625,8 @@ fn path t Target -> buffer 255 byte = {
 fn caption t Target -> buffer 64 byte = {
   let version = all[t.view].name
   let row = place t
-  let name = if row != 0 then (node row).entry.name else buffer 255 byte
+  var name = buffer 255 byte
+  if row != 0 then name = (node row).entry.name
   let ending = look.fit version (look.max 28 (56 - name.len))
   var label = buffer 64 byte
   data.add (ref label) name[0..look.fit name (64 - 8 - ending)]
@@ -650,20 +706,20 @@ fn view pane ref files.Browser, w int = {
     if n.kind == State && granted n.view then apart.standing pane n.view
     if n.kind == State && all[n.view].source != PERSONAL then review.page pane n.view (w - 24)
     var found = 0
-    var row = child id 0
+    var row = child id
     while row != 0 {
       if n.kind == Project || inside row then found = found + 1
-      row = child id (index row + 1)
+      row = after row
     }
     if found > 0 && n.state == data.Refused && !closed then ui.box { pad = 8 } {
       ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
-    row = child id 0
+    row = child id
     var shown = 0
     while row != 0 && shown < FEW {
       files.link pane row (note row) ""
       if inside row then shown = shown + 1
-      row = child id (index row + 1)
+      row = after row
     }
     if row != 0 then ui.box { pad = 8 } {
       ui.para "There is more here. The list on the left of a wide window has all of it." look.colors.quiet
@@ -677,18 +733,16 @@ fn view pane ref files.Browser, w int = {
 -- A page with more than its files is drawn whole, so it has this many of them.
 const FEW int = 128
 
-global entries buffer NODES int
-
-fn long id int -> bool = dynamic id && (node id).kind == Folder && child id 0 != 0
+fn long id int -> bool = dynamic id && (node id).kind == Folder && child id != 0
 
 -- A folder can hold many files, and only those in view are drawn.
 fn contents pane ref files.Browser, id int = {
   use std.ui
-  trim entries
-  var row = child id 0
+  var entries = buffer int
+  var row = child id
   while row != 0 {
     push entries row
-    row = child id (index row + 1)
+    row = after row
   }
   if (node id).state == data.Refused then ui.box { padx = 20, pady = 8 } {
     ui.text "Could not read this folder again. These are the files it had." look.colors.quiet

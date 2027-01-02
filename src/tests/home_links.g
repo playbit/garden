@@ -22,13 +22,13 @@ fn around start str, end str = {
 -- must still lead up to the project, or finding a file never ends. A path
 -- is known when every folder on the way is.
 fn folder v int, parent int, id int = {
-  use sys.home.views
-  views.reading = parent
-  trim views.staged
-  var row = sys.home.files.Entry { view = v, id = id, folder = true }
+  use sys.home
+  home.views.reading = parent
+  var staged = buffer home.files.Entry
+  var row = home.files.Entry { view = v, id = id, folder = true }
   for b in if id == 200 then "in" else "out" { push row.name b }
-  push views.staged row
-  views.listed true
+  push staged row
+  home.views.listed true (ref staged)
 }
 
 fn moved v int = {
@@ -43,20 +43,47 @@ fn moved v int = {
   assert (views.node inner).listing == views.Unlisted && (views.node whole).state == data.Unasked
   assert data.same (views.path views.Target { v, 200 }) ""
   folder v whole 201
-  assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner 0 == outer
+  assert (views.node inner).listing == views.Listed && (views.node inner).parent == whole && views.child inner == outer
   assert data.same (views.path views.Target { v, 200 }) "out/in" && data.same (views.path views.Target { v, 201 }) "out"
+}
+
+-- A long folder has its files in the order it gives them, without the one
+-- that left it and with the two that came. A Garden that joined the project
+-- numbers the files it makes from far up.
+fn changed v int = {
+  use sys.home.views sys.home sys.home.files
+  let whole = views.top v
+  var staged = buffer files.Entry
+  for id in 1000..6000 { push staged files.Entry { view = v, id = id } }
+  views.reading = whole
+  views.listed true (ref staged)
+  staged = buffer files.Entry
+  for id in 1001..6001 { push staged files.Entry { view = v, id = id } }
+  let far = int (u64 1 << 40) + 1001
+  push staged files.Entry { view = v, id = far }
+  views.reading = whole
+  views.listed true (ref staged)
+  var row = views.child whole
+  for id in 1001..6001 {
+    while !views.inside row { row = views.after row }
+    assert (views.node row).entry.id == id && views.place views.Target { v, id } == row
+    row = views.after row
+  }
+  while !views.inside row { row = views.after row }
+  assert (views.node row).entry.id == far && views.place views.Target { v, far } == row
+  assert (views.node (views.place views.Target { v, 1000 })).listing == views.Gone
 }
 
 -- A listing with more new files than the table has room for leaves the
 -- last complete one as it was.
 fn crowded v int = {
-  use sys.home.views sys.home
+  use sys.home.views sys.home sys.home.files
   let whole = views.top v
   views.reading = whole
-  trim views.staged
-  push views.staged home.files.Entry { view = v, id = 300 }
-  push views.staged home.files.Entry { view = v, id = 301 }
-  views.listed true
+  var staged = buffer files.Entry
+  push staged files.Entry { view = v, id = 300 }
+  push staged files.Entry { view = v, id = 301 }
+  views.listed true (ref staged)
   let first = views.place views.Target { v, 300 }
   let second = views.place views.Target { v, 301 }
   assert first != 0 && second != 0 && (views.node whole).state == home.data.Filled
@@ -64,9 +91,9 @@ fn crowded v int = {
     push views.nodes views.Node { view = v, kind = views.File, listing = views.Gone }
   }
   views.reading = whole
-  trim views.staged
-  for id in 298..302 { push views.staged home.files.Entry { view = v, id = id } }
-  views.listed true
+  staged = buffer files.Entry
+  for id in 298..302 { push staged files.Entry { view = v, id = id } }
+  views.listed true (ref staged)
   assert (views.node whole).state == home.data.Refused
   assert (views.node first).listing == views.Listed && (views.node second).listing == views.Listed
   assert views.place views.Target { v, 298 } == 0
@@ -149,6 +176,7 @@ fn main = {
   around "garden:1/revision/11111111111111111111111111111111/100" end
   around whole "/"
   around whole "1"
+  changed main
   crowded main
   print "home_links: ok\n"
 }
