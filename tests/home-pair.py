@@ -202,7 +202,9 @@ def boot(d, *extra):
 
 def allow(d, label, names, then=lambda: None, tab=None):
     """Press label on each branch's page, or on a tab of it, as a person, all in
-    one start: a script that Bedrock replays from its start is a person's."""
+    one start: a script that Bedrock replays from its start is a person's.
+    With a tab then waits for what the press does, as label is also gone while
+    the branch's page shows."""
     places = []
     for name in names:
         tests.page(d, name)
@@ -210,7 +212,7 @@ def allow(d, label, names, then=lambda: None, tab=None):
         if tab:
             places.append(d.place(d("tree"), tab))
             d.click(tab)
-            d.see(f'"{label}"')
+        d.see(f'"{label}"')
         places.append(d.place(d("tree"), label))
     d.halt()
     script = BUILD / (d.name + ".input")
@@ -225,7 +227,7 @@ def allow(d, label, names, then=lambda: None, tab=None):
         assert time.monotonic() - began < tests.PRESS / 1000, f"Home took {time.monotonic() - began:.0f} s to be ready for the person"
         if tab:
             d.click(tab)
-            d.see(f'"{label}"')
+        d.see(f'"{label}"')
         at = d.place(d("tree"), label)
         assert at == places[-1], f"{label} is at {at} and not where the person will press, {places}"
         for name in names:
@@ -721,7 +723,10 @@ def mixed(d, t):
     wait(lambda: t.read("Morning").count("it is not signed in on this Mac") == before + 1, "the note about Codex")
     d.halt()
     boot(d)
-    allow(d, "Use Claude Code", ["Morning"], lambda: t.none("Morning"), tab="Conversation")
+    def back():
+        d.see('"No agent has answered this. Claude Code cannot open this branch')
+        t.none("Morning")
+    allow(d, "Use Claude Code", ["Morning"], back, tab="Conversation")
     boot(d)
     def answered():
         again = t.next("Morning")
