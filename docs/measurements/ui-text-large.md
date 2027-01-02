@@ -43,17 +43,26 @@ program with a field, whatever its text.
 
 ## At the end, and after a long edit
 
-`tests.ui_edit.main` once, 3,000,000 bytes in 37,500 paragraphs, where a full
-layout took 3.1 s.
+`tests.ui_edit.main` once, 3,000,000 bytes in lines of up to 61 bytes, where a full
+layout took 2.3 s.
 
 | | Time |
 |---|---:|
-| The end in view while most rows are estimates, two frames | 12 ms |
-| Undo of a Delete of all of it | 12 ms |
+| The end in view while most rows are estimates, two frames | 13 ms |
+| Undo of a Delete of all of it | 14 ms |
 
-Their rows follow in the next frames, 735 for all of the text. A text that
-reaches the limit of rows is laid out whole in one frame, and again at every
-edit. That takes lines of under four bytes on average.
+Their rows follow in the next frames, 734 for all of the text and the slowest
+of them 9 ms. A text that reaches the limit of rows is laid out whole in one
+frame, and again at every edit. That takes rows of under four bytes on average.
+
+Each of those frames goes through all rows once, whatever the lines. A probe that
+is not kept timed 25 of them in 4 MiB of lines of random lengths. Moving the later
+rows for each paragraph instead, as the field did at 64 KiB, took:
+
+| Lines | Width | Paragraphs | Once for each paragraph | One pass |
+|---|---:|---:|---:|---:|
+| Under 80 bytes | 150 | 103,561 | 221 ms | 14 ms |
+| Under 30 bytes | 100 | 270,339 | 1,104 ms | 24 ms |
 
 ## A file in the text editor
 

@@ -275,16 +275,17 @@ const PIECE int = 65536
 
 const SEAM int = 64
 
--- The rows of s, paragraphs of the field's text, into fresh, their places
--- from the start of s: how many, -1 when a field has room for no more.
-fn wrapped s str -> int = {
+-- The rows of s, paragraphs of the field's text, into fresh from its row off,
+-- their places from the start of s: how many, -1 when a field has room for no
+-- more.
+fn wrapped s str, off int -> int = {
   var count = 0
   var a = 0
   while true {
     let b, after = std.text.line_break.paragraph s a
     if ed.flags & MULTI == 0 || ed.room <= 0 || b == a then {
       if count == ROWS then return -1
-      lay count Row { u32 a, u32 b, false }
+      lay (off + count) Row { u32 a, u32 b, false }
       count = count + 1
     } else {
       var base = a
@@ -299,7 +300,7 @@ fn wrapped s str -> int = {
           start = base + r.glyphs[first].cluster
           if next + SEAM > r.glyphs.len && to < b && first > 0 then break
           if count == ROWS then return -1
-          lay count Row { u32 start, u32 (if end >= r.glyphs.len then to else base + r.glyphs[end].cluster), false }
+          lay (off + count) Row { u32 start, u32 (if end >= r.glyphs.len then to else base + r.glyphs[end].cluster), false }
           count = count + 1
           start = to
           first = next
@@ -392,7 +393,7 @@ fn rowof i int, before bool -> int = {
 -- row shows of it.
 fn wraps t view byte = {
   let f = ref ed
-  var n = wrapped t[0..f.len]
+  var n = wrapped t[0..f.len] 0
   let whole = n >= 0
   if !whole then n = ROWS
   f.rows = 0
@@ -505,7 +506,7 @@ fn measure t view byte, r int, anchor int -> int = {
   var last = r + 1
   while last < ed.rows && (rowat last).start == row.start { last = last + 1 }
   let n = int (row.end - row.start)
-  let count = wrapped t[int row.start..int row.end]
+  let count = wrapped t[int row.start..int row.end] 0
   let change = count - (last - first)
   let cache = ref laid[ed.slot]
   if count < 0 || ed.rows + change >= ROWS then {
@@ -537,30 +538,41 @@ fn measure t view byte, r int, anchor int -> int = {
   0
 }
 
--- Update the estimated rows in a single pass over the paragraph index.
--- Keep the same row within the paragraph at the top of the view.
-fn estimates t view byte, anchor int -> int = {
+-- Wrap the pending paragraphs of rows lo..hi and estimate the others again, in
+-- one pass over all rows, since a long text has too many to move for each
+-- paragraph. Keep the same row within the paragraph at the top of the view.
+fn estimates t view byte, anchor int, lo int, hi int -> int = {
   let cache = ref laid[ed.slot]
-  if cache.measuredbytes == 0 || cache.pending == 0 then return anchor
+  if cache.pending == 0 then return anchor
   var i = 0
   var out = 0
   var top = anchor
   while i < ed.rows {
     let row = rowat i
+    let bytes = int (row.end - row.start)
+    let near = row.pending && i >= lo && i < hi
     var end = i + 1
     var count = 1
     if row.pending then {
       while end < ed.rows && (rowat end).start == row.start { end = end + 1 }
-      count = most 1 ((int (row.end - row.start) * cache.measuredrows + cache.measuredbytes - 1) / cache.measuredbytes)
+      if near then count = wrapped t[int row.start..int row.end] out else if cache.measuredbytes == 0 then count = end - i else count = most 1 ((bytes * cache.measuredrows + cache.measuredbytes - 1) / cache.measuredbytes)
     }
-    if out + count >= ROWS then {
+    if count < 0 || out + count >= ROWS then {
       let place = placeof anchor
       cache.pending = 0
       wraps t
       return placed t place
     }
     if i <= anchor && anchor < end then top = out + least (count - 1) (anchor - i)
-    for j in 0..count { lay (out + j) row }
+    if near then {
+      for j in 0..count {
+        let made = tables[used + out + j]
+        tables[used + out + j] = Row { row.start + made.start, row.start + made.end, false }
+      }
+      cache.pending = cache.pending - 1
+      cache.measuredbytes = cache.measuredbytes + bytes
+      cache.measuredrows = cache.measuredrows + count
+    } else for j in 0..count { lay (out + j) row }
     out = out + count
     i = end
   }
@@ -568,6 +580,27 @@ fn estimates t view byte, anchor int -> int = {
   for j in 0..out { tables[table + j] = tables[base + j] }
   ed.rows = out
   top
+}
+
+-- The rows around the view whose pending paragraphs the frame's budget can
+-- wrap, the nearest first.
+fn slice top int, visible int -> int, int = {
+  var left = top - OVERSCAN - 1
+  var right = top + visible + OVERSCAN
+  loop {
+    while left >= 0 && !(rowat left).pending { left = left - 1 }
+    while right < ed.rows && !(rowat right).pending { right = right + 1 }
+    if framebudget <= 0 || left < 0 && right >= ed.rows then break
+    let above = left >= 0 && (right >= ed.rows || top - left <= right - top - visible)
+    let row = rowat (if above then left else right)
+    let bytes = int (row.end - row.start) + 1
+    if bytes > framebudget && framebudget < SLICE then break
+    framebudget = framebudget - bytes
+    if above then {
+      while left >= 0 && (rowat left).start == row.start { left = left - 1 }
+    } else while right < ed.rows && (rowat right).start == row.start { right = right + 1 }
+  }
+  left + 1, right
 }
 
 -- Layout the viewport (including the list's overscan), then spend the
@@ -605,27 +638,9 @@ fn viewport t view byte, off int, high int -> int = {
     fraction = end % LINE
   }
   if cache.started != frameid then {
-    var left = top - OVERSCAN - 1
-    var right = top + visible + OVERSCAN
-    while framebudget > 0 && cache.pending > 0 {
-      while left >= 0 && !(rowat left).pending { left = left - 1 }
-      while right < ed.rows && !(rowat right).pending { right = right + 1 }
-      if left < 0 && right >= ed.rows then break
-      let atleft = left >= 0 && (right >= ed.rows || top - left <= right - top - visible)
-      let r = if atleft then left else right
-      let row = rowat r
-      let bytes = int (row.end - row.start) + 1
-      if bytes > framebudget && framebudget < SLICE then break
-      framebudget = framebudget - bytes
-      let delta = measure t r top
-      top = top + delta
-      if atleft then {
-        left = top - OVERSCAN - 1
-        right = top + visible + OVERSCAN
-      }
-    }
-  }
-  top = estimates t top
+    let lo, hi = slice top visible
+    top = estimates t top lo hi
+  } else top = estimates t top 0 0
   if cache.pending > 0 then morelayout = true
   top * LINE + fraction
 }
@@ -652,8 +667,8 @@ fn headready t view byte = { let _ = resolve t (headrow ()) }
 -- anew, and all of the text when its rows are as many as a field has,
 -- or would be: the last row then holds the rest (wraps). A field of one
 -- line has one row, all of its text, a line feed its program wrote
--- into it too. Paragraphs of more than a PIECE together are only found here and
--- wrapped as viewport needs them. What a shorter text leaves after its end is
+-- into it too. Two paragraphs or more of over a PIECE together are only found here
+-- and wrapped as viewport needs them. What a shorter text leaves after its end is
 -- erased.
 -- An edit can join an existing CR to an LF brought beside it. Include
 -- both sides of that join when replacing the affected paragraph rows.
@@ -693,8 +708,9 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
     return true
   }
   let cache = ref laid[f.slot]
-  let later = f.slot < KEPT && f.room > 0 && n > PIECE
-  let count = if full then -1 else if later then indexed t[p0..p0 + n] else wrapped t[p0..p0 + n]
+  let whole, _ = std.text.line_break.paragraph t[p0..p0 + n] 0
+  let later = f.slot < KEPT && f.room > 0 && n > PIECE && whole < n
+  let count = if full then -1 else if later then indexed t[p0..p0 + n] else wrapped t[p0..p0 + n] 0
   if count < 0 || r0 + count + kept >= ROWS then {
     cache.pending = 0
     wraps t

@@ -1182,10 +1182,6 @@ fn slices = {
   print "ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the view at the end had the exact last row\n"
 }
 
--- A text of a few MiB, far past what a short one reserves. Its rows tile it and
--- agree with a full layout, a second field's rows stay its own while the table
--- moves, a letter at either end costs little, and one undo brings back all.
--- A paragraph longer than a piece has no short row where two pieces meet.
 -- Frames until no row is an estimate, and the slowest of them in us.
 fn settled t view byte -> int, int = {
   use std.ui.edit
@@ -1204,11 +1200,18 @@ fn settled t view byte -> int, int = {
   frames, worst
 }
 
+-- Byte i of a text of uneven lines.
+fn sample i int -> byte = if i % 97 == 96 || i % 61 == 60 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7)
+
+-- A text of a few MiB, far past what a short one reserves. Its rows tile it and
+-- agree with a full layout, a second field's rows stay its own while the table
+-- moves, a letter at either end costs little, and one undo brings back all.
+-- A paragraph longer than a piece has no short row where two pieces meet.
 fn large = {
   use std.ui.edit std.ui
   var bytes = buffer byte
   for i in 0..3000000 {
-    push bytes (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7))
+    push bytes (sample i)
   }
   let size = bytes.len
   for _ in 0..4096 { push bytes 0 }
@@ -1263,7 +1266,7 @@ fn large = {
   let _, _ = settled bytes
   assert edit.ed.rows == made.len
   for i in 0..size {
-    assert bytes[i] == (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7))
+    assert bytes[i] == sample i
   }
   edit.unbind (ref f)
   edit.bind (ref note) page coord
@@ -1284,6 +1287,20 @@ fn large = {
   }
   let _, whole = row (edit.ed.rows - 1)
   assert whole == 200000
+  edit.unbind (ref f)
+  for i in 0..200 { bytes[70000 + i] = if i % 4 == 0 then 10 else 97 }
+  for i in 0..70000 { bytes[i] = if i % 8 == 7 then 32 else 97 }
+  f.len = 70200
+  f.caret = 35000
+  f.anchor = 35000
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  let _, _ = settled bytes
+  edit.ed.scrolly = (edit.headrow () - 16) * edit.LINE
+  let scrolled = edit.ed.scrolly
+  assert edit.key bytes edit.KEY_A 0 "a" 0 == edit.CHANGED
+  edit.headready bytes
+  assert edit.ed.scrolly == scrolled
   edit.unbind (ref f)
   let sign = "👍🏽"
   let count = (edit.PIECE + 9000) / sign.len
