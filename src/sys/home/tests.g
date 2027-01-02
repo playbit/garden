@@ -369,7 +369,7 @@ fn keep r Result = {
   if results.len < KEPT then push results r else {
     var oldest = -1
     for i in 0..KEPT {
-      if !asked (ref results[i]) && !live (ref results[i]) && results[i].number != job.number && (oldest < 0 || results[i].number < results[oldest].number) then oldest = i
+      if !asked (ref results[i]) && !live (ref results[i]) && (oldest < 0 || results[i].number < results[oldest].number) then oldest = i
     }
     results[oldest] = r
   }

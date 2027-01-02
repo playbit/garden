@@ -1991,8 +1991,9 @@ the root that was built. **Passed** means an exit with 0 and just that
 output, without Bedrock's own lines. An exit with 0 after other output reads
 **Printed something else**. It reads **Ended with code 0** when the source
 has no such lines, or when not all of the output is known. The service keeps
-the last 8 KiB that a program wrote and can lose it, and the result then says
-so and does not call it empty. Home compares all of it and shows the last 2 KiB. Another account sees neither the job nor its worker,
+the last 32 pieces that a program wrote, 8 KiB at most, and can lose them. The
+result then says so and does not call it empty. Home compares all that was
+kept and shows the last 2 KiB. Another account sees neither the job nor its worker,
 and the first one picks its job up again when it signs in.
 
 **From your projects** lists tests that ran on this computer, each with its
