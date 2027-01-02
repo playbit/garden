@@ -1,5 +1,5 @@
 -- run: cell_wait: ok
--- One deliberate fault after startup.
+-- Seven nonzero exits and one deliberate fault. Only one watcher takes 23.
 
 fn delayed gate rchan int = exit (try recv gate)
 fn finish held wchan int = exit 37
@@ -63,7 +63,9 @@ fn borrowers = {
   yield ()
   try send open 23
   let x, y = await a, b
-  assert try x + try y == 23
+  let first = try x
+  let second = try y
+  assert first == 23 && second == 0 || first == 0 && second == 23
   let _, held = channel int
   shared.worker = spawn cell delayed held
   let c = spawn coro watching

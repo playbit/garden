@@ -17,8 +17,8 @@ fn main = {
   let jobs, work = channel int
   let done, results = channel int 16
   let _, hold = channel int
-  let _ = try spawn cell worker (clone work) (clone done)
-  let _ = try spawn cell worker work (clone done)
+  let first = try spawn cell worker (clone work) (clone done)
+  let second = try spawn cell worker work (clone done)
   let idle = try spawn cell waiter hold done
   for i in 1..4 { try send jobs i }
   var sum = 0
@@ -26,6 +26,12 @@ fn main = {
   print "actors: 3 results, sum " sum "\n"
   assert sum == 60
   drop jobs
+  assert try await first == 0
+  assert try await second == 0
+  select {
+    await idle _ => panic "actors: the waiter ended before its handle was dropped"
+    default => { }
+  }
   drop idle
   for _ in results { panic "actors: a result nobody sent\n" }
   print "actors: the workers ended\n"

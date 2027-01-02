@@ -2,24 +2,27 @@
 -- (docs/llm_plan.md, section 6). Another cell runs the llm cell's own
 -- code for conversations and their queue. In the engine's place it plays
 -- what a conversation's last message says (play), and answers with the
--- whole conversation otherwise. Its last part waits out the 30 s that the
--- engine gives a program to take a Piece.
+-- whole conversation otherwise. Only the stalled reader gets a short deadline.
 --   ./run.sh _build/tests/llm_talk.g.bin
 -- run: llm_talk: a conversation grew
 -- run: llm_talk: refusals say why
 -- run: llm_talk: dropped conversations gave their places back
--- run: llm_talk: a stalled conversation was ended after <n> s
+-- run: llm_talk: a stalled conversation was ended after <n> ms
 -- run: llm_talk: ok
+
+const PATIENCE Duration = 500ms
 
 fn main = {
   use std.llm
   let models, opens = channel llm.Open 4
-  let child = try spawn cell provider opens
+  let stop, stopping = channel int
+  let child = try spawn cell provider opens stopping
   let first = grows (clone models)
   refuses (clone models)
   queues (clone models)
   stalls (clone models)
-  drop child
+  try send stop 1
+  assert try await child == 0
   var chat = first
   if llm.say (ref chat) llm.User "gone" && llm.answer (ref chat) 1 then ended (ref chat)
   if let _ = llm.open models then fail "a conversation opened with a cell that ended"
@@ -136,20 +139,21 @@ fn queues models wchan std.llm.Open = {
   print "llm_talk: dropped conversations gave their places back\n"
 }
 
--- A program that keeps its Chat and reads nothing holds the engine for
--- 30 s and no longer.
+-- Once the first Piece arrives, keep the Chat but stop reading. The next
+-- conversation must queue until delivery to the stalled reader expires.
 fn stalls models wchan std.llm.Open = {
-  var stalled = asks (clone models) "flood"
-  std.time.sleep 100ms
+  var stalled = asks (clone models) "stall"
+  waits (ref stalled) 0
   let t0 = monotime ()
+  piece (ref stalled) "flood"
   var after = asks models "after"
   waits (ref after) 1
-  match next (ref after) 40sec {
+  match next (ref after) 3sec {
     std.llm.Waiting ahead => assert ahead == 0
     _ => fail "no turn after the stalled conversation"
   }
   let waited = monotime () - t0
-  assert waited > 25sec
+  assert waited >= PATIENCE
   piece (ref after) "2after\n"
   done (ref after) 1
   var n = 0
@@ -160,7 +164,7 @@ fn stalls models wchan std.llm.Open = {
     }
   }
   assert n > 0 && n < 8
-  print "llm_talk: a stalled conversation was ended after " (waited / 1sec) " s\n"
+  print "llm_talk: a stalled conversation was ended after " (waited / 1ms) " ms\n"
 }
 
 fn asks models wchan std.llm.Open, text str -> std.llm.Chat = {
@@ -261,10 +265,11 @@ fn fail why str = {
   exit 1
 }
 
-fn provider opens rchan std.llm.Open = {
+fn provider opens rchan std.llm.Open, stopping rchan int = {
   let wake, jobs = channel int 1
   let _ = spawn coro engine jobs
-  sys.llm.accept opens wake
+  let _ = spawn coro sys.llm.accept opens wake
+  assert try recv stopping == 1
 }
 
 fn engine jobs rchan int -> int = {
@@ -299,7 +304,9 @@ fn play job sys.llm.Job = {
   assert llm.begin j.place std.llm.Assistant
   if same script "hold" then {
     while llm.mine (ref j) { std.time.sleep 50ms }
-  } else if same script "flood" then {
+  } else if same script "flood" || same script "stall" then {
+    assert j.patience == 30sec
+    if same script "stall" then j.patience = PATIENCE
     while llm.piece (ref j) "flood" { }
   } else if same script "fail" then llm.finish (ref j) std.llm.Failed "asked to fail" 0 0 else if llm.piece (ref j) whole[0..whole.len] then llm.finish (ref j) std.llm.Stop "" n 1
 }
