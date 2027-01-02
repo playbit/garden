@@ -471,6 +471,7 @@ def review(d, thread):
         mine = wait(lambda: newest() if newest()["state"] not in ("building", "running") else None, "the person's run", 60)
         now = agent("thread_tests", thread=thread)
         assert mine["run"] > max(r["run"] for r in old["runs"]) and mine["revision"] == now["revision"], mine
+        assert mine["program"] == "tests.slow.main" and mine["state"] == "rejected", mine
         assert now["runs_left"] == old["runs_left"] and now["review"] == old["review"], now
         print("The person's own run ended as", mine["state"], mine["verdict"], flush=True)
         d.shot("retested")

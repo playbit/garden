@@ -311,6 +311,15 @@ fn fulfil = {
   let _ = started w.view w.program views.all[w.view].revision true
 }
 
+-- The last result of its program in its branch.
+fn newest r ref Result -> bool = {
+  for i in 0..results.len {
+    let o = ref results[i]
+    if o.number > r.number && o.branch == r.branch && std.ap.equal o.filesystem r.filesystem && std.ap.equal o.program r.program then return false
+  }
+  true
+}
+
 fn retestable v int -> bool = views.granted v && !views.exact v && !views.all[v].apart && views.all[v].source == views.PERSONAL
 
 -- Take one run off the grant.
@@ -973,7 +982,7 @@ fn row pane ref files.Browser, v int, r ref Result = {
     if busy && files.button 2 "Stop This Test" ui.icons.Stop false then cancel ()
     if let w = wish then {
       if w.view == v && std.ap.equal w.program r.program then ui.para "Starting..." look.colors.quiet
-    } else if !taken () && retestable v && (!current v r.revision || !(ended r || r.state == Rejected)) && person 4 "Test This Version" then again v r.program
+    } else if !taken () && retestable v && newest r && (!current v r.revision || !(ended r || r.state == Rejected)) && person 4 "Test This Version" then again v r.program
     if !open then return
     ui.box { w = ui.FILL, padx = 8, gap = 6 } {
       if r.state == Exited then ui.para (if r.passed && r.checked then "It ended with code 0 and printed what its source says." else if r.passed then "Its source does not say what it should print." else if r.code == 0 && r.checked then "It ended with code 0, but its source says that it prints something else." else "This is not a pass.") look.colors.quiet

@@ -2619,9 +2619,9 @@ all of them. A program that prints more never passes. A result has the last
 2 KiB of it. Home keeps 16 results, for all projects together. A
 later save changes none of them, and the page says **an earlier save**. It
 shows the newest four until **Show All Tests**. **Its Files** opens the
-revision that was run. **Test This Version** beside an earlier save's result, or
-one that was lost or not started, runs the same program on what the branch has
-now. Only a person can press it. Their run has the same bounds, needs no
+revision that was run. **Test This Version** beside a program's newest result,
+when that is of an earlier save or was lost or not started, runs the program on
+what the branch has now. Only a person can press it. Their run has the same bounds, needs no
 permission for agents and takes none of their runs, and
 `garden_thread_test_stop` does not stop it.
 
