@@ -776,8 +776,7 @@ static int64_t waiter_add(struct cell* c, struct cap* ep, struct queue* q) {
         q->room_cell = c->index;
         q->room_slot = slot;
     } else {
-        struct cap* last = room_at(
-            bedrock_cell(q->room_last_cell), q->room_last_slot, ROOM_WAITS);
+        struct cap* last = room_at(bedrock_cell(q->room_last_cell), q->room_last_slot, ROOM_WAITS);
         last->room_cell = c->index;
         last->room_slot = slot;
     }
