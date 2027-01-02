@@ -8,12 +8,12 @@ return. Medians of five pairs on M5 Max.
 
 ## One wait in native G
 
-A number sent to a coroutine and back takes 61.3 ns when it waits with a
-plain receive, 82.5 ns with a `select` of 2 and 334.9 ns with one of 32.
+A number sent to a coroutine and back takes 59.1 ns when it waits with a
+plain receive, 79.3 ns with a `select` of 2 and 316.7 ns with one of 32.
 Keeping the cases in the frame of the `select` and not in every coroutine's
-record changed none of these. M5 Max at a load of 160, medians of 16 pairs.
+record changed none of these. M5 Max at a load of 96 to 139, medians of 12 pairs.
 
-- [Jan 1, room for a select's cases](../select-storage.md#time)
+- [Jan 1, room for a select's cases](../select-storage.md#with-records-in-tables-that-grow)
 
 ## A native cell that is never idle
 

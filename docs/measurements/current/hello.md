@@ -1,8 +1,8 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
-M5 Max, [Jan 1, room for a select's cases in its own frame](../select-storage.md#time).
-Sixteen alternating pairs on a busy Mac measured 1,603 → 1,601 ns synchronous
-and 8.5 → 9 ns batched, medians.
+M5 Max, [Jan 1, room for a select's cases in its own frame](../select-storage.md#with-records-in-tables-that-grow).
+Twelve alternating pairs on a busy Mac measured 1,269 → 1,280.5 ns synchronous,
+slower in 6 of them, and 7 → 7 ns batched, medians.
 
 Idle M4 Pro, [Jan 1, native G values released without recursion](../iterative-drop.md#testshello).
 Bedrock is unchanged. Three boots measured 1,019 ns synchronous and 5 ns
