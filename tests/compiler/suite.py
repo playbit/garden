@@ -459,8 +459,8 @@ def output(log, expected, main_bounds=None, *, control=False):
             (2 if control else 6,),
         "channel_cancel: ok": (2, 2, 2, 6, 6, 8, 8, 8, 9, 11, 8, 12) if control else
                               (2, 2, 2, 21, 21, 14, 14, 14, 15, 17, 14, 18),
-        "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13) if control else
-                                 (9, 9, 4, 12, 15, 16, 19, 20),
+        "select_send: buffered": (2, 2, 5, 6, 9, 10, 12, 13, 12) if control else
+                                 (9, 9, 4, 12, 15, 16, 19, 20, 19),
         "select receivers: 19 23": (2,),
         "selected ends: 19 23": (3,),
         "select_malformed: bool record handle text points bytes end word watched answers queued shared floods beside packets":
