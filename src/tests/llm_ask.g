@@ -8,7 +8,7 @@
 -- short one again with 8 tokens at most. The first goes on with a second
 -- message. The long one is asked again and goes on at once, so that the
 -- engine reads only what is new, and a conversation that replays its
--- transcript, which the engine reads whole, must get the same answer.
+-- transcript, which the engine reads whole, must begin its answer alike.
 -- After them come a conversation past 8,192 tokens, one past the
 -- model's context, one whose word is too long, and conversations dropped
 -- while they queue, while they are read and while they are answered.
