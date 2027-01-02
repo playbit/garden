@@ -480,8 +480,11 @@ fn cellname c Cell -> arr byte = {
 -- A thread's states, a message's authors, and what a Set changes.
 type ThreadState = enum#u32 ThreadBranch#1 | ThreadOpen#2 | ThreadLanded#3 | ThreadDiscarded#4
 
-type Author = enum#u32 AuthorPerson#1 | AuthorAgent#2 | AuthorNote#3 | AuthorCard#4
-type ThreadField = enum#u32 ThreadName#1 | ThreadSummary#2 | ThreadAgent#3 | ThreadActivity#4
+type Author = enum#u32 AuthorPerson#1 | AuthorAgent#2 | AuthorNote#3 | AuthorCard#4 | AuthorStop#5
+type ThreadField = enum#u32 ThreadName#1 | ThreadSummary#2 | ThreadAgent#3 | ThreadActivity#4 | ThreadProvider#5
+
+-- Who answers a project's conversation (cell/agent.h, AGENT_PROVIDER_*).
+type Provider = enum#u32 Claude#0 | Codex#1
 
 -- A text of a thread at most, either way: what one message holds beside
 -- a MsgThreadMessage's header and fields, 4000 - 8 - 48 (cell/agent.h,
@@ -502,8 +505,9 @@ type ThreadSay = rec thread u32, who u32, author arr 32 byte
 
 -- struct agent_thread_set: the thread and which, ThreadName,
 -- ThreadSummary, ThreadAgent (the agent that answers the threads, its
--- thread 0) or ThreadActivity (what the agent does in the thread now);
--- the text after it is empty for no agent and no activity.
+-- thread 0), ThreadActivity (what the agent does in the thread now) or
+-- ThreadProvider (why the Provider that thread names cannot answer); the
+-- text after it is empty for no agent, no activity and one that can.
 type ThreadSet = rec thread u32, which u32
 
 -- struct agent_thread_files: what an agent asks of the files of the branch
@@ -543,6 +547,7 @@ const FILES_OFFLINE int = -311
 const FILES_NAME int = -312
 const FILES_WORKING int = -313
 const FILES_UNREADABLE int = -314
+const FILES_STOPPED int = -315
 
 -- struct agent_thread_tests: what an agent asks about tests of the branch
 -- that a project's conversation belongs to. The program's name follows it,
@@ -634,11 +639,12 @@ type TellThread = rec
   summary arr 256 byte,
   branch arr 64 byte,
   session arr 64 byte,
-  origin arr 64 byte
+  origin arr 64 byte,
+  provider Provider
 
-fn thread g ref Gateway, number u32, state ThreadState, messages u32, waiting u32, name str, summary str, branch str, session str, origin str -> bool = {
+fn thread g ref Gateway, number u32, state ThreadState, messages u32, waiting u32, name str, summary str, branch str, session str, origin str, provider Provider -> bool = {
   if name.len >= 64 || summary.len >= 256 || branch.len >= 64 || session.len >= 64 || origin.len >= 64 then return false
-  var t = TellThread { kind = MsgThread, size = 528, number = number, state = state, messages = messages, waiting = waiting }
+  var t = TellThread { kind = MsgThread, size = 532, number = number, state = state, messages = messages, waiting = waiting, provider = provider }
   blit t.name[0..name.len] name
   blit t.summary[0..summary.len] summary
   blit t.branch[0..branch.len] branch

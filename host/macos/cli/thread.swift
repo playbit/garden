@@ -13,12 +13,14 @@ let AGENT_THREAD: UInt32 = 119, AGENT_THREAD_MESSAGE: UInt32 = 120, AGENT_THREAD
 let AGENT_E_NOHOME: UInt32 = 4
 let THREAD_TEXT_MAX = 3944 // AGENT_THREAD_TEXT_MAX: what one message of the home's Channel holds beside a THREAD_MESSAGE's fields
 let THREAD_AUTHOR_MAX = 31 // the author's field of 32 bytes, NUL-terminated
-let THREAD_NAME: UInt32 = 1, THREAD_SUMMARY: UInt32 = 2, THREAD_AGENT: UInt32 = 3, THREAD_ACTIVITY: UInt32 = 4
+let THREAD_NAME: UInt32 = 1, THREAD_SUMMARY: UInt32 = 2, THREAD_AGENT: UInt32 = 3, THREAD_ACTIVITY: UInt32 = 4, THREAD_PROVIDER: UInt32 = 5
 let THREAD_AGENT_MAX = 31 // the agent's name, as Home holds it
 let THREAD_ACTIVITY_MAX = 127 // a thread's activity, a line, as Home holds it
-let WHO_AGENT: UInt32 = 2, WHO_NOTE: UInt32 = 3
+let WHO_PERSON: UInt32 = 1, WHO_AGENT: UInt32 = 2, WHO_NOTE: UInt32 = 3, WHO_STOP: UInt32 = 5
 let threadStates = ["?", "branch", "open", "landed", "discarded"] // AGENT_THREAD_*
-let threadAuthors = ["?", "person", "agent", "note", "card"] // AGENT_WHO_*
+let threadAuthors = ["?", "person", "agent", "note", "card", "stop"] // AGENT_WHO_*
+
+let PROVIDER_CLAUDE: UInt32 = 0, PROVIDER_CODEX: UInt32 = 1
 
 struct ThreadInfo { // struct agent_thread
     let number: UInt32
@@ -30,6 +32,7 @@ struct ThreadInfo { // struct agent_thread
     let ref: String
     let session: String // where its work goes before a commit; empty for main and stable
     let origin: String // the ref it was started from, its ref's base; empty for main and stable
+    let provider: UInt32 // AGENT_PROVIDER_*: who the person chose to answer
     var stateName: String { Int(state) < threadStates.count ? threadStates[Int(state)] : "state \(state)" }
     var line: String {
         "thread \(number): \(stateName), \(messages) messages, \(waiting) waiting, ref \(oneLine(ref))"
@@ -39,7 +42,7 @@ struct ThreadInfo { // struct agent_thread
     }
     var json: [String: Any] {
         ["number": Int(number), "state": stateName, "messages": Int(messages), "waiting": Int(waiting), "name": name,
-         "summary": summary, "ref": ref, "session": session, "origin": origin]
+         "summary": summary, "ref": ref, "session": session, "origin": origin, "provider": provider == PROVIDER_CODEX ? "Codex" : "Claude"]
     }
 }
 
@@ -77,7 +80,7 @@ func threadRequest(_ c: Connection, _ type: UInt32, _ payload: [UInt8], thread: 
     let r = try request(c, type, payload, wholeMs: 10000)
     if r.result < 0 {
         let which = thread.map { "no thread \($0) in Home's table, " } ?? ""
-        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a conversation whose person does not let agents in, a field it does not take, or a full store of threads")
+        throw Failure("the home of \(c.instance.name) refused the request (\(r.result)): \(which)a conversation whose person does not let agents in or stopped the agent, a field it does not take, or a full store of threads")
     }
     return r
 }
@@ -93,11 +96,11 @@ func threadText(_ text: String, what: String = "the text", max: Int = THREAD_TEX
 
 func threads(_ c: Connection) throws -> [ThreadInfo] {
     let (records, _) = try threadRequest(c, AGENT_THREADS, [], thread: nil)
-    return records.filter { $0.type == AGENT_THREAD && $0.payload.count == 528 }.map { r in
+    return records.filter { $0.type == AGENT_THREAD && $0.payload.count == 532 }.map { r in
         let p = r.payload
         return ThreadInfo(number: u32(p[0..<4]), state: u32(p[4..<8]), messages: u32(p[8..<12]), waiting: u32(p[12..<16]),
                           name: cstring(p[16..<80]), summary: cstring(p[80..<336]), ref: cstring(p[336..<400]),
-                          session: cstring(p[400..<464]), origin: cstring(p[464..<528]))
+                          session: cstring(p[400..<464]), origin: cstring(p[464..<528]), provider: u32(p[528..<532]))
     }
 }
 
@@ -137,6 +140,11 @@ func threadAgent(_ c: Connection, name: String?) throws {
     try threadTell(c, which: THREAD_AGENT, thread: 0, text: name ?? "", what: "the agent's name", max: THREAD_AGENT_MAX)
 }
 
+// Why a provider cannot answer, or nil when it can.
+func threadProvider(_ c: Connection, _ provider: UInt32, why: String?) throws {
+    try threadTell(c, which: THREAD_PROVIDER, thread: provider, text: why ?? "", what: "why it cannot answer", max: THREAD_ACTIVITY_MAX)
+}
+
 func threadActivity(_ c: Connection, thread: UInt32, text: String?) throws {
     try threadTell(c, which: THREAD_ACTIVITY, thread: thread, text: text ?? "", what: "an activity", max: THREAD_ACTIVITY_MAX)
 }
@@ -170,6 +178,7 @@ let filesRefusals: [Int64: String] = [
     -309: "the project has no room for it, and nothing was saved",
     -310: "the project is busy with another request. Try again",
     -311: "the project did not answer. A save may have been made all the same, so read the file before you save again",
+    -315: "the person stopped this turn, and nothing was done. Stop here and say nothing more. Their next message starts another turn",
     -312: "Garden cannot build a project with a .g file of that name, and nothing was saved. Under src, or anywhere in a project whose bindings are not in src, a .g file and the folders it is in have names of at most 64 lowercase letters, digits and _ that start with a letter, in a path of at most 8 parts. prelude is taken at the top",
 ]
 
@@ -258,6 +267,14 @@ func threadSave(_ c: Connection, thread: UInt32, path: String, bytes: [UInt8], r
         base = b
     }
     let digest = Array(SHA256.hash(data: bytes))
+    // A project holds one arriving file. Two agents on its branches would
+    // each replace the other's between two pieces, so one save goes at a time.
+    let turn = open(home + "/" + c.instance.name + ".save.lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard turn >= 0 else { throw Failure("cannot open the save lock: \(String(cString: strerror(errno)))") }
+    defer { close(turn) }
+    while flock(turn, LOCK_EX) != 0 {
+        guard errno == EINTR else { throw Failure("cannot take the save lock: \(String(cString: strerror(errno)))") }
+    }
     var offset = 0
     while true { // Bound: the pieces of THREAD_FILE_MAX
         let end = min(offset + THREAD_PIECE_MAX, bytes.count)
@@ -371,7 +388,7 @@ func threadTestEnded(_ c: Connection, thread: UInt32, run: Int) throws -> TestRe
     for _ in 0..<600 {
         guard let r = try threadTestsRequest(c, thread, TESTS_RESULTS, run: run).records.first else { break }
         if r.ended { return r }
-        usleep(500_000)
+        try turnSleep(500_000)
     }
     throw Failure("run \(run) has not ended. garden_thread_tests says how it goes on. Do not start it again before it has a result")
 }
@@ -397,7 +414,7 @@ func threadLayout(_ c: Connection, thread: UInt32, path: String, revision: Strin
             let why = r.result == -306 ? testsRefusals[-306] : filesRefusals[r.result] ?? testsRefusals[r.result]
             throw Failure("thread \(thread), \(oneLine(path)): " + (why ?? "refused (\(r.result))"))
         }
-        usleep(200_000)
+        try turnSleep(200_000)
     }
     throw Failure("\(oneLine(path)): the standard layout is not there after two minutes. Ask again")
 }

@@ -268,6 +268,16 @@ fn progress pane ref files.Browser, v int = {
   if job.working then std.ui.para "Comparing the two versions..." look.colors.quiet else trouble pane views.all[main].name views.all[v].name
 }
 
+fn pending i int, v int -> bool = {
+  let r = ref views.all[i]
+  r.source == v && !r.merged && !r.closed && !views.exact i && views.granted i
+}
+
+fn begun v int -> bool = {
+  for i in views.PERSONAL + 1..views.all.len { if pending i v then return true }
+  false
+}
+
 -- The reviews of this branch that Main has not taken. Nothing says which of
 -- several began last, so then the row leads to the branch's page, which
 -- lists them.
@@ -275,8 +285,7 @@ fn unfinished pane ref files.Browser, v int = {
   var one = -1
   var n = 0
   for i in views.PERSONAL + 1..views.all.len {
-    let r = ref views.all[i]
-    if r.source != v || r.merged || r.closed || views.exact i || !views.granted i then continue
+    if !pending i v then continue
     one = i
     n = n + 1
   }

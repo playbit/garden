@@ -183,7 +183,10 @@ fn reply out ref std.clipboard.Link, packet str = {
   } else if h.item == item && h.format == format && h.op == clipboard.DATA then {
     if body.len > limit - received.len then {
       sign_in.pasting = false
-      if editor.phase == editor.Editing && asked (ref editor.field) then editor.note "Paste is too large for this part." else if frame.isbrowser (frame.front ()) then branch.paste "" true else revision.paste "" true
+      if editor.phase == editor.Editing && asked (ref editor.field) then editor.note "Paste is too large for this part." else if frame.isbrowser (frame.front ()) then {
+        let pane = files.bywindow (frame.front ())
+        if asked (ref pane.field) then files.pasted pane "" true else branch.paste "" true
+      } else revision.paste "" true
     } else for b in body {
       push received b
     }
@@ -206,7 +209,7 @@ fn reply out ref std.clipboard.Link, packet str = {
         let _ = ui.paste (ref p.field) p.input received
       } else if asked (ref (files.bywindow (frame.front ())).field) then {
         let pane = files.bywindow (frame.front ())
-        let _ = ui.paste (ref pane.field) pane.input received
+        files.pasted pane received false
       } else if !appearance.page.paste received then branch.paste received false
     } else revision.paste received false
     sign_in.pasting = false

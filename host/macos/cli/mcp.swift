@@ -50,7 +50,11 @@ var graphOnly = false
 // with projectTools alone, and of garden_src the operations that only read.
 // The person let agents edit one branch, and Garden's source is not in it.
 // Input would let the agent press what the person did not let it do.
+// It serves one conversation, servedThread. A person can let agents into
+// several branches at once, and Home looks only at whether the branch of the
+// thread that a request names is open to agents, not at who asks.
 var projectOnly = false
+var servedThread = 0
 let projectTools = ["threads", "thread_read", "thread_say", "thread_set", "thread_files", "thread_file", "thread_edit", "thread_save", "thread_tests", "thread_test", "thread_layout", "thread_test_stop", "thread_review", "src"]
 let projectSource = ["show", "list", "find", "check", "hash", "log", "diff"]
 var servedInstance: String? = nil
@@ -362,7 +366,7 @@ let tools: [Tool] = [
          description: "The threads of Garden Home, the home's: each a conversation a person has in Home with an agent, which "
              + "you answer, kept by Home (docs/home.md 3). A line a thread: its number, its state (branch for 0, main, and 1, "
              + "stable, which are no conversations; open; landed; discarded), how many messages it has, how many of them "
-             + "wait (the person's, after the last of an agent's: no agent has answered them yet), the ref of the source "
+             + "wait (the person's, after the last of an agent's or their own stop: no agent has answered them yet), the ref of the source "
              + "graph it names, where its changes land, the session its work goes into before a commit, which Home "
              + "shows as it is written, the branch it was started from, its ref's base, its name and its summary. The conversation "
              + "of a project's branch has no ref and no session, and garden_thread_files, garden_thread_file, garden_thread_edit and garden_thread_save "
@@ -372,8 +376,9 @@ let tools: [Tool] = [
     Tool(name: "garden_thread_read",
          description: "A thread's messages, in order, from a sequence number: a line each, its sequence number, who wrote it "
              + "(person, agent, note: a note of Home's or one an agent added, card: an action an agent asks the person to "
-             + "allow), the author's name and the text; then the sequence number after the last, where the next read starts. "
-             + "The person's messages after the last of an agent's wait for your answer.",
+             + "allow, stop: the person stopped the agent here), the author's name and the text; then the sequence number "
+             + "after the last, where the next read starts. The person's messages after the last of an agent's or a stop wait "
+             + "for your answer. What they asked before a stop is no longer asked for, unless they say so again.",
          properties: ["thread": prop("integer", "the thread's number, from garden_threads"),
                       "from": prop("integer", "the first message's sequence number; 0, the first, by default"),
                       "max": prop("integer", "how many at most; all by default")],
@@ -586,6 +591,14 @@ func graphRefusal(_ name: String, _ a: Arguments) throws -> String? {
     if projectOnly, name == "garden_src", let op = try a.string("operation"), !projectSource.contains(op) {
         return "garden_src \(op) is not served here. This conversation is about a project, and garden_src only reads Garden's own source, with "
             + projectSource.joined(separator: ", ")
+    }
+    // Another ref or session is the work of another conversation.
+    if projectOnly, name == "garden_src", let words = try a.strings("args"),
+       let other = words.prefix(try a.string("operation") == "diff" ? 2 : 1).first(where: { !["main", "stable", "--pin"].contains($0) && bootSourceHash($0) == nil }) {
+        return "\(oneLine(other)): this conversation reads Garden's source at main, stable or a hash"
+    }
+    if projectOnly, let thread = try a.int("thread"), thread != servedThread {
+        return "thread \(thread) is another conversation. This one is thread \(servedThread), and nothing else is served here"
     }
     let why = "this server is a thread's agent's, garden mcp graph, which is kept from the Mac's files"
     switch name {
@@ -1343,7 +1356,7 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         }
         return ToolResult(lines: ["\(path): \(count) bytes of \(id)"], structured: ["bytes": count])
     case "garden_threads":
-        let list = try threads(try connection(try a.instance))
+        let list = try threads(try connection(try a.instance)).filter { !projectOnly || Int($0.number) == servedThread }
         return ToolResult(lines: list.map { $0.line } + ["\(list.count) threads"], structured: ["threads": list.map { $0.json }])
     case "garden_thread_read":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
@@ -1351,12 +1364,14 @@ func runTool(_ name: String, _ a: Arguments) throws -> ToolResult {
         let max = try a.int("max") ?? Int(UInt32.max)
         if from < 0 || from > Int(UInt32.max) || max < 0 || max > Int(UInt32.max) { throw RPCError(-32602, "from and max: counts") }
         let r = try threadRead(try connection(try a.instance), thread: UInt32(thread), first: UInt32(from), max: UInt32(max))
+        // A read that starts later leaves something between that was not read.
+        if let t = servedTurn, t.field("thread") == String(thread), from <= Int(t.read), r.next > t.read { try t.add("read \(r.next)") }
         return ToolResult(lines: r.messages.map { $0.line } + ["thread \(thread): \(r.messages.count) messages from \(from); the next is \(r.next)"],
                           structured: ["thread": thread, "messages": r.messages.map { $0.json }, "next": Int(r.next)])
     case "garden_thread_say":
         guard let thread = try a.int("thread"), thread >= 0, thread <= Int(UInt32.max) else { throw RPCError(-32602, "thread: the thread's number") }
         guard let text = try a.string("text") else { throw RPCError(-32602, "text: the message") }
-        let n = try threadSay(try connection(try a.instance), thread: UInt32(thread), text: text, author: try a.string("author") ?? "agent",
+        let n = try threadSay(try connection(try a.instance), thread: UInt32(thread), text: text, author: try servedTurn?.field("author") ?? a.string("author") ?? "agent",
                               note: try a.bool("note") ?? false)
         return ToolResult(lines: ["thread \(thread): message \(n)"], structured: ["thread": thread, "sequence": Int(n)])
     case "garden_thread_set":
@@ -1584,6 +1599,16 @@ func callTool(_ params: [String: Any]) throws -> [String: Any] {
     do {
         if let no = try graphRefusal(name, arguments) { throw Failure(no) }
         if let k = unknownArgument(name, arguments) { throw RPCError(-32602, k) }
+        // A turn that only read can be given again. garden_src writes, but not here.
+        let reads = tools.contains { $0.name == name && $0.readOnly } || projectOnly && name == "garden_src"
+        try servedTurn?.enter(changes: !reads)
+        defer { servedTurn?.leave() }
+        // What the person allows is for the provider that they chose. Another's
+        // turn may still run for a moment after they chose anew.
+        if projectOnly, let mine = servedTurn?.field("provider").flatMap({ UInt32($0) }),
+           let now = try threads(try connection(try arguments.instance)).first(where: { Int($0.number) == servedThread })?.provider, now != mine {
+            throw Failure("the person asked another agent to answer here. Nothing was done. Stop here and say nothing more")
+        }
         let r = try runTool(name, arguments)
         var content: [[String: Any]] = [["type": "text", "text": r.lines.joined(separator: "\n")]]
         if let p = r.png { content.append(["type": "image", "data": Data(p).base64EncodedString(), "mimeType": "image/png"]) }
@@ -1772,9 +1797,11 @@ func endServer() -> Never {
     exit(0)
 }
 
-func serveMCP(graph: Bool, project: Bool, instance: Instance?) -> Never {
+func serveMCP(graph: Bool, thread: Int?, turn: Turn?, instance: Instance?) -> Never {
     graphOnly = graph
-    projectOnly = project
+    projectOnly = thread != nil
+    servedThread = thread ?? 0
+    servedTurn = turn
     servedInstance = instance?.name
     // The host's signal sets the flag and interrupts the poll (no SA_RESTART),
     // and the loop ends the server between requests, never inside one.

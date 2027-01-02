@@ -61,7 +61,7 @@ const DRAFTS int = data.THREADS_MAX + files.BROWSERS + views.LIMIT
 global drafts arr DRAFTS Draft
 
 fn composer pane ref files.Browser -> ref Draft = {
-  if views.talk pane.place.id then return ref drafts[data.THREADS_MAX + files.BROWSERS + (views.node pane.place.id).view]
+  if views.talk pane.place.id then return draft (views.node pane.place.id).view
   let t = thread pane.place.id
   ref drafts[if t == data.MAIN then data.THREADS_MAX + frame.FILES - pane.window else t]
 }
@@ -104,6 +104,20 @@ fn submit pane ref files.Browser = {
     }
   }
   ui.again ()
+}
+
+fn draft v int -> ref Draft = ref drafts[data.THREADS_MAX + files.BROWSERS + v]
+
+-- A new branch's conversation begins with the words that it was made for.
+-- Words that are not sent, or that cannot be kept, wait in the message box.
+fn begin v int, text str, send bool = {
+  let d = draft v
+  trim d.note
+  if send then {
+    if views.say v text then return
+    d.note = data.refusal
+  }
+  let _ = std.ui.set (ref d.field) d.text text
 }
 
 fn reply pane ref files.Browser = {
@@ -234,7 +248,7 @@ fn conversation pane ref files.Browser, w int, t int = {
       if msg.thread != t || m == opening then continue
       ui.key m
       ui.box { w = ui.FILL, gap = 5 } {
-        if msg.who == data.Note then message pane slot m look.colors.quiet else if msg.who == data.Card then panel.card m (w - 32) else {
+        if msg.who == data.Note || msg.who == data.Stop then message pane slot m look.colors.quiet else if msg.who == data.Card then panel.card m (w - 32) else {
           ui.box { row = true, w = ui.FILL, across = ui.Center, gap = 7 } {
             look.icon (if msg.who == data.Person then ui.icons.Person else ui.icons.Bot) look.colors.text
             ui.cuttitle (if msg.who == data.Person then "You" else msg.author) look.colors.text ui.Start
@@ -258,7 +272,14 @@ fn conversation pane ref files.Browser, w int, t int = {
       }
     } else {
       if if bound then agents.gate t == 0 else true then {
-        if data.activity[t].len > 0 then ui.para data.activity[t] look.colors.quiet else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
+        if data.activity[t].len > 0 then {
+          ui.para data.activity[t] look.colors.quiet
+          if (bound || !llm.on) && look.button 59 "Stop" false then {
+            data.stopagent t
+            tests.leave t
+            ui.again ()
+          }
+        } else if (bound || !data.concluded t) && data.waiting t > 0 then ui.para (if bound then if agents.missing (views.node pane.place.id).view then "Saved here. Its agent cannot answer." else "Saved here. Waiting for an agent." else if data.agent.len == 0 then "Saved here. Waiting for an agent to connect." else "Waiting for Agent...") look.colors.quiet
       }
       if bound then {
         ui.key 5000

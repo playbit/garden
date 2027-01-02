@@ -138,7 +138,7 @@ fn list g ref std.gateway.Gateway, threads view Thread, messages view Message = 
     let t = threads[i]
     let n = count messages (u32 i)
     let w = waiting messages (u32 i)
-    try std.gateway.thread g (u32 i) t.state (u32 n) (u32 w) t.name t.summary t.branch (if i < 2 then "" else "thread-2-work") t.origin
+    try std.gateway.thread g (u32 i) t.state (u32 n) (u32 w) t.name t.summary t.branch (if i < 2 then "" else "thread-2-work") t.origin std.gateway.Claude
   }
   print "thread_home: threads: " threads.len "\n"
   try std.gateway.finish g std.gateway.MsgThreads threads.len

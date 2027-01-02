@@ -631,6 +631,9 @@ struct BootSpec {
 // environment open does not otherwise carry, and vzrun to the service.
 let harnessVariable = "GARDEN_AGENT_HARNESS"
 
+// The same for Codex. With the variable above and not this one there is no Codex.
+let codexVariable = "GARDEN_AGENT_CODEX"
+
 // run.sh's job without the build: Bedrock's options before the --, the binaries
 // after it as paths on the share, display=, background=, incognito=,
 // wgpu=null and pause= as vzrun's own, and its gpu=1 always.
@@ -891,7 +894,7 @@ func bootConsole(_ arguments: [String], root: String?, binaries: Bool, buildPort
 // The service's variables for tests, the harness's and its limits'
 // (agent.swift), as open passes them to vzrun.
 func harnessEnv() -> [String] {
-    [harnessVariable, limitsVariable, "GARDEN_TEST_PASTEBOARD"].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
+    [harnessVariable, codexVariable, limitsVariable, "GARDEN_TEST_PASTEBOARD"].flatMap { v in ProcessInfo.processInfo.environment[v].map { ["--env", v + "=" + $0] } ?? [] }
 }
 
 // Init can resolve eight catalog entries and four service binaries before the

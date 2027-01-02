@@ -129,10 +129,7 @@ def branch(d, name):
 def talk(d, name):
     page(d, name)
     agents.write(d, "test it")
-    agent = Agent(d)
-    thread = max(t["number"] for t in agent("threads")["threads"])
-    agent.end()
-    return thread
+    return agents.newest(d)
 
 
 def save(agent, thread, path, text):
@@ -190,12 +187,12 @@ def nothing(agent, why, thread, revision="1" * 31 + "2"):
     agent.refused(why, "thread_review", thread=thread, revision=revision, message="please")
 
 
-def background(d, call):
+def background(d, thread, call):
     """Run call with an agent of its own, as a second conversation would."""
     out = {}
 
     def work():
-        agent = Agent(d)
+        agent = Agent(d, thread)
         try:
             out["result"] = call(agent)
         except BaseException as e:
@@ -234,11 +231,11 @@ def grant(d):
     thread = talk(d, "Evening")
     page(d, "Evening")
     assert TEST not in d("tree")
-    agent = Agent(d)
+    agent = Agent(d, thread)
     nothing(agent, "does not let agents edit this branch", thread)
     agent.end()
     person(d, "Evening", EDIT)
-    agent = Agent(d)
+    agent = Agent(d, thread)
     agent("thread_files", thread=thread)
     nothing(agent, DENIED, thread)
     d.see(f'"{TEST}"')
@@ -385,7 +382,7 @@ def moves(d, agent, thread):
     """A save during a run changes neither the run nor its result."""
     files(agent, thread)
     at = agent("thread_tests", thread=thread)["revision"]
-    end = background(d, lambda a: test(a, thread, "tests.slow.main", at))
+    end = background(d, thread, lambda a: test(a, thread, "tests.slow.main", at))
     number = running(agent, thread)
     agent.refused("another test is running", "thread_test", thread=thread, program="tests.quiet.main", revision=at)
     agent.refused("another test is running", "thread_layout", thread=thread, path="tests/quiet.g", revision=at)
@@ -398,7 +395,7 @@ def moves(d, agent, thread):
     assert r["run"] == number and r["passed"] and r["text"] == "old\n" and r["revision"] == at, r
     now = agent("thread_tests", thread=thread)
     assert now["revision"] != at and state(agent, thread, number) == r, now
-    ends = [background(d, lambda a: a.ask("tools/call", {"name": "garden_thread_test", "arguments": {
+    ends = [background(d, thread, lambda a: a.ask("tools/call", {"name": "garden_thread_test", "arguments": {
         "thread": thread, "program": "tests.slow.main", "revision": now["revision"]}})) for _ in range(2)]
     both = [end() for end in ends]
     assert sorted(bool(b.get("isError")) for b in both) == [False, True], both
@@ -407,7 +404,9 @@ def moves(d, agent, thread):
     print("Of two agents that start a test at once, one runs it and the other is told", flush=True)
     branch(d, "Morning")
     other = talk(d, "Morning")
-    nothing(agent, "does not let agents edit this branch", other, at)
+    beside = Agent(d, other)
+    nothing(beside, "does not let agents edit this branch", other, at)
+    beside.end()
     assert agent("thread_tests", thread=thread)["revision"] == now["revision"]
     save(agent, thread, "tests/quiet.g", QUIET + "\n")
     now = agent("thread_tests", thread=thread)
@@ -428,12 +427,12 @@ def stops(d, agent, thread):
     """The agent, the owner and the clock."""
     files(agent, thread)
     at = agent("thread_tests", thread=thread)["revision"]
-    end = background(d, lambda a: test(a, thread, "tests.endless.main", at))
+    end = background(d, thread, lambda a: test(a, thread, "tests.endless.main", at))
     agent("thread_test_stop", thread=thread, run=running(agent, thread))
     r = end()
     assert r["state"] == "stopped" and r["text"] == "started\n" and not r["passed"], r
     agent.refused("no such run", "thread_test_stop", thread=thread, run=r["run"])
-    end = background(d, lambda a: test(a, thread, "tests.endless.main", at))
+    end = background(d, thread, lambda a: test(a, thread, "tests.endless.main", at))
     running(agent, thread)
     page(d, "Evening")
     d.click("Stop This Test")
@@ -449,8 +448,12 @@ def stops(d, agent, thread):
 
 
 def review(d):
-    page(d, "Evening")
-    d.click("Conversation")
+    """The next morning Home opens with the request, before the other branch."""
+    d.halt()
+    d.boot()
+    d.see('"Work"[\\s\\S]*"Weather   /   Evening"[\\s\\S]*"Asks you to review its changes"[\\s\\S]*"Weather   /   Morning"')
+    d.shot("work")
+    d.click("Asks you to review its changes")
     # The newest run is of a later save than the one the request is for.
     d.see('"An agent asks[^"]*"[\\s\\S]*"Review This..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
     d.shot("conversation")
@@ -508,7 +511,7 @@ def moved(d, agent, thread):
     thread = talk(d, "Morning")
     person(d, "Morning", EDIT)
     person(d, "Morning", TEST)
-    agent = Agent(d)
+    agent = Agent(d, thread)
     save(agent, thread, "other.g", QUIET)
     r = test(agent, thread, "other.main")
     assert r["passed"], r
@@ -521,7 +524,7 @@ def moved(d, agent, thread):
     d.shot("moved")
     # Main gets the revision that was asked for with a later one, while the
     # branch has a save after both. Opening its review shows that.
-    agent = Agent(d)
+    agent = Agent(d, thread)
     save(agent, thread, "other.g", QUIET + "\n")
     r = test(agent, thread, "other.main")
     agent("thread_review", thread=thread, revision=r["revision"], message="The second.")
@@ -546,7 +549,7 @@ def revoked(d, agent, thread):
     out = {}
 
     def call():
-        other = Agent(d)
+        other = Agent(d, thread)
         out["r"] = other.ask("tools/call", {"name": "garden_thread_test", "arguments": {
             "thread": thread, "program": "tests.endless.main", "revision": at}})
         other.end()
@@ -570,16 +573,16 @@ def revoked(d, agent, thread):
 def restarted(d, thread):
     """Home ends during a run, which leaves no result."""
     person(d, "Evening", TEST)
-    agent = Agent(d)
+    agent = Agent(d, thread)
     at = agent("thread_tests", thread=thread)["revision"]
-    t = threading.Thread(target=lambda: Agent(d).ask("tools/call", {"name": "garden_thread_test", "arguments": {
+    t = threading.Thread(target=lambda: Agent(d, thread).ask("tools/call", {"name": "garden_thread_test", "arguments": {
         "thread": thread, "program": "tests.endless.main", "revision": at}}), daemon=True)
     t.start()
     number = running(agent, thread)
     left = agent("thread_tests", thread=thread)["runs_left"]
     d("halt")
     d.boot()
-    agent = Agent(d)
+    agent = Agent(d, thread)
 
     def back():
         r = agent.ask("tools/call", {"name": "garden_thread_tests", "arguments": {"thread": thread}})
@@ -605,10 +608,12 @@ def closed(d, agent, thread):
     branch(d, "Evening")
     new = talk(d, "Evening")
     assert new != thread
+    agent.end()
+    agent = Agent(d, new)
     nothing(agent, "does not let agents edit this branch", new, at)
     agent.end()
     person(d, "Evening", EDIT)
-    agent = Agent(d)
+    agent = Agent(d, new)
     nothing(agent, DENIED, new, at)
     agent.end()
     print("A closed branch refuses, and one that takes its name has neither grant nor results", flush=True)
@@ -624,8 +629,9 @@ def ends(d, agent, thread):
 
 def tested(d, agent, thread):
     moves(d, agent, thread)
+    agent.end()
     review(d)
-    moved(d, agent, thread)
+    moved(d, Agent(d, thread), thread)
 
 
 def one(part, profile, shots, thread):
@@ -635,7 +641,7 @@ def one(part, profile, shots, thread):
         d.boot()
         d.outline("File Systems", "Weather")
         page(d, "Evening")
-        part(d, Agent(d), thread)
+        part(d, Agent(d, thread), thread)
         assert not re.search(r"home[^\n]*: fault", d.log()), d.log()[-3000:]
     except BaseException:
         if shots:

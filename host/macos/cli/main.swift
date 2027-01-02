@@ -37,7 +37,7 @@
 //   garden console [-n <name>] [-l <lines>]
 //   garden test [-n <name>]
 //   garden link [-w <seconds>] <a> <b>
-//   garden mcp | garden mcp graph [-n <name>] | garden mcp project [-n <name>]
+//   garden mcp | garden mcp graph [-n <name>] | garden mcp project thread=<n> [-n <name>]
 //   garden agent [-n <name>] [incognito=1]
 //   garden host instances | boot|halt|console|connect <name> [words]
 //   garden host only <name>...
@@ -771,9 +771,24 @@ do {
         guard rest.isEmpty || rest == ["incognito=1"] else { throw Failure("garden agent [-n <name>] [incognito=1]") }
         agentCommand(instance, throwaway: !rest.isEmpty)
     case "mcp":
-        guard rest.isEmpty || rest == ["graph"] || rest == ["project"] else { throw Failure("garden mcp | garden mcp graph [-n <name>] | garden mcp project [-n <name>]") }
-        if named && rest.isEmpty { throw Failure("garden mcp serves every instance, each call naming its own: -n is for garden mcp graph and garden mcp project") }
-        serveMCP(graph: !rest.isEmpty, project: rest == ["project"], instance: rest.isEmpty ? nil : instance)
+        // turn= is the agent service's (turn.swift), also for a graph's thread.
+        let mode = rest.first
+        var words: [String: String] = [:]
+        for w in rest.dropFirst() {
+            let at = w.firstIndex(of: "=") ?? w.endIndex
+            words[String(w[..<at])] = String(w[at...].dropFirst())
+        }
+        let thread = words["thread"].flatMap { UInt32($0) }.map(Int.init)
+        guard mode == nil || mode == "graph" && Set(words.keys).isSubset(of: ["turn"])
+            || mode == "project" && thread != nil && Set(words.keys).isSubset(of: ["thread", "turn"]) else {
+            throw Failure("garden mcp | garden mcp graph [-n <name>] | garden mcp project thread=<n> [-n <name>]")
+        }
+        if named && mode == nil { throw Failure("garden mcp serves every instance, each call naming its own: -n is for garden mcp graph and garden mcp project") }
+        let turn = try words["turn"].map { path -> Turn in
+            guard let t = Turn.open(path) else { throw Failure("\(path): no such turn. It is over") }
+            return t
+        }
+        serveMCP(graph: mode != nil, thread: thread, turn: turn, instance: mode == nil ? nil : instance)
     default: fail(usage)
     }
 } catch let e as Failure {

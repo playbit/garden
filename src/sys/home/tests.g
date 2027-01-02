@@ -167,6 +167,7 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadTests, text str = {
   let t = int q.thread
   let why = if sound q text then gate t else gateway.FILES_INVALID
   if why != 0 then return done g why
+  if (q.op == u32 gateway.TestsRun || q.op == u32 gateway.TestsReview) && data.stopped t then return done g gateway.FILES_STOPPED
   let i = projects.find data.threads[t].filesystem
   if q.op == u32 gateway.TestsRun || q.op == u32 gateway.TestsResults && q.run == 0 then {
     var p = Pending { ask = q, look = projects.next i }
@@ -196,12 +197,13 @@ fn abandon g ref std.gateway.Gateway = {
   }
 }
 
--- The person may have stopped agents while Home looked.
+-- The person may have stopped this agent, or all of them, while Home looked.
 fn answer g ref std.gateway.Gateway, p Pending = {
   let t = int p.ask.thread
   let why = gate t
   if why != 0 then return done g why
-  done g (if p.ask.op == u32 std.gateway.TestsRun then begin t p.name p.ask.revision else tell g t (-1))
+  if p.ask.op != u32 std.gateway.TestsRun then return done g (tell g t (-1))
+  done g (if data.stopped t then std.gateway.FILES_STOPPED else begin t p.name p.ask.revision)
 }
 
 -- One result, or with none given the branch, all of its results and what a
@@ -361,6 +363,10 @@ fn cancel = {
   job.stopping = true
   std.ui.again ()
 }
+
+-- The person stopped the agent in thread t, which may wait for a run. One
+-- that has not begun is refused (answer).
+fn leave t int = if job.number != 0 && here job.filesystem job.branch t then cancel ()
 
 fn take event opt versions.worker.Report = {
   reports = None
@@ -639,6 +645,13 @@ fn wanted w ref Review -> bool = {
   v >= 0 && !over v w.revision
 }
 
+fn asks v int -> bool = {
+  for i in 0..reviews.len {
+    if of v reviews[i].filesystem reviews[i].branch reviews[i].revision && wanted (ref reviews[i]) then return true
+  }
+  false
+}
+
 -- The branch is closed, or Main has all of it, or the review of this
 -- revision was finished or found nothing. Main can also get a revision with
 -- a later one, while the branch has saves after both. Only a review finds
@@ -749,7 +762,7 @@ fn buttons v int = {
 fn left v int -> buffer 128 byte = {
   let i = grantof v
   var out = buffer 128 byte
-  if i < 0 then data.add128 (ref out) ". They cannot run anything. A test run would get one minute, and no window, files or network." else {
+  if i < 0 then data.add128 (ref out) ", and cannot run anything. A test run would get one minute, and no window, files or network." else {
     data.add128 (ref out) " and run tests. "
     if granted[i].left == 0 then data.add128 (ref out) "No" else data.add128 (ref out) (look.num "" granted[i].left)
     data.add128 (ref out) (if granted[i].left == 1 then " run is left." else " runs are left.")

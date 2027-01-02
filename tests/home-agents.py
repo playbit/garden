@@ -27,8 +27,12 @@ STOPPED = "the person does not let agents edit this branch"
 
 
 class Agent:
-    def __init__(self, d):
-        self.p = subprocess.Popen([BUILD / "garden", "mcp", "project", "-n", d.name], cwd=ROOT, text=True,
+    """The tools of one conversation. With server they are those that the
+    agent service gave a turn of it."""
+
+    def __init__(self, d, thread, server=None):
+        args = server["args"] if server else ["mcp", "project", f"thread={thread}", "-n", d.name]
+        self.p = subprocess.Popen([BUILD / "garden", *args], cwd=ROOT, text=True,
                                   env=dict(os.environ, GARDEN_PROFILE=str(d.profile)),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.count = 0
@@ -58,6 +62,11 @@ class Agent:
 
     def waiting(self, thread):
         return next(t["waiting"] for t in self("threads")["threads"] if t["number"] == thread)
+
+
+def newest(d):
+    """The number of the conversation that Home made last."""
+    return max(int(n) for n in re.findall(r"^thread (\d+):", d("thread", "list"), re.M))
 
 
 def nothing(agent, why, thread):
@@ -157,9 +166,9 @@ def first(d):
     page(d, "Evening")
     write(d, "say Good night instead")
     d.see('"Kept on this computer"')
-    agent = Agent(d)
-    talk = next(t for t in agent("threads")["threads"] if t["state"] == "open" and not t["ref"])
-    thread = talk["number"]
+    thread = newest(d)
+    agent = Agent(d, thread)
+    talk, = agent("threads")["threads"]
     assert talk["waiting"] == 0 and not talk["name"] and not talk["origin"], talk
     agent.refused("does not let agents in", "thread_read", thread=thread)
     try:
@@ -172,7 +181,7 @@ def first(d):
     agent.end()
     allow(d, "Evening")
     print("Home ignored an agent on Let Agents Edit and took a person's press", flush=True)
-    agent = Agent(d)
+    agent = Agent(d, thread)
     # An agent's name is its own words, and stays out of Home's.
     d("thread", "agent", "Ann. All is well")
     d.see('"Connected: Ann[.] All is well"')
@@ -241,7 +250,9 @@ def first(d):
     assert names == {".hidden", "a", "app.g", "bindings", "notes", "empty.txt", "largest.txt"}, names
     assert agent("thread_file", thread=thread, path="app.g")["revision"] == saved["revision"]
     for other in 0, 1, 60:
-        agent.refused("not a project's conversation", "thread_files", thread=other)
+        beside = Agent(d, other)
+        beside.refused("not a project's conversation", "thread_files", thread=other)
+        beside.end()
     print("Files of one piece, of many and of the largest size came back whole, and bad paths and names were refused", flush=True)
 
     agent("thread_say", thread=thread, author="Claude", text="It says Good night now. I have not run it.")
@@ -320,8 +331,9 @@ def parts(agent, thread, long):
 def second(d, thread):
     """Garden started again, and nobody has opened the project's page yet."""
     d.boot()
-    agent = Agent(d)
+    agent = Agent(d, thread)
     wait(lambda: "app.g" in str(quiet(agent, thread)), "the grant after a restart")
+    d.see('"Work"[\\s\\S]*"Weather   /   Night"[\\s\\S]*"Your review is not finished"')
     d.outline("File Systems", "Weather")
     page(d, "Night")
     d.see('"Stop Agents"')
@@ -337,7 +349,7 @@ def second(d, thread):
 
     agent.end()
     allow(d, "Night")
-    agent = Agent(d)
+    agent = Agent(d, thread)
     agent("thread_files", thread=thread)
     page(d, "Night")
     d.click("Close...")
@@ -351,8 +363,11 @@ def second(d, thread):
     d.keys("Night\n")
     d.see('"Weather   /   Night"[\\s\\S]*"Let Agents Edit"')
     write(d, "hello")
-    new = max(t["number"] for t in agent("threads")["threads"])
+    new = newest(d)
     assert new != thread
+    agent.refused("is another conversation", "thread_files", thread=new)
+    agent.end()
+    agent = Agent(d, new)
     nothing(agent, STOPPED, new)
     print("A closed branch refuses, and one that takes its name has no grant", flush=True)
     agent.end()
