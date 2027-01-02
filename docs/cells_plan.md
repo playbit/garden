@@ -315,17 +315,13 @@ still need admission control.
    wait, retry and final transfer or discard. Remove the per-task array
    sized by the maximum number of function parameters. Evaluate once,
    skip disabled send values and register only enabled cases that wait.
-3. **Register waits at the resource.** Keep the runnable FIFO. Link pending
-   sends and receives in arrival order at their Channel, separately from
-   buffered values. Keep deadlines ordered among active timers and route
-   [external completions](lang_plan.md#completion-dispatch) to their waits.
-   Delete global matching and unlink searches. A diagnostic can still
-   enumerate live records.
+3. **Waits are registered at their resource.** See
+   [waiting inside a cell](concurrency.md#waiting-inside-a-cell).
 4. **Delete the native counts.** Task and Channel records are in
    [tables that grow](../lang/native/table.h), with saved deliveries and
-   selected values in their owners. After 2 and 3, delete the native frame and
-   Channel count constants and the scratch arrays of their size. Keep the
-   proven bounds until then.
+   selected values in their owners, and no scratch array has the size of
+   either count. After 2, delete the native frame and Channel count
+   constants. Keep the proven bounds until then.
 
 A cell keeps the pages of its records for reuse. Measure both live storage
 and retained peaks. Returning whole pages, replacing the two buffer arenas
@@ -355,13 +351,11 @@ a loser. Cancellation of an ordinary operation can withdraw it. Canceling
 a task leaves a pending `select` intact. Preserve closure, repeated cases
 on one endpoint, equal-deadline slot order and deterministic replay.
 
-Update external demand as waiters join and leave. Retire lost demand
-before assigning it to the oldest eligible waiter. Keep current alias,
+External demand changes as waiters join and leave. Lost demand is retired
+before new demand goes to the oldest waiters. Keep current alias,
 prefetch and reply rules until [independent readers](#independent-readers)
-land. Replace the per-turn reconstruction in `pulls` and its historical
-high-water scan with work on changed readers. Bound submission batches
-by available ring space, settle results before slot reuse and leave room
-for waiting and reading the clock. Never sleep with runnable work or
+land. A doorbell takes as many requests as the ring holds beside the wait
+and a reading of the clock. Never sleep with runnable work or
 report deadlock while an external completion can make progress.
 
 ### Acceptance
