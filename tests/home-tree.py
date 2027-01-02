@@ -20,6 +20,7 @@ tests = import_module("home-tests")
 BUILD, ROOT = project.BUILD, project.ROOT
 sys.path.insert(0, str(ROOT / "tools"))
 from blobid import base58  # noqa: E402
+from desktop.recovery import wait  # noqa: E402
 
 
 def tree(path):
@@ -138,6 +139,33 @@ def shaped(d):
     opened(d, "Shape", "Main", "src", "std", "greeting.g")
     d.see('"howdy"|howdy')
     print("A project with its G in src was reviewed by definition", flush=True)
+
+
+def long(d, scratch):
+    """Garden's longest G file is changed at its end and read again."""
+    source = scratch / "long"
+    source.mkdir()
+    text = (ROOT / "src/sys/compiler/ssa/source.g").read_bytes()
+    (source / "source.g").write_bytes(text)
+    first = text.decode().partition("\n")[0]
+    d("project", "import", "Long", source)
+    bottom = "key 125 down", "key 108 down", "key 108 up", "key 125 up"
+    opened(d, "Long", "Main", "source.g")
+    d.see('"This file is over 64 KiB[^"]*"')
+    d.see(re.escape(first[:20]))
+    d.shot("long")
+    d.click(first)
+    d("input", *bottom)
+    d.keys("finished")
+    d.save()
+    d.shot("long-end")
+    d.click("Close")
+    wait(lambda: '"This file is over 64 KiB' not in d("tree"), "the editor to close")
+    d.click("Open")
+    d.click(first)
+    d("input", *bottom)
+    d.see('"finished"')
+    print(f"A file of {len(text)} bytes was changed at its end", flush=True)
 
 
 def notes(d, scratch):
@@ -373,6 +401,7 @@ def main():
             layout(d, source)
             reviewed(d, source, t)
             small(d, t)
+            long(d, t)
             notes(d, t)
             together(d, t)
         finally:
