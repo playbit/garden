@@ -97,6 +97,10 @@ enum source_ap_op {
  * same gateway turn runs. Once the files are checked, a PART of its own has an
  * OUT before that: a struct source_unformatted, then size bytes of paths, a
  * line each. They are G files whose bytes are not what `lang fmt` writes.
+ * With BINARY it says the same, and then the program's bytes in place of the
+ * hash, as BUILD without LINK does. Nothing is installed, and nothing starts.
+ * A program with artwork, with other programs of its own or for one Bedrock is
+ * refused, since its bytes alone do not run or do not say what they need.
  *
  * DERIVE with FORMAT builds and installs nothing either. Its name is the path of
  * one of the G files, and OUT has what `lang fmt` writes for it. As there, all
@@ -159,7 +163,8 @@ struct source_unformatted {
  * program may select a runtime digest in other. Empty uses the active SDK. */
 #define SOURCE_RUNTIME     0x400
 #define SOURCE_LINK        0x800
-#define SOURCE_EXPORT_TEXT 0x20 /* EXPORT: for a build, so a tree past the import limit too */
+#define SOURCE_BINARY      0x80000 /* DERIVE: the program's bytes, to run on another machine */
+#define SOURCE_EXPORT_TEXT 0x20    /* EXPORT: for a build, so a tree past the import limit too */
 
 /* SHOW's width, in columns: lang's (lang/ast.h, FMT_COLUMNS_MIN and _MAX),
  * from a page too narrow to read code on to one wider than a screen. */

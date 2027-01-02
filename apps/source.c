@@ -1560,14 +1560,15 @@ static int request_fields(const struct source_request* q) {
         : q->kind == SOURCE_FIND                               ? SOURCE_REFS
         : q->kind == SOURCE_LOG                                ? SOURCE_HEAD
         : q->kind == SOURCE_DERIVE && q->flags & SOURCE_FORMAT ? SOURCE_CHUNK | SOURCE_FORMAT
-        : q->kind == SOURCE_DERIVE                             ? SOURCE_CHUNK | SOURCE_LINK
-        : q->kind == SOURCE_REVIEW                             ? SOURCE_CHUNK
-        : q->kind == SOURCE_IMPORT                             ? SOURCE_BASE | SOURCE_CHUNK
-        : q->kind == SOURCE_PUBLISH                            ? SOURCE_EXPORT_PUBLIC
-        : q->kind == SOURCE_ON_DEMAND                          ? SOURCE_ONE_VERSION
-        : q->kind == SOURCE_BUILD                              ? SOURCE_IF_ROOT | SOURCE_LINK
-        : q->kind == SOURCE_EXPORT                             ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
-        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW   ? SOURCE_IF_ROOT
+        : q->kind == SOURCE_DERIVE
+            ? SOURCE_CHUNK | (q->flags & SOURCE_LINK ? SOURCE_LINK : SOURCE_BINARY)
+        : q->kind == SOURCE_REVIEW                           ? SOURCE_CHUNK
+        : q->kind == SOURCE_IMPORT                           ? SOURCE_BASE | SOURCE_CHUNK
+        : q->kind == SOURCE_PUBLISH                          ? SOURCE_EXPORT_PUBLIC
+        : q->kind == SOURCE_ON_DEMAND                        ? SOURCE_ONE_VERSION
+        : q->kind == SOURCE_BUILD                            ? SOURCE_IF_ROOT | SOURCE_LINK
+        : q->kind == SOURCE_EXPORT                           ? SOURCE_EXPORT_TEXT | SOURCE_IF_ROOT
+        : q->kind == SOURCE_COMMIT || q->kind == SOURCE_SHOW ? SOURCE_IF_ROOT
         : q->kind == SOURCE_MERGE
             ? SOURCE_SESSION
             : 0;
@@ -2309,7 +2310,8 @@ static void serve(const struct source_request* q) {
     answer_send(SOURCE_DONE, status);
     if (q->kind == SOURCE_PUBLISH || q->kind == SOURCE_ADD || q->kind == SOURCE_ON_DEMAND
         || q->kind == SOURCE_DROP
-        || (q->kind == SOURCE_DERIVE && !(q->flags & (SOURCE_LINK | SOURCE_FORMAT)) && !status))
+        || (q->kind == SOURCE_DERIVE && !(q->flags & (SOURCE_LINK | SOURCE_BINARY | SOURCE_FORMAT))
+            && !status))
         status_changed();
 }
 

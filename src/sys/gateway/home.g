@@ -150,13 +150,22 @@ fn close port ref Output = {
   wrote = false
 }
 
+-- Only the piece before the last of a selection that is linked. Its end comes
+-- with a START. The layout of a file and a program's bytes install nothing.
+fn derives flags u32 -> bool = {
+  use std.gateway
+  if flags == gateway.SOURCE_LINK | gateway.SOURCE_CHUNK then return true
+  let asked = flags & (gateway.SOURCE_FORMAT | gateway.SOURCE_BINARY)
+  (asked == gateway.SOURCE_FORMAT || asked == gateway.SOURCE_BINARY) && (flags == asked || flags == asked | gateway.SOURCE_CHUNK)
+}
+
 -- Source operations that change the graph from files, transfer blobs or
 -- executable bytes or export a published closure belong to the operator
 -- port. A review reads the files its request carries and stores nothing.
 -- Home may build a runtime by hash. It may also read the bytes of a program
--- built at a root it names, to put them into a hosted worker. It can read
--- that program's source and start it already, and the bytes give it no
--- other way to run them here. Linking is part of a checked START.
+-- built at a root it names, or from files that it sends, to put them into a
+-- hosted worker. It can read that program's source and start it already, and
+-- the bytes give it no other way to run them here. Linking is part of a checked START.
 -- A draft and a selection of files are the only STARTs without
 -- management, and the test that such a START began is all that Home may
 -- stop then. source.link checks the options and supplies the label
@@ -175,7 +184,7 @@ fn allowed kind u32, p str -> bool = {
       if p.len < 4 then return true
       match load u32 p 0 {
         20 | 31 | 32 | 34 => false
-        35 => p.len >= 8 && (load u32 p 4 == gateway.SOURCE_LINK | gateway.SOURCE_CHUNK || load u32 p 4 == gateway.SOURCE_FORMAT || load u32 p 4 == gateway.SOURCE_FORMAT | gateway.SOURCE_CHUNK)
+        35 => p.len >= 8 && derives (load u32 p 4)
         30 => p.len >= 8 && (load u32 p 4 == gateway.SOURCE_RUNTIME | gateway.SOURCE_IF_ROOT || load u32 p 4 == gateway.SOURCE_IF_ROOT)
         22 => p.len < 8 || load u32 p 4 & 0x100 == 0
         _ => true
