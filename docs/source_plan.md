@@ -852,16 +852,13 @@ The person signs in through Home. Check restart online and offline.
 Account presence alone does not restore files. Seed Garden's own project
 from one known revision and reopen it without a checkout.
 
-**Next compatible update.** Today a changed bundle disk version offers
-replacement. Keep the same profile directory, disk and device identity
-when installing a compatible update. Use the existing trial, confirmation
-and previous-system path. Check compatibility and approval before writing.
-Test interruption and failed startup on disposable copies first. Return
-to the working system with new work intact. If either version cannot
-read the data safely, refuse the trial and keep the previous app usable.
-Verify account access, settings, an unfinished conversation, a branch,
-review and files across both upgrade and return. A backup followed by a
-fresh desktop fails this test.
+**Compatible update.** Open the newer app on the same profile and press
+**Continue**. It [tries its root on a copy of the disk](vzrun.md#another-version-on-the-same-profile)
+and keeps the disk when the trial fails. Opening the older app returns the same
+way with newer work, unless the newer one stored a form that it cannot read. [The test](../tests/garden-update.py) takes a project, an
+open review, a conversation, a setting and a commit both ways. Left are
+account access across an update, and carrying over a source root that the
+person chose.
 
 Use the installed compiler and target inputs for the
 [daily development loop](system.md#d0-one-change-through-garden-alone).

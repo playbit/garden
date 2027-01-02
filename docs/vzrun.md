@@ -720,7 +720,7 @@ none, whatever the Finder shows for it.
 |---|---|
 | `Image` | the kernel |
 | `initramfs.cpio` | the loader, `_build/loader.cpio`, containing Bedrock as `/init`, the trusted `/cell` launcher, the G compiler as `/compiler` and the management binaries including Source |
-| `bootstrap/` | Bedrock and init binaries the CLI pushes into the profile disk's G4 cache |
+| `bootstrap/` | the binaries of the root this app ships, and `root`, which names them in the words of `garden stage`. `source.tar.xz` is the source they were made of. `package.sh` makes the first disk from them and an update another version's. The CLI also pushes Bedrock and init into the profile disk's G4 cache |
 | `disk.tar.xz` | the first disk: a tar of one sparse file, `disk.img`, a store of 1 TiB of which a few MiB are written |
 | `disk.version` | that disk's version, one line: the hash of its root, the only [packaged root](system.md#approving-a-system-on-one-instance) this app boots |
 | `licenses/` | the notices for the fonts and Unicode data in the Home binary and the disk’s source graph: Inter’s and Noto Color Emoji’s OFL and the Unicode licence |
@@ -854,13 +854,8 @@ none, whatever the Finder shows for it.
   the app that unpacked its disk, not the root the disk boots now,
   which a person may have changed (`garden activate`). With no disk,
   the bundle's is unpacked. With a disk of the bundle's version, it is
-  booted. With a disk of another version, or of none, a dialog says
-  both versions, a hash by its first twelve digits, and offers
-  **Quit**, the default, which leaves the disk as it is, and **Backup
-  & Replace**, which renames the disk and its version to
-  `disk-backup-<date>-<time>.img` and `.version` beside them and
-  unpacks the bundle's. Nothing converts a disk: those who have the app
-  now are asked to replace theirs when the version changes.
+  booted. With a disk of another version, or of none, a dialog offers to
+  [continue with this version or to quit](#another-version-on-the-same-profile).
 - **What ends it** is a halt, whoever asks: `garden halt`, as anywhere,
   and closing the window, Quit in the menu or the Dock, and the Mac's
   own end of the application at a logout, for each of which `vzrun`
@@ -969,7 +964,11 @@ flowchart TD
   V -- yes --> B
   V -- no --> Q{"dialog"}
   Q -- "Quit" --> X
-  Q -- "Backup & Replace" --> N["rename disk.img and disk.version<br/>to disk-backup-(time)"] --> U
+  Q -- "Continue" --> T["try this version<br/>on a copy"]
+  T -- "it works" --> W["the copy takes<br/>the disk's place"] --> B
+  T -- "it fails: the disk is as it was" --> E{"dialog"}
+  E -- "Quit" --> X
+  E -- "Backup & Replace" --> N["rename disk.img and disk.version<br/>to disk-backup-(time)"] --> U
   U --> B["boot: Linux kernel, loader, disk#59;<br/>Bedrock boots the root in slot current"]
   B --> H["gateway, source, gpu, quic, gardenap, vault,<br/>clipboard, home as display owner"]
 ```
@@ -996,8 +995,6 @@ device. The Dawn package they link was built for the Mac that made it,
 nothing here says the app runs on 27.0 or 27.1.
 
 Garden.app builds pinned programs through Source and the native G compiler.
-Today a version mismatch offers backup and replacement. The old disk
-stays in the backup and the new disk starts without the person's edits.
 The [update plan](source_plan.md#keeping-personal-work-across-updates)
 separates installing a runner, merging source and choosing a boot root.
 [Compiler qualification](measurements/bundled-compiler.md)
@@ -1029,3 +1026,62 @@ ditto _build/release/Garden.app ~/Applications/Garden.app
 
 Keep the same name in every later build of that app: another name is
 another profile, with another disk and another vault.
+
+### Another version on the same profile
+
+Install a newer app, or open the older one again, and press **Continue**. Each
+app brings the disk to the root it ships, so an update and the return from it
+are one step, and work made in between comes along. The profile directory stays,
+and with it the build key and the vault's Keychain item.
+
+```mermaid
+sequenceDiagram
+  participant A as Garden.app
+  participant C as the copy, update.(pid)
+  participant D as disk.img
+  A->>C: clone disk.img and build-cache.key
+  A->>C: management boot#59; import this app's source on upstream,<br/>stage its root, make it current
+  A->>C: ordinary start, no window, network or device secret
+  Note over C: Home draws and every project answers.<br/>Source reads main. Then GOOD.
+  A->>D: remove disk.version, rename the copy over disk.img,<br/>write disk.version
+```
+
+- **The disk is not written before the trial passed.** A root that only answers
+  its gateway is not enough: a Home that ends, hangs or cannot open a project is
+  refused. The dialog gives the reason. The trial's console is `update.console`.
+- **Cut short,** an update leaves the old disk, or the new one without a
+  version, which the next start brings to its own root again. The leftover copy
+  is removed then.
+- **Data that only one version can read.** The trial opens Home's own data, every
+  project on the File Systems page and the source on `main`. If one of them
+  cannot be read, going back is refused and the newer app still opens the disk.
+  This is common: Home converts a stored list at its first start when a field or
+  variant was [appended to its type](lang.md#a-type-that-changed), and an older
+  Home refuses the new form. A new root of its own leaves the way back open.
+  The vault's sealed items, the account and other programs' data are not tried.
+  A program that stored a later form may not open after a return until the newer
+  app is used again. Its data is kept.
+- **Keep the older app.** No app carries another's kernel, Bedrock or compiler,
+  so only the older app can take the disk back. It needs this step itself: an
+  app from before it offers only to replace the disk.
+- **A source root that the person chose** is not carried over. The update makes
+  the packaged root current and the dialog says so. The source stays. Stage and
+  approve its root again.
+- **The app's source comes along** on the ref `upstream`, and `main` and drafts
+  stay as they are. Home names the programs it starts, such as a review, by the
+  hash of their code, and [Source](source.md#updating-garden) builds them from that
+  revision. The open session `garden-update` lets Source find it ahead of a long
+  history, and takes one of the 16 there may be. `upstream` is always the source of
+  the app in use, so returning commits the older one again. Merge `upstream` into `main` to build on the new version.
+- **A locked vault** neither stops an update nor is changed by it. The trial
+  never has the device secret.
+
+Programs cached by the other version may be built again. The trial needs room
+for what both roots write, and the clone shares the rest.
+
+`GardenVM --update` does the same without a dialog, for tests. With two packaged
+apps of different checkouts:
+
+```sh
+tests/garden-update.py old/Garden.app new/Garden.app
+```

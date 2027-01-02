@@ -447,9 +447,20 @@ func stageCommand(_ instance: Instance) throws {
         }
         return
     }
+    let parts = try rootParts(rest)
+    try withConnection(instance) { c in
+        let r = try stage(c, bedrock: parts.bedrock, initBinary: parts.initBinary, roles: parts.roles)
+        for line in r.trial.lines { say(line) }
+        say("garden: staged the root \(r.trial.root) in \(r.us) us")
+    }
+}
+
+typealias RootParts = (bedrock: String, initBinary: String, roles: [(key: String, binary: String)])
+
+func rootParts(_ words: [String]) throws -> RootParts {
     let roleKeys = ["compositor", "gateway", "replicator", "source", "gpu", "home", "quic", "gardenap", "clipboard", "fs", "fsclient", "vault", "storeowner", "llm"]
     var parts: [String: String] = [:]
-    for a in rest {
+    for a in words {
         guard let eq = a.firstIndex(of: "="), (["bedrock", "init"] + roleKeys).contains(String(a[..<eq])),
             parts[String(a[..<eq])] == nil
         else { throw Failure("\(a): garden stage bedrock=<x> init=<x> [compositor=<x>] gateway=<x> [replicator=<x> [storeowner=<x>]] [source=<x>] [gpu=<x>] [home=<x>] [llm=<x>] [quic=<x> gardenap=<x> vault=<x>] [clipboard=<x>] [fs=<x> [fsclient=<x>]], each once") }
@@ -458,12 +469,7 @@ func stageCommand(_ instance: Instance) throws {
     guard let bedrock = parts["bedrock"], let initBinary = parts["init"], parts["gateway"] != nil else {
         throw Failure("garden stage needs bedrock=, init= and gateway=")
     }
-    let roles = roleKeys.compactMap { k in parts[k].map { (key: k, binary: $0) } }
-    try withConnection(instance) { c in
-        let r = try stage(c, bedrock: bedrock, initBinary: initBinary, roles: roles)
-        for line in r.trial.lines { say(line) }
-        say("garden: staged the root \(r.trial.root) in \(r.us) us")
-    }
+    return (bedrock, initBinary, roleKeys.compactMap { k in parts[k].map { (key: k, binary: $0) } })
 }
 
 // garden try <root>: a second instance, <name>-try, incognito on a clone of
@@ -720,6 +726,7 @@ do {
             }
         }
     case "try": try tryCommand(instance)
+    case "try-update": try tryUpdate(instance) // Garden.app's own, and in no usage
     case "activate": try activateCommand(instance)
     case "good":
         try withConnection(instance) { c in try good(c) }
