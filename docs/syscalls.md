@@ -123,7 +123,7 @@ inspect the slot result to detect that error.
 | 27 | `CELL_FORK` | — | a new cell from this cell's binary at an entry; nothing of this cell's memory is copied | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 35 | `CELL_SPAWN` | — for a child; Instance, WRITE for a root | a child by prepared entry or code hash, or an independent root by prepared entry or binary Memory | [Cells at run time](m6.md#5-cells-at-run-time) · [Where A8g and G2 meet](source-build.md#where-a8g-and-g2-meet) |
 | 28 | `CELL_READY` | — | the runtime says the cell's start is done, once | [`CELL_FORK` and the Cell object](mailbox.md#6-cell_fork-and-the-cell-object) |
-| 47 | `CELL_TAKE` | Cell, WRITE | takes the end code once | [Cell results](mailbox.md#6-cell_fork-and-the-cell-object) |
+| 47 | `CELL_TAKE` | Cell, WRITE | takes the end code once, optionally with the scoped descendant failure count | [Cell results](mailbox.md#6-cell_fork-and-the-cell-object) |
 | 22 | `CELL_STOP` | Instance, WRITE | ends a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 29 | `CELL_PAUSE` | Cell or Instance, WRITE | pauses or resumes a cell | [Cells at run time](m6.md#5-cells-at-run-time) |
 | 23 | `INSTANCE_INSPECT` | Instance, READ | inspects cells, capabilities, spaces, the display and recent cell output | [The inspector](m6.md#6-the-inspector) |

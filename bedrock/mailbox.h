@@ -50,6 +50,7 @@ void     mailbox_deliver(struct cell* c);
 void     cell_wake_if_waiting(struct cell* k);
 void     cell_receiver_full(struct cell* c);
 void     cell_notify_ended(struct cell* c, int64_t code);
+void     cell_group_release(struct cell* c);
 void     cell_caps_end(struct cell* c);
 
 #endif /* BEDROCK_MAILBOX_H */

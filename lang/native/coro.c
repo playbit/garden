@@ -88,7 +88,7 @@ struct task {
     bool                 fallback;
     int64_t              deadline;
     uint64_t             word;
-    bool                 accepted, canceled, dropped;
+    bool                 accepted, canceled, dropped, group_wait;
     int64_t              then; /* what it receives from right after the send it makes, or 0 */
     /* A peer deposits a message here before it wakes this task from a
      * select (select_buffer): a page, and a run for a value over one. */
@@ -312,15 +312,15 @@ static _Noreturn void deadlock(void) {
 
 /* Taking a result consumes it in Bedrock, even when an ENDED
  * notification was dispatched before anyone called await. */
-static int take_cell(uint64_t h, uint64_t* code) {
-    int64_t result = hcall(SYS_OP_CELL_TAKE, h, 0, 0, 0, 0, 0);
+static int take_cell(uint64_t h, bool group, uint64_t* code) {
+    int64_t result = hcall(SYS_OP_CELL_TAKE, h, group ? SYS_CELL_GROUP : 0, 0, 0, 0, 0);
     if (result == SYS_E_AGAIN)
         return -1;
     if (result == SYS_E_CLOSED || result == SYS_E_INVALID || result == SYS_E_RIGHTS)
         return 0;
     if (result < 0)
         fail("await: Bedrock refused Cell completion\n");
-    *code = (uint64_t)(result + SYS_EXIT_FAULTED);
+    *code = group ? (uint64_t)result : (uint64_t)(result + SYS_EXIT_FAULTED);
     return 1;
 }
 
@@ -339,7 +339,7 @@ static void cell_end(uint64_t h, bool ended) {
         }
         if (t->state != WAIT_CELL || t->child != h)
             continue;
-        int result = ended ? take_cell(h, &t->word) : 0;
+        int result = ended ? take_cell(h, t->group_wait, &t->word) : 0;
         cell_assert(result >= 0);
         t->accepted = result != 0;
         ended = false;
@@ -2198,7 +2198,7 @@ static int64_t choose(void) {
             int  status;
             taken = false;
             if (a.h > UNTIL)
-                status = take_cell((uint64_t)a.h, &me->word);
+                status = take_cell((uint64_t)a.h, false, &me->word);
             else if (a.stride == RECORD_OFFER)
                 status = try_record(a);
             else if (a.stride == MESSAGE_OFFER)
@@ -2952,14 +2952,15 @@ void app_wait_loan(uint64_t h) {
     }
 }
 
-int64_t app_wait_cell(uint64_t h, uint64_t* code) {
-    int status = take_cell(h, code);
+static int64_t wait_cell(uint64_t h, bool group, uint64_t* code) {
+    int status = take_cell(h, group, code);
     if (status >= 0)
         return status;
     struct task* me = current;
     if (me->canceled)
         return 0;
     me->state = WAIT_CELL;
+    me->group_wait = group;
     me->child = h;
     me->accepted = false;
     ++watchers;
@@ -2967,6 +2968,20 @@ int64_t app_wait_cell(uint64_t h, uint64_t* code) {
     if (me->accepted)
         *code = me->word;
     return me->accepted;
+}
+
+int64_t app_wait_cell(uint64_t h, uint64_t* code) {
+    return wait_cell(h, false, code);
+}
+
+/* The three words of std.instance.finish. An overflow keeps the
+ * root's code but cannot be mistaken for an exact match. */
+void app_take_group(uint64_t h, int64_t out[3]) {
+    uint64_t result = 0;
+    out[0] = wait_cell(h, true, &result);
+    out[1] = (int64_t)(uint32_t)result + SYS_EXIT_FAULTED;
+    int64_t count = (int64_t)(result >> 32);
+    out[2] = count == SYS_GROUP_OVERFLOW ? -1 : count;
 }
 
 /* The compiler supplies either a data stack for arr byte (size 0)
@@ -3147,7 +3162,8 @@ static int64_t admit(
     return status;
 }
 
-void app_instance_start(
+static void instance_start(
+    uint64_t                flags,
     const struct admission* a,
     struct independent*     out,
     int64_t                 size,
@@ -3179,6 +3195,7 @@ void app_instance_start(
         request.assets = *(const uint8_t*)a->assets ? (uint64_t)a->assets[1] : 0;
         request.size = (uint64_t)a->size;
     }
+    request.flags = flags;
     request.instance = (uint64_t)a->instance;
     request.binary = (uint64_t)a->binary;
     request.ram_share = (uint64_t)a->budget;
@@ -3202,7 +3219,7 @@ void app_instance_start(
         if (n > SYS_MSG_MAX)
             return;
     }
-    /* An empty first message still has a payload. Only start0 omits it. */
+    /* An empty first message still has a payload. Parameterless starts omit it. */
     int64_t h = admit(&request, a->argument ? bytes : NULL, (uint32_t)n, lo, hi);
     if (h < 0) {
         out->index = h;
@@ -3215,6 +3232,28 @@ void app_instance_start(
     memset(a->data, 0, 16);
     if (a->argument)
         memset(a->argument, 0, size < 0 ? 16 : 8 + (size_t)size);
+}
+
+void app_instance_start(
+    const struct admission* a,
+    struct independent*     out,
+    int64_t                 size,
+    uint64_t                lo,
+    uint64_t                hi,
+    const struct layout*    table,
+    uint32_t                type) {
+    instance_start(0, a, out, size, lo, hi, table, type);
+}
+
+void app_instance_group(
+    const struct admission* a,
+    struct independent*     out,
+    int64_t                 size,
+    uint64_t                lo,
+    uint64_t                hi,
+    const struct layout*    table,
+    uint32_t                type) {
+    instance_start(SYS_CELL_GROUP, a, out, size, lo, hi, table, type);
 }
 
 /* A private record owns local ends until it is taken or retired.

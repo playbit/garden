@@ -1544,8 +1544,8 @@ static int slot_reserved(uint32_t index) {
  * next root's to have beside (slot_share_room). */
 static bool slot_share_held(uint32_t i) {
     const struct share* share = &bedrock_cell(i)->share;
-    return share->cells != 0 || share->bytes != 0 || share->queues != 0 || share->objects > 1
-        || share->below != 0;
+    return share->group_pending != 0 || share->cells != 0 || share->bytes != 0 || share->queues != 0
+        || share->objects > 1 || share->below != 0;
 }
 
 /* Whether slot i's share, at the limit a root's spawn names, has room

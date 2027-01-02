@@ -408,6 +408,12 @@ static void cap_release(uint32_t object, uint32_t rights) {
         if (kind == SYS_OBJ_SPACE) {
             space_discard(space);
         }
+        if (kind == SYS_OBJ_CELL && o->group && !o->ended) {
+            struct share* share = share_of(o->owner);
+            if (share->group_owner != object + 1)
+                bedrock_die("bug: abandoning another group's Cell");
+            share->group_owner = 0;
+        }
         if (kind == SYS_OBJ_CELL && bedrock_cell(o->cell)->incarnation == o->incarnation) {
             if (bedrock_cell(o->cell)->cell_object != object) {
                 bedrock_die("bug: a spawned cell that does not name its Cell object");
@@ -1934,7 +1940,7 @@ int64_t op_cell_ready(struct cell* c, const struct sys_slot* s) {
 /* An ENDED already on a CQ belongs to that queue. Its result belongs
  * to the Cell, even in transit and after the child slot is reused. */
 int64_t op_cell_take(struct cell* c, const struct sys_slot* s) {
-    if (s->b | s->c | s->d | s->e | s->f)
+    if ((s->b && s->b != SYS_CELL_GROUP) || s->c || s->d || s->e || s->f)
         return SYS_E_INVALID;
     struct cap* k = cap_lookup(&c->caps, s->a, SYS_OBJ_CELL);
     if (!k)
@@ -1942,12 +1948,15 @@ int64_t op_cell_take(struct cell* c, const struct sys_slot* s) {
     if (!(k->rights & SYS_RIGHT_WRITE))
         return SYS_E_RIGHTS;
     struct object* o = object_at(k->object);
+    if (s->b && !o->group)
+        return SYS_E_INVALID;
     if (!o->ended)
         return SYS_E_AGAIN;
     if (o->taken)
         return SYS_E_CLOSED;
     o->taken = true;
-    return o->code - SYS_EXIT_FAULTED;
+    int64_t code = o->code - SYS_EXIT_FAULTED;
+    return s->b ? code | ((int64_t)o->abnormal << 32) : code;
 }
 
 int64_t cell_endpoint_enter(struct cell* c, const struct msg_cap* endpoint) {
@@ -2099,10 +2108,37 @@ void cell_frame(struct cell* c, uint64_t frame, uint64_t when_ns) {
 void cell_notify_ended(struct cell* c, int64_t code) {
     if (c->cell_object != CELL_NO_OBJECT) { /* its spawner's handle, wherever it is now */
         struct object* o = cell_object_of(c);
-        o->ended = true;
         o->code = code;
-        cell_tell(o);
+        if (!o->group) {
+            o->ended = true;
+            cell_tell(o);
+        }
     }
+}
+
+/* One release per admitted member, even when its own Cell was dropped.
+ * The root's execution slot may already run a different share's child.
+ * Only the weak reference follows the root through moves and reuse. */
+void cell_group_release(struct cell* c) {
+    struct share* share = cell_share(c);
+    if (!share->group_pending || c->state != CELL_DONE || !bedrock_locked())
+        bedrock_die("bug: invalid group release");
+    share->group_pending--;
+    if (!share->group_owner)
+        return;
+    struct object* o = object_at(share->group_owner - 1);
+    if (o->kind != SYS_OBJ_CELL || !o->group || o->ended || o->cell != c->charged)
+        bedrock_die("bug: group lost its Cell");
+    if (!c->group && (c->exit_code == SYS_EXIT_FAULTED || c->exit_code > 0)
+        && o->abnormal != SYS_GROUP_OVERFLOW)
+        o->abnormal++;
+    if (share->group_pending)
+        return;
+    if (share->cells || share->ram || share->cap_bytes)
+        bedrock_die("bug: group still holds task resources");
+    share->group_owner = 0;
+    o->ended = true;
+    cell_tell(o);
 }
 
 void cell_caps_end(struct cell* c) {

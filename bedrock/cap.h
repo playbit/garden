@@ -72,7 +72,7 @@ _Static_assert(sizeof(struct receiver) == 40, "a record is 40 bytes");
  * whose charge follows its holders instead (struct cap, charged): its
  * object is Bedrock's, and each capability to it that a cell's op made is one
  * object of the share of the cell that holds it, or of the sender's
- * while it travels inside a message (struct message, payer). Its fields
+ * while it travels inside a message (struct message, payer). Its charges
  * change only through share_add, share_sub, share_move and
  * share_limit_set, the one place every change passes through. */
 struct share {
@@ -109,6 +109,10 @@ struct share {
     /* Bytes the shares hanging from it hold, share_held of each, what
      * hangs from them with it: kept by share_add and share_sub. */
     uint64_t below;
+
+    /* Scoped launches only. These belong to the share across slot reuse. */
+    uint32_t group_pending; /* admitted members through RAM discard, including the root */
+    uint32_t group_owner;   /* one plus the root Cell object, zero if abandoned or published */
 };
 
 /* A count of a share's, as share_add and share_sub name it: a field of
@@ -295,7 +299,9 @@ struct object {
             bool     ready;
             bool     ended;
             bool     tell;
-            bool     taken; /* CELL_TAKE consumed the code, independent of CQ delivery */
+            bool     taken;    /* CELL_TAKE consumed the code, independent of CQ delivery */
+            bool     group;    /* the root of a SYS_CELL_GROUP launch */
+            uint16_t abnormal; /* descendant failures, or SYS_GROUP_OVERFLOW */
             int64_t  code;
         };
     };

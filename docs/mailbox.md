@@ -848,6 +848,35 @@ sequenceDiagram
   a queue readable on another core. The owner can immediately retry a
   named spawn. A WRITE grant in another table or a queued message can
   still exclude a new writer.
+- **Scoped launch.** On a root started with `SYS_CELL_GROUP`, the
+  share tracks successful admissions through local RAM discard.
+  `spawn_handle` registers each member under the same lock as `group_stop`.
+  Both fork and spawn finish all fallible steps first. A member already
+  reaping still counts. A stopped member cannot start another cell.
+  The root saves its code on its Cell. The share keeps a weak reference
+  to that object until publication or abandonment. Its slot can run
+  another share’s child meanwhile. The last member publishes `ENDED`
+  and enables the take before Bedrock checks for deadlock. The existing
+  per-cell reports to init keep their own timing.
+
+  ```mermaid
+  sequenceDiagram
+    participant S as Supervisor
+    participant B as Bedrock
+    participant R as Root
+    participant W as Worker
+    S->>B: CELL_SPAWN with GROUP
+    B-->>S: Owning Cell
+    R->>B: Fork worker on the share
+    W->>B: Exit 7
+    B-->>R: Worker Cell completes
+    R->>B: Exit 0
+    B->>B: Close admission and stop remaining members
+    B->>B: Last member releases RAM
+    B-->>S: ENDED
+    S->>B: CELL_TAKE with GROUP
+    B-->>S: Root 0 and one abnormal descendant
+  ```
 - **Taking the result.** `CELL_TAKE` on the Cell with WRITE takes its
   code once, encoded as `code - SYS_EXIT_FAULTED` to keep errors distinct.
   It returns `SYS_E_CLOSED` after that. While the child runs it returns
@@ -856,6 +885,13 @@ sequenceDiagram
   queue when the handle moves. The result stays on the object. This lets
   [G](lang.md#cells) discard a notice when nobody waits, including a
   folded startup notice, without another queue.
+
+  For a scoped root, `b = SYS_CELL_GROUP` takes both fields once. The
+  low 32 bits hold the usual encoded exit. Bits 32–47 count final
+  descendant faults and positive exits. The root and stops are excluded.
+  The count sticks at `SYS_GROUP_OVERFLOW` (65,535), which indicates
+  incomplete evidence. On any other Cell this request returns
+  `SYS_E_INVALID`. With `b = 0` the same take returns only the encoded exit.
 
   A supervisor that needs the startup phase must keep the handle until
   it reads `ENDED` or arrange to hand off the phase too. A fault before

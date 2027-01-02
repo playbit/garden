@@ -1089,7 +1089,10 @@ static void builtin_call(struct program* p, uint32_t n, uint32_t s) {
         if (ty(p, gift)->kind == TY_WCHAN && !transferable(p, gift, true)) {
             return;
         }
-    } else if (strcmp(bi->name, "std.instance.start0") == 0) {
+    } else if (
+        strcmp(bi->name, "std.instance.start0") == 0
+        || strcmp(bi->name, "std.instance.group0") == 0)
+    {
         instance_start(p, args, true);
         return;
     } else if (

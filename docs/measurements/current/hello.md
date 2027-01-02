@@ -1,5 +1,9 @@
 # `tests/hello`, one synchronous NOP / batched NOP
 
+M5 Max, [Jan 1, scoped Cell completion](../scoped-cell.md#hello).
+Five alternating pairs measured 1,457 → 1,478 ns synchronous and
+8 → 8 ns batched, medians.
+
 M4 Pro, [Jan 1, native tasks and Channels in tables that grow](../native-record-tables.md#exchanges).
 Twelve alternating pairs measured 1,162 → 1,157.5 ns synchronous
 and 6 → 6 ns batched, medians.

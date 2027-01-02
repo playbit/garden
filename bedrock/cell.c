@@ -1546,7 +1546,24 @@ static int64_t spawn_binding(struct cell* c, bool named, uint32_t* binding) {
     return 0;
 }
 
+/* Both FORK and SPAWN reach here only on admission, under the same
+ * lock as group_stop, before the new task can run. A retry, CHECK or
+ * refusal never joins. Charge the final share, not the execution slot. */
 static int64_t spawn_handle(struct cell* c, uint32_t object) {
+    struct object* o = object_at(object);
+    struct cell*   child = bedrock_cell(o->cell);
+    struct share*  share = cell_share(child);
+    if (child->group) {
+        if (child->charged != child->index || share->group_pending || share->group_owner)
+            bedrock_die("bug: starting over a live group");
+        o->group = true;
+        share->group_owner = object + 1;
+        share->group_pending = 1;
+    } else if (share->group_pending) {
+        if (share->group_pending >= SYS_CELL_INDEX_LIMIT || c->stopping)
+            bedrock_die("bug: admitting a child to a full or stopping group");
+        share->group_pending++;
+    }
     int64_t h = cell_cap_give(c, object, SYS_RIGHT_WRITE | SYS_RIGHT_TRANSFER);
     if (h < 0)
         bedrock_die("bug: a capability slot counted free was not");
@@ -4077,12 +4094,18 @@ static void cell_ended(struct cell* c) {
     if (c->state != CELL_DONE) {
         bedrock_die("bug: the end of a turn that did not end its cell");
     }
-    bedrock_cell_stopped();
+    struct share* share = cell_share(c);
+    if (!share->group_pending)
+        bedrock_cell_stopped();
     /* The task has ended and all of its mappings are gone. */
     ram_release(c);
     ram_unshare(c);
     if (task_discard(c->ram, CELL_RAM_OWN) < 0) {
         bedrock_die("madvise of an ended cell's RAM failed (CONFIG_ADVISE_SYSCALLS?)");
+    }
+    if (share->group_pending) {
+        cell_group_release(c);
+        bedrock_cell_stopped(); /* the last release may wake the only waiter */
     }
     if (!c->exit_owed) {
         bedrock_cell_state_set(c, CELL_FREE);

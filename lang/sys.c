@@ -69,6 +69,11 @@ static const struct builtin builtins[] = {
       "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
       "opt cap Space -> int, u64, opt cell",
       SB_NONE },
+    { "std.instance.group0",
+      "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
+      "opt cap Space -> int, u64, opt cell",
+      SB_NONE },
+    { "std.instance.finish", "ref cell -> opt Completion", SB_NONE },
     { "std.instance.start",
       "ref cap Instance, str, ref cap Memory, int, ref opt cap Memory, int, ref opt cap Space, ref "
       "opt cap Space, "
@@ -300,6 +305,10 @@ static uint32_t sig_type(struct checker* ck, const char** s) {
     }
     if (word_is(word, len, "ReplicaBoot")) {
         uint32_t d = names_full(ck, "std.replica.Boot");
+        return d && ck->defs[d].kind == D_TYPE ? type_of_def(ck, d) : TY_ERR;
+    }
+    if (word_is(word, len, "Completion")) {
+        uint32_t d = names_full(ck, "std.instance.Completion");
         return d && ck->defs[d].kind == D_TYPE ? type_of_def(ck, d) : TY_ERR;
     }
     if (word_is(word, len, "Packet")) {

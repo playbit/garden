@@ -7465,13 +7465,23 @@ fn storage_signature t ref types.Table, tree ref types.Source, word str, signatu
   types.intern t types.Function (types.list_of t args[0..args.len]) (types.list_of t results[0..results.len])
 }
 
-fn instance_signature t ref types.Table, word str -> u32 = {
+fn instance_signature t ref types.Table, tree ref types.Source, word str, signature u32 -> u32 = {
   let integer = types.intern t types.Int 0 0
   let octet = types.intern t types.Byte 0 0
   let wide = types.intern t types.U64 0 0
   var args = buffer 9 u32
   var results = buffer 3 u32
-  if lex.same word "std.instance.identity" then push results (types.intern t types.Fixed octet 16) else if lex.same word "std.instance.changes" then {
+  if lex.same word "std.instance.finish" then {
+    let result = t.items[int t.items[int signature].b].a
+    let option = t.items[int result]
+    if option.kind != types.Optional then return 0
+    let item = t.items[int option.a]
+    if item.kind != types.Named || item.b != 0 then return 0
+    let d = tree.definitions[types.member tree.definitions tree.nodes[int item.a].token]
+    if !lex.same tree.input.source[d.name..d.end] "std.instance.Completion" then return 0
+    push args (types.intern t types.Ref (types.intern t types.Cell 0 0) 0)
+    push results result
+  } else if lex.same word "std.instance.identity" then push results (types.intern t types.Fixed octet 16) else if lex.same word "std.instance.changes" then {
     push results (types.intern t types.Receive (types.intern t types.Bool 0 0) 0)
   } else {
     push args (types.intern t types.Ref (types.intern t types.Cap (types.capability "Instance") 0) 0)
@@ -7497,7 +7507,7 @@ fn instance_signature t ref types.Table, word str -> u32 = {
       } else {
         if lex.same word "std.instance.start_program" then {
           push args (types.intern t types.Ref (types.intern t types.Program letter 0) 0)
-        } else if lex.same word "std.instance.start" || lex.same word "std.instance.start0" then {
+        } else if lex.same word "std.instance.start" || lex.same word "std.instance.start0" || lex.same word "std.instance.group0" then {
           let memory = types.intern t types.Cap (types.capability "Memory") 0
           push args (types.intern t types.Ref memory 0)
           push args integer
@@ -7506,7 +7516,7 @@ fn instance_signature t ref types.Table, word str -> u32 = {
         push args integer
         push args (types.intern t types.Ref space 0)
         push args (types.intern t types.Ref space 0)
-        if !lex.same word "std.instance.start0" then push args (types.intern t types.Ref (types.intern t types.Optional letter 0) 0)
+        if !lex.same word "std.instance.start0" && !lex.same word "std.instance.group0" then push args (types.intern t types.Ref (types.intern t types.Optional letter 0) 0)
         push results wide
         push results (types.intern t types.Optional (types.intern t types.Cell 0 0) 0)
       }
@@ -7762,7 +7772,7 @@ fn check q ref Queue, t ref types.Table, tree ref types.Source, b ref bind.Bindi
     } else if !explicit && belongs name "std.atomic." || lex.same name "std.blit" then {
       system_signature t q.clock name
     } else if belongs name "std.instance." then {
-      instance_signature t name
+      instance_signature t tree name sig
     } else if storage_builtin name then {
       storage_signature t tree name sig
     } else device_signature t name

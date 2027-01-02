@@ -49,6 +49,18 @@ fn start instance ref cap Instance, label str, binary ref cap Memory, size int, 
 -- The same admission for a parameterless program. Only the two Spaces move.
 fn start0 instance ref cap Instance, label str, binary ref cap Memory, size int, assets ref opt cap Memory, budget int, heap ref opt cap Space, data ref opt cap Space -> int, u64, opt cell
 
+-- Like start0. When the root ends, stop its remaining descendants.
+-- The Cell completes after the last member releases its local resources.
+fn group0 instance ref cap Instance, label str, binary ref cap Memory, size int, assets ref opt cap Memory, budget int, heap ref opt cap Space, data ref opt cap Space -> int, u64, opt cell
+
+-- The root's exit and the number of descendants that faulted or exited
+-- with a positive code. A negative count means overflow (incomplete).
+type Completion = rec code int, abnormal int
+
+-- Borrow the owning Cell. This takes the same one result as await.
+-- None on cancellation, an ordinary Cell or an unavailable result.
+fn finish owner ref cell -> opt instance.Completion
+
 -- Request a stop with Instance WRITE. A zero or stale incarnation fails.
 -- Keep the Cell and wait for exit before reopening the writer's data.
 fn stop instance ref cap Instance, index int, incarnation u64 -> int

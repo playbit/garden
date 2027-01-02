@@ -1189,11 +1189,16 @@
  * Next operation after INPUT_CARET. */
 #define SYS_OP_MSG_WITHDRAW 46
 
-/* CELL_TAKE(a = Cell with WRITE, b..f = 0). Take the end once, even
- * after ENDED was posted to a previous holder. Returns code minus
- * SYS_EXIT_FAULTED so all outcomes are nonnegative. SYS_E_AGAIN while
- * running (wait for ENDED), SYS_E_CLOSED if already taken. */
-#define SYS_OP_CELL_TAKE 47
+/* CELL_TAKE(a = Cell with WRITE, c..f = 0). Take the end once, even
+ * after ENDED was posted to a previous holder. With b = 0 return code
+ * minus SYS_EXIT_FAULTED so all outcomes are nonnegative. With b =
+ * SYS_CELL_GROUP require a group root and take the same result with
+ * its abnormal descendant count in bits 32..47. Faults and positive
+ * exits count once each. The reserved maximum means an incomplete count.
+ * SYS_E_AGAIN until completion (wait for ENDED), SYS_E_CLOSED after
+ * either take. */
+#define SYS_OP_CELL_TAKE   47
+#define SYS_GROUP_OVERFLOW 65535u
 
 /* Managed preparation, init Instance WRITE only. IMAGE takes a = Instance,
  * b = IPA of sys_image_id, c = READ handle to frozen Memory, d = byte length,
@@ -1997,9 +2002,10 @@ struct sys_boot_slot {
      * log; damage still ends the cell (docs/lang.md 3, "A type that
      * changed"); Bedrock's discard=<cell> for a cell of the line; a child has
      * its spawner's. GROUP: when this root ends, for whatever reason, every
-     * live cell charged to its share is stopped in the same step. A child
-     * normally lives as long as its Cell capability, which it may hold
-     * itself. A start with a bound on its time needs all of them to end.
+     * live cell charged to its share is asked to stop in the same step.
+     * ENDED and CELL_TAKE wait for all of them to finish local teardown.
+     * A child normally lives as long as its Cell capability, which it
+     * may hold itself. A bounded run needs all of them to end.
      * 256 is past the bits that init's own requests use. 8 and 16 are init's own
      * (cell/init.h). CHECK: a dry run that checks the root's arguments, the
      * direct-entry image on this CPU, its blobs and its RAM share and
