@@ -207,6 +207,10 @@ def first(d, source, scratch):
     d.see('"Weather   /   Main"[\\s\\S]*"src"')
     d.shot("main")
     print(d("cells"), flush=True)
+    # A folder with more than 300 files.
+    d.outline("src", "tests")
+    d.see('"actors.g"[\\s\\S]*"answer.g"')
+    d.shot("folder")
     return re.search(r"revision (\w+)", said)[1]
 
 
