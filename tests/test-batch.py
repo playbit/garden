@@ -326,6 +326,15 @@ def interruptions(trial):
 
     stopped = workers.vm()
     answer, tb.ANSWER_SECONDS = tb.ANSWER_SECONDS, 3
+    full = tb.Link((workers.host, workers.chain), dict(report["link"]), "w0")
+    full.process.kill()
+    full.process = subprocess.Popen(["sleep", "60"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+    os.set_blocking(full.process.stdin.fileno(), False)
+    try:
+        full.send((tb.PUSH, bytes(1 << 20)))
+        raise AssertionError("a worker that reads nothing took a piece")
+    except tb.Lost:
+        full.process.kill()
     thread = when_slow(lambda: workers.shell(f"kill -{int(signal.SIGSTOP)} {stopped}"))
     report = trial.batch("a worker that hangs", three, 2, ["unknown"] * 3, range(2))
     thread.join()
@@ -437,6 +446,8 @@ def down(trial):
     workers.shell(f"mkdir {other}.part; touch {other}.part/Image")
     assert tb.down(tb.options(["down", "-n", workers.host, "--toolchain", "f" * 12])) == 0
     assert workers.shell(f"ls -d {other}* 2>/dev/null || true") == ""
+    # A toolchain that an edit has renamed: its workers are not overlooked.
+    assert tb.down(tb.options(["down", "-n", workers.host, "--toolchain", "e" * 12])) == 1
     before = workers.console().count("slow: began")
     clients = [trial.cli("batch.slow.main") for _ in range(6)]
     while workers.console().count("slow: began") < before + 2:

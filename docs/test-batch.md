@@ -53,12 +53,14 @@ earlier batch left in its stores. Use it for our own sources and tests.
 Bedrock, the cell launcher, the kernel's sources and the worker's own programs, which have the
 compiler in them. An edit of `src/sys/compiler` counts at once, one of Bedrock or the runtime once `gmake` has built it. A
 checkout whose toolchain differs finds no workers there and has to run `up`.
-The worker compares it again. So a change to those layers is never tested with
-older ones by mistake. Checkouts that differ only in `src` share workers.
+The worker compares it again. So what is built of those layers is never tested with
+an older one by mistake. Checkouts share workers if they differ only in source that the worker's programs do not
+use, such as tests or `std.scene`.
 
 A worker boots when a batch needs it and ends after an hour without one. `down`
 ends the workers, deletes what `up` put there and fails if anything is left. It
-also ends a batch that runs and turns away the clients that wait.
+also ends a batch that runs and turns away the clients that wait. After an edit that changed the
+toolchain it names the ones that are there, for `--toolchain`.
 
 ## When something is lost
 

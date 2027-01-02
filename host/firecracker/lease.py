@@ -9,7 +9,8 @@ this process holds for as long as its client is connected. Its first line says
 which one it is, its vCPUs, its MiB and how long the client waited. The agent
 stream follows. LAST is the one to try after all others. A worker that is not running is
 booted first. Exit 75 if none was free in time, and 127 once `down` has made
-the file `closed` here. wait returns when no client has the worker any more.
+the file `closed` here. wait says within a second whether no client has the
+worker any more.
 """
 import fcntl
 import json
@@ -62,7 +63,7 @@ def serve(home, lock, waited):
 
 def wait(name):
     lock = os.open(Path(os.environ["GARDEN_INSTANCES"]) / name / "lease", os.O_RDWR | os.O_CREAT, 0o600)
-    for _ in range(600):
+    for _ in range(10):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return 0

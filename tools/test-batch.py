@@ -108,7 +108,11 @@ class Incomplete(Exception):
 
 def worker_source(copy):
     """The source of a worker's two programs, without their toolchain's name."""
-    return add_worker(programs.freeze(ROOT / "src", copy))
+    programs.freeze(ROOT / "src", copy)
+    # lang refuses a tree for a syntax error anywhere in it, and a test with
+    # one is for the worker to refuse.
+    shutil.rmtree(copy / "tests")
+    return add_worker(copy)
 
 
 def add_worker(tree):
@@ -332,6 +336,7 @@ class Link:
         self.process = subprocess.Popen(remote(host, f"[ -x {home(chain)}/worker ] || exit 127; exec {home(chain)}/worker " + (f"connect {name}" if name else f"lease {wait} {last}")),
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None if not name else subprocess.DEVNULL, bufsize=0,
                                         start_new_session=True)
+        os.set_blocking(self.process.stdin.fileno(), False)
         meter["connections"] += 1
         self.name = name
         if not name:
@@ -351,7 +356,9 @@ class Link:
         try:
             left = memoryview(data)
             while left:
-                left = left[self.process.stdin.write(left):]
+                if not select.select([], [self.process.stdin], [], ANSWER_SECONDS)[1]:
+                    raise Lost
+                left = left[self.process.stdin.write(left) or 0:]
         except OSError:
             raise Lost from None
         self.meter["sent"] += len(data)
@@ -651,7 +658,8 @@ def run(args, connect=Link):
             add_worker(tree)
         said = check(tree, Path(tmp), [*roots, *WORKER_ROOTS] if own else roots)
         if own:
-            chain = toolchain(tree, said[len(roots):])
+            deps = said[len(roots):]
+            chain = toolchain() if None in deps else toolchain(tree, deps)
             for name in ("batch.g", "test_batch.g", "toolchain.g"):
                 (tree / name).unlink()
         place, report["toolchain"] = (args.host, chain), chain
@@ -798,10 +806,15 @@ def up(args):
           "and ends after an hour without one.")
 
 
-DOWN = """left() {{ rmdir {place} 2>/dev/null; echo 'nothing is left there'; exit 0; }}
+DOWN = """left() {{ rmdir {place} 2>/dev/null; echo 'nothing of this toolchain is left there'; exit 0; }}
 # What an `up` that was cut off left.
 if [ -e {where}.part ]; then rm -r {where}.part || exit 1; [ -e {where} ] || left; fi
-[ -e {where} ] || {{ echo 'no workers there'; exit 0; }}
+if [ ! -e {where} ]; then
+  others=$(ls {place} 2>/dev/null)
+  [ "$others" ] || {{ echo 'no workers there'; exit 0; }}
+  echo "no workers of toolchain {chain} there, which an edit of the source can change. --toolchain ends one of these:" $others >&2
+  exit 1
+fi
 cd {where} || exit 1
 runs() {{ ./worker instances | grep -q "^$1: running"; }}
 halt() {{
@@ -814,8 +827,13 @@ if [ -x worker ]; then
   for i in i/*; do
     n=${{i#i/}}
     halt $n
-    # A client may have been about to boot it. None can from here on.
-    ./worker lease wait $n || {{ echo "$n is still in use" >&2; exit 1; }}
+    # A client may have been about to boot it. None can once this has the lease.
+    tries=60
+    until ./worker lease wait $n; do
+      tries=$((tries - 1))
+      if [ $tries = 0 ]; then echo "$n is still in use" >&2; exit 1; fi
+      halt $n
+    done
     halt $n
     if runs $n; then echo "$n does not end" >&2; exit 1; fi
   done
