@@ -82,7 +82,7 @@ UNKNOWN = 'fn hello -> str = missing\n'
 ODD, STANDARD = 'fn main = {   print "odd\\n" }\n\n', 'fn main = { print "odd\\n" }\n'
 
 
-def person(d, name, label):
+def person(d, name, label, then=lambda: None):
     """Press label on a branch's page as a person. Home takes what comes with
     garden input for an agent's, and a script that Bedrock replays from its
     start for a person's. A Garden with such a script builds nothing, and Home
@@ -101,6 +101,7 @@ def person(d, name, label):
         d.see(f'"{label}"')
         assert tuple(map(round, d.place(d("tree"), label))) == (x, y), "the button is not where the person will press"
         wait(lambda: f'"{label}"' not in d("tree"), "the person's press", PRESS / 1000 + 20)
+        then()
         d.halt()
     finally:
         script.unlink()
@@ -448,7 +449,7 @@ def stops(d, agent, thread):
     print("The agent, the owner and one minute each stopped a program that does not end", flush=True)
 
 
-def review(d):
+def review(d, thread):
     """The next morning Home opens with the request, before the other branch."""
     d.halt()
     d.boot()
@@ -458,6 +459,25 @@ def review(d):
     # The newest run is of a later save than the one the request is for.
     d.see('"An agent asks[^"]*"[\\s\\S]*"Review These Changes..."[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, an earlier save"')
     d.shot("conversation")
+    agent = Agent(d)
+    old = agent("thread_tests", thread=thread)
+    agent.end()
+
+    def ran():
+        """It takes none of the agent's runs, and neither the request nor its
+        own result changes. This boot builds nothing, and the result says so."""
+        agent = Agent(d)
+        newest = lambda: max(agent("thread_tests", thread=thread)["runs"], key=lambda r: r["run"])
+        mine = wait(lambda: newest() if newest()["state"] not in ("building", "running") else None, "the person's run", 60)
+        now = agent("thread_tests", thread=thread)
+        assert mine["run"] > max(r["run"] for r in old["runs"]) and mine["revision"] == now["revision"], mine
+        assert mine["program"] == "tests.slow.main" and mine["state"] == "rejected", mine
+        assert now["runs_left"] == old["runs_left"] and now["review"] == old["review"], now
+        print("The person's own run ended as", mine["state"], mine["verdict"], flush=True)
+        d.shot("retested")
+        agent.end()
+
+    person(d, "Evening", "Test This Version", ran)
     d.click("Review These Changes...")
     d.see('"Weather   /   Review of Evening"[\\s\\S]*"tests.slow.main"[\\s\\S]*"Passed, in Evening"', 60)
     d.see('"Nothing here needs an answer[^"]*"', 60)
@@ -629,7 +649,7 @@ def ends(d, agent, thread):
 def tested(d, agent, thread):
     moves(d, agent, thread)
     agent.end()
-    review(d)
+    review(d, thread)
     moved(d, Agent(d), thread)
 
 

@@ -175,7 +175,7 @@ fn serve g ref std.gateway.Gateway, q std.gateway.ThreadTests, text str = {
     return
   }
   if q.op == u32 gateway.TestsStop then {
-    if job.number != int q.run || !here job.filesystem job.branch t then return done g gateway.FILES_MISSING
+    if job.mine || job.number != int q.run || !here job.filesystem job.branch t then return done g gateway.FILES_MISSING
     cancel ()
     return done g 0
   }
@@ -265,7 +265,8 @@ fn numbered number int -> int = {
 -- ---- A run ----
 
 -- The one run of this Home. returned says that the cell that built it has
--- answered or ended, and halted that Home sent the program's STOP.
+-- answered or ended, and halted that Home sent the program's STOP. mine says
+-- that a person began it, so what they let agents do has no part in it.
 type Job = rec
   number int,
   filesystem arr 16 byte,
@@ -274,6 +275,7 @@ type Job = rec
   known bool,
   stopping bool,
   halted bool,
+  mine bool,
   asked bool,
   poll MonoTime,
   began MonoTime,
@@ -286,10 +288,41 @@ global child opt cell
 global reports opt rchan versions.worker.Report
 global awake bool
 
--- Take one run off the grant and keep the result's place before anything
--- starts, so that a Home that ends meanwhile knows of the run.
--- The relay still has the last test's cell. It goes first, so that a run
--- which cannot start does not take that cell's log for its result.
+-- A person's run of an earlier result's program, at what the branch has once
+-- Home looked again. It takes none of the runs that agents have.
+type Wanted = rec view int, look int, program buffer std.gateway.TEST_NAME_MAX byte
+
+global wish opt Wanted
+
+fn again v int, program str = {
+  var w = Wanted { view = v, look = projects.next (projects.find (views.filesystem v)) }
+  data.add128 (ref w.program) program
+  wish = Some w
+  std.ui.again ()
+}
+
+fn fulfil = {
+  let w = if let w = wish then w else return
+  if !projects.seen (projects.find (views.filesystem w.view)) w.look then return
+  if taken () then return
+  wish = None
+  std.ui.again ()
+  if !retestable w.view then return
+  let _ = started w.view w.program views.all[w.view].revision true
+}
+
+-- The last result of its program in its branch.
+fn newest r ref Result -> bool = {
+  for i in 0..results.len {
+    let o = ref results[i]
+    if o.number > r.number && o.branch == r.branch && std.ap.equal o.filesystem r.filesystem && std.ap.equal o.program r.program then return false
+  }
+  true
+}
+
+fn retestable v int -> bool = views.granted v && !views.exact v && !views.all[v].apart && views.all[v].source == views.PERSONAL
+
+-- Take one run off the grant.
 fn begin t int, name str, revision std.fs.Digest -> int = {
   let filesystem = data.threads[t].filesystem
   let branch = data.threads[t].branch
@@ -299,13 +332,22 @@ fn begin t int, name str, revision std.fs.Digest -> int = {
   if !std.ap.equal views.all[v].revision revision then return std.gateway.TESTS_STALE
   if granted[i].left <= 0 then return std.gateway.TESTS_SPENT
   if taken () then return std.gateway.TESTS_BUSY
-  var r = Result { number = 1, filesystem = filesystem, branch = branch, revision = revision, state = Building }
-  for other in results { if other.number >= r.number then r.number = other.number + 1 }
-  data.add128 (ref r.program) name
   granted[i].left = granted[i].left - 1
   commit granted
+  started v name revision false
+}
+
+-- Keep the result's place before anything starts, so that a Home that ends
+-- meanwhile knows of the run.
+-- The relay still has the last test's cell. It goes first, so that a run
+-- which cannot start does not take that cell's log for its result.
+fn started v int, name str, revision std.fs.Digest, mine bool -> int = {
+  let filesystem = views.filesystem v
+  var r = Result { number = 1, filesystem = filesystem, branch = views.all[v].selector.branch, revision = revision, state = Building }
+  for other in results { if other.number >= r.number then r.number = other.number + 1 }
+  data.add128 (ref r.program) name
   keep r
-  job = Job { number = r.number, filesystem = r.filesystem, branch = r.branch, cell = -1 }
+  job = Job { number = r.number, filesystem = r.filesystem, branch = r.branch, cell = -1, mine = mine }
   relay.slots[relay.TEST].cell = -1
   std.ui.again ()
   form = Form { }
@@ -351,7 +393,7 @@ fn keep r Result = {
 -- Whether what allowed the run still does.
 fn held -> bool = {
   let v = views.find { filesystem = job.filesystem, branch = job.branch }
-  v >= 0 && allowed v
+  v >= 0 && (if job.mine then views.granted v else allowed v)
 }
 
 -- Home asks this before it passes on the START (relay).
@@ -410,6 +452,7 @@ fn advance g ref std.gateway.Gateway = {
     answer g p
   }
   if reviews.len > 0 then settle ()
+  fulfil ()
   if job.number == 0 then return
   if !job.stopping && !held () then cancel ()
   if job.cell < 0 then {
@@ -807,14 +850,14 @@ fn list pane ref files.Browser, v int = {
 }
 
 -- In the conversation the newest run stands for all of them. A request for a
--- review says itself how its run ended.
+-- review of what the branch has now says itself how its run ended.
 fn latest pane ref files.Browser, v int = {
   var newest = -1
   for i in 0..results.len {
     let r = ref results[i]
     if of v r.filesystem r.branch r.revision && (newest < 0 || r.number > results[newest].number) then newest = i
   }
-  if newest < 0 || asked (ref results[newest]) then return
+  if newest < 0 || asked (ref results[newest]) && current v results[newest].revision then return
   std.ui.key 100
   row pane v (ref results[newest])
 }
@@ -937,6 +980,9 @@ fn row pane ref files.Browser, v int, r ref Result = {
       ui.again ()
     }
     if busy && files.button 2 "Stop This Test" ui.icons.Stop false then cancel ()
+    if let w = wish then {
+      if w.view == v && std.ap.equal w.program r.program then ui.para "Starting..." look.colors.quiet
+    } else if !taken () && retestable v && newest r && (!current v r.revision || !(ended r || r.state == Rejected)) && person 4 "Test This Version" then again v r.program
     if !open then return
     ui.box { w = ui.FILL, padx = 8, gap = 6 } {
       if r.state == Exited then ui.para (if r.passed && r.checked then "It ended with code 0 and printed what its source says." else if r.passed then "Its source does not say what it should print." else if r.code == 0 && r.checked then "It ended with code 0, but its source says that it prints something else." else "This is not a pass.") look.colors.quiet

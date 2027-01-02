@@ -2619,7 +2619,11 @@ all of them. A program that prints more never passes. A result has the last
 2 KiB of it. Home keeps 16 results, for all projects together. A
 later save changes none of them, and the page says **an earlier save**. It
 shows the newest four until **Show All Tests**. **Its Files** opens the
-revision that was run.
+revision that was run. **Test This Version** beside a program's newest result,
+when that is of an earlier save or was lost or not started, runs the program on
+what the branch has now. Only a person can press it. Their run has the same bounds, needs no
+permission for agents and takes none of their runs, and
+`garden_thread_test_stop` does not stop it.
 
 A result also names the G files that its build read and that are not in G's
 standard layout, the one that `lang fmt` writes. That is a note. It changes no verdict,
@@ -2679,8 +2683,8 @@ flowchart LR
   P -->|"passed"| R
 ```
 
-**Stop Tests** takes the permission back and stops a running program. So do
-**Stop Agents** and closing the branch. A permission that was taken back
+**Stop Tests** takes the permission back and stops a program that an agent
+runs. So does **Stop Agents**. Closing the branch stops a person's too. A permission that was taken back
 does not come back with the other one. **Stop This Test** ends only the
 program. The gateway holds the program to its minute even if Home does
 not, and stops it when Home ends. Bedrock stops every cell that the program
@@ -2721,7 +2725,8 @@ says only that such a conversation exists and how many messages it has.
 
 In a conversation about Garden's own source the agent also has
 `garden_input`, with which it can press what a person can, except **Let
-Agents Edit**, **Let Agents Run Tests** and **Allow 20 More**. Home ignores a click there if an agent, or another program
+Agents Edit**, **Let Agents Run Tests**, **Allow 20 More** and **Test This
+Version**. Home ignores a click there if an agent, or another program
 that uses the agent port, pressed or let go any mouse button since all
 of them were up, and says so on its console. A click from the Mac's
 window, a mouse or a touch screen counts, and so does one in an
