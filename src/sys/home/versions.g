@@ -11,7 +11,8 @@ type Job = rec
 -- A program that was started here. missed counts the lists of cells
 -- without it, since the first may be older than its start. code is what it
 -- failed with (sys_log_header in cell/sys.h), and 0 until then. What ended
--- before a newer try is past, and its failure is not shown.
+-- before a newer try is past, and its failure is not shown. live says that
+-- it ran though a list did not have it: a list holds only so many cells.
 type Running = rec
   view int,
   revision std.fs.Digest,
@@ -20,7 +21,8 @@ type Running = rec
   incarnation u64,
   missed int,
   code int,
-  past bool
+  past bool,
+  live bool
 
 type Wanted = rec view int, look int, program buffer 128 byte
 
@@ -108,7 +110,7 @@ fn label row ref data.Cell = {
 }
 
 -- After Home has a new list of the cells. A program missing from one is
--- looked for in another.
+-- looked for in another, but only once while it runs.
 fn listed = {
   let before = running.len
   var gone = false
@@ -116,9 +118,12 @@ fn listed = {
     let r = ref running[i]
     let c = data.cellindex r.cell
     r.missed = if c >= 0 && data.cells[c].incarnation == r.incarnation then 0 else r.missed + 1
-    if r.missed == 0 then r.past = false
+    if r.missed == 0 then {
+      r.past = false
+      r.live = false
+    }
     if r.missed == 1 && r.code == 0 then {
-      gone = true
+      gone = gone || !r.live
       let _ = real.queuecell real.AskLog r.cell r.incarnation
     }
   }
@@ -155,8 +160,10 @@ fn logged id int, inc u64, result int, s str = {
   if code == cell.LIVE then {
     running[i].missed = 0
     running[i].past = false
-    return data.cellsagain ()
+    running[i].live = true
+    return
   }
+  if running[i].live then data.cellsagain ()
   if code == -1 || code == 0 || running[i].past then return
   running[i].code = code
   std.ui.again ()
