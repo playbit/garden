@@ -41,6 +41,20 @@ The unit of layout is still a paragraph, so one without a line feed for a
 mebibyte costs a second at every key. Row tables had taken 246 KB in every
 program with a field, whatever its text.
 
+## At the end, and after a long edit
+
+`tests.ui_edit.main` once, 3,000,000 bytes in 37,500 paragraphs, where a full
+layout took 3.1 s.
+
+| | Time |
+|---|---:|
+| The end in view while most rows are estimates, two frames | 12 ms |
+| Undo of a Delete of all of it | 12 ms |
+
+Their rows follow in the next frames, 735 for all of the text. A text that
+reaches the limit of rows is laid out whole in one frame, and again at every
+edit. That takes lines of under four bytes on average.
+
 ## A file in the text editor
 
 Four alternating pairs of the [two-program test](../running.md#editing-a-supplied-text-file).

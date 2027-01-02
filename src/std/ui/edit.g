@@ -269,8 +269,11 @@ fn wordat t view byte, i int -> int, int = {
 
 -- ---- Rows ----
 -- Paragraphs are shaped PIECE bytes at a time, since a shaped byte takes 64
--- bytes of memory. The last row of a piece is laid out again with the next.
+-- bytes of memory. The rows that end within SEAM glyphs of a piece's end are
+-- laid out again with the next, since a line break can depend on what follows.
 const PIECE int = 65536
+
+const SEAM int = 64
 
 -- The rows of s, paragraphs of the field's text, into fresh, their places
 -- from the start of s: how many, -1 when a field has room for no more.
@@ -294,7 +297,7 @@ fn wrapped s str -> int = {
         while first < r.glyphs.len {
           let end, next = latin.wrap r marks first (ed.room / 64)
           start = base + r.glyphs[first].cluster
-          if next >= r.glyphs.len && to < b && first > 0 then break
+          if next + SEAM > r.glyphs.len && to < b && first > 0 then break
           if count == ROWS then return -1
           lay count Row { u32 start, u32 (if end >= r.glyphs.len then to else base + r.glyphs[end].cluster), false }
           count = count + 1
@@ -314,7 +317,7 @@ fn wrapped s str -> int = {
 -- paragraph's end b, or between two graphemes unless one fills the piece.
 fn piece s str, base int, b int -> int = {
   if b - base <= PIECE then return b
-  let to, _ = std.text.prevstop s[base..base + PIECE] PIECE
+  let to, _ = std.text.prevstop s[base..b] PIECE
   base + (if to > 0 then to else PIECE)
 }
 
@@ -443,22 +446,33 @@ fn startrows t view byte = {
     return
   }
   ed.rows = 0
+  let n = indexed t[0..ed.len]
+  if n < 0 then {
+    wraps t
+    return
+  }
+  let base = hold n n
+  for i in 0..n {
+    tables[table + i] = tables[base + i]
+    if (rowat i).pending then cache.pending = cache.pending + 1
+  }
+  ed.rows = n
+}
+
+-- A row for each paragraph of s into fresh, pending unless it is empty, as
+-- wrapped lays the rows themselves.
+fn indexed s str -> int = {
+  var count = 0
   var start = 0
-  loop {
-    if ed.rows == ROWS then {
-      cache.pending = 0
-      wraps t
-      return
-    }
-    let end, next = std.text.line_break.paragraph t[0..ed.len] start
-    let pending = end > start
-    let _ = hold (ed.rows + 1) 0
-    tables[table + ed.rows] = Row { u32 start, u32 end, pending }
-    if pending then cache.pending = cache.pending + 1
-    ed.rows = ed.rows + 1
-    if end == ed.len then break
+  while true {
+    if count == ROWS then return -1
+    let end, next = std.text.line_break.paragraph s start
+    lay count Row { u32 start, u32 end, end > start }
+    count = count + 1
+    if end == s.len then break
     start = next
   }
+  count
 }
 
 fn placeof r int -> RowPlace = {
@@ -559,8 +573,6 @@ fn estimates t view byte, anchor int -> int = {
 -- Layout the viewport (including the list's overscan), then spend the
 -- remaining frame budget on its nearest paragraphs. A whole paragraph
 -- is the unit, even when it alone exceeds the budget.
--- If the requested end could fall in the capped suffix, find its
--- exact first byte before drawing. One byte can occupy at most a row.
 -- Only the measured tail tells whether a saved source row is
 -- too near the bottom to start the viewport.
 fn viewport t view byte, off int, high int -> int = {
@@ -579,24 +591,6 @@ fn viewport t view byte, off int, high int -> int = {
   var fraction = offset % LINE
   var top = least (ed.rows - 1) (offset / LINE)
   let visible = (high + LINE - 1) / LINE + 1
-  if off > 0 && top + visible >= ed.rows then {
-    var upper = 0
-    var i = 0
-    while i < ed.rows {
-      let row = rowat i
-      upper = upper + (if row.pending then int (row.end - row.start) else 1)
-      i = i + 1
-      if row.pending then { while i < ed.rows && (rowat i).start == row.start { i = i + 1 } }
-    }
-    if upper >= ROWS then {
-      let place = if restored then ed.top else placeof top
-      cache.pending = 0
-      wraps t
-      let end = most 0 (ed.rows * LINE - high)
-      if !restored && requested >= bottom then return end
-      return least end (placed t place * LINE + fraction)
-    }
-  }
   loop {
     var i = most 0 (top - OVERSCAN)
     while i < least ed.rows (top + visible + OVERSCAN) {
@@ -658,7 +652,9 @@ fn headready t view byte = { let _ = resolve t (headrow ()) }
 -- anew, and all of the text when its rows are as many as a field has,
 -- or would be: the last row then holds the rest (wraps). A field of one
 -- line has one row, all of its text, a line feed its program wrote
--- into it too. What a shorter text leaves after its end is erased.
+-- into it too. Paragraphs of more than a PIECE together are only found here and
+-- wrapped as viewport needs them. What a shorter text leaves after its end is
+-- erased.
 -- An edit can join an existing CR to an LF brought beside it. Include
 -- both sides of that join when replacing the affected paragraph rows.
 fn splice t view byte, lo int, hi int, s str -> bool = {
@@ -697,7 +693,8 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
     return true
   }
   let cache = ref laid[f.slot]
-  let count = if full then -1 else wrapped t[p0..p0 + n]
+  let later = f.slot < KEPT && f.room > 0 && n > PIECE
+  let count = if full then -1 else if later then indexed t[p0..p0 + n] else wrapped t[p0..p0 + n]
   if count < 0 || r0 + count + kept >= ROWS then {
     cache.pending = 0
     wraps t
@@ -724,8 +721,10 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
   }
   for j in 0..count {
     let made = tables[base + j]
-    tables[table + r0 + j] = Row { u32 (int made.start + p0), u32 (int made.end + p0), false }
+    tables[table + r0 + j] = Row { u32 (int made.start + p0), u32 (int made.end + p0), made.pending }
+    if made.pending then cache.pending = cache.pending + 1
   }
+  if later then cache.started = frameid
   f.rows = r0 + count + kept
   true
 }
@@ -965,13 +964,21 @@ fn graphemes t view byte, a int, b int -> int = {
   n
 }
 
+-- What is shaped of row r. At the limit of rows the last one holds the rest of
+-- the text, of which a piece is more than any view shows.
+fn inrow t view byte, r int -> str = {
+  let row = rowat r
+  let s = t[0..ed.len]
+  s[int row.start..piece s (int row.start) (int row.end)]
+}
+
 -- The x of position i on row r of the field, in font units from where the
 -- row's text starts.
 fn xat t view byte, r int, i int -> int = {
   let row = rowat r
   if ed.flags & SECRET != 0 then return tofont (DOT * graphemes t (int row.start) i)
-  var run = shaped t[int row.start..int row.end]
-  std.text.caretx run (i - int row.start)
+  var run = shaped (inrow t r)
+  std.text.caretx run (least (i - int row.start) run.source.len)
 }
 
 -- The position on row r of the field whose edge is nearest x, and the
@@ -989,7 +996,7 @@ fn hit t view byte, r int, x int -> int, int = {
     let under = if x64 < 0 || x64 >= n * DOT then -1 else if k * DOT > x64 then prevat t p else p
     return p, under
   }
-  var run = shaped t[a..b]
+  var run = shaped (inrow t r)
   let p = a + std.text.hitbyte run x
   if x < 0 || x >= run.advance then return p, -1
   let under = if std.text.caretx run (p - a) > x then prevat t p else p

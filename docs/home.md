@@ -1396,8 +1396,8 @@ the paragraphs nearest its view first. A paragraph stays together even
 when it alone exceeds the budget. The scrollbar's thumb settles as the
 estimated height becomes exact. At the limit of 1,048,576 rows, which
 is as high as a list can be, the final row
-holds the whole remaining suffix. When that boundary is ambiguous the
-kit lays out synchronously to locate its first byte. Four multiline fields
+holds the whole remaining suffix. Once the rows reach the limit the kit lays
+out all of the text in one frame to find where that row begins. Four multiline fields
 can keep their row tables. A fifth visible field wraps synchronously in
 a table that all further ones share, leaving the four retained layouts in place.
 
@@ -1406,7 +1406,8 @@ Both grow with the texts, so a program with a short field holds little, and
 they use two of its data stacks however many fields it has. A longer table moves
 to the end of the buffer, and the next field that is described closes the gaps.
 The kit shapes a paragraph in pieces of 64 KiB, and a field of one line holds no
-more than that.
+more than that. An edit that leaves more than 64 KiB in the paragraphs it touched,
+such as a long paste, only finds them again. Their rows follow in the next frames.
 
 ```mermaid
 flowchart LR

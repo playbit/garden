@@ -23,7 +23,7 @@
 -- run: ui_edit: first view <us> us, 553 paragraph bytes, 16 deferred frames; 1639 rows agree with full layout in <us> us
 -- run: ui_edit: a key took the engine <n> ns in a line of 40 bytes, <n> us in the last of 819 paragraphs of 80 bytes and <n> us in the middle one, each less than an eighth of the <n> ms that laying out all of them took; in one paragraph of as many it took <n> ms
 -- run: ui_edit: scrolling into pending rows and measuring above them preserved the anchor and its fractional offset; the view at the end had the exact last row
--- run: ui_edit: 3000000 bytes opened in <us> us and settled in <n> frames, the slowest <us> us, as a full layout of <n> ms had them; a letter took <n> us at the start and <n> us at the end, and one undo brought all of it back; and a paragraph of 200000 bytes had no short row
+-- run: ui_edit: 3000000 bytes opened in <us> us and settled in <n> frames, the slowest <us> us, as a full layout of <n> ms had them; its end came into view in <us> us; a letter took <n> us at the start and <n> us at the end, and one undo brought all of it back in <us> us; a paragraph of 200000 bytes had no short row, and no piece of one ended inside an emoji
 -- run: ui_edit: four large fields finished their slices with a fifth visible and editable
 -- run: ui_edit: resetting a scrolled field kept its top byte, copy left it still, a captured drag hit its exact row, and a near-bottom view kept its offset
 
@@ -1186,6 +1186,24 @@ fn slices = {
 -- agree with a full layout, a second field's rows stay its own while the table
 -- moves, a letter at either end costs little, and one undo brings back all.
 -- A paragraph longer than a piece has no short row where two pieces meet.
+-- Frames until no row is an estimate, and the slowest of them in us.
+fn settled t view byte -> int, int = {
+  use std.ui.edit
+  let cache = ref edit.laid[edit.ed.slot]
+  var worst = 0
+  var frames = 0
+  while cache.pending > 0 {
+    edit.frameid = edit.frameid + 1
+    edit.framebudget = edit.SLICE
+    let t0 = cpuTicks ()
+    let _ = edit.viewport t 0 800
+    worst = edit.most worst ((cpuTicks () - t0) * 1000000 / cpuHz ())
+    frames = frames + 1
+    assert frames < 1000
+  }
+  frames, worst
+}
+
 fn large = {
   use std.ui.edit std.ui
   var bytes = buffer byte
@@ -1207,17 +1225,7 @@ fn large = {
   let opened = (cpuTicks () - t0) * 1000000 / cpuHz ()
   let cache = ref edit.laid[edit.ed.slot]
   assert cache.pending > 0 && edit.ed.rows > 37500
-  var worst = 0
-  var frames = 0
-  while cache.pending > 0 {
-    edit.frameid = edit.frameid + 1
-    edit.framebudget = edit.SLICE
-    t0 = cpuTicks ()
-    let _ = edit.viewport bytes 0 800
-    worst = edit.most worst ((cpuTicks () - t0) * 1000000 / cpuHz ())
-    frames = frames + 1
-    assert frames < 1000
-  }
+  let frames, worst = settled bytes
   var made = buffer edit.Row
   for i in 0..edit.ed.rows { push made (edit.rowat i) }
   t0 = cpuTicks ()
@@ -1227,6 +1235,16 @@ fn large = {
   for i in 0..made.len {
     assert !made[i].pending && made[i].start == (edit.rowat i).start && made[i].end == (edit.rowat i).end
   }
+  edit.unbind (ref f)
+  f.version = f.version + 1
+  edit.bind (ref f) bytes coord
+  t0 = cpuTicks ()
+  let _ = edit.viewport bytes (edit.ed.rows * edit.LINE) 800
+  let low = edit.viewport bytes (edit.ed.rows * edit.LINE) 800
+  let ended = (cpuTicks () - t0) * 1000000 / cpuHz ()
+  let _, last = row (edit.ed.rows - 1)
+  assert cache.pending > 0 && last == size && low + 800 >= edit.ed.rows * edit.LINE
+  let _, _ = settled bytes
   edit.unbind (ref f)
   f.caret = 0
   f.anchor = 0
@@ -1238,7 +1256,12 @@ fn large = {
   edit.bind (ref f) bytes coord
   let back = keytime bytes
   assert went bytes edit.KEY_A META && went bytes edit.KEY_BACKSPACE 0 && edit.ed.len == 0 && edit.ed.rows == 1 && bytes[size - 1] == 0
-  assert went bytes edit.KEY_Z META && edit.ed.len == size && edit.ed.rows == made.len && sel 0 size
+  t0 = cpuTicks ()
+  assert went bytes edit.KEY_Z META && edit.ed.len == size && sel 0 size
+  let undid = (cpuTicks () - t0) * 1000000 / cpuHz ()
+  assert cache.pending > 0
+  let _, _ = settled bytes
+  assert edit.ed.rows == made.len
   for i in 0..size {
     assert bytes[i] == (if i % 80 == 79 then 10 else if i % 13 == 12 then 32 else byte (97 + i % 7))
   }
@@ -1262,8 +1285,26 @@ fn large = {
   let _, whole = row (edit.ed.rows - 1)
   assert whole == 200000
   edit.unbind (ref f)
+  let sign = "👍🏽"
+  let count = (edit.PIECE + 9000) / sign.len
+  roomy (ref f) bytes 150
+  for lead in 1..40 {
+    for i in 0..lead { bytes[i] = if i == lead - 1 then 32 else 97 }
+    for i in 0..count { for j in 0..sign.len { bytes[lead + i * sign.len + j] = sign[j] } }
+    f.len = lead + count * sign.len
+    f.version = f.version + 1
+    edit.bind (ref f) bytes coord
+    edit.wraps bytes
+    let fifth, sixth = row 5
+    for i in 5..edit.ed.rows - 1 {
+      let a, b = row i
+      let next, _ = row (i + 1)
+      assert (a - lead) % sign.len == 0 && next == b && b - a == sixth - fifth
+    }
+    edit.unbind (ref f)
+  }
   assert made.len > 37500
-  print "ui_edit: 3000000 bytes opened in " opened " us and settled in " frames " frames, the slowest " worst " us, as a full layout of " all " ms had them; a letter took " (front / 1000) " us at the start and " (back / 1000) " us at the end, and one undo brought all of it back; and a paragraph of 200000 bytes had no short row\n"
+  print "ui_edit: 3000000 bytes opened in " opened " us and settled in " frames " frames, the slowest " worst " us, as a full layout of " all " ms had them; its end came into view in " ended " us; a letter took " (front / 1000) " us at the start and " (back / 1000) " us at the end, and one undo brought all of it back in " undid " us; a paragraph of 200000 bytes had no short row, and no piece of one ended inside an emoji\n"
 }
 
 -- Four visible fields keep their unfinished work. A fifth can still
