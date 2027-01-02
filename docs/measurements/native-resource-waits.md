@@ -86,12 +86,24 @@ A task has room for the 32 cases of a select, and a case grew from 32 to
 48 bytes for its place in a list. That is 512 bytes of the growth. Queue links for the
 old searches went.
 
+## On main with iterative drops
+
+`ab9ec133f` releases [owned values without recursion](iterative-drop.md).
+Merged with it, an exchange reads 63 to 65 lines within a cell and 42 to 43
+between cells beside everything above, and 100 in a select of 16. One boot.
+
+| Bytes | `ab9ec133f` | Now |
+|---|---:|---:|
+| Zero-filled data of the scheduler | 236,333 | 241,781 |
+| Code of the scheduler | 56,879 | 55,030 |
+| Deepest stack of the runtime, of 24,576 reserved | 20,944 | 20,960 |
+
 ## Repeat
 
 At the commit of this entry, as the scheduler before it holds 128 tasks and
 152 Channels and the workload now waits with up to 1,000.
 
 ```sh
-git show 134cb6b39:lang/native/coro.c > _build/before.c
+git show ab9ec133f:lang/native/coro.c > _build/before.c
 python3 -B tests/waits.py --rounds 5 before=_build/before.c now=lang/native/coro.c
 ```

@@ -94,7 +94,7 @@ static struct random program, outside;
 
 /* ---- A model of Bedrock's Channels (docs/mailbox.md) ---------------------- */
 
-enum { PIPES = 4000, HANDLES = 4000, OWED = 4000, QUEUE = 16 };
+enum { PIPES = 4000, HANDLES = 4000, OWED = 40000, QUEUE = 16 };
 enum { WORD, RECORD, READERS, WRITERS }; /* what a pipe's messages are */
 
 struct message {

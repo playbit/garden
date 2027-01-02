@@ -1706,8 +1706,8 @@ int64_t app_local_drop(int64_t h) {
 
 /* The channel of each Bedrock handle that is or was an end, by the handle's
  * index. Bedrock reuses a freed index before it takes a new one, so the
- * table is as short as the most capabilities that the cell has held at once. An entry needs no
- * removal: the channel itself says which handles it has. */
+ * table is as short as the most capabilities that the cell has held at once.
+ * An entry needs no removal: the channel itself says which handles it has. */
 enum { FIRST_ENDS = 8 }; /* log2 */
 static uint32_t     first_ends[1 << FIRST_ENDS];
 static struct table ends_by_index = {

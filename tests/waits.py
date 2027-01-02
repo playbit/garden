@@ -24,7 +24,7 @@ sys.path.append(str(ROOT / "tools"))
 sdk = __import__("native-sdk")
 
 COUNT = ["-fsanitize-coverage=func,trace-pc,trace-loads,trace-stores"]
-# G's linker takes 2,048 sections and the runtime has most of them.
+# G's linker takes 2,048 sections and the runtime has about 1,500.
 WHOLE = ["-fno-function-sections", "-fno-data-sections"]
 ENTRIES = ("app_send", "app_recv", "app_select_wait")
 
