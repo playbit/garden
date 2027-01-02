@@ -162,7 +162,9 @@ def cut_short(d, old, new, tmp):
         kills += 1
         left = at / "disk.version"
         if not left.exists() or left.read_text().strip() == version(new):
-            break # faster than the one that was timed: this kill came in the exchange or after it
+            # Faster than the one that was timed: this kill came in the exchange or after it.
+            assert not left.exists() or (at / "disk.img").stat().st_ino != was[0], "the new version beside the old disk"
+            break
         assert state(at) == was, f"killed after {tenth} tenths: the disk changed"
         for console in at.glob("update.[0-9]*/garden.console"):
             desktop += "is Home: the Display" in console.read_text(errors="replace")
