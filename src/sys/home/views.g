@@ -749,7 +749,9 @@ fn file pane ref files.Browser, id int, w int = {
   let n = node id
   if !n.entry.desktop then apart.check pane n.view n.entry.id
   let several = apart.several pane n.view n.entry.id
-  if iscode n.entry.name then ui.box { w = ui.FILL, padx = 20 } { versions.runlist pane n.view }
+  if iscode n.entry.name then ui.box { w = ui.FILL, padx = 20, pady = 8 } {
+    versions.runlist pane n.view
+  }
   ui.box { w = ui.FILL, h = ui.FILL, scroll = true } {
     if several then {
       apart.view pane n.entry.id w
