@@ -242,22 +242,43 @@ Closing the results Channel proves only that no sender remains. A helper
 whose purpose is to wait can be stopped deliberately. Each worker applies
 the same rule to its own children. The [group](cells_plan.md#24-completing-a-test-group)
 also catches unexpected failures whose results the program discarded.
+Even if the root ignores that last fault and exits zero, the group
+reports one abnormal descendant and the supervisor fails the test.
+
+**Two checks for intentional failures.** The supervisor compares the
+group total with the exact expectation declared by the pinned test
+(default zero). The test must also assert the specific outcome on each
+Cell it expects to fail. A bare await says nothing about intent.
+
+| Test | Expected abnormal descendants | What the owner checks |
+|---|---:|---|
+| [actors](../src/tests/actors.g) | 0 | Both workers succeeded. The idle helper can be stopped. |
+| [cell_wait](../src/tests/cell_wait.g) | 8 | One fault and seven particular positive exits on the intended Cells. |
+| [lend](../src/tests/lend.g) | 1 | In `clone_denied`, check the duplicate's fault as well as the loan return and value 7. |
+
+An extra fault changes the total. If the wrong child faults instead,
+only the owner's assertion catches the swap. Stops vary with scheduling.
+Require success explicitly where a stopped worker would leave work undone.
+Keep expectations in test data and G, with no name-based exemptions.
+Leave cases without a checkable expectation out of this runner.
 
 The G supervisor judges one run at a pinned revision. Use the same rules
 in Home, on a local worker and [on a hosted worker](machines_plan.md#hosted-garden-for-development).
 
 | Outcome | Evidence |
 |---|---|
-| Passed | The group finished, the root succeeded, no unexpected failure occurred and all required comparisons matched. |
-| Failed | An assertion failed, the root faulted or exited unsuccessfully, a descendant failed unexpectedly, the test exceeded its deadline or a required comparison failed. |
-| Incomplete | A requested start was refused, the run was cancelled, completion is unknown or required evidence was lost. Keep the reason. |
+| Passed | The group finished, the root succeeded, the exact abnormal count matched and all required comparisons matched. |
+| Failed | An assertion failed, the root faulted or exited unsuccessfully, the abnormal count differed, the test exceeded its deadline or a required comparison failed. |
+| Incomplete | A requested start was refused, the run was cancelled, completion is unknown, the count overflowed or required evidence was lost. Keep the reason. |
 
 Keep each test's result. An incomplete batch takes precedence over a failed
 one. A clean VM shutdown proves nothing about a test. Recover an uncertain
 result by its original job and boot identity. Never repeat a start to find
 out what happened.
 
-Prefer assertions for behavior. If the test checks output, compare the
+Use a bare `-- run` to opt into assertion checks without required text.
+Reserve `-- run: ...` for genuine output checks. Keep all other required
+comparisons. For output, compare the
 declared bytes or patterns from the chosen producer. Wrong output with
 exit zero fails, including a known empty answer when text was required.
 Loss of required output makes the result incomplete. Other logs are

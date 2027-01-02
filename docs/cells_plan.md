@@ -201,82 +201,85 @@ own budget for retained objects.
 
 ### 2.4 Completing a test group
 
-**D0 design.** Give the supervisor one private
-completion for [each test](system.md#judging-a-test). An ordinary launch
-still finishes at the end of that cell. Its children can outlive it.
+**D0 decision, pending implementation.** Expose the existing
+`SYS_CELL_GROUP` as one scoped launch choice in G. Keep the owning
+Cell and its move, wait, select and drop rules. Only a scoped launch
+waits for the whole share. Ordinary children can outlive their parent.
 
-Today [init](../apps/init.c) requests `SYS_CELL_GROUP` for headless
-previews. When the root ends, [group_stop](../bedrock/cell.c) requests a
-stop for remaining cells charged to its share. The root then publishes
-its own completion. A stop request alone gives no guarantee that the
-other cells have released their resources. In the [batch study](measurements/combined-test-batch.md#what-the-result-can-say)
-a child holding its own Cell ran into the next batch.
-
-#### A. Finish the work before publishing the result
-
-Try the same scoped launch from G without handing Instance administration
-to a test. Use the existing owning Cell to
-retain the root outcome through teardown. Keep group membership tied to
-the launch and its resource share across Cell transfers and slot reuse.
+Today [init](../apps/init.c) uses groups for headless previews.
+[Bedrock](../bedrock/cell.c) requests stops when the root ends and
+publishes the root's own result. [A supervisor could still see eight
+live descendants immediately afterwards](measurements/test-groups.md).
+For [tests](system.md#judging-a-test), use the following order.
 
 ```mermaid
 sequenceDiagram
   participant S as G supervisor
   participant B as Bedrock
-  participant T as Test root
+  participant T as actors
   participant W as Workers
-  S->>B: Scoped start with fresh resources
+  S->>B: Scoped launch on a fresh share
   B-->>S: Owning Cell
   B->>T: Run
-  T->>W: Start workers on this share
-  W-->>T: Private results for the owner to check
-  T->>B: End
-  B->>B: Close admission and retain root outcome
+  T->>W: Three jobs
+  W-->>T: Results sum to 60
+  W->>B: One worker faults after sending
+  B-->>T: Fault on that worker's Cell
+  T->>B: Root ends
+  B->>B: Close admission and save root code
   B->>W: Stop remaining members
-  B->>B: Finish local teardown for every member
-  B-->>S: One completion if still held
+  B->>B: Finish every member's local teardown
+  B-->>S: One private result with root code and abnormal count 1
 ```
 
-Serialize closure with admission. A racing start either joins the group
-or fails. A grandchild holding its own Cell cannot escape. A deadline
-requests a stop while the supervisor keeps the Cell. Losing the last
-owner must still clean up. Never wait for an observer to read a result.
+1. Charge each admitted member to the root's share. Serialize admission
+   with closure so a racing start either joins or fails cleanly. Include
+   grandchildren even when they own their own Cell. Give tests private
+   channels and writable resources. Keep Instance administration and
+   independent launches outside the test.
+2. At each descendant's final outcome, count a fault or positive exit
+   exactly once. Exclude the root, success and `SYS_EXIT_STOPPED`.
+   Preserve an earlier failure through cleanup. Keep one bounded total.
+   Signal overflow as incomplete, never wrap or accept a saturated match.
+   Each direct owner still gets its own child's exact result.
+3. When the root ends, preserve its exact exit separately, close the
+   share to starts and retain the bounded `group_stop` walk. Recycle
+   execution slots independently of the observer. Keep one non-owning
+   reference from the share to the original Cell object across transfers
+   and slot reuse. Clear it on abandonment or publication. Dropping the
+   last owner still stops the group. At a deadline request a stop and
+   retain the handle through cleanup.
+4. Publish once after the last local teardown, including VM, capability
+   and RAM release. Wake the owner before checking for deadlock. Use
+   the existing notification and take path for both fields together.
+   A full queue, a move or a late wait must preserve the unconsumed
+   result. Neither the slot nor cleanup waits for collection.
 
-Check the ordering carefully. [The live count](../bedrock/main.c) falls
-at `CELL_DONE`, before [capability release](../bedrock/cell.c). Publish
-only after the last member's local teardown. Recycle each execution slot
-independently. [Loans and grants elsewhere](concurrency.md#cell-completion-and-observation)
-keep their own lifetimes. Do not wait for all bytes on a share to disappear.
+[The live count](../bedrock/main.c) falls at `CELL_DONE`, before
+capability release. Prefer checking `share.cells` **after** RAM discard
+in `cell_ended` only if every path from the decrement through discard
+excludes unlocking, reentrant publication and premature share reuse.
+Prove this for nested cleanup and failed starts too. Otherwise count
+pending teardowns separately, adding a member only on successful
+admission. Keep the scheduler free to release the lock during VM reap
+while the member still counts as live.
 
-Run two groups together. Race a spawn against shutdown, cancel the
-supervisor, fill its queue and reuse slots before collecting the result.
-Verify writer release and that the other group continues untouched.
-Remove the batch prototype's instance-wide cleanup sweep and guesses at
-child counts from slot logs. Keep inspection for debugging.
+A queued gift can remain usable. Observe [loan returns](concurrency.md#cell-completion-and-observation)
+and revoke temporary grants separately. Waiting for every byte on the
+share would hang on escaped resources.
 
-#### B. Catch an unexpected failure
+**Acceptance.** Run two groups together. Race cancellation against
+admission, lose a supervisor, transfer a handle with a full queue, reuse
+the original slot before a late take and reject a second take. Check
+writer release, delegated memory, counter overflow, timeout followed by
+a clean run and the [failure controls](measurements/test-groups.md).
+Measure Hello, time through teardown, occupied slots and retained bytes
+with slow and absent owners. Preserve ordinary completion.
 
-Start strict for ordinary tests. Try a constant-size indication on the
-group that survives the first descendant fault or nonzero exit. Preserve
-the root's actual outcome and each owner's private result. A deliberate
-stop during cleanup is distinct from a fault. Cleanup must never erase
-an earlier failure. Keep test policy in G. No second consumer of a
-child's result, per-exit history or dependency on `SYS_BOOT_EXITED`.
-
-Compare against owner assertions alone. If a child faults and its parent
-discards the awaited result and prints the expected text, the test must fail.
-[cell_wait](../src/tests/cell_wait.g) deliberately checks a fault and
-several nonzero exits. Keep such cases under explicit owner checks
-during the study. Consuming a result alone cannot express intent.
-Count the cases before adding any mechanism for expectations. Test
-whether an expectation can cover exactly one Cell while a second,
-unrelated fault still fails the run. Avoid a permanent blanket exemption.
-
-Measure both experiments against ordinary starts and today's group stop
-with Hello, short jobs and deep or wide groups. Report latency through
-teardown, occupied slots and retained bytes with a slow or absent owner.
-[Experiment C](native_compiler_plan.md#shortening-the-development-cycle)
-can migrate assertions independently.
+Delete the batch prototype's instance sweep and slot-log estimates.
+Keep inspection for debugging. Omit the prototypes' separate peek,
+start count and per-kind counters. No new group handle, per-exit history,
+second consumer or dependency on `SYS_BOOT_EXITED`.
 
 ## Capacity inside one cell
 

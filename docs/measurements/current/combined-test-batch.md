@@ -1,5 +1,10 @@
 # Tests built and run by one Garden, edit to result
 
+[Jan 1, tests with descendants](../test-groups.md). A local four-test
+batch took 73.336 s of guest execution before assertions and 43.866
+and 43.803 s after, mostly from shortening a mock timeout. The group
+completion and outcome prototypes ran separately.
+
 One test of nine edited, medians of eight rounds: 3.29 s when a compiler VM builds it
 and an instance that stays up runs the nine, 3.06 s when one worker on this M5 Max does
 both, 2.00 s when one on an M4 Pro does. Paired by round the two workers were 1.1 and

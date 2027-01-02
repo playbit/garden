@@ -614,7 +614,13 @@ and run tests. The supervisor [judges each test](system.md#judging-a-test)
 from one private group completion and its required evidence. The
 [watched start](m6.md#targeted-completion-and-live-inspection) gives
 the client the supervisor's exit. Keep individual outcomes with the job.
-No descendant exit traffic crosses the AP. Build where the tests run, so that only
+Bind each bounded result to the job, actual boot, revision and program.
+Keep its verdict and reason separate from diagnostic text. A fault
+without a trailing newline must never swallow the next result. Remove
+console parsing for completion and any client scan of worker slots.
+Keep child exits local. The AP needs no new operation.
+
+Build where the tests run, so that only
 inputs, diagnostics and requested results cross the link. That
 [gave a result sooner](measurements/combined-test-batch.md) after an edit
 than building here and uploading the programs. Preserve a local offline path.
