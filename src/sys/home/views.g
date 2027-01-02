@@ -801,7 +801,7 @@ fn footer pane ref files.Browser = {
       if files.button 50 "Refresh" icons.Reload false then refresh id
     }
     if n.kind == State then versions.button n.view
-    if n.kind == File && versions.runs n.view && iscode n.entry.name && looked id && (seen.size > seen.shown || versions.worker.starts seen.text[0..seen.shown]) then {
+    if n.kind == File && versions.runs n.view && iscode n.entry.name then {
       let own = path (files.target n.entry)
       if own.len > 0 && own.len <= 128 && files.button 60 "Try It" icons.Play false && !versions.job.busy then versions.wantfile n.view own
     }
