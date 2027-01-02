@@ -522,7 +522,7 @@ fn pushed key int, text str, icon std.ui.icons.Icon, primary bool -> std.ui.Pres
 -- rows per viewport, plus overscan on both sides of each. Use the window
 -- height as an upper bound even before the first layout or after resize.
 -- Short catalogs fit at the standard spacing even on a tall display.
-fn rowheight height int -> int = if rows.len + sources.nodes.len + data.ncells <= 32 then 26 else look.max 26 ((height + 47) / 48)
+fn rowheight height int -> int = if rows.len + sources.nodes.len + views.nodes.len + data.ncells <= 32 then 26 else look.max 26 ((height + 47) / 48)
 
 -- Reserve room for the outline and the longest simultaneous detail list.
 global most int = 1
@@ -531,8 +531,8 @@ fn listcost pane ref Browser -> int = {
   use std.ui
   let n = ui.winh / rowheight ui.winh + 2 + 2 * ui.OVERSCAN
   let list = pane.place.id == DRAWINGS || pane.place.id == DESKTOP || pane.place.id == SESSIONS || pane.place.id == OFFLINE
-  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 152 + data.nmachines * 5 else if pane.place.id == HOSTED then 180 else 2 * most + 112
-  look.min (rows.len + BUILTINS + sources.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
+  let extra = if sources.here pane.place.id then (n / 2 + ui.OVERSCAN + 1) * 7 else if list then look.min rows.len (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if views.long pane.place.id then (n / 2 + ui.OVERSCAN + 1) * (most + 6) else if pane.place.id == CELLS then data.ncells * 8 else if running.item pane.place.id then 330 else if pane.place.id == APPEARANCE then 240 else if pane.place.id == INSTANCES then 152 + data.nmachines * 5 else if pane.place.id == HOSTED then 180 else 2 * most + 112
+  look.min (rows.len + BUILTINS + sources.nodes.len + views.nodes.len + data.ncells) n * (look.max 2 most + 5) + extra
 }
 
 -- Alternating fonts can take one scene node per character. Leave room
