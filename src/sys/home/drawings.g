@@ -190,7 +190,8 @@ fn serve actions rchan files.Action, notify wchan files.Answer, out wchan std.sc
           continue
         }
         if action == files.ReadFolder then {
-          try send notify files.Answer { status = views.readfolder (), folder = true }
+          views.readfolder ()
+          try send notify files.Answer { folder = true }
           continue
         }
         let result = perform (ref live) root (ref s) (clone out) action

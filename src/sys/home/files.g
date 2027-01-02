@@ -330,6 +330,7 @@ fn ask pane ref Browser, action Action = {
 -- An exit can arrive during an unrelated request. Keep it on the
 -- original file until a successful Open, without completing that request.
 fn answer result opt Answer = {
+  use std.ui
   let pane = bywindow frame.FILES
   let reply = if let r = result then r else return done None
   if reply.thumbnails then {
@@ -337,14 +338,14 @@ fn answer result opt Answer = {
     if !reply.loaded then return
     pictures.sending = true
     replaceimage = true
-    return std.ui.again ()
+    return ui.again ()
   }
-  if reply.folder then return views.listed (reply.status == std.fs.Ok)
+  if reply.folder then return ui.again ()
   if reply.interrupted.file == 0 then return done (Some reply.status)
   if reply.interrupted.view != views.PERSONAL then {
     let row = views.place reply.interrupted
     if row != 0 then (views.node row).entry.interrupted = true
-    return std.ui.again ()
+    return ui.again ()
   }
   if reply.interrupted.file == trial.file then trial.interrupted ()
   let i = findfile reply.interrupted.file
@@ -356,7 +357,7 @@ fn answer result opt Answer = {
       frame.open frame.FILES
     }
   }
-  std.ui.again ()
+  ui.again ()
 }
 
 -- Show the failure first, but let the person return to the live

@@ -329,8 +329,6 @@ fn symbol id int, open bool -> std.ui.icons.Icon = {
 -- stays on screen until the next one has every entry.
 global reading int
 
-global staged buffer files.LIMIT files.Entry
-
 fn want id int = {
   let n = node id
   if reading != 0 || n.state != data.Unasked || !granted n.view then return
@@ -356,7 +354,7 @@ fn refresh id int = {
 -- This folder's place is unknown then, until the version is read.
 -- A listing too long for the table changes nothing, so the last complete
 -- one stays.
-fn listed ok bool = {
+fn listed ok bool, staged ref buffer files.Entry = {
   let id = reading
   let n = node id
   let view = n.view
@@ -366,7 +364,7 @@ fn listed ok bool = {
   std.ui.again ()
   if !ok then return
   var fresh = 0
-  for item in staged { if place Target { view, item.id } == 0 then fresh = fresh + 1 }
+  for i in 0..staged.len { if place Target { view, staged[i].id } == 0 then fresh = fresh + 1 }
   if nodes.len + fresh > NODES then {
     n.state = data.Refused
     return
@@ -376,7 +374,8 @@ fn listed ok bool = {
     if inside old then (node old).listing = Gone
     old = (node old).next
   }
-  for item in staged {
+  for i in 0..staged.len {
+    let item = staged[i]
     var where = place Target { view, item.id }
     if where == 0 then where = put { view = view, kind = (if item.folder then Folder else File), entry = item }
     let row = node where
@@ -408,11 +407,17 @@ fn enter v int -> std.fs.Status, opt std.fs.Root, opt std.fs.Session = {
   std.fs.Missing, None, None
 }
 
-fn readfolder -> std.fs.Status = {
+-- The file worker's entries become rows at once, and their memory goes.
+fn readfolder = {
+  var staged = buffer files.Entry
+  let ok = entries (ref staged) == std.fs.Ok
+  listed ok (ref staged)
+}
+
+fn entries staged ref buffer files.Entry -> std.fs.Status = {
   use std.fs
   let folder = (node reading).entry.id
   let view = (node reading).view
-  trim staged
   let status, _, access = enter view
   if status != fs.Ok then return status
   var s = try access
@@ -424,7 +429,7 @@ fn readfolder -> std.fs.Status = {
     var row = fs.next (ref s) it.file
     if row.status == fs.End then return fs.Ok
     if row.status != fs.Ok then return row.status
-    if staged.len == files.LIMIT then return fs.Full
+    if staged.len == NODES then return fs.Full
     let checked, e = drawings.describe (ref s) (ref row) view (if row.info.alias then true else false)
     if checked != fs.Ok then return checked
     push staged e
