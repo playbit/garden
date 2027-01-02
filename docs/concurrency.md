@@ -410,10 +410,10 @@ flowchart LR
   or a receiver becomes available, the sender can try again. A wake
   reserves nothing. [Mailbox protocol](mailbox.md#3-sending-depth-pending-sends-taken)
   Byte-stream ports wake senders on drain or close. `sendraw` never
-  waits, clipboard and network devices report no room as `false`
-  ([decision 14](mailbox.md#13-decisions)), and a
-  cell with all 128 pending slots used cannot start another per-handle
-  wait. Blocking `select` sends then share one wake for a free slot.
+  waits, and clipboard and network devices report no room as `false`
+  ([decision 14](mailbox.md#13-decisions)). Bedrock holds at most 128
+  pending sends of a cell, past the buffers of their Channels. Any more
+  wait in the cell.
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When

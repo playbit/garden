@@ -2420,8 +2420,8 @@ static void audit(void) {
     }
     CHECK(m.promised == promised);
     uint32_t pending[CELLS] = { 0 };
-    uint32_t waits[CELLS] = { 0 };   /* each cell's slots that wait for room */
-    uint32_t listed = 0;             /* and those the queues list */
+    uint32_t waits = 0;              /* the cells' slots that wait for room or are owed a ROOM */
+    uint32_t listed = 0;             /* and those the queues and the cells list */
     uint32_t objects[CELLS] = { 0 }; /* each slot's share: objects, charged Space capabilities */
     uint32_t queues[CELLS] = { 0 };  /* and of its objects, the Channel endpoints */
     memset(want, 0, sizeof want);
@@ -2444,9 +2444,18 @@ static void audit(void) {
             if (k->generation != 0 && k->room) {
                 CHECK(m.objects[k->object].kind == SYS_OBJ_CHANNEL && !k->dormant);
                 CHECK((k->rights & SYS_RIGHT_SEND) != 0);
-                waits[i]++;
+                waits++;
             }
         }
+        uint32_t last = 0;
+        for (uint32_t s = c->owed_first; s != 0; s = c->caps.slots[s].room_slot) {
+            const struct cap* k = &c->caps.slots[s];
+            CHECK(s < c->caps.top && k->generation != 0 && k->room == ROOM_OWED);
+            CHECK(k->room_before_slot == last && listed++ < CELLS * c->caps.top);
+            CHECK(last == 0 || (int32_t)(k->room_at - c->caps.slots[last].room_at) > 0);
+            last = s;
+        }
+        CHECK(c->owed_last == last);
         uint32_t records = 0;
         for (struct receiver* r = cap_records_first(&c->caps); r != NULL;
              r = cap_records_next(&c->caps, r))
@@ -2481,7 +2490,8 @@ static void audit(void) {
             CHECK(waiters++ < m.objects[m.objects[id].peer].senders);
             CHECK(cell < CELLS && live(bedrock_cell(cell)) && slot < bedrock_cell(cell)->caps.top);
             const struct cap* w = &bedrock_cell(cell)->caps.slots[slot];
-            CHECK(w->generation != 0 && w->room && w->object == m.objects[id].peer);
+            CHECK(w->generation != 0 && w->room == ROOM_WAITS && w->object == m.objects[id].peer);
+            CHECK(w->room_before_slot == last_slot && w->room_before_cell == last_cell);
             last_cell = cell;
             last_slot = slot;
             cell = w->room_cell;
@@ -2544,11 +2554,10 @@ static void audit(void) {
         const struct cell* c = bedrock_cell(i);
         if (!live(c))
             continue;
-        CHECK(c->pending == pending[i] + c->note_count + waits[i]);
+        CHECK(c->pending == pending[i] + c->note_count);
         CHECK(c->pending <= SYS_SENDS_PENDING_MAX);
-        listed -= waits[i];
     }
-    CHECK(listed == 0);
+    CHECK(listed == waits);
     for (uint32_t id = 0; id < made; id++) { /* Bedrock's holds of what a blob table binds */
         if (m.objects[id].kind != SYS_OBJ_MEMORY || m.objects[id].bound == 0)
             continue;
@@ -3137,15 +3146,22 @@ static void check_mail(void) {
             CHECK(slot < SENDERS && mail.sender_ended[slot] && !log->count);
             continue;
         }
-        uint32_t head = posted(log);
+        uint32_t head = posted(log), notes = 0, owed = c->owed_first;
         CHECK(c->cq_head == head && c->ring->cq_tail == log->tail);
         for (uint32_t i = log->tail; i < log->count; i++) {
             const struct expected_event* want = &log->events[i];
             struct letter*               l = &mail.sent[want->letter];
             if (i >= head) { /* owed, but the sender's CQ has no room */
-                CHECK(slot < SENDERS && i - head < c->note_count);
+                CHECK(slot < SENDERS);
+                if (want->kind == SYS_EVENT_ROOM) {
+                    const struct cap* k = cap_lookup(&c->caps, want->handle, SYS_OBJ_CHANNEL);
+                    CHECK(k != NULL && k == &c->caps.slots[owed] && k->room == ROOM_OWED);
+                    owed = k->room_slot;
+                    continue;
+                }
+                CHECK(notes < c->note_count);
                 const struct cell_note* n =
-                    &c->notes[(c->note_head + i - head) % SYS_SENDS_PENDING_MAX];
+                    &c->notes[(c->note_head + notes++) % SYS_SENDS_PENDING_MAX];
                 CHECK(n->kind == want->kind && n->handle == want->handle && n->seq == l->seq);
                 continue;
             }
@@ -3163,7 +3179,7 @@ static void check_mail(void) {
                 CHECK(e->seq == 0 && e->ncaps == 0 && word == l->seq);
             }
         }
-        CHECK(c->note_count == log->count - head);
+        CHECK(c->note_count == notes && owed == 0);
     }
     for (uint32_t d = 0; d < DIRECTIONS; d++) {
         struct inbox* box = &mail.inbox[d];
@@ -3197,10 +3213,21 @@ static void check_mail(void) {
     }
     for (uint32_t from = 0; from < SENDERS; from++) {
         const struct event_log* log = &mail.cq[from];
-        uint32_t                waits = mail.inbox[0].waits[from] + mail.inbox[1].waits[from];
+        for (uint32_t i = posted(log); i < log->count; i++)
+            pending[from] += log->events[i].kind != SYS_EVENT_ROOM;
         if (live(bedrock_cell(from)))
-            CHECK(bedrock_cell(from)->pending == pending[from] + waits + log->count - posted(log));
+            CHECK(bedrock_cell(from)->pending == pending[from]);
     }
+}
+
+/* Whether the sender has a ROOM for the handle that is not on its CQ yet:
+ * it is told after a refusal now, so asking again adds nothing. */
+static bool room_owed(uint32_t from, uint64_t handle) {
+    const struct event_log* log = &mail.cq[from];
+    for (uint32_t i = posted(log); i < log->count; i++)
+        if (log->events[i].kind == SYS_EVENT_ROOM && log->events[i].handle == handle)
+            return true;
+    return false;
 }
 
 /* A letter left direction d's queue, or its last RECV went: each sender
@@ -3352,7 +3379,7 @@ static void send_mail(uint32_t d, uint32_t from, uint32_t flags) {
         expected = SYS_E_CLOSED;
     } else if (b->count == SYS_CHANNEL_DEPTH && flags == SYS_MSG_ROOM) {
         expected = SYS_E_AGAIN; /* one wait, however often it asks */
-        if (!b->waits[from]) {
+        if (!b->waits[from] && !room_owed(from, b->send[from])) {
             b->waits[from] = true;
             b->waiting[b->nwaiting++] = from;
         }
@@ -3454,9 +3481,16 @@ static void close_send(uint32_t d, uint32_t from) {
     b->send[from] = 0;
     room_forgotten(d, from);
     struct event_log* log = &mail.cq[from];
-    for (uint32_t i = posted(log); i < log->count; i++)
-        if (log->events[i].handle == handle)
-            log->events[i].handle = 0;
+    uint32_t          kept = posted(log);
+    for (uint32_t i = kept; i < log->count; i++) { /* its ROOM goes with it */
+        struct expected_event e = log->events[i];
+        if (e.handle == handle && e.kind == SYS_EVENT_ROOM)
+            continue;
+        if (e.handle == handle)
+            e.handle = 0;
+        log->events[kept++] = e;
+    }
+    log->count = kept;
     if (!b->send[1 - from]) {
         if (b->count)
             offer_mail(d);
@@ -4485,11 +4519,12 @@ static void withdraw_credit(struct cell* t) {
 }
 
 /* The limit (cell/sys.h, SYS_SENDS_PENDING_MAX): a cell with as many
- * sends pending as it may have asks for room at a full queue and is
- * refused SYS_E_FULL, with no slot waiting and nothing more pending,
- * where another cell's ask there waits. NOW with ROOM shares a single
- * retry when a pending slot frees. Cell 0, which had `had` pending,
- * fills queues of its own to the limit, and cell 1 the one it asks at. */
+ * sends pending as it may have asks for room. A wait costs no pending send,
+ * so each handle waits as below the limit, NOW or not. An ordinary send
+ * hears of the first that ends too, by a ROOM for the whole cell, since a
+ * reader that only polls never says that it is ready. Cell 0, which had
+ * `had` pending, fills queues of its own to the limit, and cell 1 the one
+ * it asks at. */
 static void room_limit(struct cell* t, uint32_t had) {
     enum { QUEUES = SYS_SENDS_PENDING_MAX / SYS_CHANNEL_DEPTH + 1 };
     struct cell*    c = bedrock_cell(0);
@@ -4522,15 +4557,21 @@ static void room_limit(struct cell* t, uint32_t had) {
     for (uint32_t i = 0; i < SYS_CHANNEL_DEPTH; i++)
         CHECK(mail_op(1, fill) > 0);
     CHECK(q->count == SYS_CHANNEL_DEPTH);
-    CHECK(send_room(0, tx[made]) == SYS_E_FULL && q->room_slot == 0);
-    struct sys_slot now = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)tx[made], .flags = SYS_MSG_NOW };
-    CHECK(mail_op(0, now) == SYS_E_FULL && !c->needs_send_slot);
+    struct sys_slot now = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)tx[made] };
+    CHECK(mail_op(0, now) == SYS_E_FULL);
+    now.flags = SYS_MSG_NOW;
+    CHECK(mail_op(0, now) == SYS_E_FULL && !c->needs_send_slot && !q->room_slot);
     now.flags |= SYS_MSG_ROOM;
     CHECK(mail_op(0, now) == SYS_E_AGAIN && mail_op(0, now) == SYS_E_AGAIN);
-    CHECK(c->needs_send_slot && !q->room_slot);
-    CHECK(c->pending == SYS_SENDS_PENDING_MAX);
-    CHECK(send_room(1, other) == SYS_E_AGAIN && q->room_cell == 1);
-    CHECK(bedrock_cell(1)->pending == others + SYS_CHANNEL_DEPTH + 1);
+    CHECK(!c->needs_send_slot && q->room_slot && q->room_slot == q->room_last_slot);
+    CHECK(send_room(1, other) == SYS_E_AGAIN && q->room_cell == 0 && q->room_last_cell == 1);
+    CHECK(bedrock_cell(1)->pending == others + SYS_CHANNEL_DEPTH);
+    /* an ordinary send where a pending one could go: a queue with space */
+    int64_t       idle, ready;
+    struct queue* empty = object_queue(room_queue(t, &idle, &sending));
+    ready = give(c, sending, SYS_RIGHT_SEND);
+    CHECK(send_room(0, ready) == SYS_E_AGAIN && c->needs_send_slot && empty->room_slot);
+    CHECK(!empty->count && c->pending == SYS_SENDS_PENDING_MAX);
     t->ring->cq_tail = t->cq_head;
     c->ring->cq_tail = c->cq_head;
     uint32_t        head = c->cq_head;
@@ -4538,20 +4579,35 @@ static void room_limit(struct cell* t, uint32_t had) {
     CHECK(mail_op(3, pull) == 0 && mail_event(c, head)->kind == SYS_EVENT_TAKEN);
     expect_room(c, head + 1, 0);
     CHECK(!c->needs_send_slot && c->pending == SYS_SENDS_PENDING_MAX - 1);
-    /* A drop releases the slot without a TAKEN. A WAIT in that same
-     * doorbell must see the cell-wide retry before it can park. */
-    int64_t last = give(c, sending, SYS_RIGHT_SEND);
-    CHECK(send_room(0, last) == SYS_E_AGAIN && c->pending == SYS_SENDS_PENDING_MAX);
-    CHECK(mail_op(0, now) == SYS_E_AGAIN && c->needs_send_slot);
+    /* At the limit again. A withdrawal ends a send without a TAKEN. A WAIT in
+     * that same doorbell must see the cell-wide ROOM before it can park. */
+    struct sys_slot offer = {
+        .op = SYS_OP_MSG_SEND, .a = (uint64_t)tx[0], .flags = SYS_MSG_ROOM | SYS_MSG_OFFER
+    };
+    int64_t last = mail_op(0, offer);
+    CHECK(last > 0 && c->pending == SYS_SENDS_PENDING_MAX);
+    CHECK(send_room(0, ready) == SYS_E_AGAIN && c->needs_send_slot);
     struct sys_slot ops[] = {
-        { .op = SYS_OP_CAP_DROP, .a = (uint64_t)last }, { .op = SYS_OP_WAIT }
+        { .op = SYS_OP_MSG_WITHDRAW, .a = (uint64_t)last }, { .op = SYS_OP_WAIT }
     };
     int64_t results[2];
     c->ring->cq_tail = head = c->cq_head;
     mail_ops(0, ops, 2, results);
-    CHECK(results[0] == 0 && results[1] == 1);
+    CHECK(results[0] == 1 && results[1] == 1);
     expect_room(c, head, 0);
-    audit();
+    /* At the limit, a taker on another Channel than the pending sends': its
+     * own sender hears of it, and sends at once. */
+    CHECK(mail_op(0, offer) > 0 && c->pending == SYS_SENDS_PENDING_MAX);
+    CHECK(send_room(0, ready) == SYS_E_AGAIN);
+    c->ring->cq_tail = head = c->cq_head;
+    pull.a = (uint64_t)idle;
+    CHECK(mail_op(3, pull) == 1);
+    expect_room(c, head, (uint64_t)ready);
+    CHECK(send_room(0, ready) == 0 && c->pending == SYS_SENDS_PENDING_MAX);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)ready }) == 0);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)idle }) == 0);
+    t->ring->cq_tail = t->cq_head;
+    c->ring->cq_tail = c->cq_head;
     for (uint32_t i = 0; i <= made; i++) { /* each queue closes: its sends are CLOSED */
         CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx[i] }) == 0);
         CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)tx[i] }) == 0);
@@ -4562,6 +4618,77 @@ static void room_limit(struct cell* t, uint32_t had) {
         CHECK(mail_op(0, nop) == 0);
     }
     CHECK(c->pending == had);
+}
+
+/* ROOMs that wait for the sender's CQ come among its TAKENs in the order
+ * they arose. A handle told and not heard yet asks again and waits for
+ * nothing more, and one dropped takes its ROOM along, from the front, the
+ * middle and the end of what is owed. More handles wait at one queue than
+ * a cell may have sends pending. */
+static void room_owes(struct cell* t) {
+    enum { WAITERS = SYS_SENDS_PENDING_MAX + 8 };
+    struct cell*    c = bedrock_cell(0);
+    uint32_t        sending, other_end;
+    int64_t         rx, filled, h[WAITERS];
+    struct queue*   q = object_queue(room_queue(t, &rx, &sending));
+    uint32_t        had = c->pending;
+    struct sys_slot nop = { .op = SYS_OP_NOP };
+    struct sys_slot now = { .op = SYS_OP_MSG_SEND, .flags = SYS_MSG_NOW | SYS_MSG_ROOM };
+    for (uint32_t i = 0; i < WAITERS; i++) {
+        h[i] = give(c, sending, SYS_RIGHT_SEND);
+        now.a = (uint64_t)h[i];
+        CHECK(mail_op(0, now) == SYS_E_AGAIN);
+    }
+    CHECK(c->pending == had && !q->count);
+    /* fill the CQ with TAKENs, and leave one TAKEN owed before the ROOMs */
+    (void)room_queue(t, &filled, &other_end);
+    uint64_t tx = (uint64_t)give(c, other_end, SYS_RIGHT_SEND);
+    c->ring->cq_tail = c->cq_head;
+    uint32_t head = c->cq_head;
+    for (uint32_t i = 0; i <= SYS_CQ_ENTRIES; i++) {
+        t->ring->cq_tail = t->cq_head;
+        CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_MSG_SEND, .a = tx }) > 0);
+        mail_op(3, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)filled, .b = 1 });
+    }
+    CHECK(c->cq_head == head + SYS_CQ_ENTRIES && c->note_count == 1);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .b = 1 }) == 1);
+    CHECK(!q->room_slot && !q->room_last_slot && c->owed_first && c->pending == had + 1);
+    now.a = (uint64_t)h[1];
+    CHECK(
+        mail_op(
+            3,
+            (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)rx, .flags = SYS_RECV_CANCEL })
+        == 0);
+    CHECK(mail_op(0, now) == SYS_E_AGAIN && !q->room_slot);
+    uint32_t gone[] = { 0, WAITERS / 2, WAITERS - 1 };
+    for (uint32_t i = 0; i < 3; i++) {
+        CHECK(
+            mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[gone[i]] }) == 0);
+        h[gone[i]] = 0;
+    }
+    head = c->cq_head;
+    c->ring->cq_tail = head;
+    CHECK(mail_op(0, nop) == 0 && mail_event(c, head)->kind == SYS_EVENT_TAKEN);
+    uint32_t at = head + 1;
+    for (uint32_t i = 0; i < WAITERS; i++) {
+        if (!h[i])
+            continue;
+        if (at == c->cq_head) {
+            c->ring->cq_tail = c->cq_head;
+            CHECK(mail_op(0, nop) == 0);
+        }
+        const struct sys_event* e = mail_event(c, at++);
+        CHECK(e->kind == SYS_EVENT_ROOM && e->endpoint == (uint64_t)h[i]);
+    }
+    CHECK(at == c->cq_head && !c->owed_first && c->pending == had);
+    c->ring->cq_tail = c->cq_head;
+    for (uint32_t i = 0; i < WAITERS; i++)
+        if (h[i])
+            CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[i] }) == 0);
+    CHECK(mail_op(0, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = tx }) == 0);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)rx }) == 0);
+    CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)filled }) == 0);
+    t->ring->cq_tail = t->cq_head;
 }
 
 /* A handle that waits for room leaves its cell's table in a message,
@@ -4590,7 +4717,7 @@ static void room_leaves(struct cell* t) {
         h[i] = give(c, sending, SYS_RIGHT_SEND | SYS_RIGHT_TRANSFER);
         CHECK(send_room(0, h[i]) == SYS_E_AGAIN);
     }
-    CHECK(c->pending == had + 2 && q->room_cell == 0 && q->room_slot != q->room_last_slot);
+    CHECK(c->pending == had && q->room_cell == 0 && q->room_slot != q->room_last_slot);
     uint32_t head = c->cq_head;
     for (uint32_t i = 0; i < 2; i++) { /* moved, then lent */
         struct sys_attachment at = { .handle = (uint64_t)h[i], .rights = SYS_RIGHT_SEND };
@@ -4599,7 +4726,7 @@ static void room_leaves(struct cell* t) {
         struct sys_slot send = { .op = SYS_OP_MSG_SEND, .a = (uint64_t)carrier, .e = 1 };
         send.d = put(c, &at, sizeof at);
         CHECK(mail_op(0, send) == 0);
-        CHECK(c->pending == had + 1 - i && c->cq_head == head);
+        CHECK(c->pending == had && c->cq_head == head);
         if (i == 0) {
             CHECK(q->room_slot != 0 && q->room_slot == q->room_last_slot);
         } else {
@@ -4637,14 +4764,14 @@ static void room_rendezvous(struct cell* t) {
     uint32_t        had = c->pending;
     uint32_t        head = c->cq_head;
     CHECK(mail_op(0, send) == SYS_E_AGAIN && mail_op(0, send) == SYS_E_AGAIN);
-    CHECK(q->count == 0 && q->room_slot && c->pending == had + 1);
+    CHECK(q->count == 0 && q->room_slot && c->pending == had);
     struct sys_slot poll = pull;
     poll.flags = SYS_RECV_NOW;
     CHECK(mail_op(3, poll) == 0 && q->room_slot && c->cq_head == head);
     CHECK(send_room(0, (int64_t)tx) > 0); /* an ordinary send goes pending */
     CHECK(mail_op(3, pull) == 0);
     CHECK(c->cq_head == head + 1 && mail_event(c, head)->kind == SYS_EVENT_TAKEN);
-    CHECK(q->room_slot && c->pending == had + 1); /* credit spent on the older send */
+    CHECK(q->room_slot && c->pending == had); /* credit spent on the older send */
     CHECK(mail_op(3, pull) == 1);
     expect_room(c, head + 1, tx);
     CHECK(send_room(0, (int64_t)tx) == 0); /* the wake reserved nothing */
@@ -4762,11 +4889,11 @@ static void room_waiters(void) {
     /* 1, 2 and 0 wait, in that order; 1 asks twice and waits once */
     CHECK(send_room(1, h[1]) == SYS_E_AGAIN && send_room(2, h[2]) == SYS_E_AGAIN);
     CHECK(send_room(0, h[0]) == SYS_E_AGAIN && send_room(1, h[1]) == SYS_E_AGAIN);
-    CHECK(bedrock_cell(1)->pending - had[1] == 1 && bedrock_cell(2)->pending - had[2] == 1);
-    CHECK(bedrock_cell(0)->pending - had[0] == SYS_CHANNEL_DEPTH + 1);
+    CHECK(bedrock_cell(1)->pending == had[1] && bedrock_cell(2)->pending == had[2]);
+    CHECK(bedrock_cell(0)->pending - had[0] == SYS_CHANNEL_DEPTH);
     CHECK(q->room_cell == 1 && q->room_last_cell == 0);
 
-    /* the middle one's handle leaves its table: no event, no pending send */
+    /* the middle one's handle leaves its table: no event */
     uint32_t before[3];
     for (uint32_t i = 0; i < 3; i++)
         before[i] = bedrock_cell(i)->cq_head;
@@ -4792,7 +4919,7 @@ static void room_waiters(void) {
     h[2] = give(bedrock_cell(2), sending, SYS_RIGHT_SEND);
     /* 0, 2 and 1 wait; the last leaves by a drop, then the first */
     CHECK(send_room(0, h[0]) == SYS_E_AGAIN && send_room(2, h[2]) == SYS_E_AGAIN);
-    CHECK(send_room(1, h[1]) == SYS_E_AGAIN && bedrock_cell(1)->pending - had[1] == 2);
+    CHECK(send_room(1, h[1]) == SYS_E_AGAIN && bedrock_cell(1)->pending - had[1] == 1);
     CHECK(q->room_cell == 0 && q->room_last_cell == 1);
     CHECK(mail_op(1, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[1] }) == 0);
     CHECK(bedrock_cell(1)->pending - had[1] == 1 && q->room_cell == 0 && q->room_last_cell == 2);
@@ -4817,7 +4944,7 @@ static void room_waiters(void) {
         CHECK(mail_op(2, plain) > 0);
     CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_MSG_RECV, .a = (uint64_t)th, .b = 1 }) >= 0);
     CHECK(q->count == SYS_CHANNEL_DEPTH && send_room(2, h[2]) == SYS_E_AGAIN);
-    CHECK(q->room_cell == 2 && bedrock_cell(2)->pending - had[2] == SYS_CHANNEL_DEPTH + 1);
+    CHECK(q->room_cell == 2 && bedrock_cell(2)->pending - had[2] == SYS_CHANNEL_DEPTH);
     int64_t object = object_create_cell(
         2, bedrock_cell(2)->incarnation, 2, &bedrock_cell(2)->share);
     CHECK(object >= 0); /* as a spawn names the cell it makes (spawn_root) */
@@ -4859,7 +4986,7 @@ static void room_waiters(void) {
     h[2] = give(bedrock_cell(2), sending, SYS_RIGHT_SEND);
     plain.a = (uint64_t)h[2];
     CHECK(mail_op(2, plain) > 0 && send_room(2, h[2]) == SYS_E_AGAIN);
-    CHECK(bedrock_cell(2)->pending == 2);
+    CHECK(bedrock_cell(2)->pending == 1);
     before[2] = bedrock_cell(2)->cq_head;
     CHECK(mail_op(3, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)th }) == 0);
     CHECK(mail_event(bedrock_cell(2), before[2])->kind == SYS_EVENT_CLOSED);
@@ -4867,6 +4994,7 @@ static void room_waiters(void) {
     CHECK(bedrock_cell(2)->pending == 0 && send_room(2, h[2]) == SYS_E_CLOSED);
     CHECK(mail_op(2, (struct sys_slot){ .op = SYS_OP_CAP_DROP, .a = (uint64_t)h[2] }) == 0);
     room_limit(t, had[0]);
+    room_owes(t);
     room_leaves(t);
     for (uint32_t k = 0; k < CELLS; k++) { /* what the takes and the close owed, read */
         bedrock_cell(k)->ring->cq_tail = bedrock_cell(k)->cq_head;
@@ -5159,7 +5287,8 @@ static void mailbox_trace(void) {
         send_mail(d, 1 - d, SYS_MSG_ROOM);
         send_mail(d, d, SYS_MSG_ROOM);
         send_mail(d, 1 - d, SYS_MSG_ROOM);
-        CHECK(mail.inbox[d].nwaiting == SENDERS);
+        for (uint32_t from = 0; from < SENDERS; from++)
+            CHECK(mail.inbox[d].waits[from] || room_owed(from, mail.inbox[d].send[from]));
     }
     uint32_t discard = (how >> 1) & 1u, drain = 1 - discard;
     /* One more take from the shared queue, then CLOSED for the senders

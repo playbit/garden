@@ -349,9 +349,8 @@
 #define SYS_CHANNEL_DEPTH 16
 
 /* A pending slot lasts until withdrawal or TAKEN or CLOSED reaches the CQ.
- * Count each active per-handle wait and each unposted per-handle ROOM
- * separately, even on the same handle. The cell-wide retry costs no slot.
- * 128 matches the language's coroutine table (docs/mailbox.md 3, 13). */
+ * A wait for room costs none. 128 is eight full Channels of 16, 3 KiB of
+ * notes a cell. Past it a blocking send waits (docs/mailbox.md 3, 13). */
 #define SYS_SENDS_PENDING_MAX 128
 /* Concurrent claims per lender, including returns waiting for CQ room. */
 #define SYS_LOANS_MAX 32
@@ -363,11 +362,10 @@
  * SYS_E_AGAIN means a retry is owed. A slot freed in a full queue,
  * space in the buffer, a taker on an empty rendezvous or a close tells
  * all waiters to retry. Requests on one handle share a wait. Dropping
- * the handle cancels it. A note already owed stays pending until posted
- * and names 0 if the handle leaves before posting. A new wait needs one
- * pending slot, else SYS_E_FULL for an ordinary send. At that limit
- * NOW with ROOM returns SYS_E_AGAIN and shares one cell-wide ROOM
- * (endpoint 0) when a pending slot frees. A byte-stream port tells all
+ * the handle cancels it, also once told and not on the CQ yet. A cell with
+ * SYS_SENDS_PENDING_MAX sends pending waits like any other. Its ordinary
+ * sends then also get one ROOM for the cell (endpoint 0) when a pending
+ * slot frees. A byte-stream port tells all
  * waiters on any output drain or close. Clipboard and network device
  * ends give no ROOM on SYS_E_FULL. The next bit after NOW. */
 #define SYS_MSG_ROOM 0x2
@@ -2281,8 +2279,8 @@ struct sys_event {
     #define SYS_EVENT_RETURNED 10 /* endpoint is the lender's original handle, size 0 */
     #define SYS_EVENT_ROOM     11 /* retry a send refused with SYS_E_AGAIN            */
                                   /* (SYS_MSG_ROOM, docs/mailbox.md 3): endpoint the   */
-                                  /* handle, or 0 for a retired handle or a cell-wide    */
-                                  /* retry at the pending limit. Size 8, payload 0.     */
+                                  /* handle, or 0 when a cell at the limit of pending   */
+                                  /* sends has one fewer. Size 8, payload 0.            */
                                   /* A handle's ROOM comes among the                    */
                                   /* cell's TAKEN and CLOSED, in the order they arose,   */
                                   /* and says to send again, no more: another sender may */
