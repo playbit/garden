@@ -31,7 +31,7 @@ type Row = rec
 const VERSIONS int = sys.review.project.SAVES
 
 const FILES int = 16
-const PIECE int = text_editor.document.LIMIT
+const PIECE int = 4096
 const TEXTS int = VERSIONS * PIECE
 
 -- ---- In the project's cell ----

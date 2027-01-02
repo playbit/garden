@@ -26,6 +26,24 @@ fn step c ref Client, action guest.Step = {
   assert try recv c.done
 }
 
+const LONG int = 3000000
+
+fn letter i int -> byte = if i % 80 == 79 then 10 else byte (97 + i % 7)
+
+fn fill s ref std.fs.Session, file std.fs.Token, size int = {
+  use std.fs
+  let memory = try memcreate 1048576
+  let bytes = try map memory
+  var offset = 0
+  while offset < size {
+    let n = std.ui.min (size - offset) bytes.len
+    for i in 0..n { bytes[i] = letter (offset + i) }
+    let status, count = fs.writememory s file offset (clone memory) n
+    assert status == fs.Ok && count == n
+    offset = offset + n
+  }
+}
+
 fn finish running Client = {
   var c = running
   let child = c.child
@@ -52,14 +70,29 @@ fn main tx wchan std.fs.Attach = {
   fs_client.save (ref s) ICON "bad\r\n" 10
   step (ref art) guest.InvalidText
   let large = fs_client.opened (ref s) ICON fs.WRITE (fs.any ())
-  var block = arr fs.CHUNK byte
-  for i in 0..block.len { block[i] = 65 }
-  for i in 0..16 { fs_client.put (ref s) large (i * fs.CHUNK) block }
-  fs_client.put (ref s) large 4096 "!"
+  fill (ref s) large sys.text_editor.document.LIMIT
+  fs_client.put (ref s) large sys.text_editor.document.LIMIT "!"
   fs_client.closeok (ref s) large fs.SYNC 11
   step (ref art) guest.TooBig
   finish art
-  print "text editor: Weather station icon replaced by identity, refused CRLF and 4097 bytes\n"
+  print "text editor: Weather station icon replaced by identity, refused CRLF and 4194305 bytes\n"
+  let long = fs_client.opened (ref s) "Long" (fs.WRITE + fs.EXCLUSIVE) (fs.any ())
+  fill (ref s) long LONG
+  let made = fs_client.closeok (ref s) long fs.SYNC 12
+  var writer = open (ref root) made icon.file
+  step (ref writer) guest.Large
+  let whole = fs_moves.reader (ref s) "Long"
+  assert load int whole.info.descriptor 8 == LONG + 1
+  for part in 0..3 {
+    let start = part * (LONG / 2 - 2)
+    var near = arr 4 byte
+    let _, count = fs.read s whole.file start near
+    assert count >= 4 || part == 2
+    for i in 0..count { assert near[i] == (if start + i == LONG / 2 then 120 else letter (start + i - (if start + i > LONG / 2 then 1 else 0))) }
+  }
+  fs_namespace.release (ref s) whole.file
+  finish writer
+  print "text editor: a file of 3000000 bytes opened, took a letter in its middle, was cut and pasted whole and saved\n"
   var editor = open (ref root) clock icon.file
   step (ref editor) guest.Draft
   let w = fs_client.opened (ref s) CLOCK fs.WRITE clock.revision

@@ -1,5 +1,5 @@
 -- Drive the production field and document code without a compositor.
-type Step = enum#u32 Paint#0 | Draft#1 | Conflict#2 | Malformed#3 | Repair#4 | Renamed#5 | Recreated#6 | InvalidText#7 | TooBig#8
+type Step = enum#u32 Paint#0 | Draft#1 | Conflict#2 | Malformed#3 | Repair#4 | Renamed#5 | Recreated#6 | InvalidText#7 | TooBig#8 | Large#9
 
 type Start = rec
   grant std.fs.Session,
@@ -16,6 +16,7 @@ fn check expected str, dirty bool = {
 
 fn edit bytes str = {
   use sys.text_editor.document
+  document.room bytes.len
   assert std.ui.set (ref document.field) document.text bytes
   check bytes true
 }
@@ -55,14 +56,39 @@ fn main supplied Start = {
         ui_fields.present { text_editor.screen () }
         check BLUE true
         assert text_editor.write
-        trim document.incoming
-        for _ in 0..document.LIMIT { push document.incoming 10 }
+        var feeds = document.zeros document.LIMIT
+        for i in 0..feeds.len { feeds[i] = 10 }
+        document.put (ref document.incoming) feeds
         document.changed = true
         text_editor.closing = true
         ui_fields.present { text_editor.screen () }
-        assert std.ui.lost == 0 && text_editor.edge 8 == document.LIMIT
+        assert std.ui.lost == 0 && text_editor.edge (document.LIMIT / text_editor.PAGE) == document.LIMIT
         document.changed = false
         save s BLUE
+      }
+      Large => {
+        let size = document.field.len
+        std.ui.start { kind = std.scene.MsgInfo, w = 400, h = 300 }
+        std.scene.store.make 0
+        ui_fields.present { text_editor.screen () }
+        document.field.anchor = size / 2
+        document.field.caret = size / 2
+        ui_fields.typed "x"
+        ui_fields.key (u32 "s"[0]) std.scene.MOD_META
+        ui_fields.present { text_editor.screen () }
+        assert text_editor.write && document.dirty () && document.field.len == size + 1 && std.ui.lost == 0
+        ui_fields.key (u32 "a"[0]) std.scene.MOD_META
+        ui_fields.key (u32 "c"[0]) std.scene.MOD_META
+        ui_fields.present { text_editor.screen () }
+        assert text_editor.clipboard.len == size + 1
+        ui_fields.key (u32 "x"[0]) std.scene.MOD_META
+        ui_fields.key (u32 "v"[0]) std.scene.MOD_META
+        ui_fields.present { text_editor.screen () }
+        assert document.field.len == size + 1 && document.dirty ()
+        let begun = monotime ()
+        assert document.save s == fs.Ok && !document.dirty ()
+        let spent = (monotime () - begun) / 1ms
+        print "text editor: save through SYNC " document.field.len " bytes " spent " ms\n"
       }
       InvalidText => {
         assert document.refresh s == fs.Invalid
@@ -95,7 +121,7 @@ fn main supplied Start = {
         assert document.refresh s == fs.Ok && document.changed
         check DRAFT true
         assert document.save s == fs.Conflict
-        assert std.ap.equal document.incoming OTHER
+        assert std.ap.equal (document.of (ref document.incoming)) OTHER
       }
       Malformed => {
         document.keep ()
