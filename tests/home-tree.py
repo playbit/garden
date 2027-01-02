@@ -208,6 +208,7 @@ def first(d, source, scratch):
     d.shot("main")
     print(d("cells"), flush=True)
     # A folder with more than 300 files.
+    d("input", "move 150 400", "wheel 0 -600")
     d.outline("src", "tests")
     d.see('"actors.g"[\\s\\S]*"answer.g"')
     d.shot("folder")
