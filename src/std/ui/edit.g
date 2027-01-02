@@ -671,8 +671,9 @@ fn headready t view byte = { let _ = resolve t (headrow ()) }
 -- anew, and all of the text when its rows are as many as a field has,
 -- or would be: the last row then holds the rest (wraps). A field of one
 -- line has one row, all of its text, a line feed its program wrote
--- into it too. Two paragraphs or more of over a PIECE together are only found here
--- and wrapped as viewport needs them. What a shorter text leaves after its end is
+-- into it too. Of paragraphs of over a PIECE together only the first is
+-- wrapped here, since the view can begin in it, and viewport wraps the others
+-- as it needs them. What a shorter text leaves after its end is
 -- erased.
 -- An edit can join an existing CR to an LF brought beside it. Include
 -- both sides of that join when replacing the affected paragraph rows.
@@ -712,8 +713,7 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
     return true
   }
   let cache = ref laid[f.slot]
-  let whole, _ = std.text.line_break.paragraph t[p0..p0 + n] 0
-  let later = f.slot < KEPT && f.room > 0 && n > PIECE && whole < n
+  let later = f.slot < KEPT && f.room > 0 && n > PIECE
   let count = if full then -1 else if later then indexed t[p0..p0 + n] else wrapped t[p0..p0 + n] 0
   if count < 0 || r0 + count + kept >= ROWS then {
     cache.pending = 0
@@ -744,8 +744,11 @@ fn splice t view byte, lo int, hi int, s str -> bool = {
     tables[table + r0 + j] = Row { u32 (int made.start + p0), u32 (int made.end + p0), made.pending }
     if made.pending then cache.pending = cache.pending + 1
   }
-  if later then cache.started = frameid
   f.rows = r0 + count + kept
+  if later then {
+    cache.started = frameid
+    if (rowat r0).pending then { let _ = measure t r0 r0 }
+  }
   true
 }
 

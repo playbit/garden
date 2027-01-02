@@ -1294,9 +1294,11 @@ fn large = {
   let _, _ = settled bytes
   edit.ed.scrolly = (edit.headrow () - 16) * edit.LINE
   let scrolled = edit.ed.scrolly
-  assert edit.key bytes edit.KEY_A 0 "a" 0 == edit.CHANGED
-  edit.headready bytes
-  assert edit.ed.scrolly == scrolled
+  for s in "a\n" {
+    assert (if s == 10 then edit.key bytes edit.KEY_ENTER 0 "" 0 else edit.key bytes edit.KEY_A 0 "a" 0) == edit.CHANGED
+    edit.headready bytes
+    assert edit.ed.scrolly == scrolled
+  }
   edit.unbind (ref f)
   let sign = "👍🏽"
   let count = (edit.PIECE + 9000) / sign.len
