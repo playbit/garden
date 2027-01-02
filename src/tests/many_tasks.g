@@ -4,7 +4,7 @@
 -- run: many_tasks: beside 1,000 idle channels: <n.nn> ns
 -- run: many_tasks: beside 10,000 idle channels: <n.nn> ns
 -- run: many_tasks: after the channels: <n.nn> ns
--- run: many_tasks: dropped 1000 channels, each queued in the next
+-- run: many_tasks: dropped 1000 tasks, each in the result of the next
 -- run: many_tasks: 1000 tasks and 10000 channels at once: ok
 -- Native G has no limit on either (docs/lang.md, "Channels"). Each round trip
 -- between two coroutines should cost the same beside the others and after
@@ -13,11 +13,7 @@
 const TASKS int = 1000
 const PEAK int = 10000
 
--- The cell's 64 KiB for buffers hold somewhat more of these.
-const DEEP int = 1000
-
--- A task cannot leave the cell, so these Channels are all in it.
-type Link = rec next opt rchan Link, held opt task int
+type Link = rec next opt task Link
 
 fn pong a rchan int, b wchan int = { for v in a { try send b (v + 1) } }
 
@@ -71,16 +67,19 @@ fn idle n int = {
   report (if n == PEAK then "beside 10,000 idle channels" else "beside 1,000 idle channels") (exchange ())
 }
 
--- Each reader's only holder is a message in the next, and the last reader goes
--- at the end of this function.
+fn link next opt task Link -> Link = Link { next }
+
+-- The result of each task is the only holder of the one before it, and the
+-- last goes at the end of this function.
 fn nested = {
-  let tx, rx = channel Link 1
-  try send tx Link { }
-  for _ in 0..DEEP {
-    let outer, next = channel Link 1
-    try send outer (try recv rx)
-    try send tx Link { next = Some next }
+  let tx, rx = channel task Link 1
+  try send tx (spawn coro link None)
+  for _ in 1..TASKS {
+    yield ()
+    let before = try recv rx
+    try send tx (spawn coro link (Some before))
   }
+  yield ()
 }
 
 fn main = {
@@ -91,7 +90,7 @@ fn main = {
   idle PEAK
   report "after the channels" (exchange ())
   nested ()
-  print "many_tasks: dropped " DEEP " channels, each queued in the next\n"
+  print "many_tasks: dropped " TASKS " tasks, each in the result of the next\n"
   print "many_tasks: " TASKS " tasks and " PEAK " channels at once: ok\n"
   exit 0
 }
