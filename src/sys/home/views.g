@@ -190,7 +190,10 @@ type Node = rec
   late bool,
   entry files.Entry
 
-const NODES int = 1024
+const NODES int = 4096
+
+-- The most that a folder of a project can hold here, as in an import.
+const ENTRIES int = 1024
 
 global nodes buffer NODES Node
 
@@ -285,7 +288,7 @@ fn symbol id int, open bool -> std.ui.icons.Icon = {
 -- stays on screen until the next one has every entry.
 global reading int
 
-global staged buffer files.LIMIT files.Entry
+global staged buffer ENTRIES files.Entry
 
 fn want id int = {
   let n = node id
@@ -381,7 +384,7 @@ fn readfolder -> std.fs.Status = {
     var row = fs.next (ref s) it.file
     if row.status == fs.End then return fs.Ok
     if row.status != fs.Ok then return row.status
-    if staged.len == files.LIMIT then return fs.Full
+    if staged.len == ENTRIES then return fs.Full
     let checked, e = drawings.describe (ref s) (ref row) view (if row.info.alias then true else false)
     if checked != fs.Ok then return checked
     push staged e
@@ -629,6 +632,7 @@ fn view pane ref files.Browser, w int = {
     tests.view n.view
   }
   if n.state == data.Unasked then want id
+  if long id then return contents pane id
   let closed = n.kind != Project && all[n.view].closed
   ui.box { w = ui.FILL, h = ui.FILL, padx = 12, pady = 6, scroll = true } {
     if n.kind == State then ui.box { w = ui.FILL, padx = 8, gap = 6 } {
@@ -652,13 +656,42 @@ fn view pane ref files.Browser, w int = {
       ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
     }
     row = child id 0
-    while row != 0 {
+    var shown = 0
+    while row != 0 && shown < FEW {
       files.link pane row (note row) ""
       row = child id (index row + 1)
+      shown = shown + 1
+    }
+    if row != 0 then ui.box { pad = 8 } {
+      ui.para "There is more here. The list on the left has all of it." look.colors.quiet
     }
     if found == 0 && !closed then ui.box { pad = 8 } {
       ui.text (if n.state == data.Filled then "Empty" else if n.state == data.Refused || !granted n.view then "Could not read this folder." else "Reading...") look.colors.quiet
     }
+  }
+}
+
+-- A page with more than its files is drawn whole, so it has this many of them.
+const FEW int = 128
+
+global entries buffer NODES int
+
+fn long id int -> bool = dynamic id && (node id).kind == Folder && child id 0 != 0
+
+-- A folder can hold many files, and only those in view are drawn.
+fn contents pane ref files.Browser, id int = {
+  use std.ui
+  trim entries
+  var row = child id 0
+  while row != 0 {
+    push entries row
+    row = child id (index row + 1)
+  }
+  if (node id).state == data.Refused then ui.box { padx = 20, pady = 8 } {
+    ui.text "Could not read this folder again. These are the files it had." look.colors.quiet
+  }
+  ui.list 31 { w = ui.FILL, h = ui.FILL, maxh = pane.height, padx = 12, pady = 6 } entries.len (2 * files.rowheight pane.height) { i =>
+    files.link pane entries[i] (note entries[i]) ""
   }
 }
 
