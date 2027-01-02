@@ -42,7 +42,7 @@ fn waits v int -> bool = if let w = asked then w.view == v else false
 -- Start what a page asked for while it was drawn.
 fn advance = {
   let next = if let w = asked then w else return
-  if job.busy || relay.slots[relay.RUN].busy || !projects.seen (projects.find (views.filesystem next.view)) next.look then return
+  if job.busy || sending.busy || relay.slots[relay.RUN].busy || !projects.seen (projects.find (views.filesystem next.view)) next.look then return
   asked = None
   job = Job { view = next.view, report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()
@@ -52,7 +52,7 @@ fn advance = {
   let line = if let l = relay.connect relay.RUN then l else return
   let tx, rx = channel worker.Report 1
   reports = Some rx
-  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, buffer std.gateway.THREAD_PATH_MAX byte, false, None, line, tx }
+  let child = spawn prog worker.main worker.Start { root, revision next.view, next.program, buffer std.gateway.THREAD_PATH_MAX byte, false, None, line, tx, false, None }
   if let made = child then {
     job.child = Some made
     job.busy = true
@@ -65,6 +65,7 @@ global begun std.fs.Digest
 
 fn take event opt worker.Report = {
   reports = None
+  if sending.busy then return sending.take event
   job.busy = false
   job.child = None
   std.ui.again ()

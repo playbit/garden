@@ -3279,6 +3279,10 @@ worker must be released, and the outcome found without a second launch.
 the same service, and in a last boot builds the test in the guest.
 `--out DIR` keeps the pictures.
 
+`python3 tests/home-sending.py` runs tests of a project here and then on
+workers of a service in memory. It loses answers, outputs, a boot and an
+outcome, and changes the account. Expect `home-sending: ok`.
+
 `python3 tests/hosted-service.py` runs the keeper of two Homes against the
 [hosting service](hosting.md) with local VMs. It needs what
 `tests/firecracker/service.py` needs, and `--service` names another
@@ -3286,7 +3290,9 @@ checkout's.
 
 `GARDEN_AP_FIXTURE=<peer> python3 tests/hosted-ap.py --host "$(ipconfig getifaddr en0)"`
 puts Home, the AP client, garden-ap and that service together. It drops
-the connection right after a launch and then changes the account. The
+the connection right after a launch and then changes the account.
+`--project` runs six tests of one project version here and there and compares
+the results. The
 peer is garden-ap's [test peer](../ap/guest.md), which needs a route from
 `playbit.host/1` to the socket in `GARDEN_TEST_SERVICES`. With `--socket PATH`
 the service is one that runs already, such as one on

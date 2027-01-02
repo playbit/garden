@@ -1990,10 +1990,33 @@ A job also keeps what the `-- run:` lines in the test's source say, read at
 the root that was built. **Passed** means an exit with 0 and just that
 output, without Bedrock's own lines. An exit with 0 after other output reads
 **Printed something else**. It reads **Ended with code 0** when the source
-has no such lines, or when not all of the output is known: a result holds
-the last 2 KiB, and the service can lose it. The result then says so and
-does not call it empty. Another account sees neither the job nor its worker,
+has no such lines, or when not all of the output is known. The service keeps
+the last 32 pieces that a program wrote, 8 KiB at most, and can lose them. The
+result then says so and does not call it empty. Home compares all that was
+kept and shows the last 2 KiB. Another account sees neither the job nor its worker,
 and the first one picks its job up again when it signs in.
+
+**From your projects** lists tests that ran on this computer, each with its
+branch and exact version. **Prepare...** builds the test from just that
+version's files, as a run here does. The page then says what one more press
+agrees to: the account, how many KB go out, the worker, and the most time and
+capacity that it can use. The program's bytes, its name and the request leave.
+The source, what the test should print and the rest of the project stay. Only
+a person's press on **Send and Run** counts, for the account that the page
+showed. Another account's sign-in takes the offer away.
+
+The run is a row among the [tests of its branch](#agents-in-a-projects-branch), also in a
+review, with the same version, output, verdict and digest of its input. It adds
+the account and what was used. It does not take one of the runs that agents
+have left. [`sys.home.sending`](../src/sys/home/sending.g) writes the row
+before the keeper asks for a worker, and the keeper's job has the row's number.
+A row without a job after a restart says that nothing was sent. When the
+outcome is lost, or the ten minutes end first, the row says that nobody knows
+and is no failure.
+
+A test that needs artwork, other programs of its project or one Bedrock, or
+that has more than 256 KiB, stays on this computer. The page says so and sends
+nothing. As in a run here, a test gets no window and no files.
 
 The tool gets a [`std.compute.Grant`](../src/std/compute.g), a bounded
 Channel that is good for one worker and one run. It names no account,

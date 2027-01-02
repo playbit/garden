@@ -19,7 +19,9 @@ type State = enum#u32 Idle#0 | Building#1 | Running#2 | Exited#3 | Faulted#4 | S
 -- its source. cut says that text has only the end of what it printed, or the
 -- start of what is wrong, and late that its time was up. unformatted counts
 -- the G files that `lang fmt` would change, and paths has those that fit, a line
--- each. That is a note, and nothing else here depends on it.
+-- each. That is a note, and nothing else here depends on it. hosted says that
+-- a person sent it to a worker of Playbit's (sending), as account. What was
+-- reserved there is in CPU-milliseconds and byte-seconds.
 type Result = rec
   number int,
   filesystem arr 16 byte,
@@ -36,7 +38,11 @@ type Result = rec
   late bool,
   text buffer std.gateway.TEST_OUTPUT_MAX byte,
   unformatted int,
-  paths buffer std.gateway.TEST_PATHS_MAX byte
+  paths buffer std.gateway.TEST_PATHS_MAX byte,
+  hosted bool,
+  account buffer 254 byte,
+  cpums int,
+  byteseconds int
 
 const KEPT int = 16
 
@@ -249,11 +255,13 @@ fn tell g ref std.gateway.Gateway, t int, one int -> int = {
 }
 
 fn flags r ref Result -> u32 = {
+  use std.gateway
   var f = u32 0
-  if r.passed then f = f | std.gateway.TEST_PASSED
-  if r.cut then f = f | std.gateway.TEST_CUT
-  if r.late then f = f | std.gateway.TEST_LATE
-  if r.checked then f = f | std.gateway.TEST_CHECKED
+  if r.passed then f = f | gateway.TEST_PASSED
+  if r.cut then f = f | gateway.TEST_CUT
+  if r.late then f = f | gateway.TEST_LATE
+  if r.checked then f = f | gateway.TEST_CHECKED
+  if r.hosted then f = f | gateway.TEST_HOSTED
   f
 }
 
@@ -299,8 +307,7 @@ fn begin t int, name str, revision std.fs.Digest -> int = {
   if !std.ap.equal views.all[v].revision revision then return std.gateway.TESTS_STALE
   if granted[i].left <= 0 then return std.gateway.TESTS_SPENT
   if taken () then return std.gateway.TESTS_BUSY
-  var r = Result { number = 1, filesystem = filesystem, branch = branch, revision = revision, state = Building }
-  for other in results { if other.number >= r.number then r.number = other.number + 1 }
+  var r = Result { number = following (), filesystem = filesystem, branch = branch, revision = revision, state = Building }
   data.add128 (ref r.program) name
   granted[i].left = granted[i].left - 1
   commit granted
@@ -327,7 +334,7 @@ fn start filesystem arr 16 byte, revision std.fs.Digest, program buffer std.gate
   reports = Some rx
   let lines = try memcreate (if file.len > 0 then relay.ANSWERED else versions.lines.MAX)
   said.memory = Some (clone lines)
-  let made = spawn prog worker.main worker.Start { root, revision, program, file, true, Some lines, line, tx }
+  let made = spawn prog worker.main worker.Start { root, revision, program, file, true, Some lines, line, tx, false, None }
   if let running = made then {
     child = Some running
     return true
@@ -335,13 +342,38 @@ fn start filesystem arr 16 byte, revision std.fs.Digest, program buffer std.gate
   false
 }
 
+fn following -> int = {
+  var number = 1
+  for other in results { if other.number >= number then number = other.number + 1 }
+  number
+}
+
+fn live r ref Result -> bool = r.state == Building || r.state == Running
+
+-- Unfinished runs elsewhere, of all accounts. With the reviews they leave
+-- room for more results.
+const AWAY int = 4
+
+-- A place for a run on another machine, and its number. Zero when there is none.
+fn away run Result -> int = {
+  var n = 0
+  for i in 0..results.len { if results[i].hosted && live (ref results[i]) then n = n + 1 }
+  if n >= AWAY then return 0
+  var r = run
+  r.number = following ()
+  keep r
+  r.number
+}
+
+fn store = commit results
+
 -- The oldest result makes room, but not one that a person was asked to
--- review.
+-- review, and none that still runs, here or elsewhere.
 fn keep r Result = {
   if results.len < KEPT then push results r else {
     var oldest = -1
     for i in 0..KEPT {
-      if !asked (ref results[i]) && (oldest < 0 || results[i].number < results[oldest].number) then oldest = i
+      if !asked (ref results[i]) && !live (ref results[i]) && (oldest < 0 || results[i].number < results[oldest].number) then oldest = i
     }
     results[oldest] = r
   }
@@ -434,7 +466,7 @@ fn recover = {
   var lost = false
   for i in 0..results.len {
     let r = ref results[i]
-    if r.state != Building && r.state != Running then continue
+    if r.hosted || !live r then continue
     r.state = Unknown
     say r "Home ended before this did, so its result is not known. It was not run again."
     lost = true
@@ -451,13 +483,9 @@ fn say r ref Result, text str = {
 
 -- What went wrong is at the end of what a program printed.
 fn tail r ref Result, text str = {
-  var start = text.len - std.gateway.TEST_OUTPUT_MAX
-  if start <= 0 then return say r text
-  while start < text.len && text[start - 1] != 10 { start = start + 1 }
-  if start == text.len then start = text.len - std.gateway.TEST_OUTPUT_MAX
-  while start < text.len && text[start] & 0xC0 == 0x80 { start = start + 1 }
+  let start = versions.lines.tail text std.gateway.TEST_OUTPUT_MAX
   say r text[start..text.len]
-  r.cut = true
+  if start > 0 then r.cut = true
 }
 
 -- The cell that built it is done. If the program started, watch it.
@@ -546,8 +574,9 @@ fn logged id int, incarnation u64, result int, s str = {
   r.state = if code == -1 then Stopped else if code == -2 then Faulted else Exited
   r.code = code
   r.late = r.state == Stopped && !job.stopping && monotime () - job.began >= (std.gateway.TEST_SECONDS - 1) * 1sec
-  r.checked = whole && job.known && want.len > 0
-  r.passed = code == 0 && whole && job.known && (want.len == 0 || versions.lines.same want own)
+  let checked, passed = versions.lines.judged code whole job.known want own
+  r.checked = checked
+  r.passed = passed
   finish ()
 }
 
@@ -879,6 +908,7 @@ fn failures w ref Review = {
 }
 
 fn verdict r ref Result -> buffer 64 byte = {
+  if r.hosted && live r then return sending.progress r.number
   if r.state == Exited then {
     if r.passed then return look.words (if r.checked then "Passed" else "Ended with code 0")
     if r.code != 0 then return look.num "Ended with code " r.code
@@ -908,13 +938,28 @@ fn unformatted r ref Result = {
   if listed > 0 && listed < r.unformatted then std.ui.para (look.num "And others: " (r.unformatted - listed)) look.colors.quiet
 }
 
+-- What left this computer, as whom, and what it used there.
+fn sent r ref Result = {
+  var said = buffer 512 byte
+  data.addtext (ref said) "Sent to Playbit as "
+  data.addtext (ref said) r.account
+  data.addtext (ref said) "."
+  if r.cpums > 0 then {
+    data.addtext (ref said) " It used "
+    data.addtext (ref said) (hosted.usage r.cpums r.byteseconds)
+    data.addtext (ref said) "."
+  }
+  std.ui.para said look.colors.quiet
+}
+
 fn row pane ref files.Browser, v int, r ref Result = {
   use std.ui
   let open = shown == r.number
   let busy = r.number == job.number
+  let away = r.hosted && live r
   ui.box { w = ui.FILL, gap = 6 } {
     let p = ui.press 1 { row = true, w = ui.FILL, h = 30, padx = 8, gap = 8, across = ui.Center, radius = 4, hover = look.colors.hover, color = (if open then look.colors.button else 0) } {
-      look.icon (if r.passed && r.checked then ui.icons.Checkmark else if r.passed then ui.icons.Circle else if busy then ui.icons.Play else if ended r || r.state == Rejected then ui.icons.Cross else ui.icons.Circle) look.colors.text
+      look.icon (if r.passed && r.checked then ui.icons.Checkmark else if r.passed then ui.icons.Circle else if busy || away then ui.icons.Play else if ended r || r.state == Rejected then ui.icons.Cross else ui.icons.Circle) look.colors.text
       ui.cuttitle r.program look.colors.text ui.Start
       var note = verdict r
       if !views.exact v then {
@@ -932,6 +977,7 @@ fn row pane ref files.Browser, v int, r ref Result = {
     if busy && files.button 2 "Stop This Test" ui.icons.Stop false then cancel ()
     if !open then return
     ui.box { w = ui.FILL, padx = 8, gap = 6 } {
+      if r.hosted then sent r
       if r.state == Exited then ui.para (if r.passed && r.checked then "It ended with code 0 and printed what its source says." else if r.passed then "Its source does not say what it should print." else if r.code == 0 && r.checked then "It ended with code 0, but its source says that it prints something else." else "This is not a pass.") look.colors.quiet
       if r.text.len > 0 then ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
         ui.para r.text look.colors.text

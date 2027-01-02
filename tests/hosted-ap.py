@@ -55,11 +55,37 @@ def click(name, label):
     time.sleep(.2)
 
 
+def hello(name, private, args, profile):
+    click(name, "Instances")
+    click(name, "Playbit Workers")
+    ap.wait_log(name, b"placed: a run: ran 3 code 0", seconds=60)
+    ap.wait_log(name, b"placed: a run whose connection drops: launched", seconds=40)
+    (private / "disconnect").touch()
+    ap.wait_log(name, b"placed: a run whose connection drops: ran 3 code 0", seconds=60)
+    ap.wait_log(name, b"placed: the service lists two workers", seconds=30)
+    assert (private / "disconnected").exists(), "the connection never dropped"
+    if args.shot:
+        garden(name, "shot", "-f", str(args.shot))
+    profile("bob")
+    ap.wait_log(name, b"placed: another account sees none of it", seconds=40)
+    routes = [row.split()[:2] for row in (private / "routes").read_text().splitlines()]
+    assert sum(actor == "alice" for actor, _ in routes) >= 2, routes
+
+
+def project(name):
+    """Six programs of one version: a pass, wrong output, no stated output, a
+    fault, more than a log keeps and more than a result keeps."""
+    click(name, "Instances")
+    click(name, "Playbit Workers")
+    ap.wait_log(name, b"sending: compared", seconds=300)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", required=True, help="Mac IPv4 address reachable through VZ NAT")
     parser.add_argument("--service", type=Path, default=ROOT / "tests/firecracker/service.py")
     parser.add_argument("--socket", help="a service that runs already, as on another machine, in place of --service")
+    parser.add_argument("--project", action="store_true", help="run a project's tests here and on workers in place of Hello")
     parser.add_argument("--shot", type=Path, help="keep a picture of Home at the end")
     args = parser.parse_args()
     os.umask(0o077)
@@ -78,9 +104,11 @@ def main():
                         private / "tls.key", "-out", private / "tls.crt"], check=True, capture_output=True)
         tree = private / "src"
         shutil.copytree(ROOT / "src", tree, ignore=shutil.ignore_patterns(".base"))
-        shutil.copy(ROOT / "tests/fixtures/home_placed.g", tree / "tests")
+        fixture = "home_sending" if args.project else "home_placed"
+        for own in {fixture, "home_hosted"}:
+            shutil.copy(ROOT / f"tests/fixtures/{own}.g", tree / "tests")
         subprocess.run([sys.executable, "-B", "tools/programs.py", "--build", kept, "--inputs", BUILD / "native", "--tree",
-                        tree, "tests.home_placed.main=home.bin"], cwd=ROOT, check=True)
+                        tree, f"tests.{fixture}.{'placed' if args.project else 'main'}=home.bin"], cwd=ROOT, check=True)
         host = None
         if not args.socket:
             host = subprocess.Popen([sys.executable, "-B", args.service, "--serve"], stdout=subprocess.PIPE, text=True)
@@ -101,24 +129,11 @@ def main():
                               "gateway.g", "source", "gpu.g", "quicprovider.g", "gardenap.g", "vault.g")])
             ap.wait_log(name, b"DHCP: eth0 address and route ready", seconds=60)
             profile("alice")
-            click(name, "Instances")
-            click(name, "Playbit Workers")
-            ap.wait_log(name, b"placed: a run: ran 3 code 0", seconds=60)
-            ap.wait_log(name, b"placed: a run whose connection drops: launched", seconds=40)
-            (private / "disconnect").touch()
-            ap.wait_log(name, b"placed: a run whose connection drops: ran 3 code 0", seconds=60)
-            ap.wait_log(name, b"placed: the service lists two workers", seconds=30)
-            assert (private / "disconnected").exists(), "the connection never dropped"
-            if args.shot:
-                garden(name, "shot", "-f", str(args.shot))
-            profile("bob")
-            ap.wait_log(name, b"placed: another account sees none of it", seconds=40)
-            routes = [row.split()[:2] for row in (private / "routes").read_text().splitlines()]
-            assert sum(actor == "alice" for actor, _ in routes) >= 2, routes
+            project(name) if args.project else hello(name, private, args, profile)
             done = True
         finally:
             log = (BUILD / (name + ".console")).read_text(errors="replace").replace("\r", "")
-            print("\n".join(line for line in log.splitlines() if re.search(r"placed:|fault:|assert|refused a request", line)))
+            print("\n".join(line for line in log.splitlines() if re.search(r"placed:|sending: |fault:|assert|refused a request", line)))
             if not done:
                 print(log[-2500:])
                 if args.shot and live:

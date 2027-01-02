@@ -12,7 +12,11 @@ fn view pane ref files.Browser = {
     files.link pane files.ACCOUNT "" ""
     return
   }
-  offer pane
+  if sending.offer.stage == sending.Nothing then {
+    offer pane
+    files.rule ()
+    choices ()
+  } else prepared ()
   let j = latest ()
   if j >= 0 then {
     files.rule ()
@@ -45,18 +49,127 @@ fn offer pane ref files.Browser = {
     }
     let busy = workers.current () >= 0 || workers.wish.waits
     if !workers.offered then ui.para "This Garden has no way to reach Playbit's machines." look.colors.quiet else if !workers.connected && !busy then ui.para (absent ()) look.colors.quiet else if !busy && workers.listed then {
-      let p = files.pushed 71 "Run Test" ui.icons.Play true
-      if p.clicked then {
-        if p.written then print "home: only a person can press Run Test\n" else if !files.locked () then {
-          let i = target ()
-          problem = 0
-          workers.start workers.generation (if i < 0 then arr 16 byte else projects.all[i].filesystem)
-        }
+      if person 71 "Run Test" then {
+        let i = target ()
+        problem = 0
+        workers.start workers.generation (if i < 0 then arr 16 byte else projects.all[i].filesystem)
       }
     }
     if workers.wish.waits then ui.para (if workers.build == workers.Built then "Connecting to Playbit..." else "Building the test on this computer...") look.colors.quiet
     if workers.failed then ui.para (if workers.build == workers.Unbuildable then "The test could not be built on this computer. Nothing was started." else "Could not start. Try again.") look.colors.text
     if workers.failed && workers.reason.len > 0 then ui.para workers.reason look.colors.quiet
+  }
+}
+
+-- A press that spends something counts only when a person makes it.
+fn person key int, label str -> bool = {
+  let p = files.pushed key label std.ui.icons.Play true
+  if p.clicked && p.written then print "home: only a person can press " label "\n"
+  p.clicked && !p.written && !files.locked ()
+}
+
+-- ---- A test from a project ----
+
+-- What was tested here before, newest first and each once. Its exact version
+-- can run on a worker too.
+const CHOICES int = 4
+
+fn choices = {
+  use std.ui
+  ui.box { w = ui.FILL, pad = 8, gap = 8 } {
+    ui.title "From your projects" look.colors.text
+    var last = 0
+    var shown = 0
+    while shown < CHOICES {
+      let i = earlier last
+      if i < 0 then break
+      let r = ref tests.results[i]
+      last = r.number
+      let p = projects.find r.filesystem
+      if p < 0 || again i then continue
+      shown = shown + 1
+      ui.key (700 + shown)
+      ui.box { w = ui.FILL, h = 36, row = true, gap = 8, across = ui.Center } {
+        look.icon ui.icons.File look.colors.text
+        ui.box { w = ui.FILL, gap = 2 } {
+          files.caption r.program look.colors.text
+          ui.label (origin p r.branch r.revision) look.colors.quiet 11 false
+        }
+        ui.label (tests.verdict r) look.colors.quiet 11 false
+        if workers.offered && sending.ready () && files.button 1 "Prepare..." ui.icons.Play false then {
+          let _ = sending.prepare r.filesystem r.branch r.revision r.program
+        }
+      }
+    }
+    if shown == 0 then ui.para "A test that ran on this computer can run on a worker too. None of a project did yet." look.colors.quiet
+  }
+}
+
+-- The newest result before this number, or -1. Zero is before none.
+fn earlier number int -> int = {
+  var newest = -1
+  for i in 0..tests.results.len {
+    let n = tests.results[i].number
+    if (number == 0 || n < number) && (newest < 0 || n > tests.results[newest].number) then newest = i
+  }
+  newest
+}
+
+-- Whether a newer result is of the same program at the same version.
+fn again i int -> bool = {
+  let r = ref tests.results[i]
+  for k in 0..tests.results.len {
+    let o = ref tests.results[k]
+    if o.number > r.number && o.branch == r.branch && std.ap.equal o.filesystem r.filesystem && std.ap.equal o.revision r.revision && std.ap.equal o.program r.program then return true
+  }
+  false
+}
+
+fn origin p int, branch int, revision std.fs.Digest -> buffer 128 byte = {
+  var text = buffer 128 byte
+  data.add128 (ref text) projects.all[p].name
+  let v = views.find { filesystem = projects.all[p].filesystem, branch = branch }
+  if v >= 0 then {
+    data.add128 (ref text) ", "
+    data.add128 (ref text) views.all[v].name
+  }
+  data.add128 (ref text) ", version "
+  data.add128 (ref text) (look.short (std.base58.encode revision))
+  text
+}
+
+-- All that a person agrees to with the second press.
+fn prepared = {
+  use std.ui
+  let o = ref sending.offer
+  let made = ref o.report
+  ui.box { w = ui.FILL, pad = 8, gap = 8 } {
+    ui.title o.program look.colors.text
+    let p = projects.find o.filesystem
+    if p >= 0 then ui.para (origin p o.branch o.revision) look.colors.quiet
+    match o.stage {
+      sending.Ready => {
+        ui.para "It was built on this computer. Nothing was sent yet." look.colors.quiet
+        ui.box { w = ui.FILL } {
+          files.property "Account" sign_in.name
+          files.property "Sends" (look.num2 ((made.bytes + 1023) / 1024) " KB: the built program and its name")
+          files.property "Keeps here" "The source and the rest of the project"
+          files.property "Worker" "Small, 1 CPU and 256 MB"
+          files.property "At most" "10 minutes"
+          files.property "Uses up to" "600 CPU-seconds, 150 GB-seconds"
+        }
+        ui.para "Playbit records what it used. Nothing is charged." look.colors.quiet
+        if !workers.connected then ui.para (absent ()) look.colors.quiet else if workers.listed && person 74 "Send and Run" then {
+          let _ = sending.send ()
+        }
+      }
+      sending.Unfit => {
+        ui.para "This test cannot run on a worker. Nothing was sent." look.colors.text
+        ui.para (sending.why ()) look.colors.quiet
+      }
+      _ => ui.para "Building the test on this computer..." look.colors.quiet
+    }
+    if files.button 75 (if o.stage == sending.Unfit then "Back" else "Cancel") ui.icons.Cross false then sending.withdraw ()
   }
 }
 
@@ -91,6 +204,7 @@ fn job j ref workers.Job = {
   let over = workers.finished j
   ui.box { w = ui.FILL, pad = 8, gap = 8 } {
     ui.title (headline j) look.colors.text
+    if j.number != 0 then ui.label j.name look.colors.quiet 11 false
     if !over && workers.away then ui.para "Home looks again when it is connected. The worker goes on without it." look.colors.quiet
     let more = explained j
     if more.len > 0 then ui.para more look.colors.quiet
@@ -100,7 +214,7 @@ fn job j ref workers.Job = {
         ui.para (clean (ref j.result.output)) look.colors.text
       } else ui.para (silence j) look.colors.quiet
     }
-    if j.worker.ready > 0 && j.worker.state == hosting.Ended then files.property "Used" (usage (ref j.worker))
+    if j.worker.ready > 0 && j.worker.state == hosting.Ended then files.property "Used" (usage j.worker.cpums j.worker.byteseconds)
     if over && j.have == workers.Over then {
       ui.box { row = true, w = ui.FILL, gap = 8, across = ui.Center } {
         ui.para (saved j) look.colors.quiet
@@ -178,10 +292,10 @@ fn shorter text buffer std.compute.OUTPUT byte -> buffer std.compute.OUTPUT byte
 }
 
 -- Reserved, not measured: what the worker had from readiness to its end.
-fn usage w ref hosting.Allocation -> buffer 64 byte = {
-  var text = tenths (w.cpums / 100)
+fn usage cpums int, byteseconds int -> buffer 64 byte = {
+  var text = tenths (cpums / 100)
   data.add (ref text) " CPU-seconds, "
-  data.add (ref text) (tenths (w.byteseconds / 107374182))
+  data.add (ref text) (tenths (byteseconds / 107374182))
   data.add (ref text) " GB-seconds"
   text
 }
@@ -281,7 +395,7 @@ global problem int
 
 fn saved j ref workers.Job -> buffer 128 byte = {
   var text = buffer 128 byte
-  if j.saving == workers.Saved then {
+  if j.number != 0 then data.add128 (ref text) "Kept with the tests of its branch." else if j.saving == workers.Saved then {
     data.add128 (ref text) "Saved as "
     data.add128 (ref text) (filename j)
   } else data.add128 (ref text) (if std.ap.equal j.project (arr 16 byte) then "Kept in Home. Make a project to save the next result in." else if problem == 0 then "Saving in the project..." else "Kept in Home. The project could not take it.")
@@ -343,7 +457,7 @@ fn report j ref workers.Job -> buffer 3072 byte = {
   item (ref out) "Ran on" "Playbit, small worker, 1 CPU and 256 MB"
   item (ref out) "Worker" (std.base58.encode j.worker.id)
   item (ref out) "Boot" (std.base58.encode j.worker.boot)
-  item (ref out) "Used" (usage (ref j.worker))
+  item (ref out) "Used" (usage j.worker.cpums j.worker.byteseconds)
   if j.ran == workers.Finished && j.result.output.len == 0 then item (ref out) "Output" (silence j) else if j.ran == workers.Finished then {
     add (ref out) (if j.result.cut then "\nThe end of its output:\n" else "\nOutput:\n")
     add (ref out) (clean (ref j.result.output))

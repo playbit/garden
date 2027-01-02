@@ -117,7 +117,7 @@ fn fresh = {
   let j = ref workers.jobs[before]
   let put = try hosting.workers[0].binary
   assert std.ap.equal put j.hash && !std.ap.equal j.root (arr 32 byte)
-  assert std.ap.equal j.want[0..16] "hello from cell\n"
+  assert std.ap.equal j.lines[0..16] "hello from cell\n"
   print "hosted: built " workers.program.len " bytes\n"
 
   -- This worker never writes what the real test does.
