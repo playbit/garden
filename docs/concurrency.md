@@ -412,7 +412,8 @@ flowchart LR
   Byte-stream ports wake senders on drain or close. `sendraw` never
   waits, and clipboard and network devices report no room as `false`
   ([decision 14](mailbox.md#13-decisions)). Bedrock holds at most 128
-  sends of a cell that no one has taken. Any more wait in the cell.
+  pending sends of a cell, past the buffers of their Channels. Any more
+  wait in the cell.
 - **A lost link is a close, after a grace period.** While the period
   runs the link holds its Channels open, and a path that returns
   delivers what was sent meanwhile, once and in order: a slow peer. When

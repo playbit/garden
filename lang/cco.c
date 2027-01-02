@@ -1252,7 +1252,7 @@ void try_fail(struct emitter* em, uint32_t v) {
         /* across cells a send is false for two more reasons (lang/crtbedrock.c) */
         eline(em, "if (co->refused == G_NO_ROOM) {");
         em->indent++;
-        emit_fail(em, "send across cells: no room for the message or another pending send");
+        emit_fail(em, "send across cells: no room for the message");
         eclose(em);
         eline(em, "if (co->refused == G_NO_WAY) {");
         em->indent++;

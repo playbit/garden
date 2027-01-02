@@ -48,3 +48,9 @@ M4 Pro at a load of about 5: 2,785 ns with waits, receive demand and
 deadlines in lists and a heap, and 2,775 ns before, 20 rounds in turn. No difference beyond the spread.
 
 - [Jan 1, waits at their resources](../native-resource-waits.md)
+
+M4 Pro, sixteen alternating pairs on a busy Mac built by the native compiler:
+2,970 ns with a wait for room among the pending sends and 2,980 ns with it in
+the handle's slot.
+
+- [Jan 1, waits for room](../room-in-the-handle.md)
