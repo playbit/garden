@@ -5,8 +5,8 @@
 -- the stack of the parked coroutine, which must keep its values.
 type Link = rec next opt rchan Link
 
--- Close to CO_CHANNELS_MAX (lang/co.h), which bounds the chain in C. Native G
--- has no such limit (tests.many_tasks).
+-- Close to CO_CHANNELS_MAX (lang/co.h), which bounds the chain in C. In native
+-- G the cell's 64 KiB for buffers bound it, little further on.
 const DEPTH int = 145
 
 fn parked gate rchan int -> int = {
