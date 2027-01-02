@@ -182,10 +182,10 @@ def refused(d, old, new, tmp):
     update(missing, at, refused="vault.g.bin")
     # A Home that ends at once. The app names the root it makes only when told
     # which, and the first refusal says it.
-    ends = changed(new, tmp / "ends.app", home=project.BUILD / "tests/counter.g.bin")
+    ends = changed(new, tmp / "ends.app", home=project.BUILD / "tests/hello.bin")
     update(ends, at, refused="the root made here is ")
     root = said(at).split("the root made here is ")[1][:64]
-    update(changed(ends, tmp / "named.app", root=root), at, refused="did not work with the disk")
+    update(changed(ends, tmp / "named.app", root=root), at, refused="Home or another part of the system ended")
     d2 = Person(at, d.shots)
     try:
         d2.use(old)

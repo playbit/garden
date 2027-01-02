@@ -1058,8 +1058,9 @@ sequenceDiagram
   This is common: Home converts a stored list at its first start when a field or
   variant was [appended to its type](lang.md#a-type-that-changed), and an older
   Home refuses the new form. A new root of its own leaves the way back open.
-  The trial does not open the vault, the account or other programs' data. Those
-  rely on the [written compatibility contract](store.md).
+  The vault's sealed items, the account and other programs' data are not tried.
+  A program that stored a later form may not open after a return until the newer
+  app is used again. Its data is kept.
 - **Keep the older app.** No app carries another's kernel, Bedrock or compiler,
   so only the older app can take the disk back. It needs this step itself: an
   app from before it offers only to replace the disk.

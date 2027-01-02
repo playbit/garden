@@ -118,7 +118,8 @@ func updateDisk(home: String, have: String?, want: String) -> String? {
     ask.informativeText =
         "Your disk was last used with version \(shortVersion(have)). This is version \(shortVersion(want)).\n\n"
         + "Garden first tries this version on a copy. Your disk changes only if that works. "
-        + "Keep the other app if it can do this too: opening it brings you back with your newer work. "
+        + "Keep the other app. If it can do this too, opening it brings you back with your newer work, "
+        + "unless this version stored something it cannot read. "
         + "If you run a desktop you built yourself, choose it again afterwards."
     ask.addButton(withTitle: "Continue")
     ask.addButton(withTitle: "Quit")

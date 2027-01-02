@@ -855,7 +855,7 @@ from one known revision and reopen it without a checkout.
 **Compatible update.** Open the newer app on the same profile and press
 **Continue**. It [tries its root on a copy of the disk](vzrun.md#another-version-on-the-same-profile)
 and keeps the disk when the trial fails. Opening the older app returns the same
-way with newer work. [The test](../tests/garden-update.py) takes a project, an
+way with newer work, unless the newer one stored a form that it cannot read. [The test](../tests/garden-update.py) takes a project, an
 open review, a conversation, a setting and a commit both ways. Left are
 account access across an update, and carrying over a source root that the
 person chose.

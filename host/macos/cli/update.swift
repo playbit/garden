@@ -31,16 +31,20 @@ private func during(_ instance: Instance, _ arguments: [String], _ what: String,
 
 // Why there is nothing more to wait for, from the console: a program said what
 // it cannot read of what is stored and faulted (docs/lang.md 3, "A type that
-// changed"), or the system ended. Bedrock then starts again, perhaps the other
-// version, whose Home says nothing of this one. A persist line with no fault
-// after it is a conversion that worked.
+// changed"), or Home or init ended. Either starts again, perhaps as the other
+// version, and what Home shows then says nothing of this one. A persist line with
+// no fault after it is a conversion that worked.
 private func ended() -> String? {
     guard let console = try? String(decoding: Data(contentsOf: URL(fileURLWithPath: home + "/garden.console")), as: UTF8.self) else { return nil }
     let lines = console.split(whereSeparator: \.isNewline)
     if let (line, _) = zip(lines, lines.dropFirst()).first(where: { $0.hasPrefix("persist ") && $1.contains(": fault: ") }) {
         return "it cannot read what another version stored (\(line.dropFirst(8)))"
     }
-    return lines.contains("bedrock: the root's init ended: restarting") ? "Home or another part of the system ended" : nil
+    let since = lines.drop { !($0.hasPrefix("init: cell ") && $0.contains(" is Home: ")) }
+    let cell = since.first.map { "bedrock: cell \($0.split(separator: " ")[2]): " } ?? ""
+    return since.contains { $0.hasPrefix(cell + "exit ") || $0.hasPrefix(cell + "fault: ") }
+        || lines.contains { $0.hasPrefix("bedrock: ") && ($0.hasSuffix(" ended: restarting") || $0.hasSuffix(" ended: the run ends")) }
+        ? "Home or another part of the system ended" : nil
 }
 
 // Asked until it holds, since a system that has just started builds programs
@@ -115,7 +119,9 @@ private func bringsSource(_ c: Connection) throws {
     }
     _ = try src("abort", session, optional: true)
     do { _ = try src("open", "upstream", session) }
-    catch let e as Failure { throw Failure(e.message + ". End a source session you no longer need in the app you used before, and try again") }
+    catch let e as Failure where e.message.contains("sessions are open") {
+        throw Failure(e.message + ". End a source session you no longer need in the app you used before, and try again")
+    }
     if try !src("import", session, directory)!.hasPrefix("unchanged ") {
         _ = try src("commit", session, "The source of this Garden.app")
     }
@@ -163,6 +169,7 @@ func tryUpdate(_ instance: Instance) throws {
             // Under this app Bedrock refuses the other's root, so good must be this one too.
             return try roots(c).prefix(2).allSatisfy { $0.root == want }
         }
+        if let why = ended() { throw Failure(why) }
     }
     say("garden: the root \(want) runs this disk")
 }
