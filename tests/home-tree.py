@@ -92,7 +92,7 @@ def small(d, scratch):
         d.outline("File Systems", name)
         d.click("Main")
         d.see(f'"{name}   /   Main"')
-        d.click("Run")
+        d.click("Try It")
         d.see('"' + re.escape(quiet) + '"')
     print("Files that no program names did not stop a build", flush=True)
     shaped(d)
@@ -126,14 +126,14 @@ def shaped(d):
     d.keys("really ")
     d.save()
     d.outline("Reword")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Shape   /   Review of Reword"[\\s\\S]*"Nothing here needs an answer[^"]*"', 60)
     d.shot("shape")
     tree = d("tree")
     for name in "std.greeting.hello", "src/tests/greeting.txt", "docs/notes.md":
         assert f'"{name}"' in tree, name
     assert tree.count('"Changed in Reword"') == 3, tree
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     opened(d, "Shape", "Main", "src", "std", "greeting.g")
     d.see('"howdy"|howdy')
@@ -149,7 +149,7 @@ def notes(d, scratch):
     d.outline("File Systems", "Notes")
     d.click("Main")
     d.see('"Notes   /   Main"[\\s\\S]*"list.txt"')
-    d.click("Run")
+    d.click("Try It")
     d.see('"This version has no G files."')
     d.click("New Branch...")
     d.see('"New branch from what is saved here"')
@@ -161,10 +161,10 @@ def notes(d, scratch):
     d.keys("oat")
     d.save()
     d.outline("Draft")
-    d.click("Review...")
+    d.click("Review Changes...")
     d.see('"Notes   /   Review of Draft"[\\s\\S]*"Changed in Draft"', 60)
     d.shot("notes")
-    d.click("Finish Review")
+    d.click("Apply Changes")
     d.see('"Main has this result[^"]*"', 60)
     print("A project of notes alone was reviewed", flush=True)
 
@@ -331,7 +331,7 @@ def reviewed(d, source, scratch):
     person keeps."""
     def begin(branch, questions, *names):
         version(d, branch)
-        d.click("Review...")
+        d.click("Review Changes...")
         timed("Compared", lambda: d.see(f'"Weather   /   Review of {branch}"[\\s\\S]*"{questions}"', 120))
         d.shot("review-" + branch)
         tree = d("tree")
@@ -341,7 +341,7 @@ def reviewed(d, source, scratch):
     def finish():
         d.see('"E007 [^"]*platform')
         timed("Kept the result", lambda: (d.click("Keep Result"), d.see('"Every question is answered[^"]*"', 60)))
-        timed("Finished", lambda: (d.click("Finish Review"), d.see('"Main has this result[^"]*"', 60)))
+        timed("Finished", lambda: (d.click("Apply Changes"), d.see('"Main has this result[^"]*"', 60)))
 
     begin("Evening", "One question is open.", SOURCE + ", its comments", ASSET, DOC)
     assert d("tree").count('"Changed in Evening"') == 3

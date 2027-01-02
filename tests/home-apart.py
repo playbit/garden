@@ -79,11 +79,11 @@ def scenario(shot):
     # Two people saved the same bytes in same.txt, which leaves one version.
     listed = tree.partition("more than one version")[2].partition("Someone has to settle")[0]
     assert '"The next save here, in any file, joins' in listed, listed
-    assert '"same.txt"' not in listed and '"Run"' not in tree
+    assert '"same.txt"' not in listed and '"Try It"' not in tree
     shot("branch")
 
     # A review stops at the first of them and leads there.
-    click("Review...")
+    click("Review Changes...")
     wait('"Show File"', timeout=60)
     shot("stopped")
     click("Show File")
@@ -171,7 +171,7 @@ def scenario(shot):
     # Its program names the plan, so a run stops there.
     outline("Anna")
     wait('"docs/plan.txt"')
-    click("Run")
+    click("Try It")
     wait('"docs/plan.txt: This file has more than one version[^"]*"[\\s\\S]*"Show File"', timeout=60)
     shot("run")
     page("Anna", "stamp.bin")
@@ -208,7 +208,7 @@ def scenario(shot):
     select_window(garden, "My Garden")
     outline("Anna")
     wait('"One file has more than one version"[\\s\\S]*"Cove"')
-    click("Run")
+    click("Try It")
     wait('"This version has no program that opens a window."', timeout=60)
     assert '"One file has more than one version"' in garden("tree")
     print("A run stopped at the file that it needs, and not at the one that it does not", flush=True)
@@ -231,18 +231,18 @@ def scenario(shot):
     # from Anna's page.
     ran = '"This version has no program that opens a window."'
     outline("Summer")
-    wait('"Harbour   /   Summer"[\\s\\S]*"Run"')
-    click("Run")
+    wait('"Harbour   /   Summer"[\\s\\S]*"Try It"')
+    click("Try It")
     wait('"Harbour   /   Summer"[\\s\\S]*' + ran, timeout=60)
     outline("Anna")
     time.sleep(3)
     tree = garden("tree")
     assert '"Several versions"' not in tree and ran not in tree
-    click("Run")
+    click("Try It")
     wait(ran, timeout=60)
     assert '"Show File"' not in garden("tree")
     shot("runs")
-    click("Review...")
+    click("Review Changes...")
     wait('"Harbour   /   Review of Anna"[\\s\\S]*"(?:Nothing here needs an answer|\\d+ questions are open|One question is open|Every question is answered)[^"]*"', timeout=60)
     shot("review")
     print("The settled branch was read for a run and reviewed", flush=True)
@@ -250,7 +250,7 @@ def scenario(shot):
     # More were made apart on Ben than one revision can join.
     outline("Ben")
     wait('"More saves were made apart in Ben than a review can join[^"]*"')
-    assert '"Review..."' not in garden("tree")
+    assert '"Review Changes..."' not in garden("tree")
     shot("crowded")
     views.start("Main", "Dora", "Harbour")
     page("Ben", "crowd.txt")
@@ -265,7 +265,7 @@ def scenario(shot):
     page_of("Ben", "notes.txt")
     edit("notes.txt", "Ben", "Today: ")
     outline("Ben")
-    wait('"Review..."')
+    wait('"Review Changes..."')
     assert "than a review can join" not in garden("tree")
     click("crowd.txt")
     wait('"More than 4 versions of this file"')
@@ -331,7 +331,7 @@ def scenario(shot):
 
     # Now Main itself has more than one revision can join. That says nothing
     # about what Main has of a branch, and no branch can be reviewed.
-    wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review..."')
+    wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review Changes..."')
     # A review with an open question is on screen when that happens.
     from_top("Harbour")
     page_of("Main", "notes.txt")
@@ -343,19 +343,19 @@ def scenario(shot):
     home.wait_console("apart: the last four computers are back")
     from_top("Main")
     wait('"More saves were made apart in Main than a review can join[^"]*"')
-    assert '"Review..."' not in garden("tree")
+    assert '"Review Changes..."' not in garden("tree")
     from_top("Anna")
     wait('"More saves were made apart in Main than a review can join[^"]*"')
     tree = garden("tree")
-    assert '"Review..."' not in tree and "have the latest saves" not in tree
+    assert '"Review Changes..."' not in tree and "have the latest saves" not in tree
     shot("crowded-main")
     click("Conversation")
     wait('"More saves were made apart in Main than a review can join[^"]*"[\\s\\S]*"Write about this branch...')
-    assert '"Review..."' not in garden("tree")
+    assert '"Review Changes..."' not in garden("tree")
     from_top("Review of Anna")
     wait('"More saves were made apart in Main than a review can join[^"]*"[\\s\\S]*"Questions"')
     tree = garden("tree")
-    assert not re.search('"(?:Keep Result|Use Main|Compare Again|Try Again|Finish Review)"', tree)
+    assert not re.search('"(?:Keep Result|Use Main|Compare Again|Try Again|Apply Changes)"', tree)
     shot("crowded-review")
     from_top("Harbour")
     page_of("Main", "notes.txt")
@@ -365,7 +365,7 @@ def scenario(shot):
     wait('"Questions"[\\s\\S]*"Keep Result"', timeout=60)
     assert "than a review can join" not in garden("tree")
     from_top("Anna")
-    wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review..."')
+    wait('"Main does not have the latest saves from here[.]"[\\s\\S]*"Review Changes..."')
     assert "than a review can join" not in garden("tree")
     print("One save in Main joined what four others saved there", flush=True)
 

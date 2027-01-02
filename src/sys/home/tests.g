@@ -859,7 +859,7 @@ fn asking pane ref files.Browser, v int, w ref Review = {
     ui.box { w = ui.FILL, pad = 10, radius = 4, color = look.colors.well, clip = true } {
       ui.para w.message look.colors.text
     }
-    if review.wanted v && files.button 1 "Review This..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
+    if review.wanted v && files.button 1 "Review These Changes..." ui.icons.Checkmark true then review.wantat v pane.window w.revision
   }
 }
 

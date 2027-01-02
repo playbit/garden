@@ -9,14 +9,20 @@ type Job = rec
   report worker.Report
 
 -- A program that was started here. missed counts the lists of cells
--- without it, since the first may be older than its start.
+-- without it, since the first may be older than its start. code is what it
+-- failed with (sys_log_header in cell/sys.h), and 0 until then. What ended
+-- before a newer try is past, and its failure is not shown. live says that
+-- it ran though a list did not have it: a list holds only so many cells.
 type Running = rec
   view int,
   revision std.fs.Digest,
   program buffer 128 byte,
   cell int,
   incarnation u64,
-  missed int
+  missed int,
+  code int,
+  past bool,
+  live bool
 
 type Wanted = rec view int, look int, program buffer 128 byte
 
@@ -46,6 +52,7 @@ fn advance = {
   asked = None
   job = Job { view = next.view, report = worker.Report { status = std.fs.Unavailable } }
   std.ui.again ()
+  forget next.view
   let i = projects.find (views.filesystem next.view)
   if i < 0 || !runs next.view then return
   let root = if let r = projects.lend i then r else return
@@ -72,7 +79,7 @@ fn take event opt worker.Report = {
   job.report = r
   let s = ref relay.slots[relay.RUN]
   if !r.ran || s.cell < 0 then return
-  if running.len == 16 then keep 1
+  if running.len == 16 then drop ()
   var started = Running { view = job.view, revision = begun, cell = s.cell, incarnation = s.incarnation }
   data.add128 (ref started.program) r.programs
   push running started
@@ -103,7 +110,7 @@ fn label row ref data.Cell = {
 }
 
 -- After Home has a new list of the cells. A program missing from one is
--- looked for in another.
+-- looked for in another, but only once while it runs.
 fn listed = {
   let before = running.len
   var gone = false
@@ -111,25 +118,78 @@ fn listed = {
     let r = ref running[i]
     let c = data.cellindex r.cell
     r.missed = if c >= 0 && data.cells[c].incarnation == r.incarnation then 0 else r.missed + 1
-    if r.missed == 1 then gone = true
+    if r.missed == 0 then {
+      r.past = false
+      r.live = false
+    }
+    if r.missed == 1 && r.code == 0 then {
+      gone = gone || !r.live
+      let _ = real.queuecell real.AskLog r.cell r.incarnation
+    }
   }
   if gone then data.cellsagain ()
-  keep 0
+  keep ()
   if running.len < before then std.ui.again ()
 }
 
--- Forget the programs that ended, and the first few.
-fn keep first int = {
+-- Forget the programs that ended well.
+fn keep = {
   var rest = buffer 16 Running
-  for i in first..running.len { if running[i].missed < 2 then push rest running[i] }
+  for i in 0..running.len {
+    if running[i].missed < 2 || running[i].code != 0 then push rest running[i]
+  }
   running = rest
 }
+
+-- Make room for one more: of the first that failed, or of the first of all.
+fn drop = {
+  var out = 0
+  while out < running.len && running[out].code == 0 { out = out + 1 }
+  if out == running.len then out = 0
+  var rest = buffer 16 Running
+  for i in 0..running.len { if i != out then push rest running[i] }
+  running = rest
+}
+
+-- The log of a program missing from a list says how it ended, and comes before
+-- the next list. One that a person stopped or closed did not fail.
+fn logged id int, inc u64, result int, s str = {
+  let i = find id inc
+  if i < 0 || result < 16 || result != s.len then return
+  let code = load int s 8
+  if code == cell.LIVE then {
+    running[i].missed = 0
+    running[i].past = false
+    running[i].live = true
+    return
+  }
+  if running[i].live then data.cellsagain ()
+  if code == -1 || code == 0 || running[i].past then return
+  running[i].code = code
+  std.ui.again ()
+}
+
+-- A new try of a version takes the place of those that failed there, also of
+-- one whose log did not come yet.
+fn forget v int = {
+  var rest = buffer 16 Running
+  for i in 0..running.len {
+    let r = ref running[i]
+    let here = shows v r
+    if here && r.missed > 0 then r.past = true
+    if r.code == 0 || !here then push rest running[i]
+  }
+  running = rest
+}
+
+-- A revision's page has what any version runs of it.
+fn shows v int, r ref Running -> bool = r.view == v || views.exact v && std.ap.equal r.revision (revision v)
 
 -- ---- On a version's page ----
 
 fn button v int = {
   if !runs v then return
-  if files.button 60 "Run" std.ui.icons.Play false && !job.busy then want v ""
+  if files.button 60 "Try It" std.ui.icons.Play false && !job.busy then want v ""
 }
 
 fn runlist pane ref files.Browser, v int = {
@@ -140,22 +200,29 @@ fn runlist pane ref files.Browser, v int = {
   }
   for i in 0..running.len {
     let r = ref running[i]
-    if r.view != v && !(views.exact v && std.ap.equal r.revision (revision v)) then continue
+    if !shows v r then continue
     ui.key i
     ui.box { row = true, w = ui.FILL, h = 30, gap = 6, across = ui.Center } {
-      look.icon ui.icons.Play look.colors.text
+      look.icon (if r.code == 0 then ui.icons.Play else ui.icons.Circle) look.colors.text
       ui.cuttitle r.program look.colors.text ui.Start
-      ui.label (if std.ap.equal r.revision (revision v) then "Running" else "Running an earlier save") look.colors.quiet 11 false
-      if files.button 1 "Show" ui.icons.Window false then {
+      ui.label (standing r (!std.ap.equal r.revision (revision v))) look.colors.quiet 11 false
+      if r.code == 0 && files.button 1 "Show" ui.icons.Window false then {
         data.showcell = r.cell
         data.showinc = r.incarnation
         ui.again ()
       }
       if !views.exact v && files.button 3 "Its Files" ui.icons.File false then source pane i
       let c = data.cellindex r.cell
-      if c >= 0 && data.cells[c].incarnation == r.incarnation && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
+      if c >= 0 && data.cells[c].incarnation == r.incarnation && home.running.controllable c && files.button 2 "Stop" ui.icons.Stop false then data.stop r.cell
     }
   }
+}
+
+fn standing r ref Running, older bool -> buffer 64 byte = {
+  if r.code == 0 then return look.words (if older then "Running an earlier save" else "Running")
+  var s = if r.code == -2 then look.words "Crashed" else look.num "Ended with code " r.code
+  if older then data.add (ref s) ", an earlier save"
+  s
 }
 
 -- The exact files a program was built from, whatever the branch shows now.
@@ -167,11 +234,18 @@ fn source pane ref files.Browser, i int = {
   if made >= 0 then files.reveal pane (views.top made)
 }
 
--- A save after the run stopped at a file may have settled that file.
+-- A save after the run stopped at a file may have settled that file. One after
+-- a build failed may have mended it, or came while it was built. What the compiler said scrolls, so
+-- that it leaves room for the page below.
 fn trouble pane ref files.Browser, v int = {
-  use std.fs std.ui
+  use std.ui std.fs
   let r = ref job.report
-  if r.status == fs.Conflict && !std.ap.equal (revision v) begun then return
+  let older = !std.ap.equal (revision v) begun
+  if older && r.status == fs.Conflict then return
+  if older && r.rejected then {
+    if runs v then ui.para "An earlier save did not build, so nothing started. Try It builds what is saved now." look.colors.quiet
+    return
+  }
   if r.status != fs.Ok then {
     var text = buffer 512 byte
     if r.stopped.len > 0 then {
@@ -179,13 +253,22 @@ fn trouble pane ref files.Browser, v int = {
       data.addtext (ref text) ": "
     }
     data.addtext (ref text) (match r.status {
-      fs.Conflict => "This file has more than one version. Settle it on its page, then run again."
+      fs.Conflict => "This file has more than one version. Settle it on its page, then try again."
       fs.Missing => "Some of these files are not on this computer yet."
       fs.Full => "There is no room to build this."
-      _ => "This could not be built now. Run again to retry."
+      _ => "This could not be built now. Try again."
     })
     ui.para text look.colors.text
     if r.status == fs.Conflict then apart.lead pane 2 v r.file r.stopped
+    return
+  }
+  if r.rejected then {
+    ui.box { w = ui.FILL, pady = 8, gap = 6 } {
+      ui.para "This version did not build, so nothing started and nothing else changed." look.colors.text
+      ui.box { w = ui.FILL, maxh = 120, pad = 10, radius = 4, color = look.colors.well, scroll = true } {
+        ui.para r.said look.colors.text
+      }
+    }
     return
   }
   if r.said.len > 0 then return ui.para r.said look.colors.text

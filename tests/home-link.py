@@ -218,7 +218,7 @@ class Garden(project.Desktop):
         """Run a version here and read its window."""
         self.outline(version)
         self.see(f'"{project}   /   {version}"[\\s\\S]*"app.g"')
-        self.click("Run")
+        self.click("Try It")
         self.see('visible \\S+ [^\\n]*"' + text + '"', 60)
 
     def change(self, version, was, text):

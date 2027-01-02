@@ -2298,7 +2298,7 @@ flowchart LR
 ```
 
 Anna's page says whether Main has everything that was saved there.
-**Review...** looks once more, then compares exactly those saves with Main
+**Review Changes...** looks once more, then compares exactly those saves with Main
 and opens a row under Anna, the review. The review is stored in the project
 ([sys.review](source.md)), so it is there after a restart and on every
 computer that has the project. Home keeps only what is on screen.
@@ -2317,7 +2317,7 @@ computer that has the project. Home keeps only what is on screen.
   any other version. A save there is judged again by itself.
 - **Compare Again** takes in what somebody saved in Main meanwhile. The
   earlier answers stay.
-- **Finish Review** makes Main show the result that was judged. It needs
+- **Apply Changes** makes Main show the result that was judged. It needs
   every question answered and a Main that has not moved. A save in the
   result that has not been judged yet is judged first, and the person
   finishes again. Programs that run, and the installed system, stay as
@@ -2337,7 +2337,7 @@ sequenceDiagram
   W-->>B: 2 questions
   Note over P: Anna saves A4. The review still names A3
   B->>W: Use Anna for one, Keep Result for the other
-  B->>W: Finish Review
+  B->>W: Apply Changes
   W->>P: Main shows the result, if Main is still what was compared
   B->>B: Anna's page: Main does not have the latest saves from here
 ```
@@ -2356,9 +2356,13 @@ cannot be discarded yet. After Anna's branch was closed its unfinished
 reviews stay under its row. A Home that never saw the branch open calls it
 **Closed branch 12**, by the number that it has on every computer.
 
-**Run** on a version's page looks once more, so that a save from a moment
+**Try It** on a version's page looks once more, so that a save from a moment
 ago counts, then builds exactly those files and starts the program in
-them. With several programs it asks which.
+them. With several programs it asks which. A version that does not build starts
+nothing and changes nothing. Its page and its conversation say so, with what the
+compiler said, until the next **Try It**. After a newer save they say only that an
+earlier one did not build. A program that crashes, or ends with another code than
+0, says so on the same pages until the next **Try It** there.
 Main, Anna and a review's result can run side by side. A later save
 changes none of them, and the page then says that an earlier save is
 running. **Its Files** opens the exact revision a running program was
@@ -2368,10 +2372,10 @@ needs later.
 
 ```mermaid
 flowchart LR
-  A["Anna, revision A3"] -->|Run| P["Running program"]
+  A["Anna, revision A3"] -->|Try It| P["Running program"]
   P -->|Its Files| R["Revision A3, read-only"]
   R -->|New Branch| M["My copy"]
-  M -->|Run| Q["Tried beside the first"]
+  M -->|Try It| Q["Tried beside the first"]
   M -->|Review| T["Main"]
 ```
 
@@ -2385,7 +2389,7 @@ Home knows what it started until it starts again.
 Ann and Ben change `notes.txt` on one branch while they cannot reach each
 other. Once they meet again the project has both saves and the file has no
 text of its own. The branch's page lists every such file, also one in a
-folder. A review stops at any of them, and **Run** at one that is G source or
+folder. A review stops at any of them, and **Try It** at one that is G source or
 that a constant names. The file's page shows each version with its time and
 size, in the same room and with the same buttons. Home does not say which is
 newer or better. Their order comes from their bytes, so it is the same for
@@ -2521,8 +2525,8 @@ survives a rename and a restart. It ends when Home sees that the branch
 was closed, and a new branch with the same name does not have it. Home
 keeps 64.
 
-The conversation has the rest of the work within reach. **Run**, **Files** and
-**Review...** are above it. After the last message come what an agent asked
+The conversation has the rest of the work within reach. **Try It**, **Files** and
+**Review Changes...** are above it. After the last message come what an agent asked
 a person to review, the newest test result, and the branch's reviews that
 are not finished. All of it is the state that the branch's page shows, and
 survives a restart. An agent names itself, so that name has a line
@@ -2700,7 +2704,7 @@ says how many other runs at that revision did not pass and names the last of
 them, among the results that Home still has. Say `tests.edit.main` passed as
 run 4 and `tests.panel.main` crashed as run 5. The agent names run 4, and the
 page shows that one and **Another run at that version did not pass:
-tests.panel.main, Crashed**. **Review This...** opens a [review](#several-versions-of-one-project)
+tests.panel.main, Crashed**. **Review These Changes...** opens a [review](#several-versions-of-one-project)
 of exactly that revision, whose page shows the results at it. When Main has
 other changes, what the review puts together is not what was tested, and the
 page says so. The request is over once that review is finished or finds
@@ -2743,7 +2747,7 @@ no revision of its own until the next save there, and an export waits for it.
 
 **A project keeps more than a build needs.** Its G files are in the folder
 that has its `bindings`, which is `src` in a project laid out as Garden is
-and otherwise the whole project. **Run** gives Source those files and each
+and otherwise the whole project. **Try It** gives Source those files and each
 other file under that folder that a constant names, by path or by
 [Blob ID](lang.md#blobs). Docs, tests, tools and unused artwork stay out, and
 neither their names nor their number can stop a build. Source takes
@@ -2777,7 +2781,7 @@ directory from Git keeps those.
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
-file. **Run** without a program's name checks every program, and the first one
+file. **Try It** without a program's name checks every program, and the first one
 needs it. Each review of this tree says so too, and the person keeps the
 result with that error. Until Source can check the rest of such a tree, an
 error that the review did not name can go along. The Text Editor holds
@@ -2797,7 +2801,7 @@ project's Main. It starts with `app.g`, a window that says hello, and
 size of its text is a constant, `SIZE`. A G file in a folder that Home has
 read opens with a
 [control for each such number](source.md#changing-constants-with-controls)
-above the text. Changing one changes the file, and **Run** shows it. The
+above the text. Changing one changes the file, and **Try It** shows it. The
 library stays as it was when the project was made, so an update of Garden
 changes nothing in the project. Home keeps the list of its projects in
 its own store and starts one filesystem cell for each. Every cell has a
