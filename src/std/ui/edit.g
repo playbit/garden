@@ -572,7 +572,9 @@ fn estimates t view byte, anchor int, lo int, hi int -> int = {
       cache.pending = cache.pending - 1
       cache.measuredbytes = cache.measuredbytes + bytes
       cache.measuredrows = cache.measuredrows + count
-    } else for j in 0..count { lay (out + j) row }
+    } else for j in 0..count {
+      lay (out + j) row
+    }
     out = out + count
     i = end
   }
@@ -598,7 +600,9 @@ fn slice top int, visible int -> int, int = {
     framebudget = framebudget - bytes
     if above then {
       while left >= 0 && (rowat left).start == row.start { left = left - 1 }
-    } else while right < ed.rows && (rowat right).start == row.start { right = right + 1 }
+    } else while right < ed.rows && (rowat right).start == row.start {
+      right = right + 1
+    }
   }
   left + 1, right
 }

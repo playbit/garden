@@ -1210,9 +1210,7 @@ fn sample i int -> byte = if i % 97 == 96 || i % 61 == 60 then 10 else if i % 13
 fn large = {
   use std.ui.edit std.ui
   var bytes = buffer byte
-  for i in 0..3000000 {
-    push bytes (sample i)
-  }
+  for i in 0..3000000 { push bytes (sample i) }
   let size = bytes.len
   for _ in 0..4096 { push bytes 0 }
   var f = ui.Field { flags = ui.FIELD_MULTI, len = size }
@@ -1265,9 +1263,7 @@ fn large = {
   assert cache.pending > 0
   let _, _ = settled bytes
   assert edit.ed.rows == made.len
-  for i in 0..size {
-    assert bytes[i] == sample i
-  }
+  for i in 0..size { assert bytes[i] == sample i }
   edit.unbind (ref f)
   edit.bind (ref note) page coord
   let c, d = row 2
