@@ -49,9 +49,7 @@ fn apart gate rchan int, done wchan int, all rchan rchan int, how int = {
 
 fn one tx wchan int, i int -> int = { if send tx i then 1 else 0 }
 
-fn report what str, tasks ref buffer task int, sum int = {
-  var sent = 0
-  for i in 0..SENDERS { sent = sent + try await tasks[i] }
+fn report what str, sent int, sum int = {
   print "many_sends: " what ": " sent " of " SENDERS ", sum " sum "\n"
 }
 
@@ -66,7 +64,9 @@ fn together = {
   yield ()
   try send open 1
   let sum = try recv result
-  report "one Channel" tasks sum
+  var sent = 0
+  for i in 0..SENDERS { sent = sent + try await tasks[i] }
+  report "one Channel" sent sum
 }
 
 fn each what str, how int = {
@@ -84,7 +84,9 @@ fn each what str, how int = {
   yield ()
   try send open 1
   let sum = try recv result
-  report what tasks sum
+  var sent = 0
+  for i in 0..SENDERS { sent = sent + try await tasks[i] }
+  report what sent sum
 }
 
 fn main = {
