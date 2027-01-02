@@ -2779,6 +2779,10 @@ that anybody has. File modes and the commit are not kept. Whoever made the
 directory from Git keeps those.
 
 [Garden's own tree](measurements/project-import.md) is 3,715 files and 35 MB.
+A folder opens with up to 1,024 files, as many as an import takes, and the page
+of a branch shows the first 128 entries of its top folder. Home keeps the names
+of about 4,000 files and folders that were opened since it started. A folder that does not fit
+says that it could not be read.
 Three limits show at that size. Garden's source names the
 [generated](source.md#c-content-leaves) `sys.platform`, which is no tracked
 file. **Try It** without a program's name checks every program, and the first one
