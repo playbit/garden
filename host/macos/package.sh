@@ -54,7 +54,27 @@ mkdir -p "$res/bootstrap/apps"
 tar -xOf "$res/initramfs.cpio" init > "$res/bootstrap/bedrock"
 tar -xOf "$res/initramfs.cpio" garden/_build/apps/init.bin > "$res/bootstrap/apps/init.bin"
 tar -xOf "$res/initramfs.cpio" garden/_build/apps/bootstrap.g.bin > "$res/bootstrap/apps/bootstrap.g.bin"
-tar -xOf "$res/initramfs.cpio" garden/_build/apps/source.bin > "$part/source.bin"
+# The root this app ships, in the words of garden stage, each file beside the
+# list: its disk is made from it below, and garden try-update brings another
+# version's disk to the same root.
+for role in gateway.g quicprovider.g gardenap.g vault.g fs.g source; do
+  tar -xOf "$res/initramfs.cpio" "garden/_build/apps/$role.bin" > "$res/bootstrap/apps/$role.bin"
+done
+cp _build/apps/gpu.g.bin _build/apps/clipboard.g.bin _build/apps/replicator.g.bin _build/programs/sys/home/drawings.g.bin "$res/bootstrap/apps/"
+cat > "$res/bootstrap/root" <<'END'
+bedrock=bedrock
+init=apps/init.bin
+gateway=apps/gateway.g.bin
+source=apps/source.bin
+gpu=apps/gpu.g.bin
+home=apps/drawings.g.bin
+fs=apps/fs.g.bin
+quic=apps/quicprovider.g.bin
+gardenap=apps/gardenap.g.bin
+clipboard=apps/clipboard.g.bin
+vault=apps/vault.g.bin
+replicator=apps/replicator.g.bin
+END
 shasum -a 256 "$res/Image" "$res/initramfs.cpio" | cut -d' ' -f1 | xxd -r -p > "$res/build-images"
 # Ship the notices for the fonts and Unicode data in the disk's source graph.
 mkdir -p "$res/licenses"
@@ -68,6 +88,9 @@ cp tools/ui-assets/colr/LICENSE "$res/licenses/NotoColorEmoji-LICENSE.txt"
 rm -f _build/package.store.img
 cp -R src "$part/src"
 rm -f "$part/src/.base"
+# For the disk of another version, whose source graph lacks the programs that
+# this root's Home starts (host/macos/cli/update.swift).
+/usr/bin/tar -cJf "$res/bootstrap/source.tar.xz" -C "$part/src" .
 trap '$garden halt -n package-check >/dev/null 2>&1 || true; rm -rf "$part"' EXIT
 # The compiler in Source makes the bytes that make's did, the ones shipped.
 # Twice, each on a fresh disk, so the second takes nothing from a cache.
@@ -89,16 +112,14 @@ $garden src -n package import "$part/src" >/dev/null
 # Boot the new init with the old AP roles before asking it to stage the
 # combined root. Its last known good root stays bootable during the upgrade.
 stage_root() {
-  staged=$($garden stage -n package bedrock="$res/bootstrap/bedrock" init="$res/bootstrap/apps/init.bin" "$@")
+  staged=$($garden stage -n package "$@")
   root=$(printf '%s\n' "$staged" | sed -n 's/^garden: staged the root \([0-9a-f]*\) .*/\1/p')
   [ -n "$root" ] || _err "garden stage named no root: $staged"
 }
-set -- gateway=_build/apps/gateway.g.bin source="$part/source.bin" gpu=_build/apps/gpu.g.bin \
-  home=_build/programs/sys/home/drawings.g.bin fs=_build/apps/fs.g.bin quic=_build/apps/quicprovider.g.bin gardenap=_build/apps/gardenap.g.bin \
-  clipboard=_build/apps/clipboard.g.bin vault=_build/apps/vault.g.bin
+set -- $(sed "s|=|=$res/bootstrap/|; /^replicator=/d" "$res/bootstrap/root")
 stage_root "$@"
 $garden activate -n package "$root" >/dev/null
-stage_root "$@" replicator=_build/apps/replicator.g.bin
+stage_root "$@" replicator="$res/bootstrap/apps/replicator.g.bin"
 # The standalone host identifies the starter disk by its active root.
 echo "$root" > "$res/disk.version"
 $garden activate -n package "$root" >/dev/null

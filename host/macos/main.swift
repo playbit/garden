@@ -9,7 +9,7 @@
 //   vzrun
 //
 // With no arguments, in a Garden.app that holds a disk: Garden by itself,
-// the person's disk in ~/.garden booted in a window (standalone.swift;
+// the person's disk in its profile booted in a window (standalone.swift;
 // docs/vzrun.md 9).
 //
 // The virtio console is the terminal: the guest's hvc0 reads stdin and writes
@@ -286,7 +286,8 @@ let preparationStop: DispatchSourceSignal? = {
 // Put runner-owned words before the guest binary arguments. The build
 // marker is first, and the complete trusted line (including its NUL) must
 // fit the arm64 Linux UAPI's COMMAND_LINE_SIZE (asm/setup.h).
-let reportBoot = bootParentWatch != nil && !args[3].split(separator: " ").contains("--")
+// A garden with an agent port asks that instead, and acknowledges no report.
+let reportBoot = bootParentWatch != nil && agentPath == nil && !args[3].split(separator: " ").contains("--")
 let guestOptions = "time=host" + (displaySize != nil ? " window=1" : "") + (network ? " dhcp=1" : "")
     + (reportBoot ? " bootreport=1" : "")
 let ordinaryLine: String

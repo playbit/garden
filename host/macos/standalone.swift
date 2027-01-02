@@ -10,7 +10,7 @@
 // a test, or the one the signed bundle names, or ~/.garden:
 //
 //   disk.img        the disk, unpacked from the bundle's when there is none
-//   disk.version    the version of the app that unpacked it
+//   disk.version    the version of the app that unpacked it, or last updated it
 //   garden.console  the console, new at every start
 //   garden.sock     the agent port's socket, which garden connects to
 //   garden.pid      the process, while it runs
@@ -27,14 +27,12 @@
 //
 // A disk is the app's to boot when its version is the bundle's. The
 // version is the hash of the root the bundle's disk holds (package.sh):
-// its Bedrock, its init and the binaries of its roles. A disk an earlier app
-// unpacked holds that app's, and nothing brings a disk's root to a newer
-// one yet, so what an app brings, its kernel, its loader, vzrun, garden,
-// lang and the SDK, is only known to go with the root it was made beside,
-// and a person has the app's system only on the app's disk. A disk of
-// another version is not touched without the person's word: a dialog
-// offers to quit, or to set it aside under another name and unpack the
-// bundle's.
+// its Bedrock, its init and the binaries of its roles. What an app brings, its
+// kernel, its loader, vzrun, garden, lang and the SDK, is only known to go
+// with that root. A disk of another version is not touched without the
+// person's word: a dialog offers to quit, or to bring the disk to this app's
+// root (host/macos/update.swift). Only when that failed does another offer to
+// set the disk aside under another name and unpack the bundle's.
 import AppKit
 import Foundation
 
@@ -195,7 +193,7 @@ func standaloneExit(_ status: Int32) -> Never {
 // waits sees a process; and what the last holder left that is no longer
 // true is removed, which only the lock's holder may do: the socket of a
 // run that is over, which a garden would take for one that does not
-// answer, and what an unpack that was cut short left behind.
+// answer, and what an unpack or an update that was cut short left behind.
 func lockProfileDisk(_ home: String) {
     let path = home + "/garden.lock"
     let fd = open(path, O_RDWR | O_CREAT, 0o644)
@@ -220,7 +218,7 @@ func lockProfile(_ home: String) {
         standaloneFail("cannot write \(home)/garden.pid: \(error.localizedDescription)")
     }
     unlink(home + "/garden.sock")
-    for name in (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [] where name.hasPrefix("unpack.") {
+    for name in (try? FileManager.default.contentsOfDirectory(atPath: home)) ?? [] where name.hasPrefix("unpack.") || name.hasPrefix("update.") && name != "update.console" {
         try? FileManager.default.removeItem(atPath: home + "/" + name)
     }
 }
@@ -276,25 +274,16 @@ func unpackDisk(resources: String, home: String, version: String) {
     }
 }
 
-// The person's word on a disk of another version: quit, the default, which
-// leaves the disk as it is, or the disk and its version set aside under a
-// name with the time in it, for the bundle's to be unpacked. The console
-// says that the start waits, for a garden boot that waits for it.
-func replaceDisk(home: String, have: String?, want: String) {
-    FileHandle.standardError.write(
-        "vzrun: \(home)/disk.img is of version \(have ?? "unknown") and this Garden runs \(want): waiting for the person's word at a dialog\n"
-            .data(using: .utf8)!)
-    // The first call of shared makes the process's one application, of the
-    // class it is called on. NSAlert() calls NSApplication's when there is
-    // none, and the run that follows a replaced disk needs Application's
-    // sendEvent (main.swift).
-    Application.shared.setActivationPolicy(.regular)
+// What is left when an update failed: quit, the default, with the disk as it
+// was, or the disk and its version set aside under a name with the time in it,
+// for the bundle's to be unpacked.
+func replaceDisk(home: String, have: String?, problem: String) {
     let alert = NSAlert()
     alert.alertStyle = .warning
-    alert.messageText = "This disk is from another version of Garden"
+    alert.messageText = "This version of Garden could not use your disk"
     alert.informativeText =
-        "\(home)/disk.img is of version \(shortVersion(have)), and this Garden runs version \(shortVersion(want)). "
-        + "Quit to leave it as it is, or back it up under another name beside it and start with a new disk."
+        "\(problem)\n\nYour disk is as it was. Quit, and open the app you used before. "
+        + "Or back the disk up under another name and start here with an empty one, without your work."
     alert.addButton(withTitle: "Quit")
     alert.addButton(withTitle: "Backup & Replace")
     Application.shared.activate(ignoringOtherApps: true)
@@ -324,7 +313,9 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
     let args = CommandLine.arguments
     let selecting = args.count >= 3 && args[1] == "--boot-source"
     let preparing = args.count == 3 && args[1] == "--prepare-source"
-    guard args.count == 1 || selecting || preparing else { return nil }
+    let trying = args.count == 2 && args[1] == "--try-update" // a clone being updated, as the person would start it
+    let updating = args.count == 2 && args[1] == "--update"
+    guard args.count == 1 || selecting || preparing || trying || updating else { return nil }
     guard let resources = Bundle.main.resourcePath, FileManager.default.fileExists(atPath: resources + "/disk.tar.xz") else {
         return nil
     }
@@ -338,7 +329,7 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
     let directory = requested.resolvingSymlinksInPath()
     let home = directory.path
     let reservation: Int32
-    do { reservation = try reserveProfileBoot(home, selecting || preparing ? .child : .ordinary) }
+    do { reservation = try reserveProfileBoot(home, selecting || preparing || trying ? .child : .ordinary) }
     catch { standaloneFail("cannot reserve profile \(home) for boot: \(error.localizedDescription)") }
     defer { close(reservation) }
     lockProfile(home)
@@ -368,10 +359,15 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
     if FileManager.default.fileExists(atPath: home + "/disk.img") {
         let have = diskVersion(home + "/disk.version")
         if have != want {
-            if selecting || preparing { standaloneFail("profile disk version differs from the installed bootstrap") }
-            replaceDisk(home: home, have: have, want: want)
-            unpackDisk(resources: resources, home: home, version: want)
+            if selecting || preparing || trying { standaloneFail("profile disk version differs from the installed bootstrap") }
+            if updating {
+                updateDiskHeadless(home: home, want: want)
+            } else if let problem = updateDisk(home: home, have: have, want: want) {
+                replaceDisk(home: home, have: have, problem: problem)
+                unpackDisk(resources: resources, home: home, version: want)
+            }
         }
+        if updating { standaloneExit(0) }
     } else {
         unpackDisk(resources: resources, home: home, version: want)
     }
@@ -412,6 +408,7 @@ func standaloneArguments() -> (arguments: [String], vaultAccount: String?, unloc
             + (apps + ["init.bin"]).map { "/garden/_build/apps/" + $0 }.joined(separator: " ")
         return (vm + [line] + machine + devices, vaultAccount, args[2] == "ap")
     }
+    if trying { return (vm + [standaloneLine] + machine + ["agent=" + home + "/garden.sock", "gpu=1"], nil, false) }
     return (vm + [standaloneLine] + machine + ["network=1", "display=1", "gpu=1",
             "agent=" + home + "/garden.sock", "service=1"], vaultAccount, true)
 }
