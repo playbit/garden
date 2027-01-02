@@ -35,6 +35,17 @@ MORE = {
 -- run: loud: 0
 fn main = { for i in 0..40 { print "loud: " i "\\n" } }
 """,
+    "bare": """-- batch.bare: fails, and nothing ends its last line.
+-- run: bare: 4
+fn main = print "bare: 5"
+""",
+    "shout": """-- batch.shout: fails, and its log has lost the first lines.
+-- run: shout: 0
+fn main = {
+  for i in 0..40 { print "shout: " i "\\n" }
+  exit 3
+}
+""",
     "child": """-- batch.child: ok, by its own words, and a cell it started has faulted.
 -- run: child: ok
 fn bad = { assert false }
@@ -132,6 +143,12 @@ def failures(trial, tree):
     for line in ("code.main failed: exited with 3\ncode: 2 + 2 is 5\n", "fault.main failed: faulted\nfault: before the assertion\n",
                  "main:3 assert failed", "text.main failed: exited with 0, but its output is not what its file says\ntext: 5\n"):
         assert line in said, said
+    # Neither Bedrock's words on a fault nor this print end their last line.
+    for root, why in (("batch.bare.main", "is not what its file says\nbare: 5\n"), (fault, "faulted\nfault: before")):
+        said = trial.batch("an output without a last newline", [good, root], 1, ["passed", "failed"], range(2))["said"]
+        assert why in said, said
+    said = trial.batch("a test that fails and prints too much", ["batch.shout.main"], 1, ["failed"], range(1))["said"]
+    assert "shout.main failed: exited with 3" in said, said
     said = trial.batch("a test that does not end", [slow, good], 1, ["failed", "passed"], range(2), "--wait", "2")["said"]
     assert "slow.main failed: it was still running at its deadline\nslow: began\n" in said, said
     report = trial.batch("a program with an error", [broken, good], 1, ["failed", "passed"], [1])
@@ -195,6 +212,13 @@ def nothing_ran(trial, tree):
     refused("a test that says nothing", "does not say what it prints", "batch.silent.main")
     refused("a test that keeps data", "needs another environment", "tests.counter.main")
     refused("a tree outside git", "not in a git checkout", "--tree", str(trial.tmp), good)
+    refused("a test that is not there", "there is no test tests.mathh.main", good, "mathh")
+    refused("a file without that test", "there is no test tests.math.other", "tests.math.other")
+    shutil.move(tree / "batch", trial.tmp / "moved")
+    (tree / "batch").symlink_to(trial.tmp / "moved")
+    refused("a link to another directory", "is not a file that git tracks", good)
+    (tree / "batch").unlink()
+    shutil.move(trial.tmp / "moved", tree / "batch")
     stray = tree / "batch/stray.g"
     stray.write_text("const SECRET str = \"1\"\n")
     refused("a file that git does not track", "stray.g is not a file that git tracks", good)
@@ -208,11 +232,23 @@ def nothing_ran(trial, tree):
     refused("a generated file with more in it", "platform.g is not a file that git tracks", good)
     platform.write_text(whole)
     assert len(trial.workers.starts()) == before
+    client = trial.cli("--report", "/nonexistent/report.json", good)
+    out = client.communicate()[0]
+    assert client.returncode == 2 and "passed   tests.math.main" in out and "nothing ran" not in out, (client.returncode, out)
+    print("a report that cannot be written: exit 2", flush=True)
 
 
 def toolchains(trial):
     """A checkout whose compiler, Bedrock or supervisor is not the worker's."""
     ours = trial.workers.chain
+    # The compiler's source is edited, and nothing is built since.
+    source = tb.worker_source(trial.tmp / "worker")
+    assert tb.toolchain(source) == ours
+    file = source / "sys/compiler/instance.g"
+    text = file.read_text()
+    assert "too many function instances" in text
+    file.write_text(text.replace("too many function instances", "far too many function instances"))
+    assert tb.toolchain(source) != ours
     other = "0" * 64
     roots = ["tests.math.main"]
     toolchain, tb.toolchain = tb.toolchain, lambda: other
@@ -281,10 +317,20 @@ def interruptions(trial):
             super().__init__(*args, **more)
             links.append(self)
 
-    thread = when_slow(lambda: links[-1].process.kill())
+    # Later than a lost link may take to come back, and with questions between.
+    asked, patience, tb.ASK_SECONDS, tb.PATIENCE = tb.ASK_SECONDS, tb.PATIENCE, 1, 5
+    thread = when_slow(lambda: (time.sleep(6), links[-1].process.kill()))
     report = trial.batch("a link cut while a test runs", three, 0, ["passed"] * 3, range(3), connect=Kept)
     thread.join()
     assert report["link"]["connections"] == 2, report
+
+    stopped = workers.vm()
+    answer, tb.ANSWER_SECONDS = tb.ANSWER_SECONDS, 3
+    thread = when_slow(lambda: workers.shell(f"kill -{int(signal.SIGSTOP)} {stopped}"))
+    report = trial.batch("a worker that hangs", three, 2, ["unknown"] * 3, range(2))
+    thread.join()
+    workers.shell(f"kill -{int(signal.SIGCONT)} {stopped}")
+    tb.ASK_SECONDS, tb.PATIENCE, tb.ANSWER_SECONDS = asked, patience, answer
 
     class Deaf(tb.Link):
         """The first link ends once it has sent the job. Its answers are lost."""
@@ -333,7 +379,20 @@ def interruptions(trial):
     thread.join()
     assert report["target"] == "1:1" and report["link"]["connections"] == 2, report
 
-    def leave(number):
+    # A client whose worker booted again gives up. The batch that is now in
+    # the cell of its own is another's.
+    place, meter = (workers.host, workers.chain), dict(report["link"])
+    workers.reboot()
+    gone = tb.Batch(place, tb.Link(place, meter, "w0"), meter)
+    gone.target = tb.struct.pack("<IIQ", 1, 0, 2)  # after the one that said it holds no source
+    thread = when_slow(lambda: stops.append(gone.stop()))
+    stops = []
+    report = trial.batch("another client that gives up", three, 0, ["passed"] * 3, range(3))
+    thread.join()
+    gone.link.close()
+    assert report["target"] == "1:2" and stops == [False], (report, stops)
+
+    def leave(number, again=None):
         """The client is told to end, as Ctrl-C or a harness does."""
         before, began = len(workers.starts("w0")), workers.console("w0").count("slow: began")
         client = trial.cli(*three)
@@ -341,11 +400,16 @@ def interruptions(trial):
             assert client.poll() is None, client.communicate()
             time.sleep(.1)
         os.killpg(client.pid, number)
+        if again is not None:
+            time.sleep(again)
+            os.killpg(client.pid, number)
         return client, client.communicate()[0], before
 
     client, said, before = leave(signal.SIGINT)
     assert client.returncode == 2 and "interrupted, and the batch was stopped" in said and "3 unknown" in said, said
     assert len(workers.starts("w0")) - before == 2
+    client, said, before = leave(signal.SIGINT, .03)
+    assert client.returncode == 2 and "interrupted, and the batch was stopped" in said and len(workers.starts("w0")) - before == 2, said
     report = trial.batch("Ctrl-C, and the batch after it", [good], 0, ["passed"], range(1))
     assert report["seconds"] < 15, report
     client, said, before = leave(signal.SIGKILL)
@@ -364,6 +428,24 @@ def interruptions(trial):
     # It lost the source with its memory, and is told all of it again.
     workers.garden("halt", "w0", ok=False)
     trial.batch("a worker that boots for a batch", [good], 0, ["passed"], range(1))
+
+
+def down(trial):
+    """While clients wait for workers, and what an `up` that was cut off left."""
+    workers = trial.workers
+    other = tb.home("f" * 64)
+    workers.shell(f"mkdir {other}.part; touch {other}.part/Image")
+    assert tb.down(tb.options(["down", "-n", workers.host, "--toolchain", "f" * 12])) == 0
+    assert workers.shell(f"ls -d {other}* 2>/dev/null || true") == ""
+    before = workers.console().count("slow: began")
+    clients = [trial.cli("batch.slow.main") for _ in range(6)]
+    while workers.console().count("slow: began") < before + 2:
+        time.sleep(.1)
+    assert tb.down(tb.options(["down", "-n", workers.host])) == 0
+    for client in clients:
+        said = client.communicate()[0]
+        assert client.returncode == 2 and ("1 unknown" in said or "1 not run" in said), said
+    print("down, with two batches running and four clients waiting: nothing is left", flush=True)
 
 
 def main():
@@ -398,6 +480,7 @@ def main():
             forgotten(trial, tree, roots)
             together(trial, tree)
             interruptions(trial)
+            down(trial)
         print("test-batch: ok, nothing left of the workers")
 
 

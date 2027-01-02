@@ -40,6 +40,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import select
 import shlex
 import shutil
 import signal
@@ -65,6 +66,11 @@ CELL, DONE, ERROR, BINARY, STARTED, LOG_DATA, COMPLETED, WAITING = 102, 107, 108
 WATCH, LIVE = 64, 256
 E_BUSY, E_NO_BINARY = -7, -32
 PIECE = 0x100000 - 16
+WORKER_ROOTS = "test_batch.root", "test_batch.supervise"
+NAMED = '-- What tools/test-batch.py made this worker of.\nconst DIGEST str = "{}"\n'
+ASK_SECONDS = 15     # without a word from a worker that runs a batch
+ANSWER_SECONDS = 60  # for any answer
+PATIENCE = 20        # with a connection that is lost
 STATES = {"n": "not run", "p": "passed", "f": "failed", "u": "unknown"}
 
 # What the rules of requirement() cannot tell. A new test that belongs here is
@@ -100,18 +106,36 @@ class Incomplete(Exception):
     """This run can go no further."""
 
 
-def toolchain():
+def worker_source(copy):
+    """The source of a worker's two programs, without their toolchain's name."""
+    programs.freeze(ROOT / "src", copy)
+    for name in ("batch.g", "test_batch.g"):
+        shutil.copyfile(ROOT / "tools/compiler" / name, copy / name)
+    (copy / "toolchain.g").write_text(NAMED.format(""))
+    return copy
+
+
+def toolchain(tree=None):
     """All but the tests' own source that decides what a batch says: the
-    compiler, what it links, the system below and the supervisor."""
-    inputs = ROOT / "_build/native"
-    try:
-        digest = hashlib.sha256(programs.toolchain(inputs))
-        for path in (ROOT / "_build/bedrock", ROOT / "_build/cell-launcher", ROOT / "tools/compiler/test_batch.g",
-                     ROOT / "src/sys/home/versions/lines.g", *sorted(p for p in (ROOT / "linux").rglob("*") if p.is_file())):
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
-    except (programs.Failure, OSError) as error:
-        raise Incomplete(f"no toolchain: {error}. Run gmake") from None
+    compiler, what it links, the system below and the supervisor. The worker's
+    programs are compiled from this checkout's source, which may be newer than
+    the compiler that does it. So their code hashes are in the name."""
+    with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
+        try:
+            digest = hashlib.sha256(programs.toolchain(ROOT / "_build/native"))
+            for path in (ROOT / "_build/bedrock", ROOT / "_build/cell-launcher", *kernel_inputs()):
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+            deps = check(tree or worker_source(Path(tmp) / "source"), Path(tmp), WORKER_ROOTS)
+        except (programs.Failure, OSError) as error:
+            raise Incomplete(f"no toolchain: {error}. Run gmake") from None
+    if None in deps:
+        raise Incomplete("no toolchain: lang refuses the worker's own programs, test_batch.root and test_batch.supervise")
+    digest.update(" ".join(said.split()[0] for said in deps).encode())
     return digest.hexdigest()
+
+
+def kernel_inputs():
+    return sorted(p for p in (ROOT / "linux").rglob("*") if p.is_file())
 
 
 # ---- The source and its tests ----
@@ -136,7 +160,7 @@ def snapshot(tree, copy):
     programs.freeze(tree, copy)
     for path in copy.rglob("*.g"):
         name = str(path.relative_to(copy))
-        if (tree / name).is_symlink() or name not in tracked and not generated(name, path):
+        if (tree / name).resolve() != tree / name or name not in tracked and not generated(name, path):
             raise Incomplete(f"{tree / name} is not a file that git tracks. To send it, git add it first")
     return copy
 
@@ -171,6 +195,11 @@ def file_of(tree, root):
     return tree / Path(*root.split(".")[:-1]).with_suffix(".g")
 
 
+def text_of(tree, root):
+    file = file_of(tree, root)
+    return file.read_text() if file.is_file() else ""
+
+
 def requirement(tree, root, deps):
     """Why a plain worker cannot run it, or None."""
     if root in ELSEWHERE:
@@ -183,7 +212,7 @@ def requirement(tree, root, deps):
         return "it starts other programs, which a worker without Source does not have"
     if kinds:
         return f"it needs a {' and a '.join(sorted(kinds))} that the worker does not have"
-    said = re.findall(r"^-- run: (.*)$", file_of(tree, root).read_text(), re.M)
+    said = re.findall(r"^-- run: (.*)$", text_of(tree, root), re.M)
     if not said:
         return "its file does not say what it prints"
     if any(re.match(r"fatal: |\(a fault record\)|bedrock: .*fault", line) for line in said):
@@ -246,6 +275,13 @@ def candidates(tree):
     return found
 
 
+def named(tree, root):
+    """Whether its file has such a function. What is wrong with one that lang
+    refused is for the worker's compiler to say, but no test is none that failed."""
+    file = file_of(tree, root)
+    return file.is_file() and bool(re.search(rf"^fn {re.escape(root.rpartition('.')[2])}\b", file.read_text(), re.M))
+
+
 def check(tree, tmp, roots):
     """What lang says of each, in the order of the roots. None where it refused."""
     checked = [argparse.Namespace(root=root) for root in roots]
@@ -288,7 +324,7 @@ class Link:
         began = time.monotonic()
         # Ctrl-C is for this process, which then stops the batch over this link.
         self.process = subprocess.Popen(remote(host, f"[ -x {home(chain)}/worker ] || exit 127; exec {home(chain)}/worker " + (f"connect {name}" if name else f"lease {wait} {last}")),
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None if not name else subprocess.DEVNULL,
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None if not name else subprocess.DEVNULL, bufsize=0,
                                         start_new_session=True)
         meter["connections"] += 1
         self.name = name
@@ -307,22 +343,31 @@ class Link:
         """One write. Its answers are one round trip."""
         data = b"".join(struct.pack("<II", kind, len(payload)) + payload for kind, payload in records)
         try:
-            self.process.stdin.write(data)
-            self.process.stdin.flush()
+            left = memoryview(data)
+            while left:
+                left = left[self.process.stdin.write(left):]
         except OSError:
             raise Lost from None
         self.meter["sent"] += len(data)
         self.meter["round trips"] += 1
 
+    def quiet(self, seconds):
+        return not select.select([self.process.stdout], [], [], seconds)[0]
+
+    def read(self, size):
+        """A worker that answers nothing for so long is as good as gone."""
+        data = b""
+        while len(data) < size:
+            more = b"" if self.quiet(ANSWER_SECONDS) else self.process.stdout.read(size - len(data))
+            if not more:
+                raise Lost
+            data += more
+        return data
+
     def receive(self):
         while True:
-            header = self.process.stdout.read(8)
-            if len(header) < 8:
-                raise Lost
-            kind, size = struct.unpack("<II", header)
-            data = self.process.stdout.read(size)
-            if len(data) < size:
-                raise Lost
+            kind, size = struct.unpack("<II", self.read(8))
+            data = self.read(size)
             self.meter["received"] += 8 + size
             if kind != WAITING:
                 return kind, data
@@ -415,9 +460,11 @@ class Batch:
                 return
         raise Incomplete("the connection was lost at the start, and the worker does not name this batch: it may have run")
 
-    def collect(self, patience=20):
-        """Wait for the end and read the log. A lost connection is made again."""
-        waited, watching = time.monotonic(), self.link is not None
+    def collect(self):
+        """Wait for the end and read the log. A lost connection is made again,
+        with patience from its loss on. A quiet worker is asked now and then,
+        so that one that hangs does not hold its client for ever."""
+        lost, watching = None, self.link is not None
         while True:
             try:
                 if not self.link:
@@ -425,7 +472,7 @@ class Batch:
                     self.link = self.connect(self.place, self.meter, self.name)
                     if not self.target:
                         self.find()
-                elif watching and self.code is None:
+                elif watching and self.code is None and not self.link.quiet(ASK_SECONDS):
                     kind, data = self.link.receive()
                     if kind == COMPLETED and data[:16] == self.target:
                         self.code = struct.unpack_from("<q", data, 16)[0]
@@ -437,16 +484,18 @@ class Batch:
                     raise Incomplete(f"the result is gone: {result}")
                 page = b"".join(rows)
                 status = struct.unpack_from("<q", page, 8)[0]
-                waited = time.monotonic()
+                lost = None
                 if status == LIVE:
-                    time.sleep(.2)
+                    if not watching:
+                        time.sleep(.2)
                     continue
                 self.code, self.log = status, page[16:]
                 return
             except Lost:
                 self.link.close()
                 self.link = None
-                if time.monotonic() - waited > patience:
+                lost = lost or time.monotonic()
+                if time.monotonic() - lost > PATIENCE:
                     raise Incomplete("the connection was lost and cannot be made again") from None
                 time.sleep(.5)
 
@@ -457,8 +506,8 @@ class Batch:
             if self.link:
                 self.link.close()
             self.link = self.connect(self.place, self.meter, self.name)
-            if not self.target:
-                self.find()
+            # A worker that booted again can have another's batch in that cell.
+            self.find()
             self.link.send((STOP, self.target))
             return self.link.answer(None)[1] == 0
         except (Lost, Incomplete):
@@ -593,16 +642,22 @@ def run(args, connect=Link):
             raise Incomplete("name each test once, or give --all")
         rows = list(zip(roots, check(tree, Path(tmp), roots)))
         report["excluded"] = excluded(tree, rows)
+        for root, deps in rows:
+            if not deps and not named(tree, root):
+                raise Incomplete(f"there is no test {root}")
         for root, why in report["excluded"].items():
             if not args.all:
                 raise Incomplete(f"{root} needs another environment: {why}")
         wanted = [(root, bytes.fromhex("".join(deps.split()[:2])) if deps else bytes(64)) for root, deps in rows if root not in report["excluded"]]
         source = b"src/" + native.frames(tree)
+        # What Bedrock says of a cell is not among what the cell printed.
+        apart = {root: n for root, _ in wanted if (n := len(re.findall("^-- run: bedrock: ", text_of(tree, root), re.M)))}
     if len(wanted) > TESTS_MAX or len(source) > TREE_MAX:
         raise Incomplete(f"a batch has at most {TESTS_MAX} tests and {TREE_MAX} bytes of source, not {len(wanted)} and {len(source)}")
-    report["tests"] = [{"root": root, "state": "not run"} for root, _ in wanted]
+    report["tests"] = [{"root": root, "state": "not run", "apart": apart.get(root, 0)} for root, _ in wanted]
     prepared = time.monotonic()
     status, found = 2, None
+    args.began = True
     try:
         batch, said, nonce = submit(args, place, source, wanted, report, connect)
         want = tuple(digest.hex() if isinstance(digest, bytes) else digest for digest in
@@ -639,8 +694,9 @@ def show(report):
     for root, why in report["excluded"].items():
         print(f"excluded {root}: {why}")
     for test in report["tests"]:
-        others = test.get("others")
-        print(f"{test['state']:8} {test['root']}" + (f", judged by its own cell alone. It started about {others} more" if others else ""))
+        others, apart = test.get("others"), test["apart"]
+        print(f"{test['state']:8} {test['root']}" + (f", judged by its own cell alone. It started about {others} more" if others else "")
+              + (f", without the {apart} lines that Bedrock should say of it" if apart else ""))
     if report["status"] and report["said"]:
         print("\n".join("  | " + line for line in report["said"].split("batch: source ")[0].splitlines()))
     counts, link = {}, report["link"]
@@ -657,16 +713,13 @@ def show(report):
 
 # ---- Setting workers up ----
 
-def image(out, chain):
+def image(out, tree, chain):
     """The boot archive of a worker. Its programs are compiled as any other."""
     with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
         tmp = Path(tmp)
-        tree = programs.freeze(ROOT / "src", tmp / "source")
-        for name in ("batch.g", "test_batch.g"):
-            shutil.copyfile(ROOT / "tools/compiler" / name, tree / name)
-        (tree / "toolchain.g").write_text(f'-- What tools/test-batch.py made this worker of.\nconst DIGEST str = "{chain}"\n')
+        (tree / "toolchain.g").write_text(NAMED.format(chain))
         status = native.main(["--tree", str(tree), "--inputs", str(ROOT / "_build/native"), "--out", str(tmp / "bin"), "--jobs", "2",
-                              "test_batch.root", "test_batch.supervise"])
+                              *WORKER_ROOTS])
         if status:
             raise SystemExit(status)
         listing = tmp / "list"
@@ -686,19 +739,20 @@ exec python3 garden host "$@"
 
 
 def up(args):
-    chain = toolchain()
-    if not KERNEL.exists():
-        raise Incomplete("no kernel: run gmake firecracker")
-    where = home(chain)
+    if not KERNEL.exists() or KERNEL.stat().st_mtime < max(p.stat().st_mtime for p in kernel_inputs()):
+        raise Incomplete("no kernel of what linux/ has: run gmake firecracker")
     system = shell(args.host, "uname -s", stdout=subprocess.PIPE, text=True).stdout.strip()
     if system not in ("Darwin", "Linux"):
         raise Incomplete(f"{args.host} does not answer as a Mac or a Linux machine does")
     with tempfile.TemporaryDirectory(prefix="test-batch-") as tmp:
-        tmp = Path(tmp)
+        tree, tmp = worker_source(Path(tmp) / "source"), Path(tmp) / "out"
+        tmp.mkdir()
+        chain = toolchain(tree)
+        where = home(chain)
         shutil.copy(KERNEL, tmp)
         for name in ("run.py", "agentport.py", "boots.py", "garden", "lease.py"):
             shutil.copy(ROOT / "host/firecracker" / name, tmp)
-        image(tmp / "tests.cpio", chain)
+        image(tmp / "tests.cpio", tree, chain)
         options = args.run
         if system == "Darwin":  # Virtualization in Firecracker's place
             sys.path.insert(0, str(ROOT / "tests/firecracker"))
@@ -714,32 +768,47 @@ def up(args):
             (tmp / name).chmod(0o755)
         # Whole or not at all, and never over one that is there.
         pack = subprocess.Popen(["tar", "-C", tmp, "-czf", "-", "."], stdout=subprocess.PIPE, env=dict(os.environ, COPYFILE_DISABLE="1"))
-        done = shell(args.host, f"set -e; umask 077; mkdir -p {PLACE}; if [ -e {where} ]; then echo 'there already' >&2; exit 3; fi; "
-                     f"rm -rf {where}.part; mkdir {where}.part; tar -C {where}.part -xzf -; "
+        # The part is also the lock of an `up` that is at work.
+        done = shell(args.host, f"set -e; umask 077; mkdir -p {PLACE}; mkdir {where}.part || exit 4; trap 'rm -rf {where}.part' EXIT; "
+                     f"trap 'exit 1' HUP INT TERM; if [ -e {where} ]; then exit 3; fi; tar -C {where}.part -xzf -; "
                      f"for i in {where}.part/i/*; do dd if=/dev/null of=$i/store bs=1048576 seek=1024 2>/dev/null; done; mv {where}.part {where}",
                      stdin=pack.stdout)
         pack.stdout.close()
         pack.wait()
     if done.returncode:
-        raise Incomplete(f"{args.host} has workers of this toolchain: `down` first" if done.returncode == 3 else "the workers could not be put there")
+        raise Incomplete({3: f"{args.host} has workers of this toolchain: `down` first",
+                          4: f"another `up` of this toolchain is at work on {args.host}, or was cut off: `down` removes what it left"}
+                         .get(done.returncode, "the workers could not be put there"))
     print(f"{args.count} workers of toolchain {chain[:12]} on {args.host}, each {args.cpus} vCPU and {args.memory} MiB. One boots when a batch needs it "
           "and ends after an hour without one.")
 
 
-DOWN = """cd {where} 2>/dev/null || {{ echo 'no workers there'; exit 0; }}
+DOWN = """left() {{ rmdir {place} 2>/dev/null; echo 'nothing is left there'; exit 0; }}
+# What an `up` that was cut off left.
+if [ -e {where}.part ]; then rm -r {where}.part || exit 1; [ -e {where} ] || left; fi
+[ -e {where} ] || {{ echo 'no workers there'; exit 0; }}
+cd {where} || exit 1
 runs() {{ ./worker instances | grep -q "^$1: running"; }}
-for i in i/*; do
-  n=${{i#i/}}
+end() {{
   # A worker that ran a failing test ends with a complaint about it.
-  if runs $n; then ./worker halt $n >/dev/null 2>&1; fi
-  if runs $n; then ./worker halt $n cut=1; fi
-  if runs $n; then echo "$n does not end" >&2; exit 1; fi
-done
+  if runs $1; then ./worker halt $1 >/dev/null 2>&1; fi
+  if runs $1; then ./worker halt $1 cut=1; fi
+}}
+if [ -x worker ]; then
+  touch closed || exit 1
+  for i in i/*; do
+    n=${{i#i/}}
+    end $n
+    # A client may have been about to boot it. None can from here on.
+    ./worker lease wait $n || {{ echo "$n is still in use" >&2; exit 1; }}
+    end $n
+    if runs $n; then echo "$n does not end" >&2; exit 1; fi
+  done
+fi
 cd
 if ps -A -o command= | grep '[/]{where}/i/'; then echo 'something of it still runs' >&2; exit 1; fi
-rm -r {where}
-rmdir {place} 2>/dev/null
-echo 'nothing is left there'
+rm -r {where} || {{ echo 'not all of it could be deleted' >&2; exit 1; }}
+left
 """
 
 
@@ -763,7 +832,8 @@ def listed(args):
     rows = [(root, why.get(root) if deps else "lang refuses it") for root, deps in rows]
     for root, why in rows:
         print(f"{root}: {why}" if why else root)
-    print(f"{sum(not why for _, why in rows)} of {len(rows)} can run on a plain worker", file=sys.stderr)
+    print(f"{sum(not why for _, why in rows)} of {len(rows)} can run on a plain worker. Files whose main takes an argument, "
+          "which another program gives it, are not among them", file=sys.stderr)
 
 
 def options(words):
@@ -796,10 +866,22 @@ def main(words=None):
     try:
         if args.verb != "run":
             return {"up": up, "down": down, "list": listed}[args.verb](args) or 0
-        signal.signal(signal.SIGTERM, signal.default_int_handler)
+        # Once. The stop of the batch that it leads to is not cut short.
+        def interrupted(*_):
+            for number in (signal.SIGINT, signal.SIGTERM):
+                signal.signal(number, signal.SIG_IGN)
+            raise KeyboardInterrupt
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, interrupted)
+        args.began = False
         report = run(args)
+        show(report)
+        if args.report:
+            args.report.write_text(json.dumps(report, indent=1) + "\n")
+        sys.stdout.flush()
+        return report["status"]
     except KeyboardInterrupt:
-        print("test-batch: nothing ran: interrupted", file=sys.stderr)
+        print("test-batch: interrupted. " + ("The batch may have run" if args.began else "Nothing ran"), file=sys.stderr)
         return 2
     except Exception as error:  # 1 is for a test that failed
         if not isinstance(error, (Incomplete, programs.Failure)):
@@ -808,10 +890,6 @@ def main(words=None):
             return 2
         print(f"test-batch: nothing ran: {error}", file=sys.stderr)
         return 2
-    show(report)
-    if args.report:
-        args.report.write_text(json.dumps(report, indent=1) + "\n")
-    return report["status"]
 
 
 if __name__ == "__main__":

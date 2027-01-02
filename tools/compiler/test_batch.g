@@ -317,7 +317,8 @@ fn build run ref Run, header str, source cap Memory, length int, disk view byte,
   }
 }
 -- The text a cell printed is the log's, if none of its 32 chunks was lost.
--- Bedrock's own words about the cell are kept apart from it.
+-- Bedrock's own words about the cell are kept apart from it. What follows
+-- the notes starts a line of its own.
 fn judge test ref Test, ran ref Ran, want str, name str, notes ref buffer byte = {
   let n = ran.logged
   let memory = ran.log
@@ -332,10 +333,7 @@ fn judge test ref Test, ran ref Ran, want str, name str, notes ref buffer byte =
     say all chunk[12..12 + size]
   }
   var why = buffer byte
-  if n < 16 || load u64 page 0 != u64 chunks || load int page 8 != test.code then {
-    test.state = LOST
-    say why "its output is not all there"
-  } else if ran.expired then {
+  if ran.expired then {
     test.state = FAILED
     say why "it was still running at its deadline"
   } else if test.code != 0 then {
@@ -344,6 +342,9 @@ fn judge test ref Test, ran ref Ran, want str, name str, notes ref buffer byte =
       say why "exited with "
       number why test.code
     }
+  } else if n < 16 || load u64 page 0 != u64 chunks || load int page 8 != test.code then {
+    test.state = LOST
+    say why "its output is not all there"
   } else {
     if sys.home.versions.lines.same want printed[0..printed.len] then {
       test.state = PASSED
@@ -354,6 +355,7 @@ fn judge test ref Test, ran ref Ran, want str, name str, notes ref buffer byte =
   }
   report notes name (if test.state == LOST then "unknown" else "failed") why[0..why.len]
   say notes all[(if all.len > OUTPUT_MAX then all.len - OUTPUT_MAX else 0)..all.len]
+  if all.len > 0 && all[all.len - 1] != 10 then push notes 10
 }
 -- Have one test run, once.
 fn execute runner wchan Ask, test ref Test, place int, disk str, ms int, budget int, want str, name str, notes ref buffer byte = {
@@ -930,6 +932,7 @@ fn supervised s ref State, code int = {
 -- The running test's deadline, or when a worker without a job ends itself.
 fn due s ref State -> opt MonoTime = if s.live then s.deadline else Some (s.touched + IDLE)
 type Rights = rec authority opt cap Instance, port opt cap Mailbox
+-- A batch that was stopped can leave an ask. Its end is heard before that.
 fn root boots rchan std.instance.Boot = {
   var grants = Rights { }
   var image = std.instance.Boot { }
@@ -960,7 +963,7 @@ fn root boots rchan std.instance.Boot = {
     select {
       recv ends code => supervised s (try code)
       recv overs code => tell s (try code)
-      recv asked ask => begin s (try ask)
+      recv asked ask => if s.live then begin s (try ask)
       until (due s) => if s.live then end s true else exit 0
       recv input message => {
         let bytes = try message

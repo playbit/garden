@@ -39,6 +39,7 @@ sequenceDiagram
 - The G files under `src` that git tracks, as they are in the checkout, edits
   included. An untracked G file or a link stops the run: `git add` it first.
   The one generated file that goes along has two digests and nothing else.
+- Nothing from outside the checkout: a directory that is a link stops the run too.
 - Only what differs from the source the worker holds. A digest decides that, not the
   client's memory. A worker that holds something else says so before any test starts.
 - The compiler's inputs, when the worker does not hold them.
@@ -49,14 +50,15 @@ earlier batch left in its stores. Use it for our own sources and tests.
 ## One toolchain for each set of workers
 
 `up` puts workers under `~/garden-tests/` in a directory named for the toolchain: the compiler, what it links,
-Bedrock, the cell launcher, the kernel's configuration and the supervisor. A
+Bedrock, the cell launcher, the kernel's sources and the worker's own programs, which have the
+compiler in them. An edit of `src/sys/compiler` counts at once, one of Bedrock or the runtime once `gmake` has built it. A
 checkout whose toolchain differs finds no workers there and has to run `up`.
 The worker compares it again. So a change to those layers is never tested with
 older ones by mistake. Checkouts that differ only in `src` share workers.
 
 A worker boots when a batch needs it and ends after an hour without one. `down`
 ends the workers, deletes what `up` put there and fails if anything is left. It
-also ends a batch that runs.
+also ends a batch that runs and turns away the clients that wait.
 
 ## When something is lost
 
@@ -64,16 +66,18 @@ also ends a batch that runs.
 |---|---|
 | The connection | The same result, over a new one |
 | The connection before the start is confirmed | The same result, found by the batch's label, or unknown |
-| The worker | Unknown |
+| The worker, or its answers for a minute | Unknown |
 | The client, by Ctrl-C or SIGTERM | The batch is stopped. Unknown |
 | The client, by SIGKILL | The batch runs to its end, and then the worker is free |
+
+A client whose network goes dark keeps its worker until the host's sshd notices.
 
 **A job is not sent again once its start could have been taken.** Unknown is
 exit 2. Whether to run the tests again is the caller's decision.
 
 ## Which tests can run
 
-`python3 tools/test-batch.py list` prints them, and for each other test why not.
+`python3 tools/test-batch.py list` prints them, and why not for each other test whose `main` takes nothing.
 A test needs its expected output as `-- run: ` lines in its file, all printed by its own cell, in 32 lines or less.
 Excluded are tests that
 
@@ -87,6 +91,7 @@ its start, and the batch is incomplete. Displays, input, GPU, boot, recovery
 and the Pi keep their own tests.
 
 **A test is judged by its own cell.** A cell that it starts can fail unseen.
+Lines of its file that begin with `bedrock: ` are not compared, and the result says so.
 
 ## How it works
 

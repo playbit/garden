@@ -43,18 +43,18 @@ the test. A stopped worker takes 10 MB of disk, mostly the kernel and the image.
 
 ## On Graviton
 
-Another session ran the same guest on Nitro, on one m8g.xlarge with Firecracker 1.19.0 and
-three workers, in a trial with its own budget. Its client
-was an earlier state of this command on `82adc8abd`. One run each:
+Another session ran an earlier state of the client and of the guest on Nitro, on
+`82adc8abd`, in a trial with its own budget. That guest took 64 tests in a batch, not
+96, and cut its details elsewhere. The machine was one m8g.xlarge with Firecracker 1.19.0
+and three workers of 1 vCPU and 2,048 MiB. One run each:
 
 | | Seconds | CPU s here | Worker: compile | Worker: run |
 |---|---:|---:|---:|---:|
 | Nine, empty worker | 4.3 | 0.64 | 0.80 s | 0.39 s |
-| Nine, unchanged | 2.6 | 0.59 | 0 | 0.40 s |
-| Three batches of nine at once, two of them on an empty worker | 5.1 | | | |
+| Three batches of nine at once, the first unchanged | 2.6, 4.8 and 4.7 | 1.80 in all | 0, 0.79 and 0.79 s | 0.39 to 0.40 s |
 | 31 and 31 tests at once | 5.9 and 36.2 | 1.55 in all | 1.1 and 1.2 s | 3.1 and 33.3 s |
 
-The 62 tests that passed on the M5 Max passed there. A link cut after the
+`tests.llm_talk` alone took 30.5 s of the 36.2 s. The 62 tests that passed on the M5 Max passed there. A link cut after the
 start gave the same nine results on a second connection, and the console
 showed each test started once.
 
