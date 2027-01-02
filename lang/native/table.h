@@ -13,7 +13,7 @@
 #include "cell/cell.h"
 
 /* A local handle has 61 bits besides its kind (coro.c). With 24 for the index
- * the rows of a full table of channels take 2.5 GiB. 37 are left to tell the
+ * the rows of a full table of channels take 3 GiB or more. 37 are left to tell the
  * users of a row apart: a program that does nothing but start and await
  * tasks needs hours to use them up, and the row then stays unused. */
 enum { TABLE_INDEX_BITS = 24, TABLE_GENERATION_BITS = 37 };
@@ -45,6 +45,20 @@ static inline struct row* table_at(const struct table* t, uint32_t id) {
     return table_row(t, t->size, t->first, id);
 }
 
+static inline uint8_t** table_block(struct table* t, uint32_t id) {
+    return &t->block[31 - (uint32_t)__builtin_clz(id + (1u << t->first)) - t->first];
+}
+
+/* Whether the block of a row is there, with what it takes from the pool. */
+static inline bool table_grow(struct table* t, uint32_t id) {
+    uint8_t** block = table_block(t, id);
+    if (!*block) {
+        uint64_t bytes = (uint64_t)t->size << (t->first + (uint32_t)(block - t->block));
+        *block = cell_pool_run((uint32_t)((bytes + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE));
+    }
+    return *block != NULL;
+}
+
 /* Merges two heaps (a skew heap: what a merge passes trades its sides, so
  * that a run of merges takes a logarithm of the rows for each). */
 static inline uint32_t table_join(struct table* t, uint32_t a, uint32_t b) {
@@ -74,13 +88,8 @@ static inline uint32_t table_take(struct table* t) {
         id = t->high + 1;
         if (id >> TABLE_INDEX_BITS)
             return 0;
-        uint32_t k = 31 - (uint32_t)__builtin_clz(id + (1u << t->first)) - t->first;
-        if (!t->block[k]) {
-            uint64_t bytes = (uint64_t)t->size << (t->first + k);
-            t->block[k] = cell_pool_run((uint32_t)((bytes + SYS_PAGE_SIZE - 1) / SYS_PAGE_SIZE));
-            if (!t->block[k])
-                return 0;
-        }
+        if (!table_grow(t, id))
+            return 0;
         t->high = id;
         r = table_at(t, id);
         r->id = id;
